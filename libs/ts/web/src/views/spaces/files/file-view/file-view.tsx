@@ -23,6 +23,7 @@ import {
   type ConfirmationPresence,
 } from "../../../../shell/confirm-dialog-presence";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { personLabel } from "@lorebay/ui/person-label";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { FoldRow } from "@lorebay/ui/fold-row";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -217,11 +218,12 @@ function backingChecks(file: FileViewRecord, copy?: FileCopy) {
   return file.checks?.filter(({ id }) => ids.includes(id));
 }
 
-function Person({ name }: { name: string }) {
+function Person({ name, former }: { name: string; former?: boolean }) {
+  const t = useTranslations();
   return (
     <span className={css.identity}>
       <Face size="sm" name={name} />
-      <span>{name}</span>
+      <span>{personLabel(t, { name, former })}</span>
     </span>
   );
 }
@@ -230,7 +232,7 @@ function Author({ actor }: { actor: FileActor }) {
   return actor.agent || actor.harness ? (
     <Agent {...actor} small label />
   ) : (
-    <Person name={actor.name} />
+    <Person name={actor.name} former={actor.former} />
   );
 }
 
@@ -1164,7 +1166,7 @@ function FileRecordView({
       ? [
           {
             label: t("web.files.fileView.factFor"),
-            value: <Person name={task.sponsor} />,
+            value: <Person name={task.sponsor} former={task.sponsorFormer} />,
           },
         ]
       : []),
@@ -1366,7 +1368,7 @@ function FileRecordView({
               <p>
                 <strong>
                   {t.rich("web.files.fileView.descriptionBy", {
-                    name: original.name,
+                    name: personLabel(t, original),
                     v: (chunks) => <bdi>{chunks}</bdi>,
                   })}
                 </strong>{" "}
@@ -2135,7 +2137,7 @@ function FileRecordView({
                       <span>
                         {t.rich("web.files.fileView.correctedBylinePerson", {
                           name: file.correctedDescription.by,
-                          original: original.name,
+                          original: personLabel(t, original),
                           v: (chunks) => <bdi>{chunks}</bdi>,
                         })}
                       </span>
@@ -2167,7 +2169,7 @@ function FileRecordView({
                     <Face size="sm" name={copy.author.name} />
                     <span>
                       {t.rich("web.files.fileView.descriptionBy", {
-                        name: copy.author.name,
+                        name: personLabel(t, copy.author),
                         v: (chunks) => <bdi>{chunks}</bdi>,
                       })}
                     </span>

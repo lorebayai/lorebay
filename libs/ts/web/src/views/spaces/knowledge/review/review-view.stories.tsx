@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
+import { reviseInStory } from "../../../../sample/story-revision";
 
 const meta = {
   title: "Spaces/Knowledge/Review/Proposal queue",
@@ -262,6 +263,24 @@ export const ReviewRevised: Story = {
     await waitFor(() => expect(approve).toBeEnabled());
   },
 };
+export const ReviewRevisedWhileOpen: Story = {
+  ...story("review-ready"),
+  name: "Review · revised while open",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    await page.findByRole("button", { name: /^Approve/ });
+    reviseInStory();
+    const show = await page.findByRole("button", {
+      name: "Show the new version",
+    });
+    await expect(page.queryByText(/the week after/)).toBeNull();
+    await expect(page.getByRole("button", { name: /^Approve/ })).toBeDisabled();
+    await userEvent.click(show);
+    await expect(
+      (await page.findAllByText(/the week after/))[0],
+    ).toBeInTheDocument();
+  },
+};
 export const ReviewRevisedPhone: Story = {
   ...story("review-revised", true),
   name: "Review · changed since opened on a phone",
@@ -297,6 +316,24 @@ export const ReviewMixed: Story = {
 export const ReviewMixedPhone: Story = {
   ...story("review-mixed", true),
   name: "Review · partly stale, one declined on a phone",
+};
+export const ReviewTakenBack: Story = {
+  ...story("review-taken-back"),
+  name: "Review · one approval taken back",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    await expect(page.getByText(/Taken back by/)).toBeVisible();
+    await expect(page.getByText(/2 approved.*1 taken back/)).toBeVisible();
+  },
+};
+export const ReviewTakenBackPhone: Story = {
+  ...story("review-taken-back", true),
+  name: "Review · one approval taken back on a phone",
+  async play({ canvasElement }) {
+    await expect(
+      inPage(canvasElement).getByText(/Taken back by/),
+    ).toBeVisible();
+  },
 };
 export const ReviewEmpty: Story = {
   ...story("review-empty"),
@@ -387,4 +424,13 @@ export const ProposalErasedPhone: Story = {
 export const EndOfBatchPhoneSummary: Story = {
   ...story("review-end", true),
   name: "End Of Batch Phone",
+};
+
+export const RequestErased: Story = {
+  ...story("request-erased"),
+  name: "Erased request",
+};
+export const RequestErasedPhone: Story = {
+  ...story("request-erased", true),
+  name: "Erased request on a phone",
 };

@@ -61,7 +61,8 @@ function ResultPreview({
   const t = useTranslations();
   const format = useFormats();
   const approved = previewApprovals(proposal, decisions, drafts, selected.id);
-  const root = context.preview(proposal, approved);
+  // The selected change's base already holds what was approved before it.
+  const root = context.preview({ ...proposal, changes: [selected] }, approved);
   const entries = entriesIn(root);
   const location = entryAddress(root, selected.entryId);
   const folder =
@@ -105,7 +106,7 @@ function ResultPreview({
               markdown={entry.body}
               entries={links}
               headingLevel={4}
-              variant="compact"
+              variant="review"
             />
           </>
         ) : (
@@ -342,7 +343,7 @@ export function ChangeEvidence({
             entries={links}
             headingLevel={titleLevel === 2 ? 3 : 4}
             topDepth="first"
-            variant={rule ? undefined : "compact"}
+            variant="review"
           />
         ) : (
           !change.textUnchanged &&

@@ -16,10 +16,12 @@ import {
 export async function answerAction<T, K extends string = never>(
   run: () => Promise<T>,
   unavailable: string | { detail?: string; messageKey: K },
+  keepProblemCode?: string,
 ): Promise<
   ActionResult<T, NoInfer<K> | WebMessageKey> & {
     fieldErrors?: WebApiFieldError[];
     suggestion?: string;
+    requestKey?: string;
   }
 > {
   try {
@@ -34,7 +36,10 @@ export async function answerAction<T, K extends string = never>(
         messageKey: signInUnreachableKey,
       };
     if (!(error instanceof WebApiError)) throw error;
-    if (error.kind !== "problem" || error.status >= 500)
+    if (
+      error.kind !== "problem" ||
+      (error.status >= 500 && error.code !== keepProblemCode)
+    )
       return {
         ok: false,
         code: "unavailable",
@@ -48,6 +53,10 @@ export async function answerAction<T, K extends string = never>(
       typeof error.members?.message_code === "string"
         ? error.members.message_code
         : undefined;
+    const requestKey =
+      typeof error.members?.request_key === "string"
+        ? error.members.request_key
+        : undefined;
     return {
       ok: false,
       code: error.code,
@@ -56,6 +65,7 @@ export async function answerAction<T, K extends string = never>(
       ...(error.messageKey !== undefined && { messageKey: error.messageKey }),
       ...(messageCode !== undefined && { messageCode }),
       ...(error.suggestion !== undefined && { suggestion: error.suggestion }),
+      ...(requestKey !== undefined && { requestKey }),
     };
   }
 }

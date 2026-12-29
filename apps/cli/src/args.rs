@@ -157,6 +157,15 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
         version: i64,
     },
+    /// Find a task's files by name, description or text in a space.
+    Search {
+        #[arg(required = true, num_args = 1.., help = "Words to find")]
+        words: Vec<String>,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[command(flatten)]
+        options: FileSearchOptions,
+    },
     /// Show a file's record and versions.
     Show {
         #[arg(long, help = "Space containing the file")]
@@ -169,6 +178,21 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
     },
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileSearchOptions {
+    #[arg(long, help = "Search one task, by key or ID")]
+    pub task: Option<String>,
+    #[arg(long, help = "Search one file, by ID or task and name")]
+    pub name: Option<String>,
+    #[arg(long, value_parser = ["best", "newest"], default_value = "best")]
+    pub sort: String,
+    #[arg(long, help = "Maximum task groups per page")]
+    pub limit: Option<u64>,
+    #[command(flatten)]
+    pub page: Page,
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -300,6 +324,17 @@ pub(crate) enum GoalCommand {
     },
     /// Add, edit or remove ask-first gates.
     Gate(GoalGate),
+    /// Read a goal's history chapter by chapter, newest first.
+    History {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        chapter: Option<i64>,
+        #[arg(long)]
+        limit: Option<u64>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// Join a goal to verify it, as the agent in this shell.
     Join(GoalReference),
     /// List one page of goals in a space or namespace.
@@ -323,7 +358,7 @@ pub(crate) enum GoalCommand {
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
     /// Propose a goal when asked; quote your person and mark inferred fields with --inferred.
-    Propose(GoalPropose),
+    Propose(Box<GoalPropose>),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
@@ -350,6 +385,8 @@ pub(crate) enum GoalCommand {
     },
     /// Report your own cumulative spending on a goal.
     Spend(GoalSpendOptions),
+    /// Post a periodic update as the goal's pursuing agent
+    Update(GoalUpdateOptions),
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -464,7 +501,10 @@ pub(crate) struct GoalCheck {
     pub note: Option<String>,
     #[arg(long, help = "File to attach as evidence; from a person only")]
     pub file: Option<PathBuf>,
-    #[arg(long, help = "Wording version of the check you read")]
+    #[arg(
+        long,
+        help = "Wording version that goal show prints for the check; a person must give it"
+    )]
     pub wording_version: Option<i64>,
 }
 
@@ -516,12 +556,71 @@ pub(crate) struct GoalFilters {
 
 #[derive(Clone, Debug, Args)]
 pub(crate) struct GoalPropose {
-    #[command(flatten)]
-    pub goal: GoalSet,
+    #[arg(help = "Existing goal key, ID or reference; omit to propose a new goal")]
+    pub reference: Option<String>,
+    #[arg(long, help = SPACE_HELP)]
+    pub space: Option<String>,
     #[arg(
         long,
-        help = "Mark a field inferred: outcome, constraints, budget, check:N, evidence:N, or gate:N"
+        help = "Current terms version; otherwise read and bind it for retries"
     )]
+    pub version: Option<i64>,
+    #[arg(long, help = "New title")]
+    pub title: Option<String>,
+    #[arg(long, help = "New outcome")]
+    pub outcome: Option<String>,
+    #[arg(long, help = "New constraints; empty text clears them")]
+    pub constraints: Option<String>,
+    #[arg(long, help = "Deadline in YYYY-MM-DD")]
+    pub due: Option<String>,
+    #[arg(long, help = "Update interval")]
+    pub cadence: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "no_budget",
+        help = "Amount and unit, such as 400 usd or $400"
+    )]
+    pub budget: Option<String>,
+    #[arg(long, help = "Clear the budget")]
+    pub no_budget: bool,
+    #[arg(long, help = "Add a pass/fail check; repeat for more checks")]
+    pub check: Vec<String>,
+    #[arg(
+        long,
+        help = "Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check"
+    )]
+    pub target: Vec<String>,
+    #[arg(
+        long,
+        id = "edit-check",
+        help = "Check key or ID to edit with following flags"
+    )]
+    pub edit_check: Vec<String>,
+    #[arg(long, help = "New wording for the preceding --edit-check")]
+    pub wording: Vec<String>,
+    #[arg(
+        long,
+        help = "New kind for the preceding --edit-check: pass_fail, judgment or target"
+    )]
+    pub kind: Vec<String>,
+    #[arg(long, id = "decided-by", help = "Person deciding the preceding check")]
+    pub decided_by: Vec<String>,
+    #[arg(
+        long,
+        help = "Evidence needed by the preceding check; empty text clears it"
+    )]
+    pub evidence: Vec<String>,
+    #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
+    pub remove: Vec<String>,
+    #[arg(long, help = "Ask-first condition to add")]
+    pub gate: Vec<String>,
+    #[arg(long, help = "Person deciding the preceding gate")]
+    pub person: Vec<String>,
+    #[arg(long, help = "Reason for proposing the change")]
+    pub rationale: Option<String>,
+    #[arg(long, help = "Propose dropping the goal, with this reason")]
+    pub drop: Option<String>,
+    #[arg(long, help = "Mark a supplied text field inferred")]
     pub inferred: Vec<String>,
 }
 
@@ -564,6 +663,11 @@ pub(crate) struct GoalSet {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Delete your account through a fresh sign-in in the browser.
+    Account {
+        #[command(subcommand)]
+        command: AccountCommand,
+    },
     /// Manage your agents.
     Agent {
         #[command(subcommand)]
@@ -905,6 +1009,36 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         changes: KnowledgeEdits,
     },
+    /// Erase an entry and every version for good, as the space's Owner.
+    Erase {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(long, help = "Entry's exact name")]
+        name: Option<String>,
+        #[arg(long, help = "Erase without prompting")]
+        yes: bool,
+    },
+    /// Show Knowledge health counts, waits, and flagged entries ranked by agent reads.
+    Health {
+        #[arg(long, help = "Space to inspect")]
+        space: Option<String>,
+        #[arg(long, help = "Filter flagged entries by flag code")]
+        flag: Option<String>,
+        #[arg(long, help = "Filter flagged entries to a folder path")]
+        folder: Option<String>,
+        #[arg(long, help = "Maximum entries to return")]
+        limit: Option<u64>,
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "Continue after the cursor from a previous page"
+        )]
+        cursor: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
     /// List one page of an entry's versions, newest first.
     History {
         #[arg(long, help = "Space containing the entry")]
@@ -932,7 +1066,7 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "New entry path")]
         to: String,
     },
-    /// Take back an approval an agent recorded in your name.
+    /// Take back an approval or mark an agent recorded in your name.
     NotMe {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -941,9 +1075,18 @@ pub(crate) enum KnowledgeCommand {
         #[arg(
             long,
             allow_negative_numbers = true,
+            conflicts_with = "mark",
+            required_unless_present = "mark",
             help = "Version the approval wrote"
         )]
-        version: i64,
+        version: Option<i64>,
+        #[arg(
+            long,
+            conflicts_with = "version",
+            required_unless_present = "version",
+            help = "Opaque mark selector from the relayed mark"
+        )]
+        mark: Option<String>,
         #[arg(long, help = "Take back without a prompt")]
         yes: bool,
     },
@@ -973,6 +1116,27 @@ pub(crate) enum KnowledgeCommand {
         )]
         version: i64,
     },
+    /// Set or clear an entry's time-sensitive review date.
+    ReviewDate {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(
+            long,
+            conflicts_with = "clear",
+            required_unless_present = "clear",
+            help = "Calendar date as YYYY-MM-DD"
+        )]
+        on: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "on",
+            required_unless_present = "on",
+            help = "Clear the review date"
+        )]
+        clear: bool,
+    },
     /// Mark or unmark a Knowledge entry as a Rule directly, or open a proposal as a Contributor.
     Rule {
         #[arg(long, help = "Space containing the entry")]
@@ -999,6 +1163,20 @@ pub(crate) enum KnowledgeCommand {
         entry: String,
         #[arg(long, allow_negative_numbers = true, help = "Version number to show")]
         version: Option<i64>,
+    },
+    /// Mark an entry up to date without changing its content.
+    UpToDate {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(long, help = "Version to mark; defaults to the current version")]
+        version: Option<i64>,
+        #[arg(
+            long,
+            help = "Your person's exact words when relaying through an agent"
+        )]
+        quote: Option<String>,
     },
     /// Write a knowledge entry directly or open a creation proposal as a Contributor.
     #[command(group(ArgGroup::new("source").required(true)
@@ -1127,6 +1305,11 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
+        #[arg(
+            long,
+            help = "Approval version printed by request show for a Knowledge proposal"
+        )]
+        version: Option<String>,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
@@ -1295,6 +1478,12 @@ pub(crate) enum PersonRequestCommand {
         proposal_id: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the revised proposal (agents only; a new value without one drops the earlier reason)"
+        )]
+        rationale: Option<String>,
     },
     /// List one page of a proposal's revisions, newest first, each in full.
     Revisions {
@@ -1615,6 +1804,15 @@ pub(crate) enum CommentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum NamespaceCommand {
+    /// Copy the account join prompt and the tool's connect steps.
+    JoinPrompt {
+        #[arg(value_name = "NAMESPACE", help = "Namespace slug or ID")]
+        name: String,
+        #[arg(long, value_parser = JOIN_PROMPT_TOOLS)]
+        tool: Option<String>,
+        #[arg(long)]
+        prompt_only: bool,
+    },
     /// List one page of your namespaces, Personal first.
     List(Page),
     /// Show a namespace's address, your role and what it allows.
@@ -1663,6 +1861,12 @@ pub(crate) enum PersonCommand {
         #[arg(long, help = "Remove without asking")]
         yes: bool,
     },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum AccountCommand {
+    /// Open the account deletion page in your browser.
+    Delete,
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -1759,6 +1963,15 @@ pub(crate) enum TaskCommand {
             help = "Latest review revision you read (defaults to 0)"
         )]
         after: i64,
+    },
+    /// Ask a quiet task's agent sponsor a question.
+    AskSponsor {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(long, help = "Question for the sponsor")]
+        words: String,
     },
     /// Cancel a task with a one-line reason.
     Cancel {
@@ -2015,7 +2228,7 @@ pub(crate) struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Slug or ID of the saved sign-in to use once"
+        help = "Slug or ID of the saved sign-in to use once, or of the org to preselect on login"
     )]
     pub namespace: Option<String>,
     #[command(subcommand)]
@@ -2242,4 +2455,31 @@ pub(crate) enum TokenCommand {
     List(Page),
     /// Revoke a personal token by ID or name.
     Revoke { token: String },
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalUpdateOptions {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[command(flatten)]
+    pub spend: SpendOptions,
+    #[arg(long, help = "One-line progress headline")]
+    pub headline: String,
+    #[arg(long,value_parser=["on_track","at_risk","off_track"],help="Your stated goal health")]
+    pub health: String,
+    #[arg(
+        long,
+        conflicts_with = "stopped",
+        help = "Report done without achieving the goal"
+    )]
+    pub done: bool,
+    #[arg(long, help = "Stop pursuing, with a one-line reason")]
+    pub stopped: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "JSON file with plan, verified, remaining, next and results"
+    )]
+    pub body_file: Option<PathBuf>,
 }

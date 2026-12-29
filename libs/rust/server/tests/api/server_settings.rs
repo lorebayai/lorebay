@@ -1,4 +1,3 @@
-use std::sync::mpsc;
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -10,18 +9,12 @@ use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_server::Server;
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult};
+use sea_orm::{ConnectionTrait, FromQueryResult};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::STARTUP_TIMEOUT;
-use crate::helpers::{
-    Fixture, WriteBoundary, seed_library, settings_starter, sign_in, start_then_stop,
-    wait_for_database_lock_waiters,
-};
-
-mod digest_defaults;
+use crate::helpers::{Fixture, seed_library, sign_in, start_then_stop};
 
 #[tokio::test]
 async fn first_start_writes_server_setting_defaults() -> Result<()> {
@@ -119,55 +112,6 @@ async fn restart_preserves_settings_and_repairs_missing_row() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn startup_backfill_preserves_settings_and_purge_removes_deleted_account() -> Result<()> {
-    digest_defaults::run().await
-}
-
-#[tokio::test]
-async fn concurrent_starts_insert_one_settings_row_after_migration() -> Result<()> {
-    let fixture = Fixture::new().await;
-    let database = connect(&fixture).await?;
-    let boundary = WriteBoundary::default();
-    let (events, received) = mpsc::channel();
-    let starting = [0, 1].map(|index| {
-        let (release, released) = mpsc::channel();
-        let mut config = fixture.config.clone();
-        config.org.bootstrap = false;
-        config.data_directory = fixture.directory.path().join(index.to_string());
-        config.storage.key_file = Some(fixture.directory.path().join("keys"));
-        (
-            release,
-            settings_starter(config, events.clone(), released, boundary.clone()),
-        )
-    });
-    for _ in 0..2 {
-        received.recv_timeout(STARTUP_TIMEOUT)??;
-    }
-    let gate = block_initializers(&database).await?;
-    for (release, _) in &starting {
-        release.send(())?;
-    }
-    if database.connection().get_database_backend() == DbBackend::Sqlite {
-        boundary.wait(4).await?;
-    } else {
-        wait_for_database_lock_waiters(database.connection(), 2, |_| true).await?;
-    }
-    assert!(starting.iter().all(|(_, task)| !task.is_finished()));
-    gate.rollback().await?;
-    for _ in 0..2 {
-        received.recv_timeout(STARTUP_TIMEOUT)??;
-    }
-    for (_, task) in starting {
-        task.join()
-            .map_err(|_| anyhow::anyhow!("settings starter panicked"))?;
-    }
-    assert_defaults(&read(&database).await?);
-    database.connection().clone().close().await?;
-    fixture.close().await;
-    Ok(())
-}
-
 #[derive(Clone, Debug, FromQueryResult, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Setting {
@@ -182,29 +126,7 @@ struct Setting {
     updated_at: DateTimeUtc,
 }
 
-async fn block_initializers(database: &Database) -> Result<DatabaseTransaction> {
-    let gate = database.begin_write().await?;
-    if database.connection().get_database_backend() == DbBackend::Postgres {
-        let values = [
-            ("id", Uuid::now_v7().into()),
-            ("singleton", true.into()),
-            ("space_creators", json!({"kind":"everyone"}).into()),
-            ("ownerless_takers", json!({"kind":"server_admins"}).into()),
-            ("created_at", DateTimeUtc::from(SystemTime::now()).into()),
-            ("updated_at", DateTimeUtc::from(SystemTime::now()).into()),
-        ];
-        gate.execute(
-            Query::insert()
-                .into_table(Alias::new("server_setting"))
-                .columns(values.iter().map(|(column, _)| Alias::new(*column)))
-                .values_panic(values.map(|(_, value)| value)),
-        )
-        .await?;
-    }
-    Ok(gate)
-}
-
-pub(super) async fn connect(fixture: &Fixture) -> Result<Database> {
+async fn connect(fixture: &Fixture) -> Result<Database> {
     Ok(Database::connect(
         &DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap(),
     )

@@ -45,6 +45,8 @@ export type InboxWriteRetry = {
   disabled?: boolean;
   /** This write is being sent again. */
   sending?: boolean;
+  /** The Knowledge change this write declines. */
+  declines?: string;
 };
 export type InboxWriteReceipt = {
   row: string;
@@ -101,6 +103,8 @@ interface InboxContentProps {
   emptyCardIsOffer?: boolean;
   /** Empty-state cards (works/agents) also give way while an "also decide" request is open. */
   emptyCardSaysNothingWaiting?: boolean;
+  /** The open join request the reader can't answer, and who it waits on. */
+  joinWaitsOn?: { id: string; name: string };
   inboxPaneDetails?: Readonly<Record<string, ReactNode>>;
   navigation: RouteNavigation;
   webBase?: string;
@@ -158,7 +162,7 @@ interface InboxContentProps {
   unavailable?: Readonly<Record<string, Receipt | undefined>>;
   receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
   notes?: Readonly<Record<string, string | undefined>>;
-  takenBack?: string;
+  takenBack?: string | ReadonlySet<string>;
   /** Why a row's answer, its Undo or its Undo of Not me is cut off. */
   heldNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   /** Requests where a reply was lost: their written words may be recorded. */
@@ -309,6 +313,7 @@ export function requestWords(
     request.fold ||
     request.person ||
     request.ownAgentApproval ||
+    (request.composed && !request.changes) ||
     (phone && request.changes)
   )
     return request.question;
@@ -394,6 +399,15 @@ export function quietOutcome(t: Translate, outcome: Outcome) {
       channel: outcome.channel ?? t("web.catchUp.inbox.onTheWeb"),
     })
   );
+}
+
+export function isTakenBack(
+  takenBack: InboxViewProps["takenBack"],
+  id: string,
+) {
+  return typeof takenBack === "string"
+    ? takenBack === id
+    : Boolean(takenBack?.has(id));
 }
 
 export function lowerInitial(words: string) {

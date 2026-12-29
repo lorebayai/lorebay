@@ -3,6 +3,7 @@ agent_arrival
 agent_arrival_ack
 agent_arrival_counter
 agent_departure_notice
+agent_org_join
 change_card
 change_index_instance
 consumer_position
@@ -42,6 +43,7 @@ space_goal_plan_item
 space_goal_plan_item_check
 space_goal_plan_milestone
 space_goal_plan_milestone_check
+space_goal_proposal_version
 space_goal_pursuit
 space_goal_round
 space_goal_round_decision
@@ -56,6 +58,7 @@ space_knowledge_mark
 space_knowledge_mark_outcome
 space_knowledge_proposal
 space_knowledge_proposal_revision
+space_knowledge_read
 space_knowledge_version
 space_layout
 space_person
@@ -71,6 +74,7 @@ space_request_opener
 space_request_relay
 space_request_rotation
 space_search_name
+space_file_text
 space_setup_card_dismiss
 space_setup_card_hide
 space_slug
@@ -88,3 +92,6 @@ space_task_verified_outcome
 space_tenant
 space_tenant_slug
 space_view_choice
+space_goal_period
+space_goal_update
+space_goal_update_result

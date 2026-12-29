@@ -75,9 +75,18 @@
     "locked": "Too many tries. Try again at {retryTime}.",
     "titleExportAgain": "Sign in again to export",
     "titleExportDownload": "Sign in to download this export",
+    "titleDeleteAccount": "Sign in again to delete your account",
+    "titleChangeEmail": "Sign in again to change your email",
+    "titleChangePassword": "Sign in again to change your password",
+    "titleTwoStep": "Sign in again to change two-step sign-in",
+    "titleToken": "Sign in again to create a token",
+    "titleDeleteOrganization": "Sign in again to delete the organization",
+    "titleLeaveOrganization": "Sign in again to leave the organization",
+    "titleInvitePeople": "Sign in again to invite people",
     "titleFresh": "Sign in again to do this.",
     "titleReturnTo": "Sign in to open this link",
     "titleDefault": "Sign in to {brand}",
+    "goBack": "Go back",
     "forgotPassword": "Forgot your password?",
     "sendingLink": "Sending the link…",
     "emailLink": "Email me a sign-in link",
@@ -205,7 +214,8 @@
     "trySignInPassword": "Try to sign in with the password you chose.",
     "forgotPassword": "Forgot password",
     "invalidTitle": "This link is invalid",
-    "invalidDescription": "Open the link from your email to continue."
+    "invalidDescription": "Sign in to continue.",
+    "invalidNewLinkDescription": "Request a new link to continue."
   },
   "setupLink": {
     "roles": {
@@ -663,6 +673,8 @@
       "errorUnreadable": "Couldn’t open {name}. Try another photo."
     },
     "delete": {
+      "stepUpTitle": "Delete your account",
+      "stepUpLead": "Review what goes and what stays. Deletion happens now and cannot be undone.",
       "title": "Delete your account for good?",
       "description": "This happens now and cannot be undone.",
       "goesHeading": "Goes from your account",

@@ -351,7 +351,6 @@ pub(super) async fn summaries(
             .filter_map(|row| row.waits_on.map(|id| id.to_string())),
     )
     .await?;
-    let space_name = review_space_name(handle, &records, &latest_results).await?;
     let episodes = task_episodes(handle.transaction(), &records).await?;
     let empty = HoldEpisodes::default();
     let mut blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
@@ -379,7 +378,6 @@ pub(super) async fn summaries(
                 latest_verdict,
                 last_accepted_version: last_accepted.get(&id).copied(),
                 used_by: used_by_name(result_row.and_then(|row| row.used_by_agent_id), &names)?,
-                space_name: space_name.as_deref(),
                 settings: state.settings(),
             };
             apply_task_review(&mut task, context, &names, true)?;
@@ -456,27 +454,6 @@ async fn summary_review_context(
         .latest_for_results(&result_ids)
         .await?;
     Ok((open_results, latest_results, last_accepted, latest_verdicts))
-}
-
-async fn review_space_name(
-    handle: OperationHandle<'_>,
-    records: &[task::Model],
-    latest_results: &HashMap<Uuid, space_task_result::Model>,
-) -> Result<Option<String>, TaskError> {
-    let Some(space_id) = records
-        .first()
-        .filter(|_| {
-            latest_results
-                .values()
-                .any(|row| row.review_state == "unreviewed" && row.no_reviewer_yet)
-        })
-        .map(|row| row.space_id)
-    else {
-        return Ok(None);
-    };
-    Ok(Some(
-        space_identity(handle, &space_id.to_string()).await?.name,
-    ))
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

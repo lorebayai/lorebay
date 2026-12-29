@@ -12,8 +12,12 @@ pub enum KnowledgeError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("{}", self.message().english())]
+    ConfirmMismatch,
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{}", self.message().english())]
+    EraseConfirm(super::EraseKnowledgePreview),
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
@@ -27,6 +31,12 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidHealthFolder,
     #[error("{}", self.message().english())]
+    InvalidInput {
+        field: &'static str,
+        code: &'static str,
+        detail: Message,
+    },
+    #[error("{}", self.message().english())]
     InvalidMarkBatch { limit: u64 },
     #[error("{}", self.message().english())]
     InvalidMarkVersionConflict,
@@ -35,11 +45,20 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidReviewDate,
     #[error("{}", self.message().english())]
+    MergeAvailable(i64, String),
+    #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
+    #[error("{}", self.message().english())]
+    NameTakenByProposal {
+        request_key: String,
+        request_id: String,
+    },
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
     OwnVersionMark,
+    #[error("{}", self.message().english())]
+    RelayNotAllowed(Message),
     #[error("{}", self.message().english())]
     RulesLimitReached { needed: u64, left: u64 },
     #[error("{}", self.message().english())]
@@ -56,6 +75,8 @@ impl KnowledgeError {
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::EraseConfirm(_) => message!(messages, "knowledge-erase-confirm"),
+            Self::ConfirmMismatch => message!(messages, "knowledge-confirm-mismatch"),
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter => message!(messages, "request-invalid-query-knowledge-filter"),
@@ -65,6 +86,7 @@ impl KnowledgeError {
             Self::InvalidHealthFolder => {
                 message!(messages, "request-invalid-query-knowledge-health-folder")
             }
+            Self::InvalidInput { detail, .. } => detail.clone(),
             Self::InvalidMarkBatch { limit } => message!(
                 messages,
                 "knowledge-invalid-mark-batch",
@@ -79,8 +101,14 @@ impl KnowledgeError {
                 message!(messages, "knowledge-name-taken-deleted")
             }
             Self::NameTaken { deleted: false } => message!(messages, "knowledge-name-taken"),
+            Self::NameTakenByProposal { request_key, .. } => message!(
+                messages,
+                "knowledge-name-taken-proposal",
+                request = Value::Text(request_key.clone()),
+            ),
             Self::NotFound => message!(messages, "knowledge-not-found"),
             Self::OwnVersionMark => message!(messages, "knowledge-own-version-mark"),
+            Self::RelayNotAllowed(msg) => msg.clone(),
             Self::RulesLimitReached { needed, left } => message!(
                 messages,
                 "knowledge-rules-limit-reached",
@@ -90,11 +118,13 @@ impl KnowledgeError {
             Self::Unsupported => {
                 message!(messages, "core-server-feature-unsupported-knowledge-search")
             }
-            Self::VersionChanged { current_version } => message!(
-                messages,
-                "knowledge-version-changed",
-                current_version = Value::Count(*current_version),
-            ),
+            Self::VersionChanged { current_version } | Self::MergeAvailable(current_version, _) => {
+                message!(
+                    messages,
+                    "knowledge-version-changed",
+                    current_version = Value::Count(*current_version),
+                )
+            }
         }
     }
 
@@ -104,20 +134,24 @@ impl KnowledgeError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Input(_) => "request.invalid_body",
+            Self::EraseConfirm(_) => "validation.failed",
+            Self::ConfirmMismatch => "knowledge.confirm_mismatch",
             Self::InvalidCursor
             | Self::InvalidFilter
             | Self::InvalidHealthFlag
             | Self::InvalidHealthFolder
             | Self::InvalidPageSize(_) => "request.invalid_query",
-            Self::InvalidMarkBatch { .. }
+            Self::InvalidInput { .. }
+            | Self::InvalidMarkBatch { .. }
             | Self::InvalidMarkVersionConflict
             | Self::InvalidReviewDate => "validation.failed",
-            Self::NameTaken { .. } => "knowledge.name_taken",
+            Self::NameTaken { .. } | Self::NameTakenByProposal { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
             Self::OwnVersionMark => "access.role_not_allowed",
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::Unsupported => "server.feature_unsupported",
-            Self::VersionChanged { .. } => "knowledge.version_changed",
+            Self::VersionChanged { .. } | Self::MergeAvailable(..) => "knowledge.version_changed",
         }
     }
 }

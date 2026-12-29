@@ -11,7 +11,8 @@ fileGroups:
     - "ci/generate-entities.sh"
     - "libs/rust/server/scripts/entity-generation.sh"
     - "libs/rust/*/src/migration/**/*"
-    - "libs/rust/server/src/**/*"
+    - "libs/rust/server/src/bin/prepare-entity-database.rs"
+    - "libs/rust/server/src/migrations.rs"
     - "libs/rust/database/src/**/*"
     - "**/Cargo.toml"
     - "Cargo.lock"
@@ -186,6 +187,7 @@ tasks:
     inputs:
       - "@group(entities)"
       - "libs/rust/server/entity-tables.txt"
+      - "libs/rust/server/src/entity/**/*"
     options:
       cache: false
       runInCI: false
@@ -238,6 +240,18 @@ tasks:
       WEB__LOCALE__FIXTURE: "true"
     options:
       # The servers it starts and the installed browser sit outside moon's hash, so a cached pass proves nothing.
+      cache: false
+      runInCI: false
+  journeys-reference-host:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "pnpm --dir tests/e2e exec playwright test --config reference-host.config.ts"
+    deps:
+      [
+        "lorebay-server:build-reference-host",
+        "lorebay-cli:build",
+        "@lorebay/app:build",
+      ]
+    options:
       cache: false
       runInCI: false
   previews-seal:

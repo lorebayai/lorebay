@@ -146,7 +146,13 @@ async fn join_prepared_in(
         .await?;
     let (space, existing) = join_target(write.handle(), caller, reference).await?;
     write.check_planned_space(space.id)?;
-    let space = open_space(write, id, SpaceEntry::Other).await?;
+    let former = existing.as_ref().is_some_and(|row| row.state != "active");
+    let space = open_space(write, id, SpaceEntry::Other)
+        .await
+        .map_err(|error| match error {
+            SpaceAccessError::Archived { .. } if former => SpaceAccessError::unnamed_archive(),
+            other => other,
+        })?;
     if let Some(row) = existing.as_ref().filter(|row| row.state == "active") {
         write.finish_without_record();
         return Ok(person_member(

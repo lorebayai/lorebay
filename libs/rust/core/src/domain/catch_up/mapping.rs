@@ -11,12 +11,13 @@ use crate::entity::{
     indexed_change, space_knowledge_proposal as proposal, space_knowledge_version as knowledge,
     space_person_request as request, space_task_result as result,
 };
-use crate::{ActorKind, COMMENT_REMOVED, Event, RecordRef};
+use crate::{ActorKind, COMMENT_REMOVED, Event, FILE_TEXT_ADDED, RecordRef};
 
 use super::grouping::{Anchor, LIVE_INSTANCE};
 
 const IGNORED: &[&str] = &[
     "agent.declined",
+    "agent.joined",
     "agent.ok_given",
     "agent.renamed",
     "comment.added",
@@ -32,16 +33,20 @@ const IGNORED: &[&str] = &[
     "file.version_deleted",
     "file_version.preview_changed",
     "goal.not_yet",
+    "goal.ready_to_confirm",
+    "goal.update_missed",
     "goal.verifier_joined",
-    "goal.terms_changed",
     "goal.goal_mode_bound",
     "goal.owner_changed",
     "goal.set",
     "goal.proposed",
+    "goal_change.proposed",
+    "goal_change.declined",
     "goal.approved",
     "goal.declined",
     "knowledge.declined",
     "knowledge.dismissed",
+    "knowledge.erased",
     "knowledge.marked_up_to_date",
     "knowledge.out_of_date",
     "knowledge.proposal_ended",
@@ -66,7 +71,6 @@ const IGNORED: &[&str] = &[
     "request.revised",
     "request.stale",
     "request.withdrawn",
-    "request.decision_voided",
     "space.archived",
     "space.changed",
     "space.created",
@@ -80,6 +84,7 @@ const IGNORED: &[&str] = &[
     "task.item_verified",
     "task.planned",
     "task.review_asked",
+    "task.verdict_voided",
     "tenant.changed",
     "tenant.created",
     "tenant.deleted",
@@ -88,8 +93,9 @@ const IGNORED: &[&str] = &[
 type RequestTargets = BTreeMap<Uuid, (Option<Uuid>, Option<Uuid>)>;
 
 pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
-    // Comment removal v1 has no Feed effect, but later versions still need to park.
-    if kind == COMMENT_REMOVED.name || kind_mapping(kind).is_some() {
+    // These v1 events have no Feed effect, but earlier consumers may have parked them.
+    if kind == COMMENT_REMOVED.name || kind == FILE_TEXT_ADDED.name || kind_mapping(kind).is_some()
+    {
         Some(&[1])
     } else if IGNORED.contains(&kind) {
         None
@@ -101,10 +107,12 @@ pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
 fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
     Some(match kind {
         "spend_report.added" => ("goal_updates", "spend_passed_budget"),
+        "goal_update.added" => ("goal_updates", "goal_update"),
         "goal.health_changed" => ("goal_updates", "goal_health_changed"),
         "goal.achieved" => ("goal_updates", "goal_achieved"),
         "goal.dropped" => ("goal_updates", "goal_dropped"),
         "goal.reopened" => ("goal_updates", "goal_reopened"),
+        "goal.terms_changed" => ("goal_updates", "goal_terms_changed"),
         "plan.revised" => ("goal_updates", "plan_revision"),
         "finding.added" => ("goal_updates", "check_changed"),
         "goal.pursuit_started" => ("people_and_live_views", "goal_started"),
@@ -118,6 +126,7 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
         "task.unclaimed" => ("people_and_live_views", "task_ended"),
         "request.created" => ("answers", "request_opened"),
         "request.resolved" => ("answers", "answer"),
+        "request.decision_voided" => ("answers", "decision_voided"),
         "knowledge.written" => ("knowledge", "knowledge_written"),
         "knowledge.edited" => ("knowledge", "knowledge_edited"),
         "knowledge.removed" => ("knowledge", "knowledge_removed"),
@@ -545,7 +554,7 @@ fn valid_record(event: &Event, record: &RecordRef, membership: bool) -> bool {
         || (record.kind == "goal"
             && matches!(
                 event.kind.as_str(),
-                "finding.added" | "plan.revised" | "spend_report.added"
+                "finding.added" | "goal_update.added" | "plan.revised" | "spend_report.added"
             ))
 }
 
@@ -617,42 +626,14 @@ fn change_values(event: &Event) -> Value {
             "agent_id",
             "from",
             "to",
+            "headline",
+            "stated_health",
+            "health",
+            "to_version",
         ]
         .into_iter()
         .filter_map(|field| {
-            let input = event.metadata.get(field)?;
-            let value = match field {
-                "decision" | "request" | "finding_id" | "plan_id" | "agent_id" => {
-                    json!(id(event, field)?)
-                }
-                "from" | "to" => json!(input.as_str().filter(|value| matches!(
-                    *value,
-                    "at_risk" | "off_track" | "not_checked" | "claimed_pass" | "failed" | "passed"
-                ))?),
-                "edited" | "relayed" => json!(input.as_bool()?),
-                "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
-                "action" => json!(
-                    input
-                        .as_str()
-                        .filter(|value| matches!(*value, "create" | "change" | "delete"))?
-                ),
-                "kind" => json!(input.as_str().filter(|value| matches!(
-                    *value,
-                    "achievement"
-                        | "approval"
-                        | "proposal"
-                        | "question"
-                        | "result"
-                        | "pass_fail"
-                        | "target"
-                        | "judgment"
-                ))?),
-                "verdict" => json!(input.as_str().filter(|value| matches!(
-                    *value,
-                    "accepted" | "declined" | "changes_requested" | "passed" | "failed"
-                ))?),
-                _ => return None,
-            };
+            let value = change_value(event, field)?;
             Some((field.into(), value))
         })
         .collect(),
@@ -678,4 +659,54 @@ pub(super) fn scopes(change: &indexed_change::Model) -> impl Iterator<Item = Sco
     .into_iter()
     .flatten()
     .map(|(kind, id)| Scope { kind, id })
+}
+
+fn change_value(event: &Event, field: &str) -> Option<Value> {
+    let input = event.metadata.get(field)?;
+    let value = match field {
+        "decision" | "request" | "finding_id" | "plan_id" | "agent_id" => {
+            json!(id(event, field)?)
+        }
+        "headline" => json!(input.as_str()?),
+        "to_version" => json!(input.as_i64()?),
+        "health" | "stated_health" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "on_track" | "at_risk" | "off_track" | "update_missing" | "blocked_goal"
+        ))?),
+        "from" | "to" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "on_track"
+                | "update_missing"
+                | "at_risk"
+                | "off_track"
+                | "not_checked"
+                | "claimed_pass"
+                | "failed"
+                | "passed"
+        ))?),
+        "edited" | "relayed" => json!(input.as_bool()?),
+        "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
+        "action" => json!(
+            input
+                .as_str()
+                .filter(|value| matches!(*value, "create" | "change" | "delete"))?
+        ),
+        "kind" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "achievement"
+                | "approval"
+                | "proposal"
+                | "question"
+                | "result"
+                | "pass_fail"
+                | "target"
+                | "judgment"
+        ))?),
+        "verdict" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "accepted" | "declined" | "changes_requested" | "passed" | "failed"
+        ))?),
+        _ => return None,
+    };
+    Some(value)
 }

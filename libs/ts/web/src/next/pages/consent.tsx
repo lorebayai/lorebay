@@ -1,4 +1,5 @@
 import { host } from "@host";
+import type { Translate } from "@lorebay/ui/messages";
 import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import type { z } from "zod";
@@ -10,6 +11,8 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { gate, withEndedNotice } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { namespaceName } from "../../shell/namespace-name";
+import { oauthToolLabel } from "../../shell/oauth-tool-words";
+import { consentStopState } from "../../tables/consent";
 import {
   ConsentView,
   type ConsentRequest,
@@ -50,19 +53,20 @@ function safeTerms(
   return href ? { href, vendor } : undefined;
 }
 
-function consentTool({
-  tool,
-  data_terms,
-}: SignInRequest): ConsentTool | undefined {
+function consentTool(
+  { tool, data_terms }: SignInRequest,
+  t: Translate,
+): ConsentTool | undefined {
   const uri = tool.redirect_uri ? URL.parse(tool.redirect_uri) : null;
   if (tool.redirect_uri && !["https:", "http:"].includes(uri?.protocol ?? ""))
     return undefined;
   const host = uri?.hostname.replace(/\.+$/, "") ?? "";
   const local = /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(host);
   return {
-    name: tool.name,
+    name: oauthToolLabel(tool, t),
+    reportedName: tool.reported_name,
     mark: tool.vendor.code ?? undefined,
-    verified: tool.vendor.strength === "verified",
+    verified: !tool.reported_name && tool.vendor.strength === "verified",
     returnsTo: uri
       ? local
         ? { kind: "computer" }
@@ -88,7 +92,10 @@ function party(name: string) {
   };
 }
 
-function consentRequest(record: SignInRequest): ConsentRequest | undefined {
+function consentRequest(
+  record: SignInRequest,
+  t: Translate,
+): ConsentRequest | undefined {
   const { person, sign_in: signIn, agent, name } = record;
   switch (record.kind) {
     case "first_sign_in":
@@ -99,7 +106,8 @@ function consentRequest(record: SignInRequest): ConsentRequest | undefined {
             kind: "add-tool",
             person: person.name,
             agent: { ...party(agent.name), harness: agent.vendor?.name },
-            connectedTool: signIn?.name,
+            connectedTool: signIn && oauthToolLabel(signIn, t),
+            connectedToolReportedName: signIn?.reported_name,
           }
         : undefined;
     case "second_agent":
@@ -146,11 +154,11 @@ async function consentPageContent({ token }: { token?: string }) {
   } catch (error) {
     endSessionOnRefusal(error, path);
     if (!(error instanceof WebApiError)) throw error;
-    if (
-      error.code === "not_found.generic" ||
+    const stopped =
       error.code === "validation.failed"
-    )
-      return <ConsentView state="lapsed" />;
+        ? "lapsed"
+        : consentStopState(error.code);
+    if (stopped) return <ConsentView state={stopped} />;
     if (error.code === "sign_in.wrong_account" && error.detail)
       return (
         <ConsentWrongAccount
@@ -167,12 +175,12 @@ async function consentPageContent({ token }: { token?: string }) {
   }
 
   const t = await getTranslations();
-  const prompt = consentRequest(record);
+  const prompt = consentRequest(record, t);
   const allowed = record.tenant
     ? [{ ...record.tenant, read_only: record.read_only }]
     : (record.namespaces ?? []);
   if (!prompt || allowed.length === 0) return <ConsentView state="lapsed" />;
-  const tool = consentTool(record);
+  const tool = consentTool(record, t);
   if (!tool) return <ConsentView state="refused" cause="address" />;
   const choosePosts =
     record.kind === "first_sign_in" && record.posts_set_by !== "tool";

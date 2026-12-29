@@ -27,7 +27,7 @@ class HomeLock:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             os.close(descriptor)
-            raise HomeInUse("A configured home is already in use") from None
+            raise HomeInUse(f"Home lock {self.path} is already in use; close the session or run holding it") from None
         self.fd = descriptor
         return descriptor
 

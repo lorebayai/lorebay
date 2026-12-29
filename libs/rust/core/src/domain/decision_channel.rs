@@ -2,7 +2,7 @@ use lorebay_messages::{Message, Value, message};
 use serde_json::{Map, Value as JsonValue};
 
 use crate::entity::{space_person_request, space_request_relay};
-use crate::messages;
+use crate::{messages, tool_beside};
 
 /// How a decision reached Lorebay, as answers word and code it.
 pub(super) enum DecisionChannel {
@@ -78,8 +78,7 @@ impl DecisionChannel {
             } => message!(
                 messages,
                 "request-channel-chat-relay",
-                agent = text(agent),
-                vendor = text(vendor)
+                agent = relayer(agent, vendor)
             ),
             Self::Relay {
                 in_chat: false,
@@ -88,8 +87,7 @@ impl DecisionChannel {
             } => message!(
                 messages,
                 "request-channel-cli-relay",
-                agent = text(agent),
-                vendor = text(vendor)
+                agent = relayer(agent, vendor)
             ),
             Self::StepUp { tool: Some(tool) } => {
                 message!(messages, "request-channel-step-up-tool", tool = text(tool))
@@ -111,6 +109,26 @@ impl DecisionChannel {
     }
 
     pub(super) fn values(&self) -> Map<String, JsonValue> {
+        // The words may leave the tool out, and clients still read both names.
+        if let Self::Relay { agent, vendor, .. } = self {
+            return Map::from_iter([
+                ("agent".to_owned(), agent.as_str().into()),
+                ("vendor".to_owned(), vendor.as_str().into()),
+            ]);
+        }
         self.message().values().unwrap_or_default()
+    }
+}
+
+fn relayer(agent: &str, vendor: &str) -> Value {
+    let name = Value::Text(agent.to_owned());
+    match tool_beside(agent, vendor) {
+        Some(tool) => Value::Message(message!(
+            messages,
+            "request-channel-relayer",
+            agent = name,
+            vendor = Value::Text(tool.to_owned())
+        )),
+        None => name,
     }
 }

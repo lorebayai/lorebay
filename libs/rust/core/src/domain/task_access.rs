@@ -185,7 +185,12 @@ pub(super) async fn check_task_spend(
     spend: Option<&crate::SpendInput>,
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
     if spend.is_some() {
-        check_task_with_goal(access, caller, check, &[]).await
+        let (task, goal) = check_task_with_goal(access, caller, check, &[]).await?;
+        if let OperationAccess::Write(write) = access {
+            super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
+                .await?;
+        }
+        Ok((task, goal))
     } else {
         Ok((check_task(access, caller, check).await?, None))
     }
@@ -745,11 +750,10 @@ pub(super) async fn ended_refusal(
         return Ok(otherwise);
     }
     let key = Value::Text(format_key(KeyKind::Task, task.number));
-    let at = Value::Time {
-        at: task.ended_at.unwrap_or(task.state_changed_at).to_utc(),
-        zone: None,
-        style: TimeStyle::DateClock,
-    };
+    let at = task.ended_at.unwrap_or(task.state_changed_at).to_utc();
+    let at = state
+        .reader_time(connection, caller, at, TimeStyle::DateClock)
+        .await?;
     let reason = super::tasks::readable_state_reason((state, caller), handle, task)
         .await?
         .map(|reason| Value::Text(reason.trim_end_matches('.').to_owned()));

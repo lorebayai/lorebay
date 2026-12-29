@@ -76,6 +76,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
     let namespace = match operation {
         WriteOperation::AddAccountEvent
         | WriteOperation::AddExportContents
+        | WriteOperation::AddFileTexts
         | WriteOperation::AddHomeOpen
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
@@ -141,9 +142,11 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::DisconnectSignIn
         | WriteOperation::DismissSetupCard
         | WriteOperation::EndAbandonedStores
+        | WriteOperation::EraseKnowledge
         | WriteOperation::HideHomeSuggestion
         | WriteOperation::HideSetupCard
         | WriteOperation::JoinSpaceAsOwner
+        | WriteOperation::JoinOrg
         | WriteOperation::LeaveSpace
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
@@ -167,6 +170,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddComment
         | WriteOperation::AddFinding
+        | WriteOperation::AddGoalUpdate
         | WriteOperation::AddPin
         | WriteOperation::AddRound
         | WriteOperation::AddSpendReport
@@ -176,6 +180,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::ApproveRequest
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::AskSponsor
         | WriteOperation::BindGoal
         | WriteOperation::CancelTask
         | WriteOperation::ChangeGoal
@@ -205,11 +210,14 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::MovePin
         | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
+        | WriteOperation::NotMeTask
         | WriteOperation::NotYetGoal
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposeGoal
+        | WriteOperation::ProposeGoalChange
         | WriteOperation::PursueGoal
         | WriteOperation::RecordRequestPickup
+        | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RejectPersonRequest
         | WriteOperation::ReleaseGoal
         | WriteOperation::RemovePin

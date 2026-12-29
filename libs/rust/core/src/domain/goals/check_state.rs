@@ -167,10 +167,8 @@ impl Board {
         let evidence_by = row
             .evidence_agent_id
             .map(|id| {
-                self.agent(id).map(|agent| PersonRef {
-                    id,
-                    name: agent.name.clone(),
-                })
+                self.agent(id)
+                    .map(|agent| PersonRef::builder().id(id).name(agent.name.clone()).build())
             })
             .transpose()?
             .unwrap_or_else(|| source.by.clone());
@@ -180,15 +178,15 @@ impl Board {
                     .as_deref()
                     .zip(row.evidence_token_person_id),
             ) {
-                PersonRef {
-                    id,
-                    name: qualified_token_name(name, &person(names, person_id)?.name),
-                }
+                PersonRef::builder()
+                    .id(id)
+                    .name(qualified_token_name(name, &person(names, person_id)?.name))
+                    .build()
             } else if let Some(token) = &source.token {
-                PersonRef {
-                    id: token.id,
-                    name: qualified_token_name(&token.name, &source.by.name),
-                }
+                PersonRef::builder()
+                    .id(token.id)
+                    .name(qualified_token_name(&token.name, &source.by.name))
+                    .build()
             } else {
                 evidence_by
             },
@@ -291,10 +289,7 @@ impl Board {
                 let agent = self.agent(id)?;
                 GoalFindingSource {
                     token: None,
-                    by: PersonRef {
-                        id,
-                        name: agent.name.clone(),
-                    },
+                    by: PersonRef::builder().id(id).name(agent.name.clone()).build(),
                     vendor: (!agent.vendor.is_empty()).then(|| agent.vendor.clone()),
                     sponsor: Some(attributed),
                 }
@@ -303,10 +298,7 @@ impl Board {
                 token: row
                     .token_id
                     .zip(row.token_name.as_ref())
-                    .map(|(id, name)| PersonRef {
-                        id,
-                        name: name.clone(),
-                    }),
+                    .map(|(id, name)| PersonRef::builder().id(id).name(name.clone()).build()),
                 by: attributed,
                 vendor: None,
                 sponsor: None,

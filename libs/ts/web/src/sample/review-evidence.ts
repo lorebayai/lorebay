@@ -253,6 +253,13 @@ function ordinaryChange(
   };
 }
 
+export const refundGuideAddresses = {
+  before: "https://partners.rowanfield.example/handbook/returns",
+  after: "https://partners.rowanfield.example/handbook/refunds",
+};
+const oldRefundGuide = `[Refund handbook](${refundGuideAddresses.before})`;
+const refundGuide = `[Refund handbook](${refundGuideAddresses.after})`;
+
 const severalChanges: Review<"knowledge"> = {
   kind: "knowledge",
   proposals: [
@@ -272,13 +279,13 @@ const severalChanges: Review<"knowledge"> = {
       },
       {
         difference: [
-          "(120 words unchanged)\n\nRefunds start [-when finance approves them-]{+on the day the customer cancels+}. (46 words unchanged)",
+          `Refunds start [-when finance approves them-]{+on the day the customer cancels+}.\n\nSee [-${oldRefundGuide}-]{+${refundGuide}+} for the steps.`,
         ],
         entry: {
           path: "pricing/refunds",
           name: "Refunds",
           summary: "When a refund starts and who approves it.",
-          body: "Refunds start on the day the customer cancels.",
+          body: `Refunds start on the day the customer cancels.\n\nSee ${refundGuide} for the steps.`,
           rule: false,
           files: [],
         },
@@ -399,6 +406,17 @@ const longTerms: Review<"goal-terms"> = {
             : quoted(words),
       evidence_needed:
         index % 4 === 3 ? null : index % 2 ? inferred(proof) : quoted(proof),
+      target:
+        index === 7
+          ? {
+              name: "Launch page load time",
+              direction: "at_most",
+              target: 2,
+              baseline: 3.4,
+              unit: "s",
+            }
+          : null,
+      decider: index === 1 ? { name: owner.name, in_place: null } : null,
     })),
     deadline: "2026-12-10",
     cadence: "weekly",

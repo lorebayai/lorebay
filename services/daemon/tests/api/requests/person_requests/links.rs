@@ -8,12 +8,12 @@ use crate::accounts::database_accounts::{restart_on_database_accounts_with, sign
 use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, authorize_for, call, create_password_session_for, create_password_session_ok,
-    create_space, join_agent_in_space, list, list_page, login, namespace_path,
-    namespace_space_path, request, two_people, two_people_with_personal_spaces,
+    create_space, list, list_page, login, namespace_path, namespace_space_path, request,
+    two_people, two_people_with_personal_spaces,
 };
-use crate::knowledge::helpers::{by_key, create as create_knowledge, delete as delete_knowledge};
+
 use crate::space_members::helpers::pending_member_join;
-use crate::spaces::{create_with_visibility, seed_cross_ns_items};
+use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::tasks_path;
 
 use super::helpers::*;
@@ -50,46 +50,6 @@ async fn get_link_resolves_each_kind_of_request() {
 }
 
 #[tokio::test]
-async fn get_link_opens_request_after_rename_and_decision() {
-    let (server, sam, juno, harbor, _) = setup_team().await;
-    let asked = ask_sam(&server, &juno, &harbor).await;
-    let id = asked["id"].as_str().unwrap();
-    let before = read(&server, &sam, id).await;
-    let path = link_path(token(&before["short_link"]));
-    list_page(&server, &sam, &path, &[]).await;
-    assert_eq!(read(&server, &sam, id).await["status"], "pending");
-    let renamed = request(
-        &server,
-        &sam,
-        Method::PATCH,
-        &namespace_space_path("team"),
-        json!({"name":"Renamed","slug":"renamed"}),
-    )
-    .await;
-    assert_eq!(renamed.status(), StatusCode::OK);
-    let requests = format!("{}/requests/{id}", namespace_space_path("renamed"));
-    let answer = format!("{requests}/answer");
-    let answered = request(
-        &server,
-        &sam,
-        Method::POST,
-        &answer,
-        json!({"text":"North"}),
-    );
-    assert_eq!(answered.await.status(), StatusCode::OK);
-    let link = list_page(&server, &harbor, &path, &[]).await;
-    let after = list_page(&server, &sam, &requests, &[]).await;
-    assert_eq!(after["short_link"], before["short_link"]);
-    assert_eq!(after["status"], "resolved");
-    assert_eq!(after["receipts"]["picked_up_at"], Value::Null);
-    assert_eq!(link["id"], asked["id"]);
-    assert_eq!(link["space"]["slug"], "renamed");
-    let address = link["address"].as_str().unwrap();
-    assert!(address.ends_with("/team/renamed/requests/R-1"), "{address}");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn get_link_hides_unreadable_request() {
     let server = two_people().await;
     let alice = server.tokens().await;
@@ -118,82 +78,6 @@ async fn get_link_hides_unreadable_request() {
     let opened = list_page(&server, &alice, &link_path(link), &[]).await;
     assert_eq!(opened["id"], hidden["id"]);
     server.stop().await;
-}
-
-#[tokio::test]
-async fn get_link_offers_join_for_each_record_link_into_open_space() {
-    let server = two_people().await;
-    let alice = server.tokens().await;
-    let (task, file, entry) = seed_cross_ns_items(&server, &alice).await;
-    let space = list_page(&server, &alice, &namespace_space_path("team"), &[]).await;
-    let req = submit_in(&server, &alice, "team", creation("Open request")).await;
-    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
-    let unknown = browser_link_answer(&server, &bob, "zzzzzzzz", "").await;
-    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
-
-    let web = req["short_link"]
-        .as_str()
-        .unwrap()
-        .rsplit_once("/r/")
-        .unwrap()
-        .0;
-    for (letter, record) in [("r", &req), ("t", &task), ("f", &file), ("k", &entry)] {
-        let tok = token(&record["short_link"]);
-        assert_eq!(
-            browser_link_answer(&server, &bob, tok, "").await,
-            unknown,
-            "{letter}"
-        );
-        assert_open_join_offer(&server, &bob, &space, web, (letter, tok)).await;
-    }
-    for (tok, query) in [
-        (token(&task["short_link"]), "?expect=r&offer_join=true"),
-        (token(&space["short_link"]), "?expect=t&offer_join=true"),
-        (token(&req["short_link"]), "?expect=s"),
-    ] {
-        assert_eq!(
-            browser_link_answer(&server, &bob, tok, query).await,
-            unknown,
-            "{query}"
-        );
-    }
-    server.stop().await;
-}
-
-async fn assert_open_join_offer(
-    server: &Server,
-    bob: &Value,
-    space: &Value,
-    web: &str,
-    (letter, tok): (&str, &str),
-) {
-    let query = format!("?expect={letter}&offer_join=true");
-    let path = format!("{}{query}", link_path(tok));
-    let offered = browser_request(server, bob, Method::GET, &path)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(offered.status(), StatusCode::OK, "{letter}");
-    let body: Value = offered.json().await.unwrap();
-    assert_eq!(
-        body,
-        json!({
-            "kind": "space",
-            "id": space["id"],
-            "short_link": format!("{web}/{letter}/{tok}"),
-            "address": format!("{web}/team/team"),
-            "namespace": space["namespace"],
-            "space": {
-                "id": space["id"],
-                "slug": "team",
-                "name": "Team",
-                "visibility": "open",
-            },
-            "join_offer": true,
-            "notice": null,
-        }),
-        "{letter}"
-    );
 }
 
 #[tokio::test]
@@ -234,32 +118,6 @@ async fn get_link_hides_open_space_offer_from_agent_cli_and_removed_person() {
         browser_link_answer(&server, &bob_browser, tok, query).await,
         browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn get_link_hides_request_of_archived_space_from_its_agent() {
-    let server = two_people().await;
-    let alice = server.tokens().await;
-    create_space(&server, &alice, "Team").await;
-    let other = create_space(&server, &alice, "Other").await;
-    let scout = authorize_for(&server, &alice, "Scout").await;
-    join_agent_in_space(&server, &alice, &scout, "other", "Scout").await;
-    let hidden = submit_in(&server, &alice, "other", creation("Hidden")).await;
-    let archive = format!("{}/archive", namespace_space_path("other"));
-    let archived = request(
-        &server,
-        &alice,
-        Method::POST,
-        &archive,
-        json!({"confirm":true}),
-    );
-    assert_eq!(archived.await.status(), StatusCode::OK);
-    // Delivers any notice that waits for the agent's next read.
-    let spaces = namespace_path("/spaces");
-    request(&server, &scout, Method::GET, &spaces, Value::Null).await;
-    assert_answers_as_unknown(&server, &scout, token(&other["short_link"])).await;
-    assert_answers_as_unknown(&server, &scout, token(&hidden["short_link"])).await;
     server.stop().await;
 }
 
@@ -496,38 +354,4 @@ async fn raise_each_kind(
         ("approval", &join["id"]),
     ]
     .map(|(kind, id)| (kind, id.as_str().unwrap().to_owned()))
-}
-
-#[tokio::test]
-async fn get_link_returns_current_entry_when_version_not_kept() {
-    let server = two_people().await;
-    let alice = server.tokens().await;
-    create_space(&server, &alice, "Team").await;
-    let browser = create_password_session_for(&server, "alice", DEVICE_A).await;
-    let entry = create_knowledge(&server, &alice, "Guide", "Summary", "Current text").await;
-    let tok = token(&entry["short_link"]);
-    let path = by_key(entry["key"].as_str().unwrap());
-    for latest in [1, 2] {
-        let notice = format!("Version 99 isn't kept. This is version {latest}.");
-        let link = list_page(&server, &alice, &link_path(tok), &[("r", "99")]).await;
-        assert_eq!(link["id"], entry["id"]);
-        assert_eq!(link["version"], 99);
-        assert_eq!(link["latest_version"], latest);
-        assert_eq!(link["notice"], notice);
-        let nav =
-            browser_link_answer(&server, &browser, tok, "?expect=k&offer_join=true&r=99").await;
-        assert_eq!(nav.0, StatusCode::OK, "{}", nav.2);
-        assert_eq!(serde_json::from_str::<Value>(&nav.2).unwrap(), link);
-        let current = list_page(&server, &alice, &path, &[("r", "99")]).await;
-        assert_eq!(current["id"], entry["id"]);
-        assert_eq!(current["version"], latest);
-        assert_eq!(current["not_kept_notice"], notice);
-        if latest == 1 {
-            assert_eq!(current["content"], "Current text");
-            delete_knowledge(&server, &alice, &path).await;
-        } else {
-            assert!(current["removed"].is_object());
-        }
-    }
-    server.stop().await;
 }

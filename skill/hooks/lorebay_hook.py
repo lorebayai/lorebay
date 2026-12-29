@@ -63,7 +63,7 @@ import urllib.request
 import uuid
 
 # Keep below the hook timeout so timeouts always exit 0 and trip backoff cleanly.
-REQUEST_DEADLINE_SECONDS = 2.5
+REQUEST_DEADLINE_SECONDS = 5.0
 BACKOFF_SECONDS = 60.0
 DISCOVERY_TTL_SECONDS = 3600.0
 RENEWAL_INTERVAL_SECONDS = 300.0
@@ -542,7 +542,9 @@ def _chat_in(organizations: Organizations, found: str, address: str | None = Non
 def _other_organization_line(chat_slug: str, other_slug: str) -> str:
     return (
         f"This chat works in {chat_slug}. For {other_slug}, "
-        f"your person says 'use {other_slug} next time' and starts a new chat."
+        f"ask your person to say 'use {other_slug} next time' in this chat. "
+        "When they do, run the organization-switch command from this chat's session-start instructions and show its answer; "
+        "then have your person start a new chat."
     )
 
 
@@ -1877,7 +1879,10 @@ def _use_command_line(harness: str, session_id: str, chat: Chat) -> str:
         return ""
     run = str(Path(__file__).resolve().parent / "run.sh")
     command = shlex.join(["env", *_hook_env(harness), run, "use", harness, session_id])
-    return f"To choose the organization of new chats, run: `{command}` with its name."
+    return (
+        f'When your person says "use <organization> next time", run `{command} <organization>` '
+        "and say what it prints."
+    )
 
 
 def _new_chat_line(chat: Chat) -> str:
@@ -3245,7 +3250,7 @@ def _extract_fields(
     session_rec: dict[str, Any] | None,
 ) -> dict[str, str] | None:
     agent_id = agent_name = space_id = space_slug = space_name = None
-    if bare_name == "join_space":
+    if bare_name in ("join_space", "join_org"):
         if result.get("join") != "joined":
             return None
         agent = result.get("agent") if isinstance(result.get("agent"), dict) else {}

@@ -49,6 +49,7 @@ pub(crate) fn documents(
     released: &Released,
     routes: &[HostRoute],
     host: Option<&OpenApi>,
+    org_join_prompt: bool,
 ) -> Documents {
     let mut document = lorebay_web_api::openapi();
     // Every web-api operation resolves its caller through `ApiCaller`, which reads them.
@@ -74,6 +75,9 @@ pub(crate) fn documents(
         ))
         .build();
     let full = filter_openapi(&document, |path, method, _| {
+        if path == Some("/v1/namespaces/{namespace}/join") && !org_join_prompt {
+            return false;
+        }
         path.is_none_or(|path| match host_route(routes, path) {
             Some(route) => host_released(route, path, method, released),
             None => core_route_released(path, method, released),
@@ -111,11 +115,9 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
     }
     if matches!(
         path,
-        "/v1/me/account"
-            | "/v1/me/account/confirmation-links"
-            | "/v1/me/bot-checks"
-            | "/v1/me/password"
-    ) {
+        "/v1/me/account/confirmation-links" | "/v1/me/bot-checks" | "/v1/me/password"
+    ) || (path == "/v1/me/account" && method != "delete")
+    {
         return core_surfaces(path, method)
             .iter()
             .any(|surface| released.contains(Surface(surface)));
@@ -406,7 +408,7 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/me/email-changes/confirm" => &["profile"],
         "/v1/me/account" => {
             if method == "delete" {
-                &["account_deletion"]
+                &["web_api", "account_deletion"]
             } else {
                 &["sign_in", "sign_up"]
             }

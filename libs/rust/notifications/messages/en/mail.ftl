@@ -6,6 +6,7 @@ notifications-removed-tasks-canceled = { $count ->
         [one] Your agent's task { $tasks } was canceled.
        *[other] Your agents' tasks { $tasks } were canceled.
     }
+notifications-task-in-space = { $task } in { $space }
 
 # Inbox update kinds.
 notifications-kind-answer = Reply
@@ -156,7 +157,9 @@ notifications-goal-passed-viewer = { $person } became a Viewer of { $space }: { 
 notifications-goal-health-at-risk = At risk
 notifications-goal-health-off-track = Off track
 notifications-goal-health-changed = { $goal } is { $health } · { $space }
+notifications-goal-health-failed = { $goal } is { $health } · { $checks } failed · { $space }
 notifications-goal-health-cleared = { $goal } is no longer { $health } · { $space }
+notifications-goal-ready-to-confirm = { $goal }: { $summary } · { $space }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.
 notifications-space-removed-canceled = { $count ->
         [one] You were removed from { $space } · your agent's { $tasks } canceled
@@ -234,6 +237,7 @@ notifications-result-declined = { $form ->
     }
 
 # Knowledge notices, to a proposal's proposer.
+notifications-change-taken-back = Approval of { $title } taken back by { $actor } (Not me) · { $space }
 notifications-proposal-erased = A notice about a proposed change was erased · { $space }
 notifications-change-approved = { $actor } approved your change to { $title } · { $space }
 notifications-change-approved-agent = { $actor } approved { $agent }'s change to { $title } · { $space }
@@ -557,12 +561,14 @@ notifications-relayed-decision =
         [decline_goal] decline
         [confirm_goal] confirmation
         [not_yet_goal] Not yet
+        [up_to_date_knowledge] mark
        *[other] decision
     }: { $words }{ $voided ->
         [true] { " " }(taken back)
        *[false] { "" }
     }
 notifications-relayed-words = "{ $words }"
+notifications-named-take-back = { $text } · taken back by { $name } (Not me)
 notifications-relayed-option-words = "{ $option }": "{ $words }"
 notifications-relayed-place = { $place }
 
@@ -581,6 +587,7 @@ notifications-relay-entry-decision =
         [decline_goal] decline
         [confirm_goal] confirmation
         [not_yet_goal] Not yet
+        [up_to_date_knowledge] mark
        *[other] decision
     } was recorded{ $voided ->
         [true] { " " }(taken back)

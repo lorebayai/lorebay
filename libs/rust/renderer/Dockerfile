@@ -3,7 +3,7 @@ ARG PROFILE=release
 
 FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS chef
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates curl xz-utils \
+    && apt-get install --yes --no-install-recommends ca-certificates curl python3 xz-utils \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /pdfium
 # GitHub release downloads fail now and then; a retry clears them.
@@ -16,7 +16,7 @@ RUN case "$(uname -m)" in \
         --output pdfium.tgz \
         "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8125/pdfium-linux-${arch}.tgz" \
     && echo "${sum}  pdfium.tgz" | sha256sum --check - \
-    && tar --extract --gzip --file pdfium.tgz lib/libpdfium.so
+    && tar --extract --gzip --file pdfium.tgz lib/libpdfium.so LICENSE licenses
 # The release binary avoids `cargo install --locked`, which warns about a yanked crate in every recent cargo-chef lock.
 RUN case "$(uname -m)" in \
         x86_64) sum=aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d ;; \
@@ -35,6 +35,8 @@ WORKDIR /repo
 # Tests that build the binary outside the image export PDFium from here.
 FROM scratch AS pdfium
 COPY --from=chef /pdfium/lib/libpdfium.so /pdfium/lib/libpdfium.so
+COPY --from=chef /pdfium/LICENSE /pdfium/LICENSE
+COPY --from=chef /pdfium/licenses /pdfium/licenses
 
 FROM chef AS planner
 COPY . .
@@ -53,6 +55,8 @@ COPY . .
 RUN cargo build --locked --profile "$PROFILE" --package lorebay-renderer --features sidecar --bin lorebay-renderer \
     && if [ "$PROFILE" = dev ]; then out=debug; else out="$PROFILE"; fi \
     && cp "target/${out}/lorebay-renderer" /lorebay-renderer
+RUN RELEASE_TARGET="$(rustc -vV | sed -n 's/^host: //p')" python3 -B .moon/release.py notices libs/rust/renderer \
+    && cp target/release-archives/*/lorebay-renderer/THIRD-PARTY-NOTICES.txt /THIRD-PARTY-NOTICES.txt
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # The digest pins the suite; each build takes its current security fixes, since these converters parse hostile files.
@@ -71,6 +75,9 @@ RUN mkdir --mode=1777 /scratch \
     && ln -s /scratch /var/tmp
 COPY --from=build /lorebay-renderer /usr/local/bin/lorebay-renderer
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
+COPY --from=build /pdfium/LICENSE /usr/share/doc/pdfium/LICENSE
+COPY --from=build /pdfium/licenses /usr/share/doc/pdfium/licenses
+COPY --from=build /THIRD-PARTY-NOTICES.txt /usr/share/doc/lorebay-renderer/THIRD-PARTY-NOTICES.txt
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/lorebay-renderer"]

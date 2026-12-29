@@ -19,6 +19,7 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("RemoveMember", "DELETE", "/members/{member}"),
     ("RotateJoinCode", "POST", "/rotate-join-code"),
     ("RemoveAgent", "DELETE", "/agents/{agent}"),
+    ("AskSponsor", "POST", "/tasks/{task}/ask-sponsor"),
     ("CancelTask", "POST", "/tasks/{task}/cancel"),
     ("CreateKnowledgeEntry", "POST", "/knowledge"),
     ("ChangeKnowledgeEntry", "PATCH", "/knowledge/{entry}"),
@@ -38,7 +39,6 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
         "/knowledge/{entry}/review-date",
     ),
     ("RuleKnowledge", "POST", "/knowledge/{entry}/rule"),
-    ("UpToDateKnowledge", "POST", "/knowledge/{entry}/up-to-date"),
     (
         "ApprovePersonRequest",
         "POST",
@@ -50,6 +50,7 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
         "/knowledge/proposals/{proposal}/decline",
     ),
     ("NotMeKnowledge", "POST", "/knowledge/{entry}/not-me"),
+    ("UpToDateKnowledge", "POST", "/knowledge/{entry}/up-to-date"),
     (
         "DismissKnowledge",
         "POST",
@@ -72,6 +73,7 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ),
     ("AddRound", "POST", "/goals/{goal}/rounds"),
     ("AddSpendReport", "POST", "/goals/{goal}/spend-reports"),
+    ("AddGoalUpdate", "POST", "/goals/{goal}/updates"),
     ("RevisePlan", "POST", "/goals/{goal}/plan/revisions"),
     ("SetGoal", "POST", "/goals"),
     ("MovePin", "POST", "/pins/{record}/move"),
@@ -116,9 +118,11 @@ const AGENT_WRITES: &[&str] = &[
     "get_request",
     "get_space",
     "accept_task",
+    "not_me_task",
     "decline_task",
     "approve_knowledge",
     "not_me_knowledge",
+    "up_to_date_knowledge",
     "decline_knowledge",
     "answer_request",
     "decline_request",
@@ -138,10 +142,12 @@ const AGENT_WRITES: &[&str] = &[
     "add_finding",
     "add_round",
     "add_spend_report",
+    "add_goal_update",
     "revise_plan",
     "approve_goal",
     "decline_goal",
     "propose_goal",
+    "propose_goal_change",
     "confirm_goal",
     "join_goal",
     "not_yet_goal",
@@ -193,6 +199,8 @@ pub async fn run(
     private_writes(server, target, &before, &proposal, ledger).await?;
     remove_seed_comment(server, target).await?;
     ledger.insert("case archived_RemoveComment".into());
+    erase_seed_entry(server, target).await?;
+    ledger.insert("case archived_EraseKnowledge".into());
     mark_seed_task(server, target).await?;
     ledger.insert("case archived_MarkSeen".into());
     state_change(server, target, "restore", "active").await?;
@@ -222,6 +230,28 @@ pub(super) async fn remove_seed_comment(server: &RunningServer, target: &Target)
         .json()
         .await?;
     ensure!(result["comment"]["state"] == "text_removed" && result["comment"]["body"].is_null());
+    Ok(())
+}
+
+pub(super) async fn erase_seed_entry(server: &RunningServer, target: &Target) -> Result<()> {
+    let path = target.path(&format!("{SPACE}/knowledge/{{entry}}/history"))?;
+    let response = server
+        .request(Method::DELETE, &path, Some(&target.owner.browser))
+        .json(&json!({"confirm":true,"name":target.entry["name"]}))
+        .send()
+        .await?;
+    let body: Value = response.error_for_status()?.json().await?;
+    ensure!(body["outcome"] == "done");
+    let read_path = target.path(&format!("{SPACE}/knowledge/{{entry}}"))?;
+    problem(
+        server
+            .request(Method::GET, &read_path, Some(&target.owner.browser))
+            .send()
+            .await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
     Ok(())
 }
 
@@ -481,6 +511,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "AddMember" => json!({"person":fixture.bob.username,"role":"viewer"}),
         "ChangeMember" => json!({"role":"contributor"}),
         "RemoveAgent" => json!({"confirm":true}),
+        "AskSponsor" => json!({"words":"Is work continuing?"}),
         "CancelTask" => json!({"confirm":true,"reason":"Changed direction"}),
         "SubmitPersonRequest" => {
             json!({"proposals":[{"action":"create","path":"new-guide.md","summary":"A guide","content":"Read first"}]})
@@ -491,9 +522,9 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "ChangeKnowledgeEntry" => json!({"version":1,"summary":"Read second"}),
         "RollBackKnowledgeEntry" => json!({"from":1,"version":1}),
         "NotMeKnowledge" => json!({"version":1}),
+        "UpToDateKnowledge" => json!({"version":1}),
         "ReviewDateKnowledge" => json!({"on":"2026-12-31"}),
         "RuleKnowledge" => json!({"version":1,"rule":true}),
-        "UpToDateKnowledge" => json!({"version":1}),
         "AddComment" | "EditComment" => json!({"body":"Review the guide."}),
         "ChangeGoal" => json!({"version":1,"due":"2099-12-30"}),
         "ChangeGoalGates" => json!({"add":{"wording":"Ask first","person":target.owner.username}}),
@@ -506,6 +537,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "SetGoal" => super::routes::goal_body(),
         "AddFinding" => super::routes::finding_body(),
         "AddRound" => super::routes::round_body(),
+        "AddGoalUpdate" => super::routes::update_body(),
         "AddSpendReport" => super::routes::spend_body(),
         "RevisePlan" => super::routes::plan_body(),
         "AddPin" => json!({"target":target.entry["key"]}),
@@ -766,10 +798,12 @@ macro_rules! __archived_write_cases {
             AddExportContents => Allowed(Library("create_export_saves_space_zip_for_owner")),
             AddFinding => Refused(Case("archived_AddFinding")); held,
             AddRound => Refused(Case("archived_AddRound")); held,
+            AddGoalUpdate => Refused(Case("archived_AddGoalUpdate")); held,
             AddSpendReport => Refused(Case("archived_AddSpendReport")); held,
             RevisePlan => Refused(Case("archived_RevisePlan")); held,
             AddMember => Refused(Case("archived_AddMember")),
             AddPerson => Unscoped("operates outside a single space"),
+            AddFileTexts => Allowed(Library("file search scenario")),
             AddRenditions => Allowed(Library("previews dispatch scenario")),
             AddPin => Refused(Case("archived_AddPin")); held,
             ChangeGoal => Refused(Case("archived_ChangeGoal")); held,
@@ -778,6 +812,7 @@ macro_rules! __archived_write_cases {
             ApproveGoal => Refused(Case("archived_ApproveGoal")); held,
             DeclineGoal => Refused(Case("archived_DeclineGoal")); held,
             ProposeGoal => Refused(Case("archived_propose_goal")); held,
+            ProposeGoalChange => Refused(Case("archived_propose_goal_change")); held,
             ConfirmGoal => Refused(Case("archived_ConfirmGoal")); held,
             NotYetGoal => Refused(Case("archived_NotYetGoal")); held,
             PursueGoal => Refused(Case("archived_pursue_goal")); held,
@@ -795,6 +830,7 @@ macro_rules! __archived_write_cases {
             ArchiveSpace => Allowed(Case("archived_ArchiveSpace")); held,
             AskApproval => Refused(Case("archived_ask_approval")),
             AskQuestion => Refused(Case("archived_ask_question")),
+            AskSponsor => Refused(Case("archived_AskSponsor")); held,
             BindAgentSession => Refused(Case("archived_get_session_start")); held,
             CancelTask => Refused(Case("archived_CancelTask")),
             ChangeAccountStop => Unscoped("operates outside a single space"),
@@ -858,6 +894,7 @@ macro_rules! __archived_write_cases {
             EditComment => Refused(Case("archived_EditComment")),
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
+            JoinOrg => Unscoped("org joins name no space"),
             JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
             LeaveSpace => Refused(Library("members leave scenario")),
@@ -879,16 +916,20 @@ macro_rules! __archived_write_cases {
             PassPersonRequest => Refused(Library("tenants archive scenario")),
             ProposePersonalContext => Refused(Case("archived_propose_personal_context")),
             RecordRequestPickup => Refused(Library("tenants archive scenario")),
+            RecordKnowledgeReads => Refused(Library("knowledge_health archive scenario")),
             MarkRequestOpened => Refused(Library("tenants archive scenario")),
             RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")); held,
             RecordStepUpOpener => Refused(Library("tenants archive scenario")),
             RefuseAgentFile => Refused(Library("agent_file_stores archive scenario")),
             RegisterAgentFile => Refused(Case("archived_upload_file")),
             NotMeKnowledge => Refused(Case("archived_NotMeKnowledge")); held,
+            UpToDateKnowledge => Refused(Case("archived_UpToDateKnowledge")); held,
             DismissKnowledge => Refused(Case("archived_DismissKnowledge")); held,
             NotMeRequest => Refused(Case("archived_NotMeRequest")); held,
+            NotMeTask => Refused(Case("archived_not_me_task")); held,
             RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")); held,
             RemoveAgent => Refused(Case("archived_RemoveAgent")),
+            EraseKnowledge => Allowed(Case("archived_EraseKnowledge")); held,
             RemoveComment => Allowed(Case("archived_RemoveComment")); held,
             RemoveMember => Refused(Case("archived_RemoveMember")); held,
             RemovePerson => Unscoped("operates outside a single space"),
@@ -912,7 +953,6 @@ macro_rules! __archived_write_cases {
             SetPersonalContext => Refused(Case("archived_set_personal_context")); held,
             StartTask => Refused(Case("archived_start_task")),
             SubmitPersonRequest => Refused(Case("archived_propose_knowledge")),
-            UpToDateKnowledge => Refused(Case("archived_UpToDateKnowledge")),
             VerifyTask => Refused(Case("archived_verify_task")),
             WithdrawPersonRequest => Refused(Case("archived_WithdrawPersonRequest")),
             WithdrawRequest => Refused(Case("archived_withdraw_request")),

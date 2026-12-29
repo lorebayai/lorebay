@@ -9,6 +9,7 @@ use crate::error::{Failure, Result};
 use crate::output::Outcome;
 use crate::personal_token::{self, TOKEN_ENV};
 
+mod account;
 mod agent_files;
 mod agents;
 mod audit;
@@ -19,6 +20,8 @@ mod exports;
 mod feed;
 mod goals;
 mod knowledge;
+mod knowledge_erase;
+mod knowledge_health;
 mod knowledge_proposals;
 mod knowledge_rules;
 mod logout;
@@ -46,7 +49,7 @@ mod users;
 
 pub(super) use pages::{
     Listing, api_path, display_field, display_time, display_value, format_age, list_page,
-    list_page_with_total, next_page, page_outcome, read_page, shown_of_total,
+    list_page_with_total, next_page, page_outcome, person_name, read_page, shown_of_total,
 };
 
 pub(crate) async fn run(
@@ -63,6 +66,7 @@ pub(crate) async fn run(
     };
     match command {
         Command::Token { command } => tokens::run(command, &store).await,
+        Command::Account { command } => account::run(command, &store).await,
         Command::Audit { command } => audit::run(command, &store, json).await,
         Command::Comment { command } => comments::run(command, &store, mode).await,
         Command::AgentFile { command } => agent_files::run(command, &store, mode).await,

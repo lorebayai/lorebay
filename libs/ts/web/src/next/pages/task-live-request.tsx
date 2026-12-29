@@ -21,6 +21,7 @@ import {
 } from "../../views/spaces/tasks/task-page/task-waiting";
 import {
   useTask,
+  type useTaskRequestDrafts,
   type TaskPageViewProps,
 } from "../../views/spaces/tasks/task-page/use-task";
 
@@ -60,10 +61,12 @@ export function LiveRequest({
   variant,
   requestHref,
   closed,
+  drafts,
   ...props
 }: Omit<TaskPageViewProps, keyof typeof unused> & {
   variant: "dock" | "card";
   requestHref?: string;
+  drafts: ReturnType<typeof useTaskRequestDrafts>;
   /** Set once the open request stops waiting under the reader. */
   closed?: {
     id: string;
@@ -73,7 +76,11 @@ export function LiveRequest({
     close: () => void;
   };
 }) {
-  const view = useTask({ ...unused, ...props }, useDecisionCapture());
+  const view = useTask(
+    { ...unused, ...props, keepClosedDrafts: true },
+    useDecisionCapture(),
+    drafts,
+  );
   const t = useTranslations();
   const receipt = decisionReceipt(view);
   const draftFor = (id?: string, hide = false) => {

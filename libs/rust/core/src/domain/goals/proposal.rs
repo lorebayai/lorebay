@@ -8,8 +8,10 @@ use uuid::Uuid;
 
 use super::confirmation;
 use super::read::render;
+use super::words::Names;
 use super::{GoalError, GoalRequest, GoalWaiting};
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::people::people_with_former;
 use crate::domain::person_request_events::request_event_metadata;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::AuthorizedSpace;
@@ -24,7 +26,11 @@ pub(super) async fn open(
     (goal, authorized): (&space_goal::Model, &AuthorizedSpace),
 ) -> Result<space_person_request::Model, GoalError> {
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
-    let previous = requests(write.transaction(), &[goal.id]).await?;
+    let previous: Vec<_> = requests(write.transaction(), &[goal.id])
+        .await?
+        .into_iter()
+        .filter(|r| r.kind == "goal_proposal")
+        .collect();
     row.target_version = previous.iter().map(|r| r.target_version).max().unwrap_or(1);
     if let Some(previous) = previous.first() {
         row.requested_by = previous.requested_by;
@@ -173,9 +179,9 @@ pub(super) async fn views_for_requests(
         .map(|r| r.requested_by.to_string())
         .chain(goals.iter().map(|g| g.owner_person_id.to_string()))
         .collect();
-    let names = crate::people_names(tx, &caller.tenant_id, &people).await?;
+    let names = people_with_former(tx, &caller.tenant_id, &people).await?;
     let mut views = HashMap::new();
-    for request in requests.iter().rev() {
+    for request in requests.iter().rev().filter(|r| r.kind == "goal_proposal") {
         let Some(goal) = goals
             .iter()
             .find(|g| g.state == "proposed" && Some(g.id) == request.goal_id)
@@ -219,6 +225,22 @@ pub(in crate::domain) async fn detail(
         READ_ROLES,
     )
     .await?;
+    let request = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&details.id)
+        .await?
+        .ok_or(crate::PersonRequestError::NotFound)?;
+    if request.kind == "goal_change" {
+        return Box::pin(super::change_proposal::detail(
+            (handle, state, caller),
+            (&row, &authorized),
+            (details, &request),
+        ))
+        .await
+        .map_err(anyhow::Error::from)
+        .map_err(Into::into);
+    }
     let goal = Box::pin(render(
         (handle.transaction(), state, caller),
         row,
@@ -269,17 +291,19 @@ fn proposal_view(
     goal: &space_goal::Model,
     request: &space_person_request::Model,
     agent: super::GoalAgent,
-    names: &HashMap<String, String>,
+    names: &Names,
     (now, caller): (chrono::DateTime<chrono::Utc>, &Caller),
 ) -> Result<super::GoalProposed, GoalError> {
+    let (name, former) = names
+        .get(&request.requested_by.to_string())
+        .cloned()
+        .ok_or(GoalError::NotFound)?;
     let person = crate::PersonRef {
         id: request.requested_by,
-        name: names
-            .get(&request.requested_by.to_string())
-            .cloned()
-            .ok_or(GoalError::NotFound)?,
+        name,
+        former,
     };
-    let owner = names
+    let (owner, _) = names
         .get(&goal.owner_person_id.to_string())
         .ok_or(GoalError::NotFound)?;
     let age = super::read::doing_now_age(now, request.created_at);

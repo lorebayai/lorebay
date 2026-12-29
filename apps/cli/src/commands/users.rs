@@ -29,16 +29,10 @@ pub(super) async fn run(
 ) -> Result<Outcome> {
     match command {
         PersonCommand::Add { name, id, username } => {
-            if let Some(agent) = &store.agent {
-                return agent_shell::refuse_person_only(store, agent, "person add", None).await;
-            }
             person_add::run(store, name, id, username).await
         }
         PersonCommand::Change { person, name, role } => change(store, &person, name, role).await,
         PersonCommand::Remove { person, id, yes } => {
-            if let Some(agent) = &store.agent {
-                return agent_shell::refuse_person_only(store, agent, "person remove", None).await;
-            }
             person_remove::run(store, person, id, yes, mode).await
         }
         PersonCommand::List(page) => {
@@ -305,6 +299,9 @@ async fn change(
             Some(&Value::Object(request)),
         )
         .await?;
+    if body["outcome"] == "waiting" {
+        return Ok(Outcome::completion_with_body(body, "Person changed."));
+    }
     let record = &body["person"];
     let values = [
         ("Name", "name"),

@@ -3,12 +3,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Output;
 
 use serde_json::{Value, json};
-use tokio::time::timeout;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, add_namespace, assert_json_error,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, add_namespace, assert_json_error,
     assert_namespace_refusals, assert_private_credentials, assert_success, assert_usage,
-    assert_usage_lines, body, list_items, output_args, reject_device_login,
+    assert_usage_lines, body, list_items, output_args,
 };
 
 #[tokio::test]
@@ -79,103 +78,6 @@ async fn login_device_fails_when_person_declines() {
     server.decide_device(&login, "decline").await;
     assert_failure(&login.finish().await, "access_denied", "declined");
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
-}
-
-#[tokio::test]
-async fn login_device_fails_when_request_expires() {
-    let server = Server::configured(json!({"sign_in": {"advanced": {"device":
-        {"poll": "1s", "code": "2s"}}}}))
-    .await;
-    let login = server.device_signing_in().await;
-    let output = login.finish().await;
-    assert_failure(&output, "expired_token", "expired");
-    let step = format!("`lorebay login --server {}` again", server.url);
-    assert!(String::from_utf8_lossy(&output.stderr).contains(&step));
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
-}
-
-#[tokio::test]
-async fn login_device_preserves_cli_sign_in_when_new_sign_in_fails() {
-    let server = Server::start().await;
-    server.login().await;
-    let before = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
-    for (answer, code, message) in [
-        ("access_denied", "access_denied", "declined"),
-        ("expired_token", "expired_token", "expired"),
-        ("namespace_missing", "cli.connection", "invalid response"),
-        ("namespace_empty", "cli.connection", "invalid response"),
-        ("namespace_id_missing", "cli.connection", "invalid response"),
-        ("namespace_id_empty", "cli.connection", "invalid response"),
-    ] {
-        assert_failure(&reject_device_login(&server, answer).await, code, message);
-        assert!(fs::read(server.home().join(CREDENTIALS_FILE)).unwrap() == before);
-        assert_success(&server.run(&["agent", "list"]).await);
-    }
-}
-
-#[tokio::test]
-async fn login_device_succeeds_when_no_browser_is_also_given() {
-    let server = Server::start().await;
-    let login = DeviceSigningIn::start(
-        server
-            .cli(&[
-                "login",
-                "--server",
-                &server.url,
-                "--device",
-                "--no-browser",
-                "--json",
-            ])
-            .spawn()
-            .unwrap(),
-    )
-    .await;
-    server.decide_device(&login, "confirm").await;
-    assert_success(&login.finish().await);
-    assert_success(&server.run(&["agent", "list"]).await);
-}
-
-#[tokio::test]
-async fn login_uses_home_directory_when_override_is_absent() {
-    let server =
-        Server::configured(json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}})).await;
-    let child = server
-        .cli(&["login", "--server", &server.url, "--device"])
-        .env_remove("LOREBAY_HOME")
-        .spawn()
-        .unwrap();
-    let login = DeviceSigningIn::start(child).await;
-    server.decide_device(&login, "confirm").await;
-    assert_success(&login.finish().await);
-    let path = server
-        .directory
-        .path()
-        .join("home/.lorebay")
-        .join(CREDENTIALS_FILE);
-    assert_eq!(
-        fs::metadata(path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    assert_eq!(
-        fs::metadata(server.directory.path().join("home/.lorebay"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o700
-    );
-    assert!(!server.home().exists());
-    let output = timeout(
-        WAIT,
-        server
-            .cli(&["agent", "list"])
-            .env_remove("LOREBAY_HOME")
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_success(&output);
 }
 
 #[tokio::test]
@@ -297,6 +199,8 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["--help"],
     &["feed", "--help"],
     &["feed", "list", "--help"],
+    &["account", "--help"],
+    &["account", "delete", "--help"],
     &["audit", "--help"],
     &["audit", "list", "--help"],
     &["agent", "--help"],

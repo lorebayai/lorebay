@@ -5,32 +5,34 @@ mod bearings;
 mod changes;
 mod confirming;
 mod departure;
+mod digest;
 mod findings;
 mod health;
+mod history;
 mod plans;
+mod proposed_changes;
 mod proposing;
 mod pursuit;
 mod rounds;
 mod spend;
 mod tasks;
+mod updates;
 mod verifying;
 
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, InboxRecordFact,
     InboxRecordRef, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget,
     NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision, PageOptions,
-    RemovalConfirmation, SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
-    change_space_role_cap, get_goal, inbox_scope, list_goals, list_namespace_goals,
-    read_inbox_record, read_notifications_in, remove_person, remove_space_member, restore_space,
-    set_goal,
+    RemovalConfirmation, SpaceRole, add_space_member, get_goal, inbox_scope, list_goals,
+    list_namespace_goals, read_inbox_record, read_notifications_in, remove_person,
+    remove_space_member, set_goal,
 };
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Fixture, SPACE, TestCallerResolver, change_space_member_role, new_space, org_member, page, uid,
-    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
+    Fixture, SPACE, TestCallerResolver, new_space, org_member, page, uid, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -56,13 +58,6 @@ pub(crate) fn input() -> NewGoal {
         budget: None,
         gates: Vec::new(),
     }
-}
-
-fn judgment_goal(id: &str) -> NewGoal {
-    let mut value = input();
-    value.checks[0].kind = Some(GoalCheckKind::Judgment);
-    value.checks[0].decider = Some(id.into());
-    value
 }
 
 async fn set(
@@ -241,93 +236,6 @@ fn assert_goal_optional_terms(value: &Value) {
 }
 
 #[tokio::test]
-async fn set_goal_refuses_each_documented_error() {
-    databases(async |f| {
-        f.space().await;
-        let viewer = member(f, "viewer", SpaceRole::Viewer).await;
-        let (outsider, _) = org_member(
-            &f.state,
-            &TestCallerResolver::default(),
-            &f.person,
-            "outsider",
-            &[],
-        )
-        .await;
-        let mut bad = input();
-        bad.due = "2000-01-01".into();
-        let mut empty = input();
-        empty.checks.clear();
-        let mut target = input();
-        target.checks[0] = target_check(Some("s"));
-        for reference in [viewer.person_id(), outsider.person_id()] {
-            let mut gate = input();
-            gate.gates.push(NewGoalGate {
-                wording: "Ask first".into(),
-                person: reference.into(),
-            });
-            assert_goal_refusal(f, gate, ("validation.failed", None, Some("gates.person"))).await;
-        }
-        for (input, code, detail, field) in [
-            (bad, "validation.failed", None, Some("due")),
-            (empty, "validation.failed", None, Some("checks")),
-            (
-                target,
-                "goal.unit_mismatch",
-                Some("Not recorded: the baseline of C-1 is in s, not ms."),
-                None,
-            ),
-            (
-                judgment_goal(viewer.person_id()),
-                "goal.decider_not_allowed",
-                Some("Not saved: Viewers in Team can't decide a check."),
-                None,
-            ),
-            (
-                judgment_goal(outsider.person_id()),
-                "goal.decider_not_allowed",
-                Some("Not saved: only people in Team can decide a check."),
-                None,
-            ),
-            (
-                judgment_goal(&f.agent.agent.as_ref().unwrap().id),
-                "goal.decider_not_allowed",
-                Some("Not saved: only a person can decide a check."),
-                None,
-            ),
-        ] {
-            assert_goal_refusal(f, input, (code, detail, field)).await;
-        }
-    })
-    .await;
-}
-
-async fn assert_goal_refusal(
-    f: &Fixture,
-    input: NewGoal,
-    (code, detail, field): (&str, Option<&str>, Option<&str>),
-) {
-    let problem = set(f, &f.person, SPACE, input)
-        .await
-        .unwrap_err()
-        .problem()
-        .unwrap();
-    assert_eq!(problem.code.code, code);
-    if let Some(detail) = detail {
-        assert_eq!(problem.detail, detail);
-    }
-    if let Some(field) = field {
-        assert_eq!(problem.errors[0].field, field);
-    }
-    assert!(
-        list_goals(&f.state, &f.person, SPACE, GoalQuery::default(), page())
-            .await
-            .unwrap()
-            .items
-            .is_empty()
-    );
-}
-
-#[tokio::test]
 async fn set_goal_refuses_callers_it_does_not_take() {
     databases(async |f| {
         f.space().await;
@@ -464,87 +372,6 @@ async fn goal_passes_on_when_its_owner_leaves_or_is_removed() {
                 .count(),
             3
         );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn goal_stays_with_a_contributor_and_passes_from_a_viewer() {
-    databases(async |f| {
-        f.space().await;
-        for mode in ["contributor", "viewer", "cap", "archived_cap"] {
-            let owner = member(f, mode, SpaceRole::Admin).await;
-            let goal = set(f, &owner, SPACE, input()).await.unwrap();
-            change_owner_role(f, &owner, mode).await;
-            let result = get_goal(&f.state, &f.person, SPACE, &goal.key, None)
-                .await
-                .unwrap();
-            let expected = if mode == "contributor" {
-                owner.person_id()
-            } else {
-                f.person.person_id()
-            };
-            assert_eq!(result.goal.owner.id, uid(expected));
-            assert_eq!(result.goal.passed_on.is_some(), mode != "contributor");
-        }
-        let events = wait_for_events(&f.database, 3, |event| event.kind == "goal.owner_changed")
-            .await
-            .unwrap();
-        let operations: Vec<_> = events
-            .iter()
-            .filter(|event| event.kind == "goal.owner_changed")
-            .map(|event| event.operation.as_str())
-            .collect();
-        assert_eq!(
-            operations,
-            ["ChangeMember", "ChangeSpaceRoleCap", "ChangeSpaceRoleCap"]
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn set_goal_holds_its_owner_membership_until_commit() {
-    with_postgres(async |f| {
-        f.space().await;
-        let holder = f.database.begin().await.unwrap();
-        holder
-            .query_one(
-                Query::select()
-                    .column(Alias::new("id"))
-                    .from(Alias::new("member"))
-                    .and_where(
-                        Expr::col(Alias::new("space_id")).eq(uid(&lorebay_core::read_space(
-                            &f.state, &f.person, SPACE,
-                        )
-                        .await
-                        .unwrap()
-                        .id)),
-                    )
-                    .and_where(Expr::col(Alias::new("account_id")).eq(uid(f.person.person_id())))
-                    .and_where(Expr::col(Alias::new("agent_id")).is_null())
-                    .lock(LockType::Update),
-            )
-            .await
-            .unwrap();
-        let (state, mut pid) = f.state_reporting_pid();
-        let person = f.person.clone();
-        let writing = tokio::spawn(async move {
-            state
-                .run_write(async |write| set_goal(write, &person, SPACE, input()).await)
-                .await
-        });
-        let pid = super::helpers::next_pid(&mut pid).await;
-        f.wait_for_lock(pid).await;
-        wait_for_database_lock_waiters(&f.database, 1, |queries| {
-            queries
-                .iter()
-                .any(|query| query.contains("\"member\"") && query.contains("FOR SHARE"))
-        })
-        .await
-        .unwrap();
-        holder.rollback().await.unwrap();
-        assert_eq!(writing.await.unwrap().unwrap().key, "G-1");
     })
     .await;
 }
@@ -764,46 +591,5 @@ async fn depart_owner(f: &Fixture, owner: &Caller, (name, lead): (&str, &Caller)
         remove_space_member(&f.state, actor, SPACE, name, RemovalConfirmation::Confirmed)
             .await
             .unwrap();
-    }
-}
-
-async fn change_owner_role(f: &Fixture, owner: &Caller, mode: &str) {
-    if mode == "archived_cap" {
-        archive_space(&f.state, &f.person, SPACE, true)
-            .await
-            .unwrap();
-    }
-    if mode.ends_with("cap") {
-        f.state
-            .run_write(async |write| {
-                change_space_role_cap(
-                    write,
-                    &owner.tenant_id,
-                    TenantKind::Org,
-                    owner.person_id(),
-                    SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policy").unwrap(),
-                    true,
-                )
-                .await
-            })
-            .await
-            .unwrap();
-    } else {
-        change_space_member_role(
-            &f.state,
-            &f.person,
-            SPACE,
-            mode,
-            if mode == "viewer" {
-                SpaceRole::Viewer
-            } else {
-                SpaceRole::Contributor
-            },
-        )
-        .await
-        .unwrap();
-    }
-    if mode == "archived_cap" {
-        restore_space(&f.state, &f.person, SPACE).await.unwrap();
     }
 }

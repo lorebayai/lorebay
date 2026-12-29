@@ -6,7 +6,7 @@ use std::mem::{replace, take};
 use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result as InterfaceResult};
@@ -14,11 +14,12 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
+use jiff::tz::TimeZone;
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, ResponseDeadline, RouteCall, TransactionHit,
 };
-use lorebay_messages::{AccountLanguage, Catalogs, Locale};
+use lorebay_messages::{AccountLanguage, Catalogs, Locale, TimeStyle, Value};
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -45,6 +46,7 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
     ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
+    reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -90,6 +92,15 @@ pub struct PersonalContextVendor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     pub name: String,
+}
+
+/// A sponsored agent that has not been disconnected.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SponsoredAgent {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Trusted vendor mark, weakest live sign-in strength and person of an agent.
@@ -152,6 +163,16 @@ pub enum PersonalContextAccess {
     Person,
     /// A tool sign-in that posts only to its person.
     PersonalTool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonSignInLookup {
+    pub tenant_id: Uuid,
+    pub sign_in: Uuid,
+    pub person: Uuid,
+    #[builder(default = None)]
+    pub channel: Option<crate::ActorChannel>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -377,6 +398,17 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// Lists the sponsor's non-disconnected agents in this tenant, A-Z by name key then ID.
+    /// When `sponsor.0` is given, only agents bound to that account are returned.
+    fn sponsored_agents<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsor: (Option<Uuid>, Uuid),
+    ) -> BoxFuture<'a, InterfaceResult<Vec<SponsoredAgent>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -400,6 +432,34 @@ pub trait CallerResolver: Send + Sync {
         _sign_in: Uuid,
         _agent: Uuid,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Reads the person caller under `lookup` without locking rows, for pre-settlement reconstruction.
+    fn signed_in_person_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Locks and verifies the person's account, tenant, and `account_person` link before Host Entitlements.
+    fn lock_person_authority_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Locks and verifies the person's matching browser session or CLI sign-in after Host Entitlements.
+    fn lock_person_sign_in_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _account_id: Uuid,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Option<String>>>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -651,6 +711,7 @@ pub struct LibraryState {
     pub(crate) live_bus: Option<Arc<dyn crate::LiveBus>>,
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     clock: Arc<dyn Clock>,
+    person_time_zones: Option<Arc<dyn crate::PersonTimeZones>>,
     rate_limits: Arc<dyn RateLimitStore>,
     hash_key: HashKey,
     pub(crate) search_slots: Arc<Semaphore>,
@@ -735,6 +796,7 @@ impl LibraryState {
         };
         Ok(Self {
             clock,
+            person_time_zones: interfaces.person_time_zones,
             rate_limits,
             hash_key,
             search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
@@ -748,6 +810,59 @@ impl LibraryState {
             live_bus: interfaces.live_bus,
             personal_context_erasure: interfaces.personal_context_erasure,
         })
+    }
+
+    pub(crate) async fn person_time_zones(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        people: &[Uuid],
+    ) -> InterfaceResult<HashMap<Uuid, String>> {
+        match &self.person_time_zones {
+            Some(directory) => directory.time_zones(tx, tenant, people).await,
+            None => Ok(HashMap::new()),
+        }
+    }
+    pub(crate) async fn person_time_zone(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        person: Uuid,
+    ) -> InterfaceResult<Option<String>> {
+        Ok(self
+            .person_time_zones(tx, tenant, &[person])
+            .await?
+            .remove(&person))
+    }
+
+    pub(crate) async fn reader_zone(
+        &self,
+        tx: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<TimeZone> {
+        let tenant = require_stored_id(&caller.tenant_id)?;
+        let person = require_stored_id(caller.person_id())?;
+        let name = self.person_time_zone(tx, tenant, person).await?;
+        Ok(TimeZone::get(name.as_deref().unwrap_or("UTC")).unwrap_or(TimeZone::UTC))
+    }
+
+    pub(crate) async fn reader_time(
+        &self,
+        tx: &DatabaseTransaction,
+        caller: &Caller,
+        at: DateTime<Utc>,
+        style: TimeStyle,
+    ) -> InterfaceResult<Value> {
+        let (zone, style) = if caller.is_agent() {
+            let style = match style {
+                TimeStyle::DateClock => TimeStyle::DateOffset,
+                _ => TimeStyle::Offset,
+            };
+            (Some(self.reader_zone(tx, caller).await?), style)
+        } else {
+            (None, style)
+        };
+        Ok(Value::Time { at, zone, style })
     }
 
     pub fn live_bus(&self) -> Option<&Arc<dyn crate::LiveBus>> {
@@ -845,6 +960,17 @@ impl LibraryState {
             .await
     }
 
+    pub(crate) async fn sponsored_agents(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor: (Option<Uuid>, Uuid),
+    ) -> InterfaceResult<Vec<SponsoredAgent>> {
+        self.caller
+            .sponsored_agents(transaction, tenant_id, sponsor)
+            .await
+    }
+
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         Ok(lorebay_types::unix_millis(self.clock.now())?)
     }
@@ -883,6 +1009,37 @@ impl LibraryState {
     ) -> InterfaceResult<Option<Caller>> {
         self.caller
             .signed_in_agent_in_transaction(transaction, tenant_id, sign_in, agent)
+            .await
+    }
+
+    pub(crate) async fn signed_in_person(
+        &self,
+        transaction: &DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .signed_in_person_in_transaction(transaction, lookup)
+            .await
+    }
+
+    pub(crate) async fn lock_person_authority(
+        &self,
+        transaction: &DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .lock_person_authority_in_transaction(transaction, lookup)
+            .await
+    }
+
+    pub(crate) async fn lock_person_sign_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        account_id: Uuid,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Option<String>>> {
+        self.caller
+            .lock_person_sign_in_in_transaction(transaction, account_id, lookup)
             .await
     }
 
@@ -1333,10 +1490,20 @@ impl LibraryState {
                     new_agent: false,
                     host_kind: None,
                 };
-                self.allow_call(handle.transaction(), &call)
-                    .await?
-                    .map_err(ReadFailure::Caller)?;
-                read(handle, prepared).await.map_err(ReadFailure::Operation)
+                let archive_read = operation == CallOperation::Read("get_request")
+                    && caller.is_agent()
+                    && reads_archive_target(handle, caller, target).await?;
+                let allowed = if archive_read {
+                    self.allow_caller_policy(handle.transaction(), &call)
+                        .await?
+                } else {
+                    self.allow_call(handle.transaction(), &call).await?
+                };
+                allowed.map_err(ReadFailure::Caller)?;
+                read(handle, prepared)
+                    .await
+                    .map(|value| (value, archive_read))
+                    .map_err(ReadFailure::Operation)
             })
             .await;
         if self.departures == Departures::Deliver
@@ -1344,7 +1511,7 @@ impl LibraryState {
             && !no_space_exempt(operation)
             && matches!(
                 &result,
-                Ok(_)
+                Ok((_, false))
                     | Err(ReadFailure::Operation(_))
                     | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
             )
@@ -1353,7 +1520,7 @@ impl LibraryState {
             return Err(notice.into_refusal().into());
         }
         match result {
-            Ok(value) => Ok(value),
+            Ok((value, _)) => Ok(value),
             Err(ReadFailure::Operation(error)) => Err(error),
             Err(ReadFailure::Caller(error)) => Err(error.into()),
             Err(ReadFailure::Internal(error)) => Err(error.into()),
@@ -1573,6 +1740,8 @@ pub struct LibraryInterfaces {
     #[builder(default = Arc::new(SystemClock))]
     pub clock: Arc<dyn Clock>,
     #[builder(default = None, setter(strip_option))]
+    pub person_time_zones: Option<Arc<dyn crate::PersonTimeZones>>,
+    #[builder(default = None, setter(strip_option))]
     pub rate_limits: Option<Arc<dyn RateLimitStore>>,
     #[builder(default = None, setter(strip_option))]
     pub hash_key: Option<HashKey>,
@@ -1673,6 +1842,7 @@ pub struct MembershipPage<'a> {
 }
 
 pub struct Write<'a> {
+    pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
     rate_limit_savepoint: Option<DatabaseTransaction>,
     deferred_agent_write_limit: Option<CallerError>,
@@ -1700,6 +1870,7 @@ pub struct Write<'a> {
     /// The space a held request may pass in, with what it carries.
     held_request: Option<(Uuid, HeldRequest)>,
     task_time: OnceLock<i64>,
+    time_lower_bound: AtomicI64,
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
@@ -1739,6 +1910,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
             .zip(task.holding_session_key.clone())
     {
         return ArrivalRoute::Session(sign_in, session);
+    }
+    // A take-back concerns the delivered result, even when the next attempt is unheld.
+    if item.kind == "not_me" && item.request_id.is_none() {
+        return ArrivalRoute::Agent;
     }
     if task.holder.is_none() && matches!(task.state.as_str(), "planned" | "working" | "waiting") {
         return ArrivalRoute::Task;
@@ -1854,10 +2029,16 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
+    /// Lets a read run the previews a write runs; nothing is recorded or committed.
+    pub(crate) fn preview(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
+        Self::new(state, transaction)
+    }
+
     fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
         Self {
             state,
             transaction,
+            keyed_write: None,
             operations: 0,
             created_spaces: HashSet::new(),
             opened_spaces: Mutex::new(BTreeSet::new()),
@@ -1874,6 +2055,7 @@ impl<'a> Write<'a> {
             stale_plan: AtomicBool::new(false),
             held_request: None,
             task_time: OnceLock::new(),
+            time_lower_bound: AtomicI64::new(i64::MIN),
             pick_clock: OnceCell::new(),
             first_authorized_caller: None,
             records: Vec::new(),
@@ -1900,8 +2082,19 @@ impl<'a> Write<'a> {
     }
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         let now = self.state.now_millis()?;
-        Ok(*self.task_time.get_or_init(|| now))
+        Ok(*self
+            .task_time
+            .get_or_init(|| now.max(self.time_lower_bound.load(Ordering::Relaxed))))
     }
+    pub(crate) fn hold_time_after(&self, end: i64) {
+        self.time_lower_bound
+            .fetch_max(end.saturating_add(1), Ordering::Relaxed);
+    }
+
+    pub(crate) fn time_is_fixed(&self) -> bool {
+        self.task_time.get().is_some()
+    }
+
     pub(crate) async fn pick_clock(&self) -> InterfaceResult<(DateTime<Utc>, i64)> {
         self.pick_clock
             .get_or_try_init(async || {
@@ -2037,7 +2230,28 @@ impl<'a> Write<'a> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        boxed(|| self.begin_operation_with_space(caller, operation, (target, None), subject)).await
+        boxed(|| {
+            self.begin_operation_with_space(caller, (operation, false), (target, None), subject)
+        })
+        .await
+    }
+
+    /// Begins a target-aware write after caller policy and space planning while deferring `allow_write`
+    /// so locked authority and role refresh can run before Host Entitlements.
+    pub(crate) async fn begin_operation_deferring_allowance(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+    ) -> InterfaceResult<Result<Option<String>, CallerError>> {
+        match boxed(|| {
+            self.begin_operation_with_space(caller, (operation, true), (target, None), None)
+        })
+        .await?
+        {
+            Ok(()) => Ok(Ok(self.planned_space.flatten().map(|id| id.to_string()))),
+            Err(refused) => Ok(Err(refused)),
+        }
     }
 
     pub(crate) async fn begin_add_member(
@@ -2048,7 +2262,7 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_with_space(
             caller,
-            WriteOperation::AddMember,
+            (WriteOperation::AddMember, false),
             (CallTarget::Space(reference), Some(checked)),
             None,
         )
@@ -2058,7 +2272,7 @@ impl<'a> Write<'a> {
     async fn begin_operation_with_space(
         &mut self,
         caller: &Caller,
-        operation: WriteOperation,
+        (operation, defer_explicit): (WriteOperation, bool),
         (target, checked): (CallTarget<'_>, Option<&TargetSpace>),
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
@@ -2098,7 +2312,7 @@ impl<'a> Write<'a> {
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = preapproved || defers_allowance(operation, subject);
+        let defer_allowance = defer_explicit || preapproved || defers_allowance(operation, subject);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -2379,6 +2593,11 @@ impl<'a> Write<'a> {
         Ok(allowed)
     }
 
+    /// The key claimed for this write, if its caller supplied one.
+    pub fn keyed_write(&self) -> Option<&KeyedWrite> {
+        self.keyed_write.as_ref()
+    }
+
     /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
     pub async fn removal_needs_fresh_sign_in(
         &self,
@@ -2590,8 +2809,13 @@ impl<'a> Write<'a> {
         caller: &Caller,
         new_agent: bool,
     ) -> InterfaceResult<Allowance> {
-        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First)
-            .await
+        self.ask_agent_sign_in_link(
+            caller,
+            new_agent,
+            JoinPass::First,
+            WriteOperation::JoinSpace,
+        )
+        .await
     }
 
     /// Asks only the caller policy when replaying a confirmed space-less sign-in continuation.
@@ -2600,7 +2824,30 @@ impl<'a> Write<'a> {
         caller: &Caller,
         new_agent: bool,
     ) -> InterfaceResult<Allowance> {
-        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat)
+        self.ask_agent_sign_in_link(
+            caller,
+            new_agent,
+            JoinPass::Repeat,
+            WriteOperation::JoinSpace,
+        )
+        .await
+    }
+
+    pub async fn begin_org_join(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First, WriteOperation::JoinOrg)
+            .await
+    }
+
+    pub async fn begin_org_join_repeat(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat, WriteOperation::JoinOrg)
             .await
     }
 
@@ -2609,12 +2856,14 @@ impl<'a> Write<'a> {
         caller: &Caller,
         new_agent: bool,
         pass: JoinPass,
+        operation: WriteOperation,
     ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
-        self.current_operation = Some(WriteOperation::JoinSpace);
+        self.join_new_agent = new_agent;
+        self.current_operation = Some(operation);
         let call = CallContext {
             caller,
-            operation: CallOperation::Write(WriteOperation::JoinSpace),
+            operation: CallOperation::Write(operation),
             target: CallTarget::None,
             space: None,
             person_add: None,
@@ -2628,9 +2877,7 @@ impl<'a> Write<'a> {
             .await?;
         if pass == JoinPass::First
             && !matches!(allowance, Allowance::Refused(_))
-            && let Err(error) = self
-                .allow_write(caller, WriteOperation::JoinSpace, None, None)
-                .await?
+            && let Err(error) = self.allow_write(caller, operation, None, None).await?
         {
             return match error {
                 CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
@@ -2989,10 +3236,10 @@ impl<'a> Write<'a> {
                     && (kind != crate::TASK_FLAGS_CHANGED || self.task_operation.is_none())
             })
             .cloned();
-        let operation = source
-            .as_ref()
-            .map(|record| record.operation)
-            .unwrap_or(self.task_operation()?);
+        let operation = match &source {
+            Some(record) => record.operation,
+            None => self.task_operation()?,
+        };
         self.record_kind_metadata(operation, kind, tenant, parts);
         if let Some(source) = source
             && let Some(record) = self.records.last_mut()
@@ -3291,6 +3538,10 @@ impl<'a> Write<'a> {
             .context("personal context erasure journal is not configured")
     }
 
+    pub(crate) fn erasure_entry_id(&self) -> Option<Uuid> {
+        self.erasure_records.first().map(|record| record.entry_id)
+    }
+
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
         self.erasure_records.push(record);
     }
@@ -3409,7 +3660,9 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddComment,
     AddExportContents,
+    AddFileTexts,
     AddFinding,
+    AddGoalUpdate,
     AddHomeOpen,
     AddMember,
     AddPerson,
@@ -3427,6 +3680,7 @@ pub enum WriteOperation {
     ArchiveSpace,
     AskApproval,
     AskQuestion,
+    AskSponsor,
     BindAgentSession,
     BindGoal,
     CancelTask,
@@ -3504,10 +3758,12 @@ pub enum WriteOperation {
     DropGoal,
     EditComment,
     EndAbandonedStores,
+    EraseKnowledge,
     FinishTask,
     HideHomeSuggestion,
     HideSetupCard,
     JoinGoal,
+    JoinOrg,
     JoinSpace,
     JoinSpaceAsOwner,
     LeaveSpace,
@@ -3519,12 +3775,15 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OkAgent,
     PassPersonRequest,
     ProposeGoal,
+    ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
+    RecordKnowledgeReads,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
     RecordStepUpOpener,

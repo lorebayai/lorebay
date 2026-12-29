@@ -61,6 +61,9 @@ order-note: "Refund #4821 · $640 · damaged in transit · approved by Aleksandr
 - 王小明 (xiaoming@rowanfield.example) checks orders shipped to Asia.
 - See [Refunds for partner orders shipped outside the EU before the holiday cutoff, archived](entry:refunds-partner-orders-archived).`;
 
+export const unclosedLinkAddress =
+  "https://partners.rowanfield.example/handbook/returns(v2";
+
 export const refundEntries = {
   "partial-refunds": {
     href: "/rowanfield/research/knowledge/policies/refunds/partial-refunds",

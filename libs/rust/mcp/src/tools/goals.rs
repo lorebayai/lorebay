@@ -504,7 +504,13 @@ pub(super) async fn approve(
         state,
         caller,
         (args, WriteOperation::ApproveGoal),
-        async |write, target| lorebay_core::approve_goal(write, caller, target, input).await,
+        async |write, target| match lorebay_core::approve_goal(write, caller, target, input).await?
+        {
+            ConfirmGoalOutcome::Done(goal) => Ok(*goal),
+            ConfirmGoalOutcome::Waiting(_) => Err(GoalError::Internal(anyhow::anyhow!(
+                "Agent approval cannot return waiting"
+            ))),
+        },
     )
     .await
 }
@@ -628,4 +634,85 @@ struct SpendArguments {
     unit: Option<String>,
     basis: Option<String>,
     as_of: Option<String>,
+}
+
+pub(super) async fn propose_change(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::ProposedGoalChange>()?;
+    for check in &mut input.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    if let Some(gate) = &mut input.gate {
+        gate.person = id_only(take(&mut gate.person));
+    }
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::ProposeGoalChange),
+        async |write, target| lorebay_core::propose_goal_change(write, caller, target, input).await,
+    )
+    .await
+}
+
+pub(super) async fn add_goal_update(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let mut input = args.ask_input::<lorebay_core::NewGoalUpdate>()?;
+    for check in &mut input.verified {
+        check.check = id_only(take(&mut check.check));
+    }
+    for result in &mut input.results {
+        result.task = task_id_only(take(&mut result.task));
+    }
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::AddGoalUpdate, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let report = Box::pin(lorebay_core::add_goal_update(
+            write,
+            caller,
+            goal,
+            input.clone(),
+        ))
+        .await?;
+        let outcome = recorded(report.id);
+        Ok::<_, ToolError>((report, outcome))
+    })
+    .await?;
+    let report = match written {
+        Written::First(report) => report,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_goal_update(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(report))
+}
+
+pub(super) async fn history(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    value(
+        lorebay_core::get_goal_history(
+            state,
+            caller,
+            PursuitTarget {
+                path_space: None,
+                goal_id: &goal_id,
+            },
+            args.goal_history(),
+        )
+        .await?,
+    )
 }

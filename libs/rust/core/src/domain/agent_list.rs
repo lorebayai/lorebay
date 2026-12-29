@@ -131,10 +131,15 @@ pub struct AgentTaskSummary {
 /// Core facts derived for one candidate agent.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "admission, first-space progress and wait ownership are independent facts"
+)]
 pub struct AgentListItemFacts {
     pub spaces: AgentSpacesSummary,
     pub tasks: AgentTaskSummary,
     pub pending_join_approval: bool,
+    pub awaiting_first_space: bool,
     pub waiting_on_you: bool,
     pub waiting_on: bool,
     pub waiting_on_id: Option<String>,
@@ -373,7 +378,7 @@ async fn load_named_agent_facts(
     (catalog, agent_ids): (&SpaceCatalog, &[Uuid]),
     snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
 ) -> Result<HashMap<Uuid, AgentListItemFacts>, AgentListError> {
-    if agent_ids.is_empty() || catalog.ids.is_empty() {
+    if agent_ids.is_empty() {
         return Ok(HashMap::new());
     }
     let (mut facts, waiting_people) =
@@ -478,7 +483,7 @@ async fn load_space_catalog(
     })
 }
 
-async fn load_findable_ids(
+pub(crate) async fn load_findable_ids(
     tx: &DatabaseTransaction,
     tenant: &str,
     (reader_id, reader_ids, token_space): (Uuid, &HashSet<Uuid>, Option<Uuid>),
@@ -607,6 +612,7 @@ async fn collect_agent_facts(
 ) -> Result<(HashMap<Uuid, AgentListItemFacts>, HashMap<Uuid, Uuid>), AgentListError> {
     let mut facts: HashMap<Uuid, AgentListItemFacts> = HashMap::new();
     apply_membership_facts(tx, catalog, agent_ids, &mut facts).await?;
+    apply_org_join_facts(tx, reader.1, catalog, agent_ids, &mut facts).await?;
     let leads = apply_task_facts(tx, catalog, agent_ids, snapshot, &mut facts).await?;
     let waiting = apply_request_facts(
         tx,
@@ -1118,7 +1124,7 @@ fn map_resolved_agent_request(
                 .unwrap_or_default(),
             sponsor,
         },
-        RequestAsker::Person { id, name } => ResolvedRequestAsker::Person { id, name },
+        RequestAsker::Person { id, name, .. } => ResolvedRequestAsker::Person { id, name },
     };
     Ok(ResolvedAgentRequest {
         id: item.id,
@@ -1156,4 +1162,35 @@ fn unknown_sponsor() -> AgentListError {
 fn unknown_space() -> AgentListError {
     let detail = message!(messages, "core-validation-failed-agent-filter-space");
     invalid_filter("space", detail)
+}
+
+async fn apply_org_join_facts(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    catalog: &SpaceCatalog,
+    agent_ids: &[Uuid],
+    facts: &mut HashMap<Uuid, AgentListItemFacts>,
+) -> Result<(), AgentListError> {
+    if caller.token_space().is_some() {
+        return Ok(());
+    }
+    let rows = crate::repository::AgentOrgJoinRepository::builder()
+        .connection(tx)
+        .build()
+        .for_agents(require_stored_id(&caller.tenant_id)?, agent_ids)
+        .await?;
+    let memberships = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .for_agents_in_spaces(&catalog.ids, agent_ids)
+        .await?;
+    for row in rows {
+        let fact = facts.entry(row.agent_id).or_default();
+        fact.pending_join_approval |= row.state == "pending";
+        fact.awaiting_first_space = row.state == "admitted"
+            && !memberships.iter().any(|member| {
+                member.agent_id == Some(row.agent_id) && member.admitted_at.is_some()
+            });
+    }
+    Ok(())
 }

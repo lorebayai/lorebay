@@ -24,6 +24,7 @@ import {
   taskUploadAddOnly,
   taskUploadFailed,
   taskUploadSecretRefusal,
+  taskUploadRenamed,
   taskUploadSending,
 } from "../../../../sample/task-uploads";
 import { TaskStory } from "../../../../sample/task-story";
@@ -146,6 +147,19 @@ export const AddFileSending: Story = {
 export const AddFileSendingPhone: Story = {
   name: "Add a file · Sending on a phone",
   args: { state: "working", phone: true, adding: taskUploadSending },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: openFilesTab,
+};
+
+export const AddFileRenamed: Story = {
+  name: "Add a file · Renamed",
+  args: { state: "working", adding: taskUploadRenamed },
+  play: openFilesTab,
+};
+
+export const AddFileRenamedPhone: Story = {
+  name: "Add a file · Renamed on a phone",
+  args: { state: "working", phone: true, adding: taskUploadRenamed },
   globals: { viewport: { value: "phone", isRotated: false } },
   play: openFilesTab,
 };

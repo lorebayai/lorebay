@@ -12,6 +12,8 @@ if [[ "${RENDERER_PREBUILT:-}" == true ]] && git diff --quiet HEAD^1 -- Dockerfi
   trap 'rm -rf -- "$prebuilt"' EXIT
   "${build[@]}" --target pdfium --output "type=local,dest=$prebuilt" ../../..
   cp ../../../target/debug/lorebay-renderer "$prebuilt/"
+  RELEASE_TARGET="$(rustc -vV | sed -n 's/^host: //p')" python3 -B ../../../.moon/release.py notices libs/rust/renderer
+  cp ../../../target/release-archives/*/lorebay-renderer/THIRD-PARTY-NOTICES.txt "$prebuilt/"
   # A named context replaces the stage of the same name, so the runtime stage stays as shipped.
   image+=(--build-context "build=$prebuilt")
 fi

@@ -148,6 +148,8 @@ task-goal-not-in-force-change-dropped-unknown-reason = Nothing changed. { $goal 
 }: '{ $reason }'.
 task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.
     .title = Task not abandoned
+task-sponsor-not-quiet = This task is no longer quiet.
+task-sponsor-unavailable = You can no longer ask this agent’s sponsor about this task.
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.
     .title = Other sponsor
 task-taken = { $person } took { $task }, so only { $person }'s agents can claim it.
@@ -209,9 +211,11 @@ task-result-section = { $section ->
 }
 task-review-open = { $task }'s result already waits on { $reviewer } ({ $request }).
     .title = Review already open
+task-review-unassigned = No one else can review here yet
 task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ $request }).
 task-reviewer-swapped = { $named } can't review their own task's result, so { $reviewer } was asked.
 task-reviewer-swapped-none = { $named } can't review their own task's result, and no one else can yet.
+task-reviewer-returned = You named { $named }. { $reviewer } was asked because they sent the last version back.
 verified-item-not-found = Verified item not found
 
 task-goal-proposed-flag = { $goal } is not started: agents wait until { $owner } approves it.
@@ -223,6 +227,9 @@ task-goal-proposed-refusal = { $action ->
 } { $reason }
 
 work-end-became-viewer = { $name } became a Viewer of { $space }
+work-end-member-left = { $name } left { $place }
+work-end-member-removed = { $name } was removed from { $place }
+work-end-member-removed-by = { $name } was removed from { $place } by { $actor }
 work-end-nothing-recorded = Ended without a result: nothing recorded for { $count } { $unit }
 work-end-disconnected = disconnected by { $name }
 work-end-dropped-from-plan = dropped from { $agent }'s plan

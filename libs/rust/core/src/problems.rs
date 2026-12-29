@@ -385,7 +385,8 @@ impl SpaceAccessError {
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
-            | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
+            | Self::CommentRemovalRoleRequired { .. }
+            | Self::KnowledgeEraseRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
             Self::RelayNotAllowed(_) => (self.code(), 403, "Relay not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             Self::StalePlan => return Some(server_timeout()),
@@ -773,6 +774,8 @@ impl crate::GoalError {
                 ("goal.check_changed", 409, "Check changed")
             }
             Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
+            Self::ChangeStale { .. } => ("goal.change_stale", 409, "Change stale"),
+            Self::GatesOwnerOnly(_) => ("goal.gates_owner_only", 403, "Gates owner only"),
             Self::NeedsClick(_) => ("caller.browser_only", 403, "Browser required"),
             Self::NotJoined(_) => ("goal.not_joined", 409, "Not joined"),
             Self::NotReady(_) => ("goal.not_ready", 409, "Goal not ready"),
@@ -820,7 +823,17 @@ impl crate::PersonRequestError {
                 problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
-            Self::ProposalChanged { proposal } => proposal_changed_problem(proposal),
+            Self::GoalVersionChanged { .. } => Some(refusal(
+                "goal.version_changed",
+                409,
+                "Version changed",
+                1,
+                self.message(),
+            )),
+            Self::ProposalChanged {
+                proposal,
+                difference,
+            } => proposal_changed_problem(proposal, difference),
             _ => None,
         }
     }
@@ -836,7 +849,10 @@ pub fn mark_general_role_refusal(problem: &mut Problem) {
     }
 }
 
-fn proposal_changed_problem(proposal: &KnowledgeProposal) -> Option<Problem> {
+fn proposal_changed_problem(
+    proposal: &KnowledgeProposal,
+    difference: &[String],
+) -> Option<Problem> {
     let mut value = serde_json::to_value(proposal).ok()?;
     let object = value.as_object_mut()?;
     for field in ["created_at", "revised_at", "decided_at"] {
@@ -844,6 +860,9 @@ fn proposal_changed_problem(proposal: &KnowledgeProposal) -> Option<Problem> {
             let formatted = serde_json::to_value(ApiTime::from_millis(millis)?).ok()?;
             object.insert(field.to_owned(), formatted);
         }
+    }
+    if !difference.is_empty() {
+        object.insert("difference".into(), json!(difference));
     }
     let mut problem = refusal(
         "knowledge.proposal_changed",

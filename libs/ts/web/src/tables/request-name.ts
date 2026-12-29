@@ -15,7 +15,21 @@ export function requestAskerName(
   const name = request.requester_agent_name;
   const sponsor =
     request.asker?.kind === "agent" ? request.asker.sponsor : undefined;
-  return name ? agentName(t, name, sponsor, reader) : request.requested_by;
+  // Titles and lists stay bare; the request page marks the line that names the asker.
+  const bare = sponsor && { id: sponsor.id, name: sponsor.name };
+  return name ? agentName(t, name, bare, reader) : request.requested_by;
+}
+
+/** Counts the Knowledge changes left to decide, or every change once none is. */
+export function knowledgeChangeCount(proposals: readonly unknown[]) {
+  const open = proposals.filter(
+    (proposal) =>
+      typeof proposal === "object" &&
+      proposal !== null &&
+      "status" in proposal &&
+      proposal.status === "pending",
+  );
+  return open.length || proposals.length;
 }
 
 /** Names a Knowledge Proposal request by its readable target's path, or a batch by its source task or, with none, its asker. */
@@ -24,15 +38,22 @@ export function knowledgeProposalName(
   request: RequestAsker & {
     target: { path: string } | null;
     proposals: readonly unknown[];
+    words?: object | null;
     task: { key: string } | null;
   },
   reader?: string,
 ): string {
+  const erasedAt =
+    request.words && "erased_at" in request.words
+      ? request.words.erased_at
+      : undefined;
+  if (request.proposals.length === 0 && typeof erasedAt === "string")
+    return erasedKnowledgeName(t, erasedAt);
   if (request.target)
     return t("web.requests.name.knowledgeTarget", {
       path: request.target.path,
     });
-  const count = request.proposals.length;
+  const count = knowledgeChangeCount(request.proposals);
   if (request.task)
     return t("web.requests.name.knowledgeChangesFrom", {
       count,
@@ -82,4 +103,8 @@ export function isAgentJoinRequest(request: {
     request.resolution?.decision === "ok_agent" ||
     request.resolution?.decision === "decline_agent"
   );
+}
+
+export function erasedKnowledgeName(t: Translate, at: string): string {
+  return t("web.requests.name.erased", { date: new Date(at) });
 }

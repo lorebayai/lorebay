@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Display;
 use std::iter;
 use std::slice::from_ref;
 
@@ -19,7 +20,8 @@ use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
 use crate::repository::{GoalSpendReportRepository, TaskRepository, unique_uuids};
 use crate::{Caller, LibraryState, PersonRef, messages};
 
-pub(in crate::domain) fn amount(amount: f64, unit: &str) -> String {
+/// Preserves the amount's displayed precision, with USD as dollars and other units after it.
+pub fn amount(amount: impl Display, unit: &str) -> String {
     if unit.eq_ignore_ascii_case("usd") {
         format!("${amount}")
     } else {
@@ -160,6 +162,7 @@ fn figures(
             PersonRef {
                 id: agent.id,
                 name: agent.name.clone(),
+                former: false,
             },
         );
         figures.entry(row.goal_id).or_default().push(figure);
@@ -322,7 +325,9 @@ pub(super) async fn preview(
         .remove(&goal.id)
         .ok_or_else(|| anyhow::anyhow!("Missing goal spend"))?;
     let mut lines = vec![spend.words];
-    lines.extend(spend.other_units.into_iter().map(|unit| unit.words));
+    if spend.budget.is_some() {
+        lines.extend(spend.other_units.into_iter().map(|unit| unit.words));
+    }
     lines.extend(
         spend
             .figures

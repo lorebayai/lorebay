@@ -30,7 +30,7 @@ pub use task_time::*;
 pub use sweep::{
     ArchivedWriteCase, Ledger as IsolationLedger, WriteDriver as IsolationWriteDriver,
     WriteEvidence as IsolationWriteEvidence, WriteResult as IsolationWriteResult,
-    run as run_isolation_sweep,
+    run as run_isolation_sweep, run_with_peer_org as run_isolation_sweep_with_peer,
 };
 
 mod conformance;

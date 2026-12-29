@@ -24,7 +24,7 @@ import {
   type InboxRequestDetail,
   type NotMe,
 } from "../../api/requests";
-import { withdrawKnowledgeProposal } from "../../api/knowledge";
+import { readKnowledge, withdrawKnowledgeProposal } from "../../api/knowledge";
 import { getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
@@ -143,6 +143,7 @@ const intentSchema = z.discriminatedUnion("kind", [
     bound: z.record(z.string(), z.unknown()),
     fields,
     undo: z.boolean().optional(),
+    deadline: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal("mark"),
@@ -387,6 +388,36 @@ async function updateDestination(
   }
 }
 
+async function approvedKnowledgeText(
+  scope: InboxScope,
+  { not_me: target, space }: z.output<typeof getInboxUpdate.answer>,
+) {
+  if (
+    !space ||
+    target?.state !== "available" ||
+    target.operation !== "not_me_knowledge" ||
+    target.version === undefined
+  )
+    return;
+  try {
+    const entry = await call(readKnowledge, {
+      namespace: scope.namespaceId,
+      space: space.id,
+      entry: target.entry.id,
+      r: target.version,
+    });
+    if (entry.version === target.version) {
+      return { summary: entry.summary, content: entry.content };
+    }
+  } catch (error) {
+    if (!(
+      error instanceof WebApiError &&
+      [402, 403, 404, 410].includes(error.status)
+    ))
+      throw error;
+  }
+}
+
 const takeBackSchema = z.strictObject({
   space: z.uuidv7(),
   request: z.uuidv7(),
@@ -443,10 +474,19 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
                 throw error;
               },
             );
-      const destination = navigation
-        ? await updateDestination(scope, update, access.namespace.slug)
-        : undefined;
-      return { kind: "update" as const, update, navigation, destination };
+      const [destination, approvedText] = navigation
+        ? await Promise.all([
+            updateDestination(scope, update, access.namespace.slug),
+            approvedKnowledgeText(scope, update),
+          ])
+        : [];
+      return {
+        kind: "update" as const,
+        update,
+        navigation,
+        destination,
+        approvedText,
+      };
     }
     const canRead =
       !input.request.space ||
@@ -644,7 +684,8 @@ async function prepareDecision(
     undo &&
     (operation !== "answer_request" ||
       row.hold?.kind !== "pick" ||
-      row.hold.state !== "held")
+      row.hold.state !== "held" ||
+      (intent.deadline !== undefined && row.hold.deadline !== intent.deadline))
   )
     changed();
 
@@ -886,6 +927,7 @@ async function prepareDecision(
         targetWrites.decline_goal,
         targetWrites.decline_goal.input.parse({
           ...goal,
+          version: bound.version,
           reason: reason || undefined,
         }),
       );

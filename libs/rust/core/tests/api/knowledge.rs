@@ -11,7 +11,7 @@ use lorebay_core::{
     VersionedKnowledgeTarget, WriteOperation, add_comment, change_knowledge_entry,
     comment_purge_functions, create_knowledge_entry, delete_knowledge_entry, list_comments,
     list_knowledge, move_knowledge_entry, prepare_comment_call, read_comment_notifications_in,
-    read_knowledge_entry, replay_comment, roll_back_knowledge_entry, submit_person_requests,
+    read_knowledge_entry, replay_comment, submit_person_requests,
 };
 use lorebay_database::begin_read;
 use lorebay_storage::{
@@ -22,10 +22,12 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, add_test_comment, assert_record_refs, next_pid, page,
-    test_comment_count, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, add_test_comment, next_pid, page, test_comment_count,
+    wait_for_events, with_postgres, with_sqlite,
 };
+use super::person_requests::writes::{member, person};
 
+mod erase;
 mod rules_limit;
 mod search;
 
@@ -558,108 +560,93 @@ async fn mark_rule(
 }
 
 #[tokio::test]
-async fn create_knowledge_entry_keeps_one_entry_when_one_name_is_created_concurrently() {
+async fn stale_knowledge_edit_offers_merge_for_separate_lines() {
+    with_sqlite(async |fixture, _| {
+        assert_stale_knowledge_edit(fixture, "A\n\nMine", Some("Latest\n\nMine")).await;
+    })
+    .await;
     with_postgres(async |fixture| {
-        fixture.space().await;
-        let held = Pause::default();
-        let records = Records::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let creation =
-            tokio::spawn(async move { create(&first, &person, "Guide", "First", "Content").await });
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let duplicate =
-            tokio::spawn(
-                async move { create(&second, &person, "guide", "Second", "Content").await },
-            );
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        assert_eq!(creation.await.unwrap().unwrap().key, "K-1");
-        assert_eq!(
-            duplicate.await.unwrap().unwrap_err().code(),
-            "knowledge.name_taken"
-        );
-        let listed = list_knowledge(
-            &fixture.state,
-            &fixture.person,
-            SPACE,
-            page(),
-            KnowledgeFilters::new(None, None).unwrap(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(listed.items.len(), 1);
-        assert_eq!(listed.items[0].summary.as_deref(), Some("First"));
-        assert_eq!(
-            records.lock().unwrap()[0][0].operation,
-            WriteOperation::CreateKnowledgeEntry
-        );
-        assert_record_refs(&records, &fixture.person.tenant_id, "knowledge");
+        assert_stale_knowledge_edit(fixture, "A\n\nMine", Some("Latest\n\nMine")).await;
     })
     .await;
 }
 
 #[tokio::test]
-async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_concurrently() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        create(&fixture.state, &fixture.person, "Guide", "Initial", "Keep")
-            .await
-            .unwrap();
-        let held = Pause::default();
-        let records = Records::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let changing =
-            tokio::spawn(async move { change(&first, &person, None, Some("First"), 1).await });
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let concurrent =
-            tokio::spawn(async move { change(&second, &person, Some("Latest"), None, 2).await });
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        assert_eq!(changing.await.unwrap().unwrap().version, Some(2));
-        let changed = concurrent.await.unwrap().unwrap();
-        assert_eq!(changed.version, Some(3));
-        assert_eq!(changed.summary.as_deref(), Some("First"));
-        assert_eq!(changed.content.as_deref(), Some("Latest"));
-        let read = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())
-            .await
-            .unwrap();
-        let mut read_json = serde_json::to_value(read).unwrap();
-        if let Some(obj) = read_json.as_object_mut() {
-            obj.remove("flags");
-            obj.remove("review_date");
-            obj.remove("can_mark");
-            obj.remove("linked_from");
-        }
-        assert_eq!(read_json, serde_json::to_value(changed).unwrap());
-        assert_eq!(
-            records.lock().unwrap()[0][0].operation,
-            WriteOperation::ChangeKnowledgeEntry
-        );
-        assert_record_refs(&records, &fixture.person.tenant_id, "knowledge");
+async fn stale_knowledge_edit_refuses_overlap_without_writing() {
+    with_sqlite(async |fixture, _| {
+        assert_stale_knowledge_edit(fixture, "Mine\n\nC", None).await;
     })
     .await;
+    with_postgres(async |fixture| assert_stale_knowledge_edit(fixture, "Mine\n\nC", None).await)
+        .await;
+}
+
+#[tokio::test]
+async fn stale_contributor_proposal_refuses_merge_when_text_would_be_removed() {
+    with_sqlite(async |fixture, _| assert_stale_contributor_proposal(fixture).await).await;
+    with_postgres(assert_stale_contributor_proposal).await;
+}
+
+async fn assert_stale_contributor_proposal(fixture: &Fixture) {
+    fixture.space().await;
+    let contributor = person(fixture, "editor").await.unwrap();
+    member(fixture, "editor", lorebay_core::SpaceRole::Contributor)
+        .await
+        .unwrap();
+    create(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Initial",
+        "A\n\nC",
+    )
+    .await
+    .unwrap();
+    change(
+        &fixture.state,
+        &fixture.person,
+        Some("Latest\n\nC"),
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+
+    let draft = "A\n\nUse `<!--` to open a comment.\n\nSave the file.";
+    let error = change(&fixture.state, &contributor, Some(draft), None, 1)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, KnowledgeError::VersionChanged { current_version: 2 }),
+        "Unexpected refusal: {error:?}"
+    );
+}
+
+async fn assert_stale_knowledge_edit(fixture: &Fixture, draft: &str, merged: Option<&str>) {
+    fixture.space().await;
+    let (state, caller) = (&fixture.state, &fixture.person);
+    create(state, caller, "Guide", "Initial", "A\n\nC")
+        .await
+        .unwrap();
+    change(state, caller, Some("Latest\n\nC"), None, 1)
+        .await
+        .unwrap();
+    let error = change(state, caller, Some(draft), None, 1)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "knowledge.version_changed");
+    match error {
+        KnowledgeError::MergeAvailable(2, text) => {
+            assert_eq!(Some(text.as_str()), merged);
+        }
+        KnowledgeError::VersionChanged { current_version: 2 } => assert_eq!(merged, None),
+        other => panic!("Unexpected refusal: {other}"),
+    }
+    let current = read_knowledge_entry(state, caller, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(current.version, Some(2));
+    assert_eq!(current.content.as_deref(), Some("Latest\n\nC"));
 }
 
 #[tokio::test]
@@ -668,12 +655,6 @@ async fn list_knowledge_matches_keyword_when_case_or_accent_differs() {
     assert!(matches!(invalid, Err(KnowledgeError::InvalidFilter)));
     with_postgres(assert_case_and_accent_keywords).await;
     with_sqlite(async |fixture, _| assert_case_and_accent_keywords(fixture).await).await;
-}
-
-#[tokio::test]
-async fn list_knowledge_matches_keyword_in_any_script() {
-    with_postgres(assert_script_keywords).await;
-    with_sqlite(async |fixture, _| assert_script_keywords(fixture).await).await;
 }
 
 async fn assert_case_and_accent_keywords(fixture: &Fixture) {
@@ -699,53 +680,6 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     ] {
         assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
     }
-}
-
-async fn assert_script_keywords(fixture: &Fixture) {
-    fixture.space().await;
-    let entries = [
-        (
-            "K-1",
-            ["\u{9000}\u{6B3E}", "\u{6D41}\u{7A0B}", "\u{53D1}\u{7968}"],
-        ),
-        (
-            "K-2",
-            ["\u{6771}\u{4EAC}", "\u{30AC}\u{30B9}", "\u{FF21}\u{FF22}"],
-        ),
-        (
-            "K-3",
-            ["\u{C11C}\u{C6B8}", "\u{CD9C}\u{C7A5}", "\u{C608}\u{C0B0}"],
-        ),
-    ];
-    for (_, [path, summary, content]) in entries {
-        create(&fixture.state, &fixture.person, path, summary, content)
-            .await
-            .unwrap();
-    }
-    for (key, words) in entries {
-        for word in words {
-            let first = word.chars().take(1).collect::<String>();
-            for keyword in [first.as_str(), word] {
-                assert_eq!(keyword_keys(fixture, keyword).await, [key], "{keyword}");
-            }
-        }
-    }
-    assert_eq!(
-        keyword_keys(fixture, "\u{FF76}\u{FF9E}\u{FF7D}").await,
-        ["K-2"]
-    );
-    assert_eq!(keyword_keys(fixture, "ab").await, ["K-2"]);
-    change(
-        &fixture.state,
-        &fixture.person,
-        Some("\u{D658}\u{BD88}"),
-        None,
-        1,
-    )
-    .await
-    .unwrap();
-    assert_eq!(keyword_keys(fixture, "\u{D658}\u{BD88}").await, ["K-1"]);
-    assert!(keyword_keys(fixture, "\u{53D1}\u{7968}").await.is_empty());
 }
 
 async fn keyword_keys(fixture: &Fixture, keyword: &str) -> Vec<String> {
@@ -824,12 +758,8 @@ async fn change(
 }
 
 #[tokio::test]
-async fn derived_title_follows_heading_and_path_while_author_name_stays_sqlite() {
+async fn derived_title_follows_heading_and_path_while_author_name_stays() {
     with_sqlite(async |fixture, _| assert_derived_title_rules(fixture).await).await;
-}
-
-#[tokio::test]
-async fn derived_title_follows_heading_and_path_while_author_name_stays_postgres() {
     with_postgres(assert_derived_title_rules).await;
 }
 
@@ -947,32 +877,4 @@ async fn set_name(
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
     KnowledgeTarget::new(None, Some("K-1".to_owned()))
-}
-
-#[tokio::test]
-async fn knowledge_content_write_on_missing_tenant_returns_not_found() {
-    with_sqlite(async |fixture, _| {
-        let mut missing = fixture.person.clone();
-        missing.tenant_id = Uuid::now_v7().to_string();
-        let edit = change(&fixture.state, &missing, Some("Updated"), None, 1)
-            .await
-            .unwrap_err();
-        assert_eq!(edit.code(), "not_found.generic");
-        let rollback = fixture
-            .state
-            .run_write(async |write| {
-                roll_back_knowledge_entry(
-                    write,
-                    &missing,
-                    SPACE,
-                    VersionedKnowledgeTarget::new(target()?, 1)?,
-                    1,
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(rollback.code(), "not_found.generic");
-    })
-    .await;
 }

@@ -71,6 +71,7 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
                     .add(Column::ClaimedUntil.lt(now)),
             )
             .filter(Column::Id.is_not_in(skipped.iter().copied()))
+            .order_by(Column::RenditionKind.eq("extract"), Order::Desc)
             .order_by(Column::RenditionKind.eq("still"), Order::Desc)
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
@@ -158,10 +159,29 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
         job: &Model,
         (now, until): (DateTimeWithTimeZone, DateTimeWithTimeZone),
     ) -> Result<(), DbErr> {
+        self.release_until(job.id, job.attempts - 1, (now, until))
+            .await
+    }
+
+    /// Spaces a counted extract attempt until `until` while clearing its active claim fields.
+    pub async fn space_attempt(
+        &self,
+        job: &Model,
+        (now, until): (DateTimeWithTimeZone, DateTimeWithTimeZone),
+    ) -> Result<(), DbErr> {
+        self.release_until(job.id, job.attempts, (now, until)).await
+    }
+
+    async fn release_until(
+        &self,
+        id: Uuid,
+        attempts: i16,
+        (now, until): (DateTimeWithTimeZone, DateTimeWithTimeZone),
+    ) -> Result<(), DbErr> {
         self.update(
-            job.id,
+            id,
             ActiveModel {
-                attempts: Set(job.attempts - 1),
+                attempts: Set(attempts),
                 attempt_id: Set(None),
                 location: Set(None),
                 grant_hash: Set(None),
@@ -257,6 +277,15 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
     pub async fn delete_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_extract_for_version(&self, version_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::VersionId.eq(version_id))
+            .filter(Column::RenditionKind.eq("extract"))
             .exec(self.connection)
             .await?;
         Ok(())

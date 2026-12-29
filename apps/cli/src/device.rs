@@ -7,7 +7,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::signal::ctrl_c;
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 
@@ -25,7 +25,7 @@ use crate::http::{
 };
 use crate::links::authority;
 use crate::login::open_browser;
-use crate::output::{self, Outcome};
+use crate::output::{self, AfterOutput, Outcome};
 
 pub(crate) async fn login(
     store: &Store,
@@ -59,21 +59,32 @@ pub(crate) async fn login(
     let request = start(&http, &metadata, device_name.as_deref()).await?;
     on_bases(&bases, &request.verification_uri)?;
     on_bases(&bases, request.verification_uri_complete.expose())?;
+    let complete = complete_with_namespace(
+        request.verification_uri_complete.expose(),
+        store.namespace.as_deref(),
+    )?;
     let deadline = started
         .checked_add(Duration::from_secs(request.expires_in))
         .ok_or_else(invalid_request)?;
     show_code(
         &request.verification_uri,
-        request.verification_uri_complete.expose(),
+        &complete,
         request.user_code.expose(),
     )?;
     if !no_browser {
-        open_browser(request.verification_uri_complete.expose().clone());
+        open_browser(complete);
     }
     let tokens = tokio::select! {
         result = timeout_at(deadline, poll(&http, &metadata, &request, &bases)) =>
             result.map_err(|_| expired(&bases.web))??,
-        _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
+        _ = ctrl_c() => {
+            let detail = if cancel(&http, &metadata, &request, end_limit).await {
+                "Sign-in cancelled."
+            } else {
+                "Stopped waiting for sign-in. The server didn't confirm cancellation. Don't confirm the link in your browser."
+            };
+            return Err(Failure::local(CLI_CANCELLED, detail));
+        }
     };
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
     sign_in.commands = commands;
@@ -132,6 +143,25 @@ struct DeviceRequest {
     expires_in: u64,
     #[serde(default = "default_interval")]
     interval: u64,
+}
+
+async fn cancel(
+    http: &Http,
+    metadata: &Metadata,
+    request: &DeviceRequest,
+    limit: Duration,
+) -> bool {
+    let Some(endpoint) = metadata.device_authorization_endpoint.as_ref() else {
+        return false;
+    };
+    let form = [
+        (CLIENT_ID_FIELD, CLIENT_ID),
+        (DEVICE_CODE, request.device_code.expose().as_str()),
+    ];
+    matches!(
+        timeout(limit, http.client.delete(endpoint).form(&form).send()).await,
+        Ok(Ok(response)) if response.status().is_success()
+    )
 }
 
 async fn start(http: &Http, metadata: &Metadata, name: Option<&str>) -> Result<DeviceRequest> {
@@ -270,7 +300,7 @@ async fn save_named(
     match name_and_save(store, http, sign_in).await {
         Ok((mut outcome, replaced)) => {
             let ending = Ending::builder().replaced(replaced).limit(end_limit);
-            outcome.ending = Some(ending.build());
+            outcome.ending = Some(AfterOutput::EndSignIns(ending.build()));
             Ok(outcome)
         }
         Err(error) => {
@@ -348,6 +378,15 @@ impl Ending {
         }
         Ok(())
     }
+}
+
+fn complete_with_namespace(complete: &str, namespace: Option<&str>) -> Result<String> {
+    let Some(namespace) = namespace.filter(|value| !value.is_empty()) else {
+        return Ok(complete.to_owned());
+    };
+    let mut url = Url::parse(complete).map_err(|_| invalid_request())?;
+    url.query_pairs_mut().append_pair("namespace", namespace);
+    Ok(url.into())
 }
 
 fn default_interval() -> u64 {

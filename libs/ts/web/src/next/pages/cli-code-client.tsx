@@ -8,6 +8,7 @@ import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import {
   CliCodeLapsedView,
+  CliCodeUsedView,
   CliCodeView,
   CliNotSignedInView,
   CliSignInView,
@@ -33,6 +34,7 @@ type Request = {
   email?: string;
   expires: string;
   step?: CliStep;
+  initialNamespace?: string;
   namespaces: readonly CliNamespace[];
   action: (
     previous: CliCodeResult | null,
@@ -43,6 +45,11 @@ type Request = {
 export function CliCodeLapsed() {
   useStripCode();
   return <CliCodeLapsedView />;
+}
+
+export function CliCodeUsed() {
+  useStripCode();
+  return <CliCodeUsedView />;
 }
 
 type Locked = { detail?: string; retryAt?: string };
@@ -70,6 +77,7 @@ function CliDecision({
   device,
   email,
   expires,
+  initialNamespace,
   namespaces,
   step,
   action,
@@ -84,7 +92,9 @@ function CliDecision({
   const [namespace, setNamespace] = useState(
     () =>
       namespaces.find(({ id }) => id === result?.draft?.namespace)?.id ??
-      (namespaces.length === 1 ? (namespaces[0]?.id ?? "") : ""),
+      (namespaces.length === 1
+        ? (namespaces[0]?.id ?? "")
+        : (initialNamespace ?? "")),
   );
   const native = !hydrated && namespaces.length > 1;
   const onConfirm = () => {};
@@ -97,6 +107,8 @@ function CliDecision({
         ) : (
           <CliNotSignedInView step={step} />
         )
+      ) : result?.code === "sign_in.already_used" ? (
+        <CliCodeUsedView />
       ) : result?.code === "not_found.generic" ? (
         <CliCodeLapsedView />
       ) : (

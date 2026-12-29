@@ -21,6 +21,8 @@ import {
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
 import type { RecordPinState } from "../../server/record-pin-read";
+import { useDraftMoveHold } from "../../shell/hold-move";
+import { useForgetOnLeave } from "../../shell/kept-draft";
 import { refreshPage, useAppNavigate } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 import {
@@ -33,6 +35,7 @@ import {
   type TaskLiveViewProps,
 } from "../../views/spaces/outlines/task-live-view/task-live-view";
 import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/model";
+import { useTaskRequestDrafts } from "../../views/spaces/tasks/task-page/use-task";
 import { saveLiveViewChoiceAction } from "../actions/view-choice";
 import { CurrentLiveView } from "../layouts/current-namespace";
 import { spaceFileHref } from "./files-data";
@@ -123,6 +126,14 @@ export function TaskLiveClient({
   clock: pageClock,
 }: TaskLiveClientProps) {
   const t = useTranslations();
+  const requestDrafts = useTaskRequestDrafts(
+    scene.spaceId,
+    detail.task_id,
+    Boolean(space.closed),
+  );
+  useDraftMoveHold(
+    Object.values(requestDrafts[0]).some(({ text }) => Boolean(text.trim())),
+  );
   const router = useRouter();
   const navigate = useAppNavigate();
   const context = useContext(CurrentLiveView);
@@ -374,6 +385,29 @@ export function TaskLiveClient({
     own.flatMap(({ id, status }) => (status === "pending" ? [id] : [])),
   );
 
+  const openAnswerIds = canAct
+    ? own
+        .filter(
+          (entry) =>
+            entry.kind === "question" &&
+            entry.status === "pending" &&
+            entry.decisions.some(
+              ({ operation }) => operation === "answer_request",
+            ),
+        )
+        .map(({ id }) => id)
+    : [];
+  useForgetOnLeave(
+    Object.entries(requestDrafts[0]).flatMap(([id, draft]) =>
+      draft.text.trim() &&
+      (draft.kind === "answer" || draft.wasReadOnly) &&
+      !(draft.kind === "answer"
+        ? openAnswerIds.includes(id) || decision.lostReplies.has(id)
+        : waits.some(({ id: waitId }) => waitId === id))
+        ? [id]
+        : [],
+    ),
+  );
   const links = useMemo(() => {
     const route = (name: "task" | "task_live" | "request", key: string) =>
       sceneRouteHref(webBase, scene, name, key);
@@ -526,6 +560,7 @@ export function TaskLiveClient({
     request && (
       <LiveRequest
         key={request.id}
+        drafts={requestDrafts}
         variant={variant}
         requestHref={links.request(request.key ?? "")}
         closed={
@@ -585,20 +620,7 @@ export function TaskLiveClient({
         answerRecord={answerRecord}
         answerNote={decision.answerNote}
         lostReplies={decision.lostReplies}
-        openRequestIds={
-          canAct
-            ? own
-                .filter(
-                  (entry) =>
-                    entry.kind === "question" &&
-                    entry.status === "pending" &&
-                    entry.decisions.some(
-                      ({ operation }) => operation === "answer_request",
-                    ),
-                )
-                .map(({ id }) => id)
-            : []
-        }
+        openRequestIds={openAnswerIds}
         requestPager={
           position >= 0 && own.length > 1
             ? {

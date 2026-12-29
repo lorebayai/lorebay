@@ -2,6 +2,7 @@
 
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
   isTextRead,
@@ -12,6 +13,7 @@ import {
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
+import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { Popover, PopoverContent, PopoverTitle } from "@lorebay/ui/popover";
@@ -34,6 +36,7 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from "react";
+import { useKeptDraft } from "../../../../shell/kept-draft";
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { isResultSummaryPart, resultReadPartIds } from "./result-page";
 import {
@@ -75,7 +78,10 @@ export interface ReviewSheetBodyProps {
   readKey?: string;
   acceptBlocked?: boolean;
   onShowRest?: () => void;
+  /** The result being decided, where the sheet covers it. */
+  summary?: ReactNode;
   checks?: ReviewChecks;
+  checksOpen?: boolean;
   checkDrafts?: readonly {
     key: string;
     itemId: string;
@@ -84,6 +90,9 @@ export interface ReviewSheetBodyProps {
   }[];
   onDiscardCheckDraft?: (key: string) => void;
   stale?: ReviewStale;
+  /** Shown in place of the stale notice once the open review's version is accepted elsewhere. */
+  accepted?: string;
+  isAccepted?: boolean;
   pending?: boolean;
   readOnly?: boolean;
   error?: string;
@@ -132,10 +141,14 @@ export function ReviewSheetBody({
   readKey,
   acceptBlocked: acceptBlockedProp,
   onShowRest,
+  summary,
   checks,
+  checksOpen = false,
   checkDrafts,
   onDiscardCheckDraft,
   stale,
+  accepted,
+  isAccepted = Boolean(accepted),
   pending = false,
   readOnly = false,
   error,
@@ -150,7 +163,7 @@ export function ReviewSheetBody({
     decline: declineValue,
     duplicateKey,
   } = draft;
-  const [testedOpen, setTestedOpen] = useState(false);
+  const [testedOpen, setTestedOpen] = useState(checksOpen);
   const duplicateId = useId();
   const blockedId = useId();
   const formId = useId();
@@ -159,18 +172,18 @@ export function ReviewSheetBody({
   const hasDraft = Boolean(
     changeValue.text.trim() || duplicateKey.trim() || checkDrafts?.length,
   );
-  const locked = readOnly || staleShown;
+  const locked = readOnly || staleShown || Boolean(accepted);
   const picked = locked
     ? pickedState
     : (pickedState === "accepted" && !mayAccept) ||
         (pickedState === "changes" && !mayRequestChanges)
       ? null
       : pickedState;
-  // The stale notice replaces the form, so focus moves to its way back when the focused field went with it.
+  // The stale or accepted notice replaces the form, so focus moves to its control when the focused field went with it.
   useLayoutEffect(() => {
-    if (staleShown && document.activeElement === document.body)
+    if ((staleShown || accepted) && document.activeElement === document.body)
       latestAction.current?.focus();
-  }, [staleShown]);
+  }, [staleShown, accepted]);
 
   const changeWords = changeValue.text.trim();
   const duplicate = declineValue.selectedId === "duplicate";
@@ -193,6 +206,7 @@ export function ReviewSheetBody({
     !pending &&
     !readOnly &&
     !stale &&
+    !accepted &&
     ((picked === "accepted" && mayAccept && !acceptBlocked) ||
       (picked === "changes" && mayRequestChanges && Boolean(changeWords)) ||
       canDecline);
@@ -252,6 +266,28 @@ export function ReviewSheetBody({
       ...(duplicate ? { reasonText: key } : {}),
     };
     onSubmit("declined", reason, pointer, details);
+  }
+
+  if (accepted && !hasDraft) {
+    return (
+      <div className={css.body} data-phone={phone || undefined}>
+        <Notice tone="info" role="status">
+          {accepted}
+        </Notice>
+        {!phone && (
+          <div className={css.staleActions}>
+            <Button
+              ref={latestAction}
+              variant="secondary"
+              size="lg"
+              onClick={onCancel}
+            >
+              {t("web.tasks.taskPage.closeAction")}
+            </Button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   if (stale && !hasDraft) {
@@ -361,11 +397,17 @@ export function ReviewSheetBody({
   return (
     <div className={css.panel} data-phone={phone || undefined}>
       <div className={css.scroll}>
-        {stale && (
-          <OutcomeLine
-            outcome={{ kind: "refused", message: stale.message }}
-            action={{ label: stale.latestLabel, onClick: stale.onLatest }}
-          />
+        {accepted ? (
+          <Notice tone="info" role="status">
+            {accepted}
+          </Notice>
+        ) : (
+          stale && (
+            <OutcomeLine
+              outcome={{ kind: "refused", message: stale.message }}
+              action={{ label: stale.latestLabel, onClick: stale.onLatest }}
+            />
+          )
         )}
         {locked && picked !== "changes" && changeValue.text.trim() && (
           <UnsentWords
@@ -390,8 +432,9 @@ export function ReviewSheetBody({
             onDismiss={onDiscardCheckDraft}
           />
         )}
+        {summary}
         {checksLine}
-        {!mayAccept && (
+        {!mayAccept && !isAccepted && (
           <p className={css.authority}>
             {authority || t("web.tasks.taskReview.spaceAcceptanceAuthority")}
           </p>
@@ -596,6 +639,40 @@ function reviewStale(t: Translate, view: TaskView): ReviewStale | undefined {
   };
 }
 
+function ResultSummary({
+  parts,
+  notes,
+}: {
+  parts: NonNullable<TaskView["resultParts"]>;
+  notes: number;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const delivered = parts.deliverables.filter(
+    (item) => item.role !== "supporting",
+  );
+  const folded = [
+    [t("web.tasks.taskPage.sectionDeliverables"), delivered.length],
+    [t("web.tasks.taskPage.sectionDecisions"), parts.decisions.length],
+    [t("web.tasks.taskPage.reviewerNotesLabel"), notes],
+  ] as const;
+  const names = folded
+    .filter(([, count]) => count > 0)
+    .map(([label, count]) => `${label} ${format.number(count)}`);
+  return (
+    <>
+      {parts.headline && (
+        <p className={css.headline} dir="auto">
+          {parts.headline}
+        </p>
+      )}
+      {names.length > 0 && (
+        <p className={css.authority}>{format.list(names, "dot")}</p>
+      )}
+    </>
+  );
+}
+
 export function ReviewSheet({ view }: { view: TaskView }) {
   const t = useTranslations();
   const open = view.reviewOpen;
@@ -614,7 +691,33 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       cancelAnimationFrame(frame);
     };
   }, [open, view.phone, version, view.verdictDialog, view.reviewChanged]);
+  // The page's own form lays its words out differently, so the sheet keeps its own.
+  const keptAs = open ? `${view.scene.id}:${String(version)}` : undefined;
+  const [changes, setChanges] = useKeptDraft(
+    keptAs,
+    "sheet-changes",
+    blankReason,
+  );
+  const [decline, setDecline] = useKeptDraft(
+    keptAs,
+    "sheet-decline",
+    blankReason,
+  );
+  const [duplicateKey, setDuplicateKey] = useKeptDraft(
+    keptAs,
+    "sheet-duplicate",
+    "",
+  );
   if (!open) return null;
+  // The phone sheet covers the result, so its failed checks lead.
+  const covering = view.phone
+    ? {
+        ...view,
+        tested: [...view.tested].sort(
+          (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
+        ),
+      }
+    : view;
   const checks =
     view.version === version
       ? {
@@ -625,7 +728,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
             : t("web.tasks.taskReview.noneStated"),
           content: (
             <TestedContent
-              view={view}
+              view={covering}
               onOpenEvidence={(file) => {
                 view.closeVerdictDialog();
                 view.openResultFile(file);
@@ -634,13 +737,25 @@ export function ReviewSheet({ view }: { view: TaskView }) {
           ),
         }
       : undefined;
+  const acceptedHere =
+    !view.stale &&
+    view.reviewChanged &&
+    view.currentVerdict === "accepted" &&
+    (view.latestVersion ?? view.version) === version;
+  const acceptedMessage = acceptedHere
+    ? view.scene.why || t("web.tasks.taskReview.statusAccepted")
+    : undefined;
   const stale =
+    acceptedHere ||
     view.readOnly ||
     (view.reviewReadOnly && !(view.reviewConflict && view.canDecideResult))
       ? undefined
       : reviewStale(t, view);
   const boundDrafts =
-    !checks || view.version !== view.latestVersion || Boolean(stale)
+    !checks ||
+    view.version !== view.latestVersion ||
+    Boolean(stale) ||
+    acceptedHere
       ? Object.entries(view.checkDrafts).flatMap(([key, entry]) =>
           entry.version === version && entry.words.trim()
             ? [{ key, ...entry }]
@@ -648,10 +763,26 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         )
       : [];
   const reviewKey = `${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`;
+  const parts = view.version === version ? view.resultParts : undefined;
+  // A failed check is read before its result can be called good, so a phone picks nothing.
+  const unpicked =
+    view.phone &&
+    view.verdictDialog === "accepted" &&
+    view.tested.some(({ state }) => state === "failed");
+  const written = changes.text || changes.selectedId ? "changes" : null;
+  const kept = written ?? (decline.selectedId ? "declined" : null);
   const draft =
     view.reviewDraft?.key === reviewKey
       ? view.reviewDraft
-      : blankReviewDraft(reviewKey, view.verdictDialog);
+      : {
+          ...blankReviewDraft(
+            reviewKey,
+            unpicked ? null : (view.verdictDialog ?? kept),
+          ),
+          changes,
+          decline,
+          duplicateKey,
+        };
   const partIds = resultReadPartIds(view);
   const unreadPart = partIds
     .map((partId) => ({
@@ -678,7 +809,12 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       agent={view.scene.agent}
       hearsNextChat={view.hearsNextChat}
       draft={draft}
-      onDraftChange={view.setReviewDraft}
+      onDraftChange={(next) => {
+        setChanges(next.changes);
+        setDecline(next.decline);
+        setDuplicateKey(next.duplicateKey);
+        view.setReviewDraft(next);
+      }}
       mayAccept={view.canAccept}
       mayRequestChanges={view.canRequestChanges}
       authority={view.acceptanceAuthority}
@@ -689,20 +825,40 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         Boolean(unreadPart) || view.compareOpen || view.version !== version
       }
       onShowRest={revealUnread}
+      summary={
+        view.phone &&
+        parts && (
+          <ResultSummary
+            parts={parts}
+            notes={view.details?.notes.length ?? 0}
+          />
+        )
+      }
       checks={checks}
+      checksOpen={view.phone && view.tested.length > 0}
       checkDrafts={boundDrafts}
       onDiscardCheckDraft={(key) => {
         view.discardCheckDraft(key);
       }}
       stale={stale}
+      accepted={acceptedMessage}
+      isAccepted={view.currentVerdict === "accepted"}
       pending={view.pendingVerdict}
       readOnly={view.reviewReadOnly}
       error={view.decisionError}
       phone={view.phone}
       onSubmit={view.decide}
-      onCancel={view.closeVerdictDialog}
+      onCancel={() => {
+        setChanges(blankReason);
+        setDecline(blankReason);
+        setDuplicateKey("");
+        view.closeVerdictDialog();
+      }}
     />
   );
+  const sheetTitle = acceptedHere
+    ? t("web.tasks.taskReview.statusAccepted")
+    : t("web.tasks.taskReview.reviewVersion", { version });
   if (view.phone)
     return (
       <PhoneSheet
@@ -716,7 +872,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
           variant="question"
           size="tall"
           context={`${view.scene.key} · ${view.scene.title}`}
-          title={t("web.tasks.taskReview.reviewVersion", { version })}
+          title={sheetTitle}
         >
           <div className={css.sheetBody}>{body}</div>
         </PhoneSheetContent>
@@ -744,9 +900,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         sideOffset={6}
         className={css.popover}
       >
-        <PopoverTitle className={css.title}>
-          {t("web.tasks.taskReview.reviewVersion", { version })}
-        </PopoverTitle>
+        <PopoverTitle className={css.title}>{sheetTitle}</PopoverTitle>
         {body}
       </PopoverContent>
     </Popover>

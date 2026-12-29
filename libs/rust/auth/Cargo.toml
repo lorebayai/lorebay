@@ -18,6 +18,7 @@ base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+icu_properties.workspace = true
 ipnet.workspace = true
 jsonwebtoken.workspace = true
 lorebay-config.workspace = true

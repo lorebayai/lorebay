@@ -12,15 +12,28 @@ import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
+import { wholeLink } from "../markdown-view/link-destination";
 import {
   headingRank,
   MarkdownBody,
+  MarkdownTable,
   renderMarkdownInline,
   type MarkdownEntryLink,
 } from "../markdown-view/markdown-body";
 import markdown from "../markdown-view/markdown-view.module.css";
-import { orderedListStart } from "../markdown-view/parse-markdown";
-import { blockMarkdown, type DiffRow } from "./diff";
+import {
+  orderedListStart,
+  parseMarkdown,
+} from "../markdown-view/parse-markdown";
+import {
+  drawnText,
+  drawsNothing,
+  reviewAddress,
+  reviewProse,
+  reviewSource,
+  reviewText,
+} from "../markdown-view/review-text";
+import { blockMarkdown, markdownSpanComparer, type DiffRow } from "./diff";
 import styles from "./diff-view.module.css";
 
 type Entries = Readonly<Record<string, MarkdownEntryLink>>;
@@ -144,17 +157,17 @@ function RedlineBlock({
         </blockquote>
       );
     case "code":
-    case "table":
+    case "source":
       return (
         <div {...mark}>
           <pre
+            className={markdown.wrapCode}
             role="region"
             aria-label={
               block.kind === "code"
                 ? t("ui.diffView.diffView.codeBlock")
-                : t("ui.diffView.diffView.tableSource")
+                : t("ui.diffView.diffView.markdownSource")
             }
-            tabIndex={0}
             dir="ltr"
           >
             <code>{children}</code>
@@ -169,6 +182,36 @@ function RedlineBlock({
       );
   }
 }
+
+function addressChange(
+  removed: string,
+  added: string,
+  side: Side,
+  entries?: Entries,
+) {
+  const text = side === "before" ? removed : added;
+  const shown = wholeLink(text);
+  return (
+    <>
+      {shown?.image || !shown?.label
+        ? reviewProse(shown?.label ?? "")
+        : renderMarkdownInline(text, entries, { review: true })}
+      {side !== "after" && (
+        <DiffMark kind="removal">
+          {reviewAddress(wholeLink(removed)?.target ?? removed)}
+        </DiffMark>
+      )}
+      {side !== "before" && (
+        <DiffMark kind="addition">
+          {reviewAddress(wholeLink(added)?.target ?? added)}
+        </DiffMark>
+      )}
+    </>
+  );
+}
+
+const looksAlike = ({ removed, added }: { removed: string; added: string }) =>
+  drawnText(removed) === drawnText(added);
 
 function renderRun(
   kind: RedlineRun["kind"],
@@ -189,17 +232,29 @@ function TableSource({ runs }: { runs: readonly RedlineRun[] }) {
   const source: ReactNode[] = [];
   let cell: ReactNode[] = [];
   const finishCell = () => {
-    if (cell.length) source.push(<bdi key={source.length}>{cell}</bdi>);
+    if (cell.length)
+      source.push(
+        <bdi dir="ltr" key={source.length}>
+          {cell}
+        </bdi>,
+      );
     cell = [];
   };
   for (const run of runs) {
     let showLabel = true;
+    // A blank edit stays whole: its line breaks show as codes, not as cell ends.
+    const blank = run.kind !== undefined && !run.text.trim();
     // Isolate each cell so neutral pipe characters cannot join adjacent RTL runs.
-    for (const part of run.text.split(/([|\n])/u)) {
+    for (const part of blank ? [run.text] : run.text.split(/([|\n])/u)) {
       if (!part) continue;
-      const content = renderRun(whole ? undefined : run.kind, part, showLabel);
+      const separator = part === "|" || part === "\n";
+      const content = renderRun(
+        whole ? undefined : run.kind,
+        separator ? part : reviewSource(part, blank),
+        showLabel,
+      );
       showLabel = false;
-      if (part === "|" || part === "\n") {
+      if (separator) {
         finishCell();
         source.push(<Fragment key={source.length}>{content}</Fragment>);
       } else {
@@ -247,6 +302,131 @@ function Redline({
             kind: row.kind === "added" ? "addition" : "removal",
           },
         ];
+  const render = (text: string, changed = false, reveal = false) => {
+    const blank = changed && !text.trim();
+    if (block.kind === "source") return reviewSource(text, blank);
+    // Emphasis or code around only unseen characters draws nothing: show the source.
+    return block.kind === "code" || (changed && drawsNothing(text))
+      ? reviewText(text, blank)
+      : renderMarkdownInline(text, entries, {
+          review: true,
+          reveal,
+          showAddress: changed ? reviewAddress : undefined,
+        });
+  };
+  const renderSpans = (spans: Extract<DiffRow, { kind: "changed" }>["spans"]) =>
+    spans.map((span, index) => (
+      <Fragment key={index}>
+        {"same" in span ? (
+          render(span.same)
+        ) : span.addressOnly ? (
+          addressChange(span.removed, span.added, side, entries)
+        ) : (
+          <>
+            {side !== "after" && span.removed && (
+              <DiffMark kind="removal">
+                {render(span.removed, true, looksAlike(span))}
+              </DiffMark>
+            )}
+            {side !== "before" && span.added && (
+              <DiffMark kind="addition">
+                {render(span.added, true, looksAlike(span))}
+              </DiffMark>
+            )}
+          </>
+        )}
+      </Fragment>
+    ));
+  if (block.kind === "table") {
+    let renamed = false;
+    if (row.kind === "changed") {
+      const before = parseMarkdown(row.before.source)[0];
+      const after = parseMarkdown(row.after.source)[0];
+      renamed =
+        before?.kind === "table" &&
+        after?.kind === "table" &&
+        JSON.stringify(before.columns) !== JSON.stringify(after.columns);
+      if (
+        before?.kind === "table" &&
+        after?.kind === "table" &&
+        before.columns.length === after.columns.length &&
+        before.rows.length === after.rows.length &&
+        before.rows.every(
+          ({ cells }, index) =>
+            cells.length === after.rows[index]?.cells.length,
+        )
+      ) {
+        const compare = markdownSpanComparer();
+        return (
+          <div className={styles.redline} data-change="changed">
+            <MarkdownTable
+              {...(side === "before" ? before : after)}
+              entries={entries}
+              review
+              keepHeader={renamed}
+              renderCell={(_text, column, line) => {
+                const left =
+                  line === undefined
+                    ? before.columns
+                    : before.rows[line]?.cells;
+                const right =
+                  line === undefined ? after.columns : after.rows[line]?.cells;
+                return renderSpans(
+                  compare(left?.[column] ?? "", right?.[column] ?? ""),
+                );
+              }}
+            />
+          </div>
+        );
+      }
+    }
+    const blocks =
+      row.kind === "changed" && side === "inline"
+        ? [row.before, row.after]
+        : [block];
+    return blocks.map((value, index) => {
+      const table = parseMarkdown(value.source)[0];
+      const mark =
+        row.kind === "removed" ||
+        side === "before" ||
+        (blocks.length === 2 && index === 0)
+          ? "removal"
+          : "addition";
+      return (
+        <div
+          key={index}
+          className={styles.redline}
+          data-change={mark === "removal" ? "removed" : "added"}
+        >
+          {table?.kind === "table" ? (
+            <MarkdownTable
+              {...table}
+              entries={entries}
+              review
+              // Only the header can show a rename, or any mark when every cell is blank.
+              keepHeader={
+                renamed ||
+                table.rows.every(({ cells }) => cells.every(drawsNothing))
+              }
+              renderCell={(text) => (
+                <DiffMark kind={mark}>{render(text, true)}</DiffMark>
+              )}
+            />
+          ) : (
+            <TableSource runs={[{ text: value.source, kind: mark }]} />
+          )}
+        </div>
+      );
+    });
+  }
+  const content =
+    row.kind === "changed" ? (
+      renderSpans(row.spans)
+    ) : (
+      <DiffMark kind={row.kind === "added" ? "addition" : "removal"}>
+        {render(block.text, true, !drawnText(block.text))}
+      </DiffMark>
+    );
   return (
     <RedlineBlock
       block={block}
@@ -254,19 +434,10 @@ function Redline({
       headingLevel={headingLevel}
       top={top}
     >
-      {block.kind === "table" ? (
+      {block.kind === "source" && /^\s*\|/u.test(block.source) ? (
         <TableSource runs={runs} />
       ) : (
-        runs.map((run, index) => (
-          <Fragment key={index}>
-            {renderRun(
-              run.kind,
-              block.kind === "code"
-                ? run.text
-                : renderMarkdownInline(run.text, entries),
-            )}
-          </Fragment>
-        ))
+        content
       )}
     </RedlineBlock>
   );
@@ -305,6 +476,7 @@ function Fold({
           tabIndex={-1}
         >
           <MarkdownBody
+            review
             markdown={blockMarkdown(blocks)}
             entries={entries}
             headingLevel={headingLevel}
@@ -378,6 +550,7 @@ export function InlineDiff({
         return (
           <Fragment key={index}>
             <MarkdownBody
+              review
               markdown={blockMarkdown(
                 fold ? row.blocks.slice(0, fold.leading) : row.blocks,
               )}
@@ -395,6 +568,7 @@ export function InlineDiff({
                   top={top}
                 />
                 <MarkdownBody
+                  review
                   markdown={blockMarkdown(row.blocks.slice(fold.end))}
                   entries={entries}
                   headingLevel={headingLevel}
@@ -461,6 +635,7 @@ export function ComparedDiff({
                   </VisuallyHidden>
                 ) : row.kind === "unchanged" ? (
                   <MarkdownBody
+                    review
                     markdown={blockMarkdown(row.blocks)}
                     entries={entries}
                     headingLevel={headingLevel}

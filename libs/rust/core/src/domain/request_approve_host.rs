@@ -98,6 +98,6 @@ async fn resolve(
     let now = now.to_utc();
     let operation = WriteOperation::ApproveRequest;
     settle_attached_joins(write, (tenant, None), &row, operation, now).await?;
-    queue_answer_arrival(write, &row, now);
+    queue_answer_arrival(write, &row, (now, None));
     Ok(())
 }

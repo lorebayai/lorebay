@@ -532,7 +532,7 @@ impl WaitingRequestsHead {
                 answer: count("question"),
                 approve: count("approval") + count("agent_join"),
                 review: count("knowledge") + count("result"),
-                decide: count("achievement") + count("goal_proposal"),
+                decide: count("achievement") + count("goal_proposal") + count("goal_change"),
             },
         }
     }

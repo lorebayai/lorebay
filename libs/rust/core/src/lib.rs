@@ -45,6 +45,8 @@ mod members;
 mod messages;
 mod migration;
 mod operation;
+mod person_time_zones;
+pub use person_time_zones::PersonTimeZones;
 mod org_role;
 mod problems;
 mod rate_limit;

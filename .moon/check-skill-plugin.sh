@@ -16,7 +16,11 @@ import sys
 import tomllib
 import urllib.parse
 
+unknown_flags = set(sys.argv[1:]) - {"--stamp", "--check-version"}
+if unknown_flags:
+    sys.exit(f"Unrecognized flags: {', '.join(sorted(unknown_flags))}")
 stamp = "--stamp" in sys.argv[1:]
+exact_version = stamp or "--check-version" in sys.argv[1:]
 errors = []
 URL_PATTERN = re.compile(r"""https?://[^\s"'`<>)\]]+""")
 MCP_PATH_PATTERN = re.compile(r"""(?<![A-Za-z0-9_.-])/mcp(?=$|[\s"'`)\]/.,:?#])""")
@@ -162,11 +166,15 @@ if stamp:
             Path(claude_path).write_text(updated_manifest, encoding="utf-8")
             claude["version"] = stamped
             version = stamped
-if not isinstance(version, str) or not re.fullmatch(version_pattern, version):
-    errors.append(
-        f"{claude_path}: version is {version!r}, expected {release}+<yyyymmddhhmm>.{content_hash}; "
-        "run bash .moon/check-skill-plugin.sh --stamp"
-    )
+if exact_version:
+    pattern, expected = version_pattern, f"{release}+<yyyymmddhhmm>.{content_hash}"
+    hint = "bash .moon/check-skill-plugin.sh --stamp writes it"
+else:
+    # An ordinary pull request leaves the version alone, so two plugin changes don't conflict on it.
+    pattern = r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\+\d{12}\.[0-9a-f]{8}$"
+    expected, hint = "<x.y.z>+<yyyymmddhhmm>.<8-hex>", "keep main's version line"
+if not isinstance(version, str) or not re.fullmatch(pattern, version):
+    errors.append(f"{claude_path}: version is {version!r}, expected {expected}; {hint}")
 if "version" in codex:
     errors.append(f"{codex_path}: has version")
 if not Path("skill/.claude-plugin/icon.png").is_file():

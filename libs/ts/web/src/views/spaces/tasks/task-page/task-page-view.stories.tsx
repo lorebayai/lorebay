@@ -309,6 +309,25 @@ export const PhoneReviewSheet: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const PhoneReviewSheetFailedCheck: Story = {
+  name: "Phone · the review sheet with a failed check",
+  args: { state: "review-sheet-failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const sheet = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog"),
+    );
+    const [first] = sheet.getAllByRole("button", {
+      name: /^(Failed|Claimed pass|Not checked)/u,
+    });
+    await expect(first).toHaveAccessibleName(/^Failed.*V-2/u);
+    await expect(sheet.getByText(/Deliverables \d/u)).toBeInTheDocument();
+    await expect(
+      sheet.getByRole("radio", { name: "Accept version 2" }),
+    ).not.toBeChecked();
+  },
+};
+
 export const ReviewSheetCheckSendsNoVerdict: Story = {
   name: "Review sheet · recording a check sends no verdict",
   args: { state: "review-sheet" },
@@ -1257,9 +1276,19 @@ export const EndedWithoutResultPhone: Story = {
 export const NoReviewer: Story = {
   name: "Done · no reviewer eligible",
   args: { state: "no-reviewer" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    await expect(
+      view.getByText("No one else can review here yet"),
+    ).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Looks good" }),
+    ).toBeVisible();
+  },
 };
 
 export const NoReviewerPhone: Story = {
+  ...NoReviewer,
   name: "Done · no reviewer eligible on a phone",
   args: { state: "no-reviewer", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
@@ -3113,17 +3142,9 @@ export const ReviewAsViewerPhone: Story = {
 };
 
 export const PanelNoReviewer: Story = {
-  name: "Side panel · no reviewer yet",
+  ...NoReviewer,
+  name: "Side panel · no reviewer eligible",
   args: { state: "served-panel-no-reviewer" },
-  async play({ canvasElement }) {
-    const view = within(canvasElement);
-    await expect(
-      await view.findByRole("region", { name: "No reviewer yet" }),
-    ).toBeVisible();
-    await expect(
-      view.getByText(/No reviewer has been requested yet/u),
-    ).toBeVisible();
-  },
 };
 
 export const NothingTested: Story = {
@@ -3736,7 +3757,8 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       name: "What should change?",
     });
     await userEvent.type(changeBox, "Clarify the rollout check.");
-    await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
+    if (!phone)
+      await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
     await userEvent.click(
       await sheet.findByRole("button", { name: /Reads clearly/u }),
     );

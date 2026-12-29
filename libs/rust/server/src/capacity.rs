@@ -10,6 +10,10 @@ use typed_builder::TypedBuilder;
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct Capacity {
+    /// Open connections per listener, 64 to 65,536; 2,048 by default.
+    pub connections_at_once: Option<i64>,
+    /// Requests answered per process, 4 to 10,000; 512 by default.
+    pub requests_at_once: Option<i64>,
     /// The database pool's size, 1 to 1,000: 10 by default, and 1 on SQLite, which takes no other.
     pub database_connections: Option<i64>,
     /// The time to answer a call, counted from the end of its body, `1s` to `10m`; `30s` by default.
@@ -195,6 +199,10 @@ pub struct PacesCapacity {
     pub preview_claim: Option<DurationText>,
     /// `100ms` to `1m`; `1s` by default.
     pub preview_retry: Option<DurationText>,
+    /// `1s` to `1h`; `30s` by default, between unreachable Office extract attempts.
+    pub extract_retry: Option<DurationText>,
+    /// `50ms` to `2s`; `500ms` by default, between Office upload report checks.
+    pub office_report_poll: Option<DurationText>,
     /// `50ms` to `2s`; `500ms` by default.
     pub event_poll: Option<DurationText>,
     /// `10ms` to `1s`; `100ms` by default.
@@ -330,6 +338,9 @@ impl Capacity {
     pub(crate) fn http(&self) -> lorebay_http::CapacityConfig {
         let advanced = &self.advanced;
         lorebay_http::CapacityConfig::builder()
+            .connections_at_once(self.connections_at_once)
+            .requests_at_once(self.requests_at_once)
+            .ipv6_group(advanced.ipv6_group)
             .accept_retry(self.advanced.paces.accept_retry.clone())
             .request_timeout(self.request_timeout.clone())
             .quick_request_timeout(advanced.quick_request_timeout.clone())
@@ -365,7 +376,6 @@ impl Capacity {
             .key_rotation_tries(self.advanced.tries.key_rotation)
             .account_changes(self.advanced.paces.account_changes.clone())
             .sign_in_clean_up(self.advanced.paces.sign_in_clean_up.clone())
-            .ipv6_group(self.advanced.ipv6_group)
             .account_changes_at_once(self.advanced.account_changes_at_once)
             .build()
     }
@@ -429,6 +439,8 @@ impl Capacity {
             .export_retry(self.advanced.paces.export_retry.clone())
             .preview_claim(self.advanced.paces.preview_claim.clone())
             .preview_retry(self.advanced.paces.preview_retry.clone())
+            .extract_retry(self.advanced.paces.extract_retry.clone())
+            .office_report_poll(self.advanced.paces.office_report_poll.clone())
             .event_poll(self.advanced.paces.event_poll.clone())
             .event_wake(self.advanced.paces.event_wake.clone())
             .event_wake_window(self.advanced.paces.event_wake_window.clone())

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice;
 use std::slice::from_ref;
 
@@ -26,7 +26,7 @@ use crate::domain::agent_names::{
 };
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::people::people_names;
+use crate::domain::people::{people_names, people_with_former};
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership, local_viewer_refusal,
@@ -35,7 +35,10 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::validate_one_line_form;
 use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
 use crate::operation::object_refs;
-use crate::repository::{GoalPursuitRepository, GoalRepository, MemberRepository, unique_uuids};
+use crate::repository::{
+    GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalVerifierRepository,
+    MemberRepository, unique_uuids,
+};
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
     SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write,
@@ -75,8 +78,9 @@ pub(super) struct Pursuit {
     pub(super) row: space_goal_pursuit::Model,
     pub(super) agent: GoalAgent,
     bare_name: String,
-    addressed_name: String,
+    pub(super) addressed_name: String,
     sponsor: String,
+    sponsor_former: bool,
 }
 
 impl GoalAgent {
@@ -95,6 +99,7 @@ impl Pursuit {
         PersonRef {
             id: self.row.sponsor_person_id,
             name: self.sponsor.clone(),
+            former: self.sponsor_former,
         }
     }
 
@@ -148,6 +153,7 @@ impl Pursuit {
             agent: PersonRef {
                 id: self.agent.id,
                 name: self.bare_name.clone(),
+                former: false,
             },
             sponsor: self.sponsor_ref(),
             words: format!(
@@ -220,7 +226,7 @@ async fn with_names(
         .iter()
         .map(Uuid::to_string)
         .collect();
-    let sponsors = people_names(tx, tenant, &sponsors).await?;
+    let sponsors = people_with_former(tx, tenant, &sponsors).await?;
     let reader_person = stored_id(caller.person_id());
     rows.into_iter()
         .map(|row| {
@@ -231,7 +237,7 @@ async fn with_names(
                 Some(names) => agent_name(names, row.agent_id)?,
                 None => agent.name.clone(),
             };
-            let sponsor = sponsors
+            let (sponsor, sponsor_former) = sponsors
                 .get(&row.sponsor_person_id.to_string())
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
@@ -247,6 +253,7 @@ async fn with_names(
                 bare_name,
                 addressed_name,
                 sponsor,
+                sponsor_former,
                 row,
             };
             Ok(pursuit)
@@ -524,6 +531,7 @@ pub(super) async fn lock_and_authorize_goal(
         .await?
         .ok_or(GoalError::NotFound)?;
     require_agent(caller, operation, &row)?;
+    super::periods::hold_after_close(write, &[row.id]).await?;
     if !WRITE_ROLES.contains(&authorized.role) {
         let refusal = local_viewer_refusal(write.transaction(), caller, &authorized.space)
             .await?
@@ -733,11 +741,13 @@ pub(super) async fn apply_health(
     active.revision = Set(before.revision + 1);
     active.updated_at = Set(now.fixed_offset());
     health::apply(write, before, &mut active, derived)?;
-    Ok(GoalRepository::builder()
+    let updated = GoalRepository::builder()
         .connection(write.transaction())
         .build()
         .update(active)
-        .await?)
+        .await?;
+    super::update_reads::capture(write, &updated, now).await?;
+    Ok(updated)
 }
 
 /// Queues what the pursuing agent reads at its next call.
@@ -756,6 +766,48 @@ pub(super) fn queue_pursuer_notice(
         at.fixed_offset(),
     );
     write.queue_arrival(require_stored_id(&caller.tenant_id)?, arrival);
+    Ok(())
+}
+
+/// Tells agents that verify or recorded a check finding on `goal` about changed terms, reopening,
+/// or return to Proposed.
+pub(super) async fn queue_goal_agent_notices(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    (kind, skip_agent): (&'static str, Option<Uuid>),
+    (version, at): (Option<i64>, DateTime<Utc>),
+) -> Result<(), GoalError> {
+    let verifiers = GoalVerifierRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(goal.id)
+        .await?;
+    let findings = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_by_wording(goal.id)
+        .await?;
+    let mut agents: BTreeSet<Uuid> = verifiers.into_iter().map(|row| row.agent_id).collect();
+    agents.extend(findings.into_iter().filter_map(|row| row.agent_id));
+    if let Some(skip) = skip_agent {
+        agents.remove(&skip);
+    }
+    if let Some(own) = caller.agent_id() {
+        agents.remove(&own);
+    }
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let actor = require_stored_id(caller.person_id())?;
+    for agent_id in agents {
+        let arrival = NewArrival::pursuit_notice(
+            kind,
+            (goal.space_id, agent_id),
+            (goal.id, version),
+            actor,
+            at.fixed_offset(),
+        );
+        write.queue_arrival(tenant, arrival);
+    }
     Ok(())
 }
 
@@ -833,7 +885,8 @@ pub(in crate::domain) async fn refresh_if_reopened(
     before_status: &str,
     row: &space_person_request::Model,
 ) -> Result<(), PersonRequestError> {
-    if before_status == "resolved"
+    if row.kind == "achievement"
+        && before_status == "resolved"
         && row.status == "pending"
         && let Some(goal_id) = row.goal_id
     {

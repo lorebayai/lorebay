@@ -80,6 +80,10 @@ pub struct DigestRequest {
 pub struct DigestSpace {
     pub name: String,
     pub goals: Vec<RenderedText>,
+    #[builder(default = None)]
+    pub more: Option<RenderedText>,
+    #[builder(default = None)]
+    pub outside: Option<RenderedText>,
 }
 
 /// One authorized unread Inbox item, rendered as the recipient.

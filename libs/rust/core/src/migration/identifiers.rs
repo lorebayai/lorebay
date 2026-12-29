@@ -126,9 +126,11 @@ pub(super) enum SpaceAgentFileVersion {
     TaskId,
     TenantId,
     Text,
+    TextIndexedAt,
     TextLines,
     TextSize,
     TextStorageKey,
+    TextVisibilityVerified,
     TombstoneCode,
     VersionNumber,
 }
@@ -166,6 +168,21 @@ pub(super) enum SpaceSearchName {
     SpaceId,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceFileText {
+    CreatedAt,
+    FileId,
+    LimitBytes,
+    SearchedBytes,
+    SpaceId,
+    Table,
+    TenantId,
+    Text,
+    TextFolded,
+    UpdatedAt,
+    VersionId,
 }
 
 #[derive(DeriveIden)]
@@ -325,6 +342,19 @@ pub(super) enum SpaceKnowledgeMarkOutcome {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceKnowledgeRead {
+    ByAgent,
+    CreatedAt,
+    Day,
+    KnowledgeId,
+    ReaderId,
+    SpaceId,
+    Table,
+    TaskKey,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpaceCheckpoint {
     AgentId,
     Body,
@@ -446,6 +476,9 @@ pub(super) enum SpaceKnowledgeProposal {
     DecisionId,
     DeclineDuplicateOf,
     DeclineReason,
+    Edited,
+    HeldEdit,
+    HeldEditBy,
     Id,
     KnowledgeId,
     NewContent,
@@ -497,6 +530,7 @@ pub(super) enum SpaceStepUp {
     Decision,
     ExpiresAt,
     GoalId,
+    GoalVersion,
     Id,
     ProposalHash,
     ProposalId,
@@ -789,6 +823,7 @@ pub(super) enum Member {
     CreatedAt,
     Id,
     OwnRole,
+    RemovedActorAt,
     RemovedActorName,
     RemovedAt,
     RemovedCause,
@@ -1018,6 +1053,7 @@ pub(super) enum SpaceGoal {
     ConfirmationHead,
     ConfirmationIndependent,
     ConfirmationState,
+    ConfirmationSupersededRequestId,
     ConfirmationVersion,
     CreatedAt,
     DropReason,
@@ -1228,6 +1264,7 @@ pub(super) enum SpaceGoalTerms {
     Period,
     ReopenedFromAchieved,
     Table,
+    TakesBackDecisionId,
     TenantId,
     Title,
     Version,
@@ -1312,4 +1349,73 @@ pub(super) enum SpaceGoalSpendReport {
     TenantId,
     Unit,
     UnitKey,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalProposalVersion {
+    AuthorAgentId,
+    AuthorPersonId,
+    BaseTermsVersion,
+    Draft,
+    DropReason,
+    Rationale,
+    RequestId,
+    Table,
+    TenantId,
+    Version,
+    WrittenAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalPeriod {
+    CreatedAt,
+    DueAt,
+    DueDay,
+    EndedAt,
+    FinishReason,
+    FinishState,
+    FinishedByPersonId,
+    GoalId,
+    Health,
+    HealthReason,
+    Id,
+    MissingAt,
+    Number,
+    Outcome,
+    StartsAt,
+    Table,
+    TenantId,
+    Zone,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalUpdate {
+    AgentId,
+    Answer,
+    CreatedAt,
+    Done,
+    GoalId,
+    Headline,
+    Health,
+    Id,
+    Next,
+    PeriodId,
+    Plan,
+    PursuitId,
+    Remaining,
+    SpaceId,
+    SpendReportId,
+    SponsorPersonId,
+    StoppedReason,
+    Table,
+    TenantId,
+    Verified,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalUpdateResult {
+    Table,
+    TaskId,
+    UpdateId,
+    Version,
 }

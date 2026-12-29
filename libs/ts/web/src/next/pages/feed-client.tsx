@@ -1,6 +1,6 @@
 "use client";
 
-import { agentName } from "../../agent-name";
+import { agentName, feedAgentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -303,6 +303,7 @@ const feedStateKeys = {
   declined: "web.catchUp.feed.stateDeclined",
   dropped: "web.catchUp.feed.stateDropped",
   proposed: "web.catchUp.feed.stateProposed",
+  changes_requested: "web.catchUp.feed.stateReturned",
 } as const;
 
 type CardRecord = FeedCard["lines"][number]["records"][number];
@@ -366,9 +367,15 @@ function project(
 
   function lineWords(line: FeedCard["lines"][number]) {
     const history = Boolean(line.counts.knowledge_removed);
+    // An approval line names the entry but lists the request's record first.
+    const entry =
+      line.counts.knowledge_approved &&
+      line.records.find((record) => record.kind === "knowledge" && record.path);
     const href = line.folded.length
       ? undefined
-      : line.records.map((record) => link(record, history)).find(Boolean);
+      : (entry ? [entry] : line.records)
+          .map((record) => link(record, history))
+          .find(Boolean);
     const actor = line.actor;
     const requestKind = feedRequestKind(line.request);
     return {
@@ -377,7 +384,13 @@ function project(
         actor?.kind === "agent" ? (
           feedSentenceNamesActor(line) ? undefined : (
             <AgentMark
-              name={agentName(t, actor.name, actor.sponsor, reader)}
+              name={feedAgentName(
+                t,
+                line.kind,
+                actor.name,
+                actor.sponsor,
+                reader,
+              )}
               bareName={actor.name}
               harness={actor.vendor?.name}
               nested
@@ -484,6 +497,8 @@ function project(
       : [];
   });
 
+  const state = card.record.review ?? card.record.state;
+
   return {
     id: card.id,
     readingVersion: changes(card).join(","),
@@ -493,12 +508,12 @@ function project(
     icon: task ? ListTodo : Layers,
     time: time(card.newest_at),
     unseen,
-    status: card.record.state && (
+    status: state && (
       <>
         <StateChip>
-          {Object.hasOwn(feedStateKeys, card.record.state)
-            ? t(feedStateKeys[card.record.state as keyof typeof feedStateKeys])
-            : `${card.record.state[0]?.toUpperCase() ?? ""}${card.record.state.slice(1).replaceAll("_", " ")}`}
+          {Object.hasOwn(feedStateKeys, state)
+            ? t(feedStateKeys[state as keyof typeof feedStateKeys])
+            : state}
         </StateChip>
         {!(
           card.lines.length === 1 &&

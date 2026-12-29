@@ -1,3 +1,15 @@
 # The refusals lorebay-core words for Knowledge.
 link-version-not-kept = «Version { $requested } isn't kept. This is version { $current }.»
 knowledge-moved-notice = [qaa] This entry moved to { $path }.
+
+knowledge-erase-role-required = [qaa] Only an Owner of { $space } can erase Knowledge.
+knowledge-erase-confirm = [qaa] Erase this entry for good? What agents already hold in their own tools can't be recalled.
+knowledge-confirm-mismatch = [qaa] The name doesn't match the entry's name exactly.
+    .title = Name does not match
+knowledge-erased-reason = [qaa] The Knowledge it changed was erased.
+knowledge-erase-versions = [qaa] Versions: { $count }
+knowledge-erase-proposals = [qaa] Proposals: { $count }
+knowledge-erase-comments = [qaa] Comments and replies: { $count }
+knowledge-erase-pins = [qaa] Pins: { $count }
+knowledge-erase-copies = [qaa] The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
+knowledge-name-taken-proposal = [qaa] A proposal for this name is waiting for review ({ $request }).

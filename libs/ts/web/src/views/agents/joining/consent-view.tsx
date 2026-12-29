@@ -43,12 +43,14 @@ import {
   type SubmitEventHandler,
   type ReactNode,
 } from "react";
+import { reportedToolNameLabel } from "../../../shell/oauth-tool-words";
 import { consentRefusalKeys } from "../../../tables/consent";
 import { OrgPick, type OrgOption } from "./org-pick";
 import styles from "./consent-view.module.css";
 
 export type ConsentTool = {
   name: string;
+  reportedName?: string;
   mark?: string;
   verified: boolean;
   returnsTo?: { kind: "web"; domain: string } | { kind: "computer" };
@@ -83,6 +85,7 @@ export type ConsentRequest =
       person: string;
       agent: ConsentAgent;
       connectedTool?: string;
+      connectedToolReportedName?: string;
       asked?: string;
     }
   | {
@@ -158,7 +161,7 @@ export type ConsentViewProps =
       host?: string;
       retryMinutes?: number;
     }
-  | { state: "loading" | "lapsed" };
+  | { state: "loading" | "lapsed" | "used" | "dead" };
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
@@ -228,11 +231,12 @@ function ConsentParties({
 }) {
   const t = useTranslations();
   const toolParty = {
-    name: tool.verified
-      ? tool.name
-      : t("web.accountAccess.consent.prompt.unverifiedName", {
-          tool: isolate(tool.name),
-        }),
+    name:
+      tool.verified || tool.reportedName
+        ? tool.name
+        : t("web.accountAccess.consent.prompt.unverifiedName", {
+            tool: isolate(tool.name),
+          }),
     markLabel: tool.verified
       ? t("web.accountAccess.consent.prompt.verified", {
           tool: isolate(tool.name),
@@ -489,6 +493,7 @@ function NamespaceReview({
 
 function Permissions({
   tool,
+  connectedToolReportedName,
   org: { name: org, address },
   person,
   readOnly,
@@ -498,6 +503,7 @@ function Permissions({
   children,
 }: {
   tool: ConsentTool;
+  connectedToolReportedName?: string;
   org: ConsentOrg;
   person?: string;
   readOnly?: boolean;
@@ -647,6 +653,26 @@ function Permissions({
         <DisclosurePanel>
           <FocusedPageFacts
             rows={[
+              ...(tool.reportedName
+                ? ([
+                    [
+                      reportedToolNameLabel(t),
+                      <bdi key="reported-name">{tool.reportedName}</bdi>,
+                    ],
+                  ] as const)
+                : []),
+              ...(connectedToolReportedName
+                ? ([
+                    [
+                      t(
+                        "web.accountAccess.consent.prompt.connectedToolReportedName",
+                      ),
+                      <bdi key="connected-tool-name">
+                        {connectedToolReportedName}
+                      </bdi>,
+                    ],
+                  ] as const)
+                : []),
               ...(person
                 ? ([
                     [
@@ -848,6 +874,11 @@ function Prompt({
       {org && (
         <Permissions
           tool={tool}
+          connectedToolReportedName={
+            request.kind === "add-tool"
+              ? request.connectedToolReportedName
+              : undefined
+          }
           org={org}
           person={connect ? undefined : request.person}
           readOnly={readOnly}
@@ -975,6 +1006,23 @@ export function ConsentView(props: ConsentViewProps) {
             t("web.accountAccess.consent.lapsed.leadAsk"),
             t("web.accountAccess.consent.lapsed.leadNew"),
           ]}
+        />
+      );
+    case "used":
+      return (
+        <Stopped
+          title={t("web.accountAccess.consent.used.title")}
+          lead={[
+            t("web.accountAccess.consent.used.lead"),
+            t("web.accountAccess.consent.closeTab"),
+          ]}
+        />
+      );
+    case "dead":
+      return (
+        <Stopped
+          title={t("web.accountAccess.consent.dead.title")}
+          lead={[t("web.accountAccess.consent.dead.lead")]}
         />
       );
     case "refused": {

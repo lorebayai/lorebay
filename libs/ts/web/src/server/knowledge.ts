@@ -1,6 +1,7 @@
 import { getLocale, getTranslations } from "next-intl/server";
 import "server-only";
 
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
 import {
@@ -29,6 +30,7 @@ import {
   type Entry,
   type Folder,
 } from "../views/spaces/knowledge/library/model";
+import { isPageRead } from "./address";
 import { call, WebApiError } from "./caller";
 
 type SpaceScope = { namespace: string; space: string };
@@ -48,6 +50,7 @@ export interface ResolvedKnowledgeEntry {
   version: number | undefined;
   olderVersion?: { viewing: number; latest: number; removal?: string };
   notKeptVersion?: { requested: number; current: number };
+  moved?: true;
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -59,10 +62,21 @@ export interface ResolvedKnowledgeHistory {
   currentVersion: number | undefined;
   versions: readonly EntryVersion[];
   selected: number;
+  moved?: true;
+}
+
+export interface ResolvedKnowledgeRedirect {
+  mode: "redirect";
+  path: readonly string[];
+  history?: boolean;
+  movedNotice?: string;
 }
 
 export type ResolvedKnowledge =
   ResolvedKnowledgeLanding | ResolvedKnowledgeEntry | ResolvedKnowledgeHistory;
+
+export type ResolvedKnowledgeAddress =
+  ResolvedKnowledge | ResolvedKnowledgeRedirect;
 
 export function parseVersionQuery(
   raw: string | string[] | undefined,
@@ -325,7 +339,9 @@ function entryCredit(
       : undefined,
     putBack: put_back
       ? {
-          change: put_back.change,
+          ...(put_back.change === "taken_back"
+            ? { change: put_back.change, version: put_back.version }
+            : { change: put_back.change }),
           name: put_back.by.name,
           former: put_back.by.former,
           date: formats(locale, timeZone).date(put_back.at, Date.now()),
@@ -496,7 +512,7 @@ export async function resolveKnowledgeAddress({
   segments: readonly string[];
   requestedVersion: number | undefined;
   timeZone: string;
-}): Promise<ResolvedKnowledge | undefined> {
+}): Promise<ResolvedKnowledgeAddress | undefined> {
   const scope = { namespace, space };
   // A decoded `%2F` would otherwise serve a nested entry at a second address.
   if (
@@ -533,6 +549,18 @@ export async function resolveKnowledgeAddress({
   }
 }
 
+function movedRedirect(
+  entry: KnowledgeEntry,
+  history = false,
+): ResolvedKnowledgeRedirect {
+  return {
+    mode: "redirect",
+    path: entry.path.split("/").filter(Boolean),
+    ...(history ? { history: true } : {}),
+    movedNotice: entry.moved_notice,
+  };
+}
+
 /** Answers `undefined` when no entry is at the address. */
 async function resolveEntryAddress(
   scope: SpaceScope,
@@ -540,7 +568,7 @@ async function resolveEntryAddress(
   segments: readonly string[],
   requestedVersion: number | undefined,
   timeZone: string,
-): Promise<ResolvedKnowledge | undefined> {
+): Promise<ResolvedKnowledgeAddress | undefined> {
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
   if (segments.length >= 2 && segments.at(-1) === "history") {
     const parentSegments = segments.slice(0, -1);
@@ -555,7 +583,13 @@ async function resolveEntryAddress(
     const current = !exactHistoryEntry
       ? await readEntryIfPresent(scope, entryPath)
       : undefined;
-    if (current && current.path.toLowerCase() === entryPath.toLowerCase()) {
+    const moved = Boolean(
+      current && current.path.toLowerCase() !== entryPath.toLowerCase(),
+    );
+    if (current && moved && !isPageRead(await headers())) {
+      return movedRedirect(current, true);
+    }
+    if (current) {
       const historyItems = await collectPages((cursor) =>
         call(readKnowledgeHistory, {
           ...scope,
@@ -636,6 +670,7 @@ async function resolveEntryAddress(
           ),
         ),
         selected: chosenItem?.version ?? current.version ?? 1,
+        ...(moved ? { moved: true } : {}),
       };
     }
   }
@@ -646,11 +681,11 @@ async function resolveEntryAddress(
       call(readKnowledge, { ...scope, entry: entryPath, r: requestedVersion }),
       call(readKnowledge, { ...scope, entry: entryPath }),
     ]);
-    if (
+    const moved =
       requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
-      latestEntry.path.toLowerCase() !== entryPath.toLowerCase()
-    ) {
-      return undefined;
+      latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
+    if (moved && !isPageRead(await headers())) {
+      return movedRedirect(latestEntry);
     }
     const viewing = requestedEntry.version ?? undefined;
     const latest = latestEntry.version ?? undefined;
@@ -693,11 +728,15 @@ async function resolveEntryAddress(
       version: notKeptVersion?.current ?? latest,
       olderVersion,
       notKeptVersion,
+      ...(moved ? { moved: true } : {}),
     };
   }
 
   const current = await call(readKnowledge, { ...scope, entry: entryPath });
-  if (current.path.toLowerCase() !== entryPath.toLowerCase()) return undefined;
+  const moved = current.path.toLowerCase() !== entryPath.toLowerCase();
+  if (moved && !isPageRead(await headers())) {
+    return movedRedirect(current);
+  }
   const { root, entry } = mergeEntry(
     tree,
     projectEntry(t, locale, current, timeZone),
@@ -709,5 +748,6 @@ async function resolveEntryAddress(
     entry,
     key: current.key,
     version: current.version ?? undefined,
+    ...(moved ? { moved: true } : {}),
   };
 }

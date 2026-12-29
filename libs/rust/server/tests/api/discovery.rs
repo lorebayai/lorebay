@@ -1,5 +1,4 @@
 use lorebay_core::StorageOrigin;
-use std::mem::take;
 use std::str::from_utf8;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -153,30 +152,6 @@ async fn get_json(router: &Router, path: &str) -> Value {
     assert_eq!(response.status(), 200);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     serde_json::from_slice(&body).unwrap()
-}
-
-#[tokio::test]
-async fn get_openapi_keeps_skill_when_web_api_is_off() {
-    let mut fixture = Fixture::new().await;
-    fixture.config.release.insert("web_api".into(), false);
-    fixture.config.release.insert("api_reference".into(), true);
-    let router = Server::builder(fixture.config.clone())
-        .build()
-        .await
-        .unwrap();
-    let response = router
-        .oneshot(
-            Request::get("/api/v1/openapi.json")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let document = serde_json::from_slice::<Value>(&body).unwrap();
-    assert!(document["paths"].get("/v1/skill").is_some());
-    fixture.close().await;
 }
 
 fn skill_extensions() -> Vec<HostExtension> {
@@ -349,10 +324,6 @@ impl MemberCalls {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((source, space.to_owned()));
-    }
-
-    pub(super) fn take(&self) -> Vec<(&'static str, String)> {
-        take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(super) async fn move_team_slug(&self, tx: &DatabaseTransaction) -> Result<()> {

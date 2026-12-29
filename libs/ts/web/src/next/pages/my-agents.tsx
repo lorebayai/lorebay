@@ -16,7 +16,11 @@ import {
 } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
-import { readInitialJoin } from "../../server/join-prompt";
+import {
+  readInitialAccountJoin,
+  readInitialJoin,
+} from "../../server/join-prompt";
+import { readMyAgentsReturned } from "../../server/my-agents-returned";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { namespaceName } from "../../shell/namespace-name";
@@ -50,9 +54,11 @@ async function readJoinControl(
   namespace: string,
   memberSpaces: readonly AgentMemberSpace[],
   connectSpaceId: AgentsSearch["connect"],
+  orgJoin: boolean,
 ) {
   const presetSpace = defaultJoinSpace(memberSpaces, connectSpaceId);
-  if (!presetSpace) return undefined;
+  if (!presetSpace)
+    return orgJoin ? readInitialAccountJoin(address, namespace) : undefined;
   return readInitialJoin(address, namespace, presetSpace.id);
 }
 
@@ -87,40 +93,55 @@ async function readMyAgents(
     namespace.id,
     memberSpaces,
     search.connect,
+    discovery.capabilities.org_join_prompt,
   );
-  const [initialPage, siblingCounts, initialJoin] = await Promise.all([
-    call(listAgents, apiInput(namespace.slug, query)),
-    Promise.all(
-      siblings.map(async (entry) => {
-        try {
-          const page = await call(listAgents, {
-            namespace: entry.slug,
-            limit: 1,
-          });
-          return {
-            slug: entry.slug,
-            name: namespaceName(t, entry),
-            count: liveTotalFromPage(page),
-          };
-        } catch (error) {
+  const showReturned =
+    isReleased("figures", projection.frame.released) &&
+    isReleased("returned_failed", projection.frame.released);
+  const returnedRead = showReturned
+    ? readMyAgentsReturned(namespace.id).then(
+        (records) => ({ kind: "ready" as const, records }),
+        (error: unknown) => {
           endSessionOnRefusal(error, address);
-          if (
-            error instanceof WebApiError &&
-            error.kind === "problem" &&
-            (error.status === 403 || error.status === 404)
-          ) {
+          return { kind: "failed" as const };
+        },
+      )
+    : Promise.resolve(undefined);
+  const [initialPage, siblingCounts, initialJoin, returnedAndFailed] =
+    await Promise.all([
+      call(listAgents, apiInput(namespace.slug, query)),
+      Promise.all(
+        siblings.map(async (entry) => {
+          try {
+            const page = await call(listAgents, {
+              namespace: entry.slug,
+              limit: 1,
+            });
             return {
               slug: entry.slug,
               name: namespaceName(t, entry),
-              count: 0,
+              count: liveTotalFromPage(page),
             };
+          } catch (error) {
+            endSessionOnRefusal(error, address);
+            if (
+              error instanceof WebApiError &&
+              error.kind === "problem" &&
+              (error.status === 403 || error.status === 404)
+            ) {
+              return {
+                slug: entry.slug,
+                name: namespaceName(t, entry),
+                count: 0,
+              };
+            }
+            throw error;
           }
-          throw error;
-        }
-      }),
-    ),
-    joinControl,
-  ]);
+        }),
+      ),
+      joinControl,
+      returnedRead,
+    ]);
 
   const preservedNamespace =
     typeof search.namespace === "string" && search.namespace.trim()
@@ -137,7 +158,9 @@ async function readMyAgents(
     );
   // Only a person in no space is offered it here; the rest have the setup card.
   const connect =
-    memberSpaces.length === 0 && initialPage.items.length === 0
+    memberSpaces.length === 0 &&
+    initialPage.items.length === 0 &&
+    !initialJoin?.account
       ? await readConnect(address, namespace)
       : undefined;
   const viewerId = namespace.person_id ?? viewer.userId;
@@ -165,6 +188,7 @@ async function readMyAgents(
     initialJoin,
     connect,
     openSpaces,
+    returnedAndFailed,
     openConnect:
       initialJoin !== undefined && initialJoin.spaceId === search.connect,
     otherNamespaces: siblingCounts,
@@ -211,6 +235,7 @@ async function MyAgentsPage({
     initialJoin,
     connect,
     openSpaces,
+    returnedAndFailed,
     openConnect,
     otherNamespaces,
   } = result.value;
@@ -254,6 +279,7 @@ async function MyAgentsPage({
         connect={connect}
         openConnect={openConnect}
         openSpaces={openSpaces}
+        returnedAndFailed={returnedAndFailed}
         otherNamespaces={otherNamespaces}
         permissions={[...namespace.permissions]}
         myAgentsBand={host.slots.myAgentsBand?.(ctx)}

@@ -4,8 +4,8 @@ When code gets a test, which level holds it, and when a test is deleted.
 Imported by the `AGENTS.md` of every service and test suite, and of
 `libs/rust/`.
 
-A test earns its place by catching a bug. One that fails on correct code
-costs more than it saves.
+A test earns its place by catching a bug. Remove a test that slows CI or
+fails without a bug. Keep each suite smaller than the code it covers.
 
 ## When a change needs a test
 
@@ -133,6 +133,8 @@ The project is a black box: its API is the only way in.
   the pull request each failure belongs to.
 
 ## Unit tests
+
+Rust unit tests live only in the crates the [`unit` job](../../.github/workflows/pull-request.yml) names.
 
 The default is zero. A function gets one only when it is pure, its logic has
 many input cases, such as a parser, a calculation or a permission rule, and

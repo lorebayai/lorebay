@@ -46,10 +46,14 @@ pub enum Relation {
     SpaceConnectTool,
     #[sea_orm(has_many = "super::space_goal_finding::Entity")]
     SpaceGoalFinding,
+    #[sea_orm(has_many = "super::space_goal_period::Entity")]
+    SpaceGoalPeriod,
     #[sea_orm(has_many = "super::space_goal_plan::Entity")]
     SpaceGoalPlan,
     #[sea_orm(has_many = "super::space_goal_plan_item::Entity")]
     SpaceGoalPlanItem,
+    #[sea_orm(has_many = "super::space_goal_proposal_version::Entity")]
+    SpaceGoalProposalVersion,
     #[sea_orm(has_many = "super::space_goal_pursuit::Entity")]
     SpaceGoalPursuit,
     #[sea_orm(has_many = "super::space_goal_round::Entity")]
@@ -128,6 +132,12 @@ impl Related<super::space_goal_finding::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_period::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalPeriod.def()
+    }
+}
+
 impl Related<super::space_goal_plan::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalPlan.def()
@@ -137,6 +147,12 @@ impl Related<super::space_goal_plan::Entity> for Entity {
 impl Related<super::space_goal_plan_item::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalPlanItem.def()
+    }
+}
+
+impl Related<super::space_goal_proposal_version::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalProposalVersion.def()
     }
 }
 
@@ -262,6 +278,19 @@ impl Related<super::space_knowledge_proposal::Entity> for Entity {
     fn via() -> Option<RelationDef> {
         Some(
             super::space_knowledge_proposal_revision::Relation::SpacePerson
+                .def()
+                .rev(),
+        )
+    }
+}
+
+impl Related<super::space_person_request::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_proposal_version::Relation::SpacePersonRequest.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_goal_proposal_version::Relation::SpacePerson
                 .def()
                 .rev(),
         )

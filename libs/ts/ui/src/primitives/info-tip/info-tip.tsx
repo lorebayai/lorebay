@@ -27,6 +27,7 @@ export type InfoTipProps = Pick<
   | "presentation"
 > & {
   label: string;
+  hideLabel?: boolean;
   triggerLabel: string;
   description: string;
   action?: { label: string; onClick: () => void };
@@ -35,6 +36,7 @@ export type InfoTipProps = Pick<
 
 export function InfoTip({
   label,
+  hideLabel,
   triggerLabel,
   description,
   action,
@@ -75,9 +77,9 @@ export function InfoTip({
       }}
     >
       <span className={styles.label}>
-        {label.slice(0, finalSpace)}
+        {!hideLabel && label.slice(0, finalSpace)}
         <span className={styles.lastWord}>
-          {label.slice(finalSpace)}
+          {!hideLabel && label.slice(finalSpace)}
           <PopoverTrigger
             className={styles.trigger}
             ref={trigger}

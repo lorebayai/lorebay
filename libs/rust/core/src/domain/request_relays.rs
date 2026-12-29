@@ -51,13 +51,23 @@ pub(super) enum RelayAct {
     NotYetGoal,
     ReturnTask,
     TakeBack,
+    UpToDate,
 }
 
 impl RelayAct {
+    fn dismisses(self, target: RelayTarget<'_>) -> bool {
+        let request = match target {
+            RelayTarget::Request(row) => Some(row),
+            RelayTarget::Goal { request, .. } => request,
+            _ => None,
+        };
+        request.is_some_and(|row| {
+            (self == Self::DeclineRequest && row.kind == "question")
+                || (self == Self::DeclineGoal && row.reverses_decision.is_some())
+        })
+    }
     pub(super) fn does(self, target: RelayTarget<'_>) -> &'static str {
-        if self == Self::DeclineRequest
-            && matches!(target, RelayTarget::Request(row) if row.kind == "question")
-        {
+        if self.dismisses(target) {
             return "dismisses it";
         }
         match self {
@@ -71,12 +81,11 @@ impl RelayAct {
             }
             Self::ReturnTask => "returns it",
             Self::TakeBack => "takes it back",
+            Self::UpToDate => "marks it up to date",
         }
     }
     fn verb(self, target: RelayTarget<'_>) -> &'static str {
-        if self == Self::DeclineRequest
-            && matches!(target, RelayTarget::Request(row) if row.kind == "question")
-        {
+        if self.dismisses(target) {
             return "dismissed";
         }
         match self {
@@ -90,6 +99,7 @@ impl RelayAct {
             }
             Self::ReturnTask => "returned",
             Self::TakeBack => "taken back",
+            Self::UpToDate => "marked up to date",
         }
     }
     fn operation(self) -> Option<&'static str> {
@@ -106,6 +116,7 @@ impl RelayAct {
             Self::DeclineTask => Some("decline_task"),
             Self::NotYetGoal => Some("not_yet_goal"),
             Self::ReturnTask => Some("return_task"),
+            Self::UpToDate => Some("up_to_date_knowledge"),
             Self::Decide | Self::TakeBack => None,
         }
     }
@@ -119,6 +130,7 @@ pub(super) enum RelayTarget<'a> {
         goal: &'a space_goal::Model,
         request: Option<&'a space_person_request::Model>,
     },
+    Mark(&'a space_knowledge::Model),
     Request(&'a space_person_request::Model),
     Result {
         task: &'a space_task::Model,
@@ -132,6 +144,7 @@ impl<'a> RelayTarget<'a> {
         match self {
             Self::Entry(_, entry) => Ok(entry.space_id),
             Self::Goal { goal, .. } => Ok(goal.space_id),
+            Self::Mark(entry) => Ok(entry.space_id),
             Self::Request(row) => row.space_id.ok_or(PersonRequestError::NotFound),
             Self::Result { task, .. } => Ok(task.space_id),
         }
@@ -141,6 +154,7 @@ impl<'a> RelayTarget<'a> {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => parent.tenant_id,
             Self::Goal { goal, .. } => goal.tenant_id,
+            Self::Mark(entry) => entry.tenant_id,
             Self::Result { task, .. } => task.tenant_id,
         }
     }
@@ -149,22 +163,28 @@ impl<'a> RelayTarget<'a> {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => Some(parent),
             Self::Goal { request, .. } | Self::Result { request, .. } => request,
+            Self::Mark(_) => None,
         }
     }
 
     fn quote_location(self) -> Result<String, PersonRequestError> {
-        let key = match self {
-            Self::Goal { goal, .. } => format_key(KeyKind::Goal, goal.number),
-            Self::Result { task, .. } => format_key(KeyKind::Task, task.number),
-            Self::Entry(parent, _) | Self::Request(parent) => format_key(
-                KeyKind::Request,
-                parent
-                    .number
-                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
-            ),
-        };
+        let key = target_key(self)?;
         Ok(format!("{key}'s relay quote"))
     }
+}
+
+fn target_key(target: RelayTarget<'_>) -> Result<String, PersonRequestError> {
+    Ok(match target {
+        RelayTarget::Goal { goal, .. } => format_key(KeyKind::Goal, goal.number),
+        RelayTarget::Mark(entry) => format_key(KeyKind::Knowledge, entry.number),
+        RelayTarget::Result { task, .. } => format_key(KeyKind::Task, task.number),
+        RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => format_key(
+            KeyKind::Request,
+            parent
+                .number
+                .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
+        ),
+    })
 }
 
 pub(super) struct RelayContext {
@@ -365,6 +385,7 @@ async fn refusal_words_at(
             let goal_key = format_key(KeyKind::Goal, goal.number);
             format!("{goal_key} isn't {verb} yet.")
         }
+        RelayTarget::Mark(entry) => format!("{} isn't {verb} yet.", entry.path),
         RelayTarget::Request(row) => {
             let subject = request_subject(tx, caller, row).await?;
             format!("{}'s {subject} isn't {verb} yet{key}.", names.asker)
@@ -396,6 +417,7 @@ async fn refusal_destination(
         return approval_page((tx, state), &caller.tenant_id, row).await;
     }
     let page = match target {
+        RelayTarget::Mark(_) => return Ok(None),
         RelayTarget::Goal {
             goal,
             request: None,
@@ -445,7 +467,7 @@ async fn relay_names(
 ) -> Result<RelayNames, PersonRequestError> {
     let parent_asker = match target {
         RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => Some(parent),
-        RelayTarget::Goal { .. } | RelayTarget::Result { .. } => None,
+        RelayTarget::Goal { .. } | RelayTarget::Mark(_) | RelayTarget::Result { .. } => None,
     };
     let mut person_ids = vec![caller.person_id().to_owned()];
     if let Some(parent) = parent_asker {
@@ -540,50 +562,75 @@ async fn request_subject(
 }
 
 impl RelayContext {
-    pub async fn record(
+    pub(super) fn active_model(
         &self,
         write: &Write<'_>,
         caller: &Caller,
         target: RelayTarget<'_>,
         (proposal, decision, act, approved, mapped): RelayedDecision,
-    ) -> Result<(), PersonRequestError> {
+    ) -> Result<space_request_relay::ActiveModel, PersonRequestError> {
         let at = stored_time(write.now_millis()?)?;
+        Ok(space_request_relay::ActiveModel {
+            id: Set(decision),
+            tenant_id: Set(target.tenant()),
+            space_id: Set(target.space()?),
+            request_id: Set(target.request().map(|row| row.id)),
+            proposal_id: Set(proposal),
+            operation: Set(act
+                .operation()
+                .ok_or_else(|| anyhow::anyhow!("Take back records no relay"))?
+                .into()),
+            knowledge_id: Set(approved.map(|(entry, _)| entry)),
+            version: Set(approved.map(|(_, version)| version)),
+            mapped_option_id: Set(mapped),
+            person_id: Set(require_stored_id(caller.person_id())?),
+            agent_id: Set(caller.agent_id().ok_or(CallerError::AgentNotFound)?),
+            sign_in_id: Set(require_stored_id(
+                caller
+                    .agent_sign_in_id
+                    .as_deref()
+                    .ok_or(CallerError::AgentNotFound)?,
+            )?),
+            tool_name: Set(self.sign_in.tool_name.clone()),
+            tool_version: Set(self.sign_in.tool_version.clone()),
+            vendor_code: Set(self.sign_in.vendor.code.clone()),
+            vendor_name: Set(self.sign_in.vendor.name.clone()),
+            vendor_strength: Set(self.sign_in.vendor.strength.clone()),
+            via_chat: Set(caller.channel == Some(ActorChannel::Mcp)),
+            quote: Set(self.quote.clone()),
+            voided_by: Set(None),
+            voided_at: Set(None),
+            created_at: Set(at),
+            updated_at: Set(at),
+        })
+    }
+
+    pub async fn record(
+        &self,
+        write: &Write<'_>,
+        caller: &Caller,
+        target: RelayTarget<'_>,
+        decision: RelayedDecision,
+    ) -> Result<(), PersonRequestError> {
+        let model = self.active_model(write, caller, target, decision)?;
         RequestRelayRepository::builder()
             .connection(write.transaction())
             .build()
-            .insert(space_request_relay::ActiveModel {
-                id: Set(decision),
-                tenant_id: Set(target.tenant()),
-                space_id: Set(target.space()?),
-                request_id: Set(target.request().map(|row| row.id)),
-                proposal_id: Set(proposal),
-                operation: Set(act
-                    .operation()
-                    .ok_or_else(|| anyhow::anyhow!("Take back records no relay"))?
-                    .into()),
-                knowledge_id: Set(approved.map(|(entry, _)| entry)),
-                version: Set(approved.map(|(_, version)| version)),
-                mapped_option_id: Set(mapped),
-                person_id: Set(require_stored_id(caller.person_id())?),
-                agent_id: Set(caller.agent_id().ok_or(CallerError::AgentNotFound)?),
-                sign_in_id: Set(require_stored_id(
-                    caller
-                        .agent_sign_in_id
-                        .as_deref()
-                        .ok_or(CallerError::AgentNotFound)?,
-                )?),
-                tool_name: Set(self.sign_in.tool_name.clone()),
-                tool_version: Set(self.sign_in.tool_version.clone()),
-                vendor_code: Set(self.sign_in.vendor.code.clone()),
-                vendor_name: Set(self.sign_in.vendor.name.clone()),
-                vendor_strength: Set(self.sign_in.vendor.strength.clone()),
-                via_chat: Set(caller.channel == Some(ActorChannel::Mcp)),
-                quote: Set(self.quote.clone()),
-                voided_by: Set(None),
-                voided_at: Set(None),
-                created_at: Set(at),
-                updated_at: Set(at),
-            })
+            .insert(model)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn record_many(
+        &self,
+        write: &Write<'_>,
+        models: Vec<space_request_relay::ActiveModel>,
+    ) -> Result<(), PersonRequestError> {
+        let _ = self;
+        RequestRelayRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .insert_many(models)
             .await?;
         Ok(())
     }
@@ -686,7 +733,7 @@ pub(super) async fn taken_back_for_click(
         .detail(detail)
         .destination(page)
         .build();
-    Ok(Some(PersonRequestError::NeedsClick(wait)))
+    Ok(Some(PersonRequestError::NeedsClick(Box::new(wait))))
 }
 
 /// Refuses an approval that no browser click made, saying where its person clicks.
@@ -736,5 +783,5 @@ pub(super) async fn needs_click(
         .detail(detail)
         .destination(page)
         .build();
-    Ok(PersonRequestError::NeedsClick(wait))
+    Ok(PersonRequestError::NeedsClick(Box::new(wait)))
 }

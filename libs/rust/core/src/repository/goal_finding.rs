@@ -1,3 +1,4 @@
+use sea_orm::QueryTrait;
 use std::num::NonZeroU32;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -32,6 +33,15 @@ pub(crate) struct GoalFindingRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
+    pub async fn count_since(&self, goal: Uuid, since: DateTimeWithTimeZone) -> Result<u64, DbErr> {
+        use sea_orm::PaginatorTrait;
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::CreatedAt.gt(since))
+            .count(self.connection)
+            .await
+    }
+
     pub async fn insert_many(&self, rows: Vec<ActiveModel>) -> Result<(), DbErr> {
         super::insert_batched::<Entity, _>(self.connection, rows).await
     }
@@ -238,4 +248,23 @@ fn ranked(goal: Uuid, version: i64) -> SelectStatement {
         .and_where(Column::WordingVersion.lte(version))
         .and_where(Expr::exists(continued).not())
         .to_owned()
+}
+
+impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
+    pub async fn history_through(
+        &self,
+        tenant: Uuid,
+        goal: Uuid,
+        through: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal))
+            .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)))
+            .order_by_asc(Column::CheckId)
+            .order_by_asc(Column::WordingVersion)
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
 }

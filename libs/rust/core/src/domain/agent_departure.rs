@@ -48,7 +48,7 @@ use crate::{
     CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal,
     RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
     States, TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation,
-    lock_tenant_for_write,
+    lock_tenant_for_write, read_role,
 };
 
 pub(super) const SPACE_ARCHIVED_REASON: &str = "work_end.space_archived";
@@ -101,6 +101,17 @@ impl AgentDeparture {
             ),
         )]
         .into()
+    }
+
+    pub(crate) fn org_removal_metadata(&self) -> BTreeMap<String, Value> {
+        let mut metadata = self.removal_metadata();
+        if !self.removal_task_keys.is_empty() {
+            metadata.insert(
+                "canceled_task_spaces".into(),
+                serde_json::json!(self.removal_task_keys),
+            );
+        }
+        metadata
     }
 
     fn counted(mut self) -> Self {
@@ -156,6 +167,7 @@ pub enum AgentMembershipEffect {
 pub struct AgentRemoval {
     pub outcome: String,
     pub agent: AgentIdentity,
+    /// The name and slug are empty for a former member.
     pub space: super::SpaceIdentity,
     pub effects: AgentDeparture,
 }
@@ -432,7 +444,7 @@ fn disconnects(input: &AgentDepartureInput) -> bool {
     input.space_id.is_none() && input.membership == AgentMembershipEffect::Remove
 }
 
-async fn open_outside_requests(
+pub(crate) async fn open_outside_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
     asker: OutsideAsker,
@@ -447,9 +459,10 @@ async fn open_outside_requests(
     let joins: BTreeSet<_> = AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
-        .for_requests(&ids)
+        .live_for_requests(&ids)
         .await?
         .into_iter()
+        .filter(|row| row.state == "pending")
         .map(|row| row.request_id)
         .collect();
     rows.retain(|row| !joins.contains(&row.id));
@@ -497,6 +510,11 @@ pub(crate) async fn withdraw_outside_requests(
         .await?;
     take_back_departure_holds(write, &mut rows).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    crate::repository::AgentOrgJoinRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_pending(&ids, None)
+        .await?;
     let actor = write
         .caller()
         .and_then(|caller| stored_id(caller.person_id()));
@@ -676,7 +694,16 @@ async fn withdraw_departing_host_joins(
         return Ok(());
     }
     sync_request_attachments(write, &check_requests).await?;
-    close_unblocked_host_requests(write, tenant, check_requests, input, actor).await?;
+    let departing: Vec<_> = rows
+        .members
+        .iter()
+        .filter(|_| disconnects(input))
+        .filter_map(|row| row.agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    close_unblocked_host_requests(write, tenant, check_requests, (input, &departing), actor)
+        .await?;
     Ok(())
 }
 
@@ -684,7 +711,7 @@ async fn close_unblocked_host_requests(
     write: &mut Write<'_>,
     tenant: &str,
     check_requests: Vec<Uuid>,
-    input: &AgentDepartureInput,
+    (input, departing): (&AgentDepartureInput, &[Uuid]),
     actor: Option<Uuid>,
 ) -> Result<(), AgentMembershipError> {
     let host_requests = PersonRequestRepository::builder()
@@ -692,17 +719,22 @@ async fn close_unblocked_host_requests(
         .build()
         .locked_ids(&check_requests)
         .await?;
+    crate::repository::AgentOrgJoinRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_pending(&check_requests, Some(departing))
+        .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let pending = super::agent_org_join::host_requests_with_pending_joins(
+        write.transaction(),
+        &check_requests,
+    )
+    .await?;
     for mut host_req in host_requests {
         if host_req.status != "pending" || host_req.space_id.is_some() {
             continue;
         }
-        let remaining = crate::repository::AgentApprovalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .live_in_request(host_req.id)
-            .await?;
-        if pending_attachment_survives(&remaining, &BTreeSet::new()) {
+        if pending.contains(&host_req.id) {
             continue;
         }
         super::request_decide::settle_or_take_back(
@@ -716,33 +748,44 @@ async fn close_unblocked_host_requests(
         if host_req.status != "pending" {
             continue;
         }
-        PersonRequestRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .withdraw_with_reasons(
-                &BTreeMap::from([(&input.reason, vec![host_req.id])]),
-                actor,
-                input.now,
-                &input.cause,
-            )
-            .await?;
-        host_req.status = "withdrawn".into();
-        host_req.cause = Some(input.cause.clone());
-        (
-            host_req.reason,
-            host_req.reason_code,
-            host_req.reason_values,
-        ) = input.reason.columns();
-        let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
-        metadata.insert("cause".into(), serde_json::json!(input.cause));
-        metadata.insert("recipients".into(), serde_json::json!([]));
-        write.record_kind_metadata(
-            WriteOperation::WithdrawRequest,
-            crate::REQUEST_WITHDRAWN,
-            tenant,
-            (refs, metadata),
-        );
+        withdraw_unblocked_host_request(write, tenant, host_req, input, actor).await?;
     }
+    Ok(())
+}
+
+async fn withdraw_unblocked_host_request(
+    write: &mut Write<'_>,
+    tenant: &str,
+    mut host_req: space_person_request::Model,
+    input: &AgentDepartureInput,
+    actor: Option<Uuid>,
+) -> Result<(), AgentMembershipError> {
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw_with_reasons(
+            &BTreeMap::from([(&input.reason, vec![host_req.id])]),
+            actor,
+            input.now,
+            &input.cause,
+        )
+        .await?;
+    host_req.status = "withdrawn".into();
+    host_req.cause = Some(input.cause.clone());
+    (
+        host_req.reason,
+        host_req.reason_code,
+        host_req.reason_values,
+    ) = input.reason.columns();
+    let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
+    metadata.insert("cause".into(), serde_json::json!(input.cause));
+    metadata.insert("recipients".into(), serde_json::json!([]));
+    write.record_kind_metadata(
+        WriteOperation::WithdrawRequest,
+        crate::REQUEST_WITHDRAWN,
+        tenant,
+        (refs, metadata),
+    );
     Ok(())
 }
 
@@ -900,6 +943,7 @@ async fn end_sponsored(
     let Some(agent) = rows.members.iter().find_map(|row| row.agent_id) else {
         return Ok(rows.counts());
     };
+    let actor = write.caller().map(|caller| caller.person_id.as_str());
     let input = AgentDepartureInput {
         agent_id: agent.to_string(),
         space_id: scope.0.map(|id| id.to_string()),
@@ -908,11 +952,11 @@ async fn end_sponsored(
             write.transaction(),
             tenant,
             person,
-            (scope.0, cause),
+            (actor, scope.0, cause),
             write.state().settings().core.texts.reason,
         )
         .await?,
-        actor_id: write.caller().map(|caller| caller.person_id.clone()),
+        actor_id: actor.map(ToOwned::to_owned),
         now: super::time::now_millis()?,
         membership: scope.1,
     };
@@ -982,7 +1026,7 @@ pub(super) async fn end_sponsored_work_in_spaces(
     let spaces = member_spaces(&members);
     let in_scope = |space, agent| pairs.contains(&(space, agent));
     let locked = (person.id, &[][..], &[][..]);
-    lock_sponsor_work(transaction, (&spaces, &agents), &[], locked, in_scope).await?;
+    lock_sponsor_work(write, (&spaces, &agents), &[], locked, in_scope).await?;
     let rows = departure_rows_in_spaces(
         (transaction, reason_limit),
         &agents,
@@ -1081,7 +1125,7 @@ async fn locked_sponsored_rows(
         .map(|row| row.id)
         .collect::<Vec<_>>();
     lock_sponsor_work(
-        transaction,
+        write,
         (&spaces, &agents),
         &member_ids,
         (require_stored_id(person)?, &[][..], &[]),
@@ -1102,32 +1146,121 @@ async fn locked_sponsored_rows(
     Ok(rows)
 }
 
+fn member_departure_reason(
+    (name, place, actor): (&str, &str, Option<&str>),
+    left: bool,
+    limit: usize,
+) -> StoredReason {
+    if left {
+        let rule = " left ";
+        let rest = limit.saturating_sub(rule.len());
+        let place = bounded_reason_name(place, rest / 2);
+        let name = bounded_reason_name(name, rest.saturating_sub(place.chars().count()));
+        return StoredReason::coded(
+            "work_end.member_left",
+            message!(
+                messages,
+                "work-end-member-left",
+                name = MessageValue::Text(name),
+                place = MessageValue::Text(place)
+            ),
+        );
+    }
+    let Some(actor) = actor else {
+        let rule = " was removed from ";
+        let rest = limit.saturating_sub(rule.len());
+        let place = bounded_reason_name(place, rest / 2);
+        let name = bounded_reason_name(name, rest.saturating_sub(place.chars().count()));
+        return StoredReason::coded(
+            "work_end.member_removed",
+            message!(
+                messages,
+                "work-end-member-removed",
+                name = MessageValue::Text(name),
+                place = MessageValue::Text(place)
+            ),
+        );
+    };
+    let rule = " was removed from  by ";
+    let rest = limit.saturating_sub(rule.len());
+    let share = rest / 3;
+    let place = bounded_reason_name(place, share);
+    let actor = bounded_reason_name(actor, share);
+    let used = place.chars().count() + actor.chars().count();
+    let name = bounded_reason_name(name, rest.saturating_sub(used));
+    StoredReason::coded(
+        "work_end.member_removed_by",
+        message!(
+            messages,
+            "work-end-member-removed-by",
+            name = MessageValue::Text(name),
+            place = MessageValue::Text(place),
+            actor = MessageValue::Text(actor)
+        ),
+    )
+}
+
+async fn departure_place(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space: Option<Uuid>,
+) -> Result<String, AgentMembershipError> {
+    if space.is_some() {
+        return SpaceRepository::builder()
+            .connection(transaction)
+            .build()
+            .in_tenant(tenant)
+            .await?
+            .into_iter()
+            .find(|row| Some(row.id) == space)
+            .map(|row| row.name)
+            .ok_or(AgentMembershipError::NotFound);
+    }
+    let found = crate::tenants_by_id(transaction, &[tenant.to_owned()])
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(tenant)
+        .ok_or(AgentMembershipError::NotFound)?;
+    Ok(found.name)
+}
+
 async fn sponsored_work_reason(
     transaction: &DatabaseTransaction,
     tenant: &str,
     person: &str,
-    (space, cause): (Option<Uuid>, &str),
+    (actor, space, cause): (Option<&str>, Option<Uuid>, &str),
     limit: usize,
 ) -> Result<StoredReason, AgentMembershipError> {
-    if cause != "sponsor_role_changed" {
+    let known = matches!(
+        cause,
+        "sponsor_role_changed"
+            | "sponsor_left"
+            | "sponsor_removed"
+            | "person_left"
+            | "person_removed"
+    );
+    if !known {
         return Ok(agent_work_reason("Lorebay", None, limit));
     }
-    let subject = PersonRepository::builder()
-        .connection(transaction)
-        .build()
+    let people = PersonRepository::builder().connection(transaction).build();
+    let subject = people
         .by_id(tenant, person)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    let name = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_tenant(tenant)
-        .await?
-        .into_iter()
-        .find(|row| Some(row.id) == space)
-        .ok_or(AgentMembershipError::NotFound)?
-        .name;
-    Ok(agent_work_reason(&subject.name, Some(&name), limit))
+    let place = departure_place(transaction, tenant, space).await?;
+    if cause == "sponsor_role_changed" {
+        return Ok(agent_work_reason(&subject.name, Some(&place), limit));
+    }
+    let left = matches!(cause, "sponsor_left" | "person_left");
+    let actor = match actor.filter(|_| !left) {
+        Some(id) => people.by_id(tenant, id).await?.map(|row| row.name),
+        None => None,
+    };
+    Ok(member_departure_reason(
+        (&subject.name, &place, actor.as_deref()),
+        left,
+        limit,
+    ))
 }
 
 /// Reads complete scoped effects in an existing transaction without changing work.
@@ -2341,13 +2474,14 @@ async fn cascade_departure_tasks(
 }
 
 // `approved` is a request the same write resolves; locked later, it would break the ID order.
-pub(super) async fn lock_sponsor_work(
-    transaction: &DatabaseTransaction,
+pub(crate) async fn lock_sponsor_work(
+    write: &Write<'_>,
     (spaces, agents): (&[Uuid], &[Uuid]),
     member_ids: &[Uuid],
     (person, approved, owned): (Uuid, &[Uuid], &[Uuid]),
     in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> anyhow::Result<()> {
+    let transaction = write.transaction();
     let scope = DepartureSpaces::Selected(spaces);
     let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope, usize::MAX).await?;
     let (waiting, _) = departing_requests(transaction, spaces, person).await?;
@@ -2366,7 +2500,11 @@ pub(super) async fn lock_sponsor_work(
         .into_iter()
         .collect::<Vec<_>>();
     let pursuits = current_pursuits(transaction, (scope, agents), in_scope).await?;
-    lock_departure_goals(transaction, &tasks, &pursuits, &waiting, owned).await?;
+    let goals = lock_departure_goals(transaction, &tasks, &pursuits, &waiting, owned).await?;
+    if !write.time_is_fixed() {
+        super::goals::hold_after_close(write, &goals.iter().map(|g| g.id).collect::<Vec<_>>())
+            .await?;
+    }
     TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -2520,15 +2658,27 @@ async fn locked_sponsored_removal(
     }
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
-    super::space_state::open_spaces_for(
+    let opened = super::space_state::open_spaces_for(
         write,
         &[space.id],
         crate::SpaceEntry::Other,
         Some(&fresh_caller),
     )
-    .await?;
+    .await;
+    if matches!(&opened, Err(SpaceAccessError::Archived { .. }))
+        && read_role(
+            write.transaction(),
+            fresh_caller.person_id(),
+            &space.id.to_string(),
+        )
+        .await?
+        .is_none()
+    {
+        return Err(SpaceAccessError::unnamed_archive().into());
+    }
+    opened?;
     Ok((
-        super::spaces::space_identity(write.handle(), &space.id.to_string()).await?,
+        removal_space_identity(write.handle(), &fresh_caller, space.id).await?,
         member,
     ))
 }
@@ -2585,13 +2735,15 @@ async fn sponsored_removal_words(
         .await?
         .remove(&caller.tenant_id)
         .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
+    let id = member.space_id.to_string();
+    let member_role = read_role(write.transaction(), caller.person_id(), &id).await?;
     Ok(write.state().settings().server_words.render(
         ServerWordPlace::SponsorOnlyAgentControl,
         &ServerWordsInput::builder()
             .agent(member.agent_name.clone().unwrap_or_default())
             .sponsor(sponsor)
             .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
-            .space(Some(space))
+            .space(member_role.map(|_| space))
             .action("remove")
             .build(),
     ))
@@ -2632,7 +2784,7 @@ async fn end_memberships(
             .await?;
         if matches!(
             input.cause.as_str(),
-            "agent_removed" | "sponsor_left" | "sponsor_removed"
+            "agent_removed" | "space_archived" | "sponsor_left" | "sponsor_removed"
         ) {
             super::agent_departure_notice::remember_departures(
                 write.transaction(),
@@ -2700,7 +2852,7 @@ async fn replay_agent_removal(
                         id: input.agent.clone(),
                         name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                     },
-                    space: removal_replay_space(handle, caller, space.id).await?,
+                    space: removal_space_identity(handle, caller, space.id).await?,
                     effects,
                 })
             },
@@ -2708,17 +2860,26 @@ async fn replay_agent_removal(
         .await
 }
 
-async fn removal_replay_space(
+async fn removal_space_identity(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: Uuid,
 ) -> Result<super::SpaceIdentity, AgentMembershipError> {
-    let mut identity = super::spaces::space_identity(handle, &space.to_string()).await?;
-    if identity.hold.is_some()
-        && super::space_access::readable_space_roles(handle.transaction(), caller, &[space])
-            .await?
-            .is_empty()
+    let space = space.to_string();
+    let mut identity = super::spaces::space_identity(handle, &space).await?;
+    let membership = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .any_by_space_and_account(&space, caller.person_id())
+        .await?;
+    if membership
+        .as_ref()
+        .is_some_and(|row| row.state == "removed")
     {
+        identity.name.clear();
+        identity.slug.clear();
+    }
+    if membership.is_none_or(|row| row.state != "active") {
         identity.hold = None;
     }
     Ok(identity)
@@ -3315,7 +3476,7 @@ pub async fn lock_agent_control_departure(
     }
     let member_ids = members.iter().map(|row| row.id).collect::<Vec<_>>();
     lock_sponsor_work(
-        tx,
+        write,
         (&spaces, &[agent]),
         &member_ids,
         (person, &extra, &[]),

@@ -227,9 +227,11 @@ pub(super) fn apply_withdrawal<'a>(
             (refs, metadata),
         );
         super::task_leases::reconcile_request(write, &row).await?;
+        let org_attached =
+            super::agent_org_join::withdraw_org_joins(write, row.id, fixed_now).await?;
         let attached_members = withdraw_request_approvals(write, row.id, None, fixed_now).await?;
         // A held join's agent hears through its join.
-        if attached_members.is_empty() {
+        if attached_members.is_empty() && !org_attached {
             queue_withdrawal(write, &row, fixed_now);
         }
         end_withdrawn_joins(write, (tenant, None), row.id, &attached_members, now).await?;
@@ -357,6 +359,12 @@ pub async fn withdraw_person_request(
             return Err(PersonRequestError::AlreadyDecided(message!(
                 messages,
                 "request-already-decided"
+            )));
+        }
+        if parent.status == "stale" && parent.kind == "goal_change" {
+            return Err(PersonRequestError::AlreadyStale(message!(
+                messages,
+                "core-request-already-stale"
             )));
         }
         if parent.status != "withdrawn" || proposal_id.is_some() {
@@ -703,9 +711,6 @@ async fn check_withdrawal_access(
     caller: &Caller,
     parent: &request::Model,
 ) -> Result<(), SpaceAccessError> {
-    if parent.reverses_decision.is_some() {
-        return Err(SpaceAccessError::PermissionRequired);
-    }
     if asking_join(caller, parent) {
         check_join_withdrawal_access(access, caller, parent).await?;
     } else if let Some(space) = parent.space_id {
@@ -738,7 +743,8 @@ async fn check_withdrawal_access(
             return Err(SpaceAccessError::NotFound);
         }
     }
-    if parent.requester_agent_id != caller.agent_id()
+    if parent.reverses_decision.is_some()
+        || parent.requester_agent_id != caller.agent_id()
         || stored_id(caller.person_id()) != Some(parent.requested_by)
     {
         return Err(SpaceAccessError::PermissionRequired);
@@ -776,6 +782,8 @@ async fn withdraw_proposals_and_entries(
         model.status = Set("withdrawn".into());
         model.decided_by = Set(Some(actor));
         model.decided_at = Set(Some(stored_time(now)?));
+        model.held_edit = Set(None);
+        model.held_edit_by = Set(None);
         proposals.update(model).await?;
     }
     KnowledgeRepository::builder()
@@ -835,6 +843,7 @@ async fn withdraw_join_approvals_on_withdraw(
         return Ok(());
     }
     let fixed_now = stored_time(now)?;
+    super::agent_org_join::withdraw_org_joins(write, parent.id, fixed_now).await?;
     let attached_members =
         withdraw_request_approvals(write, parent.id, Some(actor), fixed_now).await?;
     let now_utc = chrono::DateTime::from_timestamp_millis(now)
@@ -931,16 +940,14 @@ async fn close_empty_host_requests(
         .build()
         .locked_ids(request_ids)
         .await?;
+    let pending =
+        super::agent_org_join::host_requests_with_pending_joins(write.transaction(), request_ids)
+            .await?;
     for mut host_req in host_requests {
         if host_req.status != "pending" || host_req.space_id.is_some() {
             continue;
         }
-        let remaining = AgentApprovalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .live_in_request(host_req.id)
-            .await?;
-        if remaining.iter().any(|row| row.state == "pending") {
+        if pending.contains(&host_req.id) {
             continue;
         }
         let prior_waits_on = host_req.waits_on;

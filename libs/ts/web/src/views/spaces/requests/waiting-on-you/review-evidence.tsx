@@ -73,8 +73,14 @@ import { ActionRow } from "./action-row";
 import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
-import { markedRevision, textChange } from "./marked-difference";
+import {
+  foldedDifference,
+  markedRevision,
+  textChange,
+} from "./marked-difference";
 import { proposalReadKey } from "../read-first-keys";
+import { useNotMeMessages } from "../take-back-dialog";
+import type { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./review-evidence.module.css";
 
@@ -91,13 +97,34 @@ export type KnowledgeDeclineDrafts = {
     title: string,
   ) => void;
   clear: (id: string, hash: string) => void;
+  /** Sent words stay until recorded, so the form shows them again if they weren't. */
+  keeps?: boolean;
+  /** Sent words that may still be recorded can't be called unsent. */
+  pending?: (id: string) => boolean;
+};
+
+/** One request's decline reasons, by proposal, as a host keeps them past the detail. */
+export type DeclineReasons = {
+  entries: readonly {
+    proposalId: string;
+    title: string;
+    value: ReasonFieldValue;
+    /** Sent, with its send or retry still open. */
+    pending?: boolean;
+  }[];
+  set: (proposalId: string, value: ReasonFieldValue, title: string) => void;
+  clear: (proposalId: string) => void;
 };
 
 export type KnowledgeReviewActions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (
     id: string,
-  ) => ((reason: string, fields?: DecisionDetails) => void) | undefined;
+  ) =>
+    | ((reason: string, fields?: DecisionDetails) => void)
+    | ((reason: string, fields?: DecisionDetails) => Promise<boolean>)
+    | undefined;
+  canBatchDecline?: (id: string) => boolean;
   /** Set where the reader may take the change back. */
   takeBack?: (id: string) => (() => Promise<GoalDecisionResult>) | undefined;
 };
@@ -831,6 +858,46 @@ function proposalFacts(
   };
 }
 
+/** Warning banner shown while a newer version of an open Knowledge change waits to be displayed. */
+export function RevisedNotice({
+  proposer,
+  revised,
+  className,
+  onShow,
+}: {
+  proposer: KnowledgeReview["proposed_by"];
+  revised: { at?: string | null; show: () => void };
+  className?: string;
+  onShow: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <Notice
+      className={className}
+      tone="warning"
+      role="status"
+      action={{
+        label: t("web.requestReview.evidence.showNewVersion"),
+        onClick: onShow,
+      }}
+    >
+      {revised.at
+        ? t.rich("web.requestReview.evidence.revisedSince", {
+            name: () => (
+              <bdi>
+                {proposer.kind === "lorebay" ? t("brand") : proposer.name}
+              </bdi>
+            ),
+            when: () =>
+              revised.at && (
+                <RelativeTime dateTime={revised.at} variant="sentence" />
+              ),
+          })
+        : t("web.requestReview.evidence.entryChanged")}
+    </Notice>
+  );
+}
+
 export function KnowledgeProposal({
   proposal,
   entries,
@@ -841,7 +908,8 @@ export function KnowledgeProposal({
   decline,
   canDecline = false,
   takeBack,
-  suspended,
+  suspended: paused,
+  revised,
   declineDrafts,
   around,
   sheet,
@@ -853,7 +921,7 @@ export function KnowledgeProposal({
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
-  sheet?: { why?: ReactNode; details?: ReactNode };
+  sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -866,11 +934,15 @@ export function KnowledgeProposal({
   canDecline?: boolean;
   takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
+  /** Set while a newer text waits for `show`; no `at` when the entry changed, not the proposer. */
+  revised?: { at?: string | null; show: () => void };
   declineDrafts?: KnowledgeDeclineDrafts;
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const [declining, setDeclining] = useState(false);
+  const suspended = paused || Boolean(revised);
+  // A form that reopens on kept words must not take focus.
+  const [declining, setDeclining] = useState<false | "asked" | "kept">(false);
   const [localDraft, setLocalDraft] = useState<ReasonFieldValue>(emptyReason);
   const declineDraft =
     declineDrafts?.get(proposal.id, proposal.change.hash) ?? localDraft;
@@ -895,6 +967,7 @@ export function KnowledgeProposal({
   const { change, proposed_by: proposer, before } = proposal;
   const { entry } = change;
   const readKey = proposalReadKey(proposal);
+  const notMeWords = useNotMeMessages();
   const byHand = proposal.mine === "person";
   const open = proposal.state === "open";
   const outdated = proposal.out_of_date || proposal.unfit;
@@ -905,6 +978,7 @@ export function KnowledgeProposal({
     byHand && open && (outdated || proposal.leftToAdmin)
       ? false
       : Boolean(declines || canDecline);
+  if (!declining && declines && declineDraft.text.trim()) setDeclining("kept");
   const line = !open
     ? undefined
     : proposal.unfit
@@ -929,7 +1003,19 @@ export function KnowledgeProposal({
     ? undefined
     : change.difference.too_large;
   const rows = Array.isArray(change.difference) ? change.difference : [];
-  const { spacing, body } = textChange(rows);
+  const marked = textChange(rows);
+  const after = entry === null ? "" : entry.body;
+  const fullBody =
+    before &&
+    !tooLarge &&
+    change.text_changed &&
+    foldedDifference.test(rows.at(-1) ?? "") &&
+    proposal.previousBody !== undefined &&
+    typeof after === "string"
+      ? { before: proposal.previousBody, after }
+      : undefined;
+  const body = fullBody ?? marked.body;
+  const spacing = fullBody ? [] : marked.spacing;
   // The last row compares the text when it changed.
   const serverRows = (change.text_changed ? rows.slice(0, -1) : rows).filter(
     (row) =>
@@ -957,17 +1043,24 @@ export function KnowledgeProposal({
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
-  const state = proposal.state !== "open" && (
+  const takenBack = proposal.takenBackBy
+    ? notMeWords.takenBackBy(proposal.takenBackBy)
+    : undefined;
+  const state = (takenBack || proposal.state !== "open") && (
     <span className={css.sectionMeta}>
       <DotValues
         leads
-        values={[
-          t("web.requestReview.evidence.proposalState", {
-            state: proposal.state,
-          }),
-          proposal.decidedBy,
-          proposal.rejectReason,
-        ]}
+        values={
+          takenBack
+            ? [takenBack]
+            : [
+                t("web.requestReview.evidence.proposalState", {
+                  state: proposal.state,
+                }),
+                proposal.decidedBy,
+                proposal.rejectReason,
+              ]
+        }
       />
     </span>
   );
@@ -990,6 +1083,18 @@ export function KnowledgeProposal({
     t.rich("web.requestReview.evidence.revisedAt", {
       when: () => <RelativeTime dateTime={revisedAt} />,
     });
+  const revisedNotice = revised && (
+    <RevisedNotice
+      proposer={proposer}
+      revised={revised}
+      className={css.revised}
+      onShow={() => {
+        const heading = paneHeading();
+        revised.show();
+        requestAnimationFrame(() => heading?.focus());
+      }}
+    />
+  );
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
       <ChangeToDecide
@@ -1026,18 +1131,25 @@ export function KnowledgeProposal({
           )
         }
         notices={
-          line ? (
-            <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
-          ) : (
-            proposal.out_of_date &&
-            proposal.written_for !== null && (
-              <Notice tone="warning">
-                {t("web.requestReview.evidence.writtenForOutOfDate", {
-                  version: proposal.written_for,
-                })}
-              </Notice>
-            )
-          )
+          sheet?.notice ||
+          line ||
+          (proposal.out_of_date && proposal.written_for !== null) ? (
+            <>
+              {sheet?.notice && <Notice tone="info">{sheet.notice}</Notice>}
+              {line ? (
+                <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
+              ) : (
+                proposal.out_of_date &&
+                proposal.written_for !== null && (
+                  <Notice tone="warning">
+                    {t("web.requestReview.evidence.writtenForOutOfDate", {
+                      version: proposal.written_for,
+                    })}
+                  </Notice>
+                )
+              )}
+            </>
+          ) : undefined
         }
         summary={before ? undefined : entry?.summary}
         why={
@@ -1103,7 +1215,7 @@ export function KnowledgeProposal({
                       markdown={entry.body}
                       entries={entries}
                       headingLevel={sub}
-                      variant="compact"
+                      variant="review"
                     />
                   ) : (
                     <LargeText which="text" {...entry.body.too_large} />
@@ -1134,7 +1246,7 @@ export function KnowledgeProposal({
               entries={entries}
               headingLevel={sub}
               topDepth="first"
-              variant={isRule ? undefined : "compact"}
+              variant="review"
             />
           ) : (
             <LargeText which="text" {...entry.body.too_large} />
@@ -1149,7 +1261,7 @@ export function KnowledgeProposal({
               markdown={proposal.previousBody}
               entries={entries}
               headingLevel={sub}
-              variant={isRule ? undefined : "compact"}
+              variant="review"
             />
           </EvidenceSection>
         )}
@@ -1167,6 +1279,7 @@ export function KnowledgeProposal({
           />
         )}
       </ChangeToDecide>
+      {revisedNotice}
       {declining && declines ? (
         <div inert={suspended}>
           <ReasonForm
@@ -1184,16 +1297,29 @@ export function KnowledgeProposal({
             size="compact"
             draft={{
               value: declineDraft,
-              focus: true,
+              focus: declining === "asked",
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              clearDeclineDraft();
-              declines(reason, {
+              const next = around?.named ? { current: paneHeading() } : heading;
+              const fields = {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
-              });
-              close(around?.named ? { current: paneHeading() } : heading);
+              };
+              // The request's page reports the record, so its form holds the reason until then.
+              if (declineDrafts && !declineDrafts.keeps)
+                declines(reason, {
+                  ...fields,
+                  onRecorded: () => {
+                    clearDeclineDraft();
+                    close(next);
+                  },
+                });
+              else {
+                if (!declineDrafts) clearDeclineDraft();
+                declines(reason, fields);
+                close(next);
+              }
             }}
             cancel={() => {
               clearDeclineDraft();
@@ -1201,8 +1327,11 @@ export function KnowledgeProposal({
             }}
           />
         </div>
-      ) : !declines && declineDraft.text.trim() ? (
+      ) : !declines &&
+        declineDraft.text.trim() &&
+        !declineDrafts?.pending?.(proposal.id) ? (
         <UnsentWords
+          title={proposal.title}
           words={declineDraft.text}
           phone={phone}
           onDismiss={() => {
@@ -1241,7 +1370,7 @@ export function KnowledgeProposal({
                 variant="secondary"
                 disabled={suspended}
                 onClick={(event) => {
-                  if (proposer.kind !== "lorebay") setDeclining(true);
+                  if (proposer.kind !== "lorebay") setDeclining("asked");
                   else if (!tooSoon(event.detail > 0)) declines("");
                 }}
               >
@@ -1260,6 +1389,7 @@ export function KnowledgeProposal({
   if (around?.named)
     return (
       <div ref={root} className={css.proposal}>
+        {takenBack && <p className={css.muted}>{takenBack}</p>}
         {evidence}
       </div>
     );
@@ -1423,6 +1553,10 @@ function TermDifference({
   );
 }
 
+function figure(format: Formats, value: number) {
+  return format.number(value, { maximumSignificantDigits: 15 });
+}
+
 function budgetAmount(
   locale: string,
   format: Formats,
@@ -1541,6 +1675,25 @@ export function GoalProposal({
                       <span>
                         <TermWords value={check.wording} />
                       </span>
+                      {check.target && (
+                        <p className={css.muted}>
+                          {t("web.requestReview.evidence.goal.target", {
+                            name: `\u2068${check.target.name}\u2069`,
+                            direction: check.target.direction,
+                            target: figure(format, check.target.target),
+                            baseline: figure(format, check.target.baseline),
+                            unit: `\u2068${check.target.unit}\u2069`,
+                          })}
+                        </p>
+                      )}
+                      {check.decider && (
+                        <p className={css.muted}>
+                          {check.decider.in_place?.words ??
+                            t("web.requestReview.evidence.goal.decides", {
+                              name: `\u2068${check.decider.name}\u2069`,
+                            })}
+                        </p>
+                      )}
                       <p className={css.muted}>
                         {check.evidence_needed?.parts.length
                           ? t.rich("web.requestReview.evidence.goal.evidence", {
@@ -1701,6 +1854,7 @@ export function SelectedReview({
   spaceName,
   knowledge,
   knowledgeSuspended,
+  revised,
   declineDrafts,
   headShown,
   sheet,
@@ -1712,6 +1866,7 @@ export function SelectedReview({
   spaceName?: string;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  revised?: ReturnType<typeof useHeldRequest>["revised"];
   declineDrafts?: KnowledgeDeclineDrafts;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
@@ -1771,6 +1926,7 @@ export function SelectedReview({
           decidable={decidable}
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
+          revised={revised?.(proposal)}
           suspended={knowledgeSuspended}
           declineDrafts={declineDrafts}
         />

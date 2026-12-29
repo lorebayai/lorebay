@@ -220,6 +220,7 @@ async function SpaceFrontPage({
 
 export default withAreas(
   [
+    "ui.agentWidgets",
     "ui.charts",
     "web.connectAi",
     "ui.diffView",

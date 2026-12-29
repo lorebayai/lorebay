@@ -21,6 +21,7 @@ pub const DECISIONS_ANSWERED_TYPE_KEY: &str = "decisions.answered";
 const REQUEST_ID: &str = "not_me_request_id";
 const DECISION_ID: &str = "not_me_decision_id";
 const ENTRY_ID: &str = "not_me_entry_id";
+const MARK_ID: &str = "not_me_mark_id";
 const VERSION: &str = "not_me_version";
 
 pub(super) fn types() -> [NotificationType; 2] {
@@ -42,6 +43,9 @@ pub(super) fn types() -> [NotificationType; 2] {
 }
 
 pub(crate) fn decision_target(fields: &Fields) -> Option<DecisionTarget> {
+    if let Some(mark_id) = fields.uuid(MARK_ID) {
+        return Some(DecisionTarget::KnowledgeMark { mark_id });
+    }
     if let Some(entry_id) = fields.uuid(ENTRY_ID) {
         return Some(DecisionTarget::Knowledge {
             entry_id,
@@ -67,6 +71,7 @@ impl TypeHandler for Recorded {
                     | "task.returned"
                     | "knowledge.approved"
                     | "knowledge.declined"
+                    | "knowledge.marked_up_to_date"
             )
         {
             return None;
@@ -94,6 +99,9 @@ impl TypeHandler for Recorded {
         if event.kind == "knowledge.approved" {
             fields.insert(ENTRY_ID.into(), json!(record.id));
             fields.insert(VERSION.into(), json!(event.refs.version?));
+        } else if event.kind == "knowledge.marked_up_to_date" {
+            fields.insert(ENTRY_ID.into(), json!(record.id));
+            fields.insert(MARK_ID.into(), event.metadata.get("decision")?.clone());
         } else {
             let request = if event.kind == "request.resolved" {
                 Some(json!(record.id))
@@ -154,11 +162,7 @@ fn recorded_headline(
         decision.agent_id,
         message!(messages, "notifications-someone-first"),
     );
-    let vendor = decision
-        .vendor_name
-        .as_deref()
-        .filter(|name| !name.trim().is_empty());
-    let agent = match vendor {
+    let agent = match tool_beside(decision, &agent) {
         Some(vendor) => MessageValue::Message(message!(
             messages,
             "notifications-relayed-agent",
@@ -174,14 +178,46 @@ fn recorded_headline(
         ("decline_request", "question") => "dismiss_question",
         (operation, _) => operation,
     };
-    Some(message!(
+    let by = approval_voider(decision);
+    let headline = message!(
         messages,
         "notifications-relayed-decision",
         agent = agent,
         operation = MessageValue::Text(operation.into()),
         words = recorded_words(decision, limit),
-        voided = MessageValue::Text(decision.voided.to_string())
-    ))
+        voided = MessageValue::Text((decision.voided && by.is_none()).to_string())
+    );
+    Some(named_take_back(headline, by))
+}
+
+pub(crate) fn approval_voider(decision: &DecisionFacts) -> Option<&str> {
+    (decision.voided && decision.decision.as_deref() == Some("approve_knowledge"))
+        .then_some(decision.voided_by.as_deref())
+        .flatten()
+}
+
+pub(crate) fn named_take_back(text: Message, by: Option<&str>) -> Message {
+    match by {
+        Some(name) => message!(
+            messages,
+            "notifications-named-take-back",
+            text = MessageValue::Message(text),
+            name = MessageValue::Text(name.to_owned())
+        ),
+        None => text,
+    }
+}
+
+/// The tool to name beside the agent, unless the agent is already named after it.
+pub(crate) fn tool_beside<'a>(
+    decision: &'a DecisionFacts,
+    agent: &MessageValue,
+) -> Option<&'a str> {
+    let agent = match agent {
+        MessageValue::Text(name) => name.as_str(),
+        _ => "",
+    };
+    lorebay_core::tool_beside(agent, decision.vendor_name.as_deref()?)
 }
 
 fn recorded_words(decision: &DecisionFacts, limit: usize) -> MessageValue {

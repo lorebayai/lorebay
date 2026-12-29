@@ -321,14 +321,8 @@ export function offerWords(t: Translate, kind: Scene["kind"]) {
   return kind === "failed" ? t("web.tasks.retry") : t("web.tasks.nextAttempt");
 }
 
-export function isUnrequestedDelivery(
-  scene: Pick<Scene, "kind" | "status" | "noReviewerReason">,
-) {
-  return (
-    scene.kind === "delivered" &&
-    scene.status === "delivered" &&
-    !scene.noReviewerReason
-  );
+export function isUnrequestedDelivery(scene: Pick<Scene, "kind" | "status">) {
+  return scene.kind === "delivered" && scene.status === "delivered";
 }
 
 export interface TaskActor {

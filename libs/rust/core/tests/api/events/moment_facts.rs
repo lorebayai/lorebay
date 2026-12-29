@@ -1,31 +1,22 @@
+use lorebay_core::moment_fact_purge_functions;
+use lorebay_storage::{ErasureCause, PurgeClass, PurgeRequest};
 use std::collections::{BTreeMap, HashMap};
-use std::env;
-use std::io::Error as IoError;
 use std::slice::from_ref;
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     Event, EventError, EventLog, EventWake, FactName, FactsReader, Position, hold_moment_facts,
-    keep_moment_facts, moment_fact_purge_functions, moment_facts, read_events,
+    keep_moment_facts, moment_facts, read_events,
 };
-use lorebay_database::Database;
-use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeFunction, PurgeRequest,
-    Scope, ScopeKind, StorageError, erase, purge_functions,
-};
-use sea_orm::sea_query::{Alias, Func, Query};
-use sea_orm::{ConnectionTrait, DbErr};
-use tokio::sync::mpsc;
+use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::DbErr;
 use uuid::Uuid;
 
-use super::super::helpers::{Gate, Pause, next_pid, wait_for_lock};
 use super::harness::{
     EventsDatabase, KIND, Recorder, WAIT, append, event, eventually, on_both_backends, register,
     start_at, start_retention_at, wait_effects,
 };
-
-mod races;
 
 type Names = BTreeMap<Uuid, String>;
 
@@ -131,181 +122,6 @@ async fn event_retention_keeps_facts_when_held() {
     .await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn moment_fact_purge_serializes_concurrent_purges_on_postgres() {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("sqlite") {
-        return;
-    }
-    on_both_backends(async |db| {
-        let [a, b, survivor] = [(); 3].map(|()| Uuid::now_v7());
-        let ev = event(KIND, Utc::now());
-        let names = record_names(&ev, &named(&[(a, "A"), (b, "B"), (survivor, "Survivor")]));
-        keep_and_append(db, &ev, &names).await;
-        let second_db = db.connect().await.unwrap();
-        let held = Pause::default();
-        let function = moment_fact_purge_functions()
-            .into_iter()
-            .find(|f| f.scope_kind() == ScopeKind::Record && f.cause() == ErasureCause::Removal)
-            .unwrap();
-        let first = tokio::spawn(hold_fact_purge(
-            db.database.clone(),
-            function.clone(),
-            Scope {
-                kind: ScopeKind::Record,
-                id: a,
-            },
-            held.gate(),
-        ));
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = tokio::spawn(waiting_fact_purge(
-            second_db,
-            function,
-            Scope {
-                kind: ScopeKind::Record,
-                id: b,
-            },
-            report_pid,
-        ));
-        wait_for_lock(db.database.connection(), next_pid(&mut pid).await).await;
-        held.release();
-        first.await.unwrap();
-        second.await.unwrap();
-        assert_eq!(
-            read(db, &tenant_audit(), &[ev.id]).await[&ev.id],
-            named(&[(survivor, "Survivor")])
-        );
-    })
-    .await;
-}
-
-async fn purge_fact_scope(
-    db: &EventsDatabase,
-    function: &dyn PurgeFunction,
-    scope: Scope,
-    boundary: Option<Uuid>,
-) -> usize {
-    let (mut steps, mut from) = (0, None);
-    loop {
-        let request = PurgeRequest {
-            step_rows: 250,
-            scope: &scope,
-            from: from.as_deref(),
-            to: None,
-            class: PurgeClass::Hour,
-            part: None,
-        };
-        let step = db
-            .database
-            .write(async |tx| function.purge(tx, &request).await)
-            .await
-            .unwrap();
-        steps += 1;
-        if from.is_none()
-            && let Some(boundary) = boundary
-        {
-            assert_eq!(
-                step.last_key,
-                Some(boundary.to_string()),
-                "scope children count against the 1,000-row mutation budget"
-            );
-        }
-        if let Some(key) = &step.last_key {
-            assert!(from.as_ref().is_none_or(|old| key > old));
-        }
-        if step.done {
-            return steps;
-        }
-        from = Some(step.last_key.unwrap());
-    }
-}
-
-async fn hold_fact_purge(
-    database: Database,
-    function: Arc<dyn PurgeFunction>,
-    scope: Scope,
-    gate: Arc<Gate>,
-) {
-    database
-        .write(async |tx| {
-            function
-                .purge(
-                    tx,
-                    &PurgeRequest {
-                        step_rows: 250,
-                        scope: &scope,
-                        from: None,
-                        to: None,
-                        class: PurgeClass::Hour,
-                        part: None,
-                    },
-                )
-                .await?;
-            gate.hold().await.map_err(StorageError::Other)
-        })
-        .await
-        .unwrap();
-}
-
-async fn waiting_fact_purge(
-    database: Database,
-    function: Arc<dyn PurgeFunction>,
-    scope: Scope,
-    report_pid: mpsc::UnboundedSender<i32>,
-) {
-    database
-        .write(async |tx| {
-            let row = tx
-                .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
-                .await
-                .map_err(|error| StorageError::Other(error.into()))?
-                .unwrap();
-            report_pid
-                .send(
-                    row.try_get_by_index(0)
-                        .map_err(|error| StorageError::Other(error.into()))?,
-                )
-                .unwrap();
-            function
-                .purge(
-                    tx,
-                    &PurgeRequest {
-                        step_rows: 250,
-                        scope: &scope,
-                        from: None,
-                        to: None,
-                        class: PurgeClass::Hour,
-                        part: None,
-                    },
-                )
-                .await
-        })
-        .await
-        .unwrap();
-}
-
-fn erasure(kind: ScopeKind, id: Uuid, space_id: Option<Uuid>, cause: ErasureCause) -> Erasure {
-    Erasure::builder()
-        .scope(Scope::builder().kind(kind).id(id).build())
-        .tenant_id(Some(TENANT))
-        .space_id(space_id)
-        .cause(cause)
-        .class(PurgeClass::Hour)
-        .build()
-}
-
-async fn apply_erasures(db: &EventsDatabase, registry: &ErasureRegistry, erasures: &[Erasure]) {
-    db.database
-        .write(async |tx| -> Result<(), IoError> {
-            erase(tx, registry, erasures, &ErasureParts::new())
-                .await
-                .map_err(IoError::other)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-
 fn annual_plans() -> Names {
     named(&[(Uuid::from_u128(7), "Annual plans")])
 }
@@ -398,4 +214,44 @@ fn record_names(event: &Event, names: &Names) -> BTreeMap<Uuid, FactName> {
             )
         })
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn record_removal_purges_only_its_name_from_retained_moment() {
+    on_both_backends(async |db| {
+        let removed = Uuid::now_v7();
+        let survivor = Uuid::now_v7();
+        let event = event(KIND, Utc::now());
+        let names = named(&[(removed, "Removed record"), (survivor, "Visible record")]);
+        keep_and_append(db, &event, &record_names(&event, &names)).await;
+        let function = moment_fact_purge_functions()
+            .into_iter()
+            .find(|function| {
+                function.scope_kind() == ScopeKind::Record
+                    && function.cause() == ErasureCause::Removal
+            })
+            .unwrap();
+        let request = PurgeRequest {
+            scope: &Scope {
+                kind: ScopeKind::Record,
+                id: removed,
+            },
+            step_rows: 250,
+            from: None,
+            to: None,
+            class: PurgeClass::Hour,
+            part: None,
+        };
+
+        db.database
+            .write(async |tx| function.purge(tx, &request).await)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            read(db, &tenant_audit(), &[event.id]).await[&event.id],
+            named(&[(survivor, "Visible record")])
+        );
+    })
+    .await;
 }

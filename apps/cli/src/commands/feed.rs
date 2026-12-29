@@ -185,10 +185,21 @@ fn card_lines(items: &[Value], space: Option<&Space>) -> Vec<String> {
         let anchor = if record["kind"] == "space" {
             format!("{name} · outside any goal or task")
         } else {
-            let mut parts: Vec<_> = ["key", "title", "state", "short_link"]
-                .into_iter()
-                .filter_map(|field| record[field].as_str().filter(|value| !value.is_empty()))
-                .collect();
+            let review = match record["review"].as_str() {
+                Some("changes_requested") => Some("returned"),
+                review => review,
+            };
+            let state = review.or_else(|| record["state"].as_str());
+            let mut parts: Vec<_> = [
+                record["key"].as_str(),
+                record["title"].as_str(),
+                state,
+                record["short_link"].as_str(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.is_empty())
+            .collect();
             if space.is_none() {
                 parts.push(&name);
             }

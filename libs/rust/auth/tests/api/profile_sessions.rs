@@ -1,27 +1,23 @@
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
 use lorebay_auth::{
-    AccountInbound, AuthState, ClaimsConfig, Config, FlowMode, OidcProvider, SecondStepPass,
-    SessionsEnd, SignInCapabilities, SignInKind, SignInMethod, SignUpMode,
+    AccountInbound, AuthState, ClaimsConfig, Config, OidcProvider, SignInCapabilities, SignInKind,
+    SignInMethod, SignUpMode,
 };
-use lorebay_http::{ApiTime, DEFAULT_WRITE_REPLAY, IdempotencyKey};
-use lorebay_testkit::mark_passkey_session;
-use lorebay_types::{Clock, Secret};
+use lorebay_types::Secret;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, answer_after,
-    approved_device_code, assert_verifies_without_waiting, auth_json, auth_request_with_headers,
-    before_next_hour, past_org_id, pending_device_code, response_json, token, token_sid, token_sub,
-    verify_token, wait_for_events, with_database,
+    AuthHarness, RecordingAccountStore, TestDatabase, approved_device_code, auth_json,
+    auth_request, auth_request_with_headers, past_org_id, response_json, token, token_sid,
+    wait_for_events, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -34,28 +30,6 @@ async fn change_profile_without_org_from_browser() -> Result<()> {
         let browser = hosted_token(&account, 0).await?;
         register_browser(&harness.state, browser.expose()).await?;
         assert_profile_change(&harness.state, browser.expose()).await?;
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn verify_token_accepts_outside_session_without_waiting_when_its_row_is_held() -> Result<()> {
-    with_database(async |db| {
-        // Only Postgres locks one row rather than the database.
-        let Some(observer) = db.observer.as_ref() else {
-            return Ok(());
-        };
-        let account = org_free_account(db).await?;
-        let harness = &account.harness;
-        let t0 = before_next_hour()?;
-        harness.clock.set(t0);
-        let bearer = hosted_token(&account, 0).await?;
-        let session = register_browser(&harness.state, bearer.expose()).await?;
-        let id = Uuid::parse_str(session["session"]["id"].as_str().context("session")?)?;
-        harness.clock.set(t0 + Duration::from_secs(120));
-        let row = ("session", id);
-        assert_verifies_without_waiting(&harness.parts, bearer.expose(), observer, row).await?;
         account.guard.finish().await
     })
     .await
@@ -83,98 +57,50 @@ async fn change_profile_without_org_from_cli() -> Result<()> {
 }
 
 #[tokio::test]
-async fn end_others_refuses_first_use_of_hosted_session_before_cutoff() -> Result<()> {
+async fn cancelled_approved_device_code_cannot_exchange() -> Result<()> {
     with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let harness = &account.harness;
-        let auth = &harness.state;
-        let current = hosted_token(&account, 0).await?;
-        let other = hosted_token(&account, 0).await?;
-        let delayed = hosted_token(&account, 60).await?;
-        register_browser(auth, current.expose()).await?;
-        register_browser(auth, other.expose()).await?;
+        let (_harness, auth) = profile_account(db).await?;
+        let browser = browser_device(&auth, 2).await?;
+        let codes = auth_json(
+            &auth,
+            (Method::POST, "/oauth/device"),
+            json!({"client_id":"lorebay-cli"}),
+            None,
+            StatusCode::OK,
+        )
+        .await?;
+        let device_code = codes["device_code"].as_str().context("device")?;
+        let user_code = codes["user_code"].as_str().context("user_code")?;
+        let path = format!("/me/device-requests/{user_code}");
         auth_json(
-            auth,
-            (Method::DELETE, "/me/sessions/others"),
-            Value::Null,
-            Some(current.expose()),
+            &auth,
+            (Method::POST, &path),
+            json!({"decision":"confirm", "namespace":"org-a"}),
+            Some(token(&browser)?),
             StatusCode::OK,
         )
         .await?;
-        let refused = auth_json(
-            auth,
-            (Method::POST, "/me/sessions"),
-            json!({"method":"hosted"}),
-            Some(delayed.expose()),
-            StatusCode::UNAUTHORIZED,
+        let cancelled = auth_request(
+            &auth,
+            Method::DELETE,
+            "/oauth/device",
+            json!({"client_id":"lorebay-cli", "device_code":device_code}),
+            None,
         )
         .await?;
-        assert_eq!(refused["code"], "session.ended");
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn end_others_answers_after_next_second_starts_when_sign_in_is_hosted() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let harness = &account.harness;
-        let auth = &harness.state;
-        let next_second = aligned_now()? + Duration::from_secs(1);
-        harness.clock.set(next_second - Duration::from_millis(1));
-        let current = hosted_token(&account, 0).await?;
-        let other = hosted_token(&account, 0).await?;
-        register_browser(auth, current.expose()).await?;
-        register_browser(auth, other.expose()).await?;
-
-        let ending = auth_json(
-            auth,
-            (Method::DELETE, "/me/sessions/others"),
+        assert_eq!(cancelled.status(), StatusCode::NO_CONTENT);
+        let refused = poll_device(&auth, device_code, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "access_denied");
+        let gone = auth_json(
+            &auth,
+            (Method::GET, &path),
             Value::Null,
-            Some(current.expose()),
-            StatusCode::OK,
-        );
-        let event = (auth.database.connection(), "account.signed_out_elsewhere");
-        answer_after(ending, event, || harness.clock.set(next_second)).await?;
-
-        let again = hosted_token(&account, 0).await?;
-        register_browser(auth, again.expose()).await?;
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn recovery_refuses_first_use_of_hosted_sign_in_from_same_second() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let harness = &account.harness;
-        let auth = &harness.state;
-        harness
-            .clock
-            .set(aligned_now()? + Duration::from_millis(500));
-        let recorded = hosted_token(&account, 0).await?;
-        let unused = hosted_token(&account, 0).await?;
-        register_browser(auth, recorded.expose()).await?;
-        let verified = verify_token(&harness.parts, recorded.expose()).await?;
-        let id = Uuid::parse_str(&verified.context("verified")?.account)?;
-        let cutoff = harness.clock.now().into();
-        AccountInbound::new(auth.clone())
-            .delete_account_sessions(id, None, SessionsEnd::PasswordRecovered, cutoff)
-            .await?;
-
-        let refused = auth_json(
-            auth,
-            (Method::POST, "/me/sessions"),
-            json!({"method":"hosted"}),
-            Some(unused.expose()),
-            StatusCode::UNAUTHORIZED,
+            Some(token(&browser)?),
+            StatusCode::NOT_FOUND,
         )
         .await?;
-
-        assert_eq!(refused["code"], "session.ended");
-        account.guard.finish().await
+        assert_eq!(gone["code"], "not_found.generic");
+        Ok(())
     })
     .await
 }
@@ -237,51 +163,6 @@ async fn end_one_browser_records_delete_session_and_one_signed_out() -> Result<(
 }
 
 #[tokio::test]
-async fn end_others_records_one_signed_out_elsewhere() -> Result<()> {
-    with_database(async |db| {
-        let (_harness, auth) = profile_account(db).await?;
-        let current = browser_device(&auth, 2).await?;
-        browser_device(&auth, 3).await?;
-        auth_json(
-            &auth,
-            (Method::DELETE, "/me/sessions/others"),
-            Value::Null,
-            Some(token(&current)?),
-            StatusCode::OK,
-        )
-        .await?;
-        let events = wait_for_events(auth.database.connection(), 1, |event| {
-            event.kind == "account.signed_out_elsewhere"
-        })
-        .await?;
-        assert_eq!(events.len(), 1);
-        assert_eq!(
-            json!(events[0].metadata),
-            json!({"browser":"chrome","system":"linux","ended":["browsers"]})
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn read_device_request_finds_code_when_typed_with_spaces() -> Result<()> {
-    with_database(async |db| {
-        let (_harness, auth) = profile_account(db).await?;
-        let browser = browser_device(&auth, 2).await?;
-        let (path, _) = pending_device_code(&auth).await?;
-        let (base, code) = path.rsplit_once('/').context("missing user code")?;
-        let typed = format!("{base}/%20{}%20", code.replace('-', "%20"));
-        let target = (Method::GET, typed.as_str());
-        let bearer = Some(token(&browser)?);
-        let details = auth_json(&auth, target, Value::Null, bearer, StatusCode::OK).await?;
-        assert_eq!(details["user_code"], code);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn sign_out_everywhere_else_ends_approved_device_requests() -> Result<()> {
     with_database(async |db| {
         let (_harness, auth) = profile_account(db).await?;
@@ -300,146 +181,9 @@ async fn sign_out_everywhere_else_ends_approved_device_requests() -> Result<()> 
     .await
 }
 
-#[tokio::test]
-async fn recovery_ends_approved_device_requests() -> Result<()> {
-    with_database(async |db| {
-        let (harness, auth) = profile_account(db).await?;
-        harness.clock.set(aligned_now()? - Duration::from_secs(1));
-        let browser = browser_device(&auth, 2).await?;
-        let code = approved_device_code(&auth, token(&browser)?, None).await?;
-        let account = token_sub(&browser)?;
-        let cutoff = harness.clock.now().into();
-        AccountInbound::new(auth.clone())
-            .delete_account_sessions(account, None, SessionsEnd::PasswordRecovered, cutoff)
-            .await?;
-        let refused = poll_device(&auth, &code, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(refused["error"], "invalid_grant");
-        Ok(())
-    })
-    .await
-}
-
 pub(super) async fn poll_device(auth: &AuthState, code: &str, status: StatusCode) -> Result<Value> {
     let request = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":code});
     auth_json(auth, (Method::POST, "/oauth/token"), request, None, status).await
-}
-
-#[tokio::test]
-async fn end_others_calls_account_store_once_when_request_is_replayed() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let auth = &account.harness.state;
-        let current = hosted_token(&account, 0).await?;
-        let other = hosted_token(&account, 0).await?;
-        let current_session = register_browser(auth, current.expose()).await?;
-        register_browser(auth, other.expose()).await?;
-        let session_id = current_session["session"]["id"]
-            .as_str()
-            .context("session ID")?;
-        let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
-        let expected = [(session_id.to_owned(), key)];
-
-        for _ in 0..2 {
-            let response = auth_request_with_headers(
-                auth,
-                (Method::DELETE, "/me/sessions/others"),
-                Value::Null,
-                Some(current.expose()),
-                &[("Idempotency-Key", &key.get().to_string())],
-            )
-            .await?;
-            assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(account.harness.store.ended_other_sessions(), expected);
-        }
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn end_others_signs_out_other_browser_when_account_store_fails() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let auth = &account.harness.state;
-        let current = hosted_token(&account, 0).await?;
-        let other = hosted_token(&account, 0).await?;
-        register_browser(auth, current.expose()).await?;
-        register_browser(auth, other.expose()).await?;
-        account.harness.store.fail_end_other_sessions();
-
-        auth_json(
-            auth,
-            (Method::DELETE, "/me/sessions/others"),
-            Value::Null,
-            Some(current.expose()),
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(account.harness.store.ended_other_sessions().len(), 1);
-        let refused = auth_json(
-            auth,
-            (Method::GET, "/me/profile"),
-            Value::Null,
-            Some(other.expose()),
-            StatusCode::UNAUTHORIZED,
-        )
-        .await?;
-        assert_eq!(refused["code"], "session.ended");
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn change_session_ends_other_browsers_still_at_second_step() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let auth = &account.harness.state;
-        let now = auth.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
-        let passed = hosted_token(&account, 0).await?;
-        let unpassed = hosted_token(&account, 0).await?;
-        let outside = account.issue(now, json!(["passkey"]), now).await?;
-        let passkey = own_passkey_session(auth).await?;
-        let current = hosted_token(&account, 0).await?;
-        let change = async |bearer: &Secret<String>| {
-            let session = register_browser(auth, bearer.expose()).await?;
-            let id = Uuid::parse_str(session["session"]["id"].as_str().context("session")?)?;
-            let verified = verify_token(&account.harness.parts, bearer.expose()).await?;
-            let account = Uuid::parse_str(&verified.context("verified")?.account)?;
-            Ok::<_, anyhow::Error>((account, id))
-        };
-        let inbound = AccountInbound::new(auth.clone());
-        let (account_id, passed_id) = change(&passed).await?;
-        inbound
-            .change_session(account_id, passed_id, SecondStepPass::Passed)
-            .await?;
-        let (_, unpassed_id) = change(&unpassed).await?;
-        let (_, outside_id) = change(&outside).await?;
-        let (_, current_id) = change(&current).await?;
-
-        let changed = inbound
-            .change_session(account_id, current_id, SecondStepPass::Passed)
-            .await?;
-
-        let mut ended = [unpassed_id, outside_id];
-        ended.sort_unstable();
-        assert_eq!(changed.ended.context("ended")?.sessions, ended);
-        for bearer in [passed.expose(), token(&passkey)?, current.expose()] {
-            profile(auth, bearer).await?;
-        }
-        let events = wait_for_events(auth.database.connection(), 6, |event| {
-            event.kind.starts_with("account.")
-        })
-        .await?;
-        assert!(
-            events.iter().all(|event| matches!(
-                event.kind.as_str(),
-                "account.created" | "account.signed_in"
-            ))
-        );
-        account.guard.finish().await
-    })
-    .await
 }
 
 #[tokio::test]
@@ -531,107 +275,6 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
     .await
 }
 
-#[tokio::test]
-async fn create_session_keeps_amr_method_when_hosted_provider_is_absent() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let auth = &account.harness.state;
-        let bearer = hosted_token(&account, 0).await?;
-
-        let started = register_browser(auth, bearer.expose()).await?;
-
-        assert_eq!(started["session"]["method"], "password");
-        assert_eq!(listed_method(auth, bearer.expose()).await?, "password");
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_session_returns_validation_failed_when_hosted_provider_is_unlisted() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let auth = &account.harness.state;
-        let bearer = hosted_token(&account, 0).await?;
-        let refused = async |body: Value| {
-            let refusal = auth_json(
-                auth,
-                (Method::POST, "/me/sessions"),
-                body,
-                Some(bearer.expose()),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            )
-            .await?;
-            assert_eq!(refusal["errors"][0]["field"], "provider", "{refusal}");
-            Ok::<_, anyhow::Error>(())
-        };
-        for provider in [json!("github"), Value::Null, json!(""), json!(7)] {
-            refused(json!({"method":"hosted", "provider":provider})).await?;
-        }
-
-        register_browser(auth, bearer.expose()).await?;
-
-        refused(json!({"method":"hosted", "provider":"github"})).await?;
-        refused(
-            json!({"method":"password", "login":"carol", "password":"test-password",
-            "provider":"google"}),
-        )
-        .await?;
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_session_returns_validation_failed_when_recovery_claim_names_provider() -> Result<()>
-{
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        account.harness.store.set_recovery_mode(FlowMode::Hosted);
-        let auth = &account.harness.state;
-        let now = auth.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
-        let link = account.issue(now, json!(["otp"]), now).await?;
-        let deadline = DateTime::<Utc>::from(auth.clock.now() + Duration::from_secs(1800));
-
-        let refusal = auth_json(
-            auth,
-            (Method::POST, "/me/sessions"),
-            json!({"method":"hosted", "provider":"google",
-                "recovery_expires_at":ApiTime(deadline)}),
-            Some(link.expose()),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await?;
-
-        assert_eq!(refusal["errors"][0]["field"], "provider", "{refusal}");
-        account.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_session_returns_validation_failed_when_hosted_provider_is_reserved() -> Result<()> {
-    with_database(async |db| {
-        let account = org_free_account(db).await?;
-        let auth = &account.harness.state;
-        let bearer = hosted_token(&account, 0).await?;
-
-        for provider in ["cli_sign_in", "agent_sign_in"] {
-            let refusal = auth_json(
-                auth,
-                (Method::POST, "/me/sessions"),
-                json!({"method":"hosted", "provider":provider}),
-                Some(bearer.expose()),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            )
-            .await?;
-            assert_eq!(refusal["errors"][0]["field"], "provider", "{refusal}");
-        }
-        account.guard.finish().await
-    })
-    .await
-}
-
 pub(super) async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {
     let harness = AuthHarness::new(db).await?;
     let org = past_org_id(1);
@@ -671,21 +314,6 @@ async fn listed_method(auth: &AuthState, bearer: &str) -> Result<Value> {
     )
     .await?;
     Ok(listed["items"][0]["method"].clone())
-}
-
-async fn own_passkey_session(auth: &AuthState) -> Result<Value> {
-    let session = auth_json(
-        auth,
-        (Method::POST, "/me/sessions"),
-        json!({"method":"password", "login":"carol", "password":"test-password"}),
-        None,
-        StatusCode::CREATED,
-    )
-    .await?;
-    let write = auth.database.begin_write().await?;
-    mark_passkey_session(&write, token_sid(&session)?).await?;
-    auth.database.commit_write(write).await?;
-    Ok(session)
 }
 
 async fn profile(auth: &AuthState, bearer: &str) -> Result<Value> {

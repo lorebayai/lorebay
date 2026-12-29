@@ -3,11 +3,11 @@ use std::iter::once;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use chrono::Utc;
-use lorebay_messages::english_clock;
+use jiff::tz::TimeZone;
+use lorebay_messages::{TimeStyle, agent_time};
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr};
+use sea_orm::{ColumnTrait, Condition, DatabaseTransaction};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
@@ -392,7 +392,7 @@ async fn task_lines(
     tx: &DatabaseTransaction,
     caller: &Caller,
     (window, tasks): (&Window<'_>, &[TaskModel]),
-) -> Result<Vec<SpaceNewsItem>, DbErr> {
+) -> Result<Vec<SpaceNewsItem>, PersonRequestError> {
     if tasks.is_empty() {
         return Ok(Vec::new());
     }
@@ -414,9 +414,10 @@ async fn task_lines(
             i64::try_from(per_task).unwrap_or(i64::MAX),
         )
         .await?;
+    let zone = state.reader_zone(tx, caller).await?;
     Ok(tasks
         .iter()
-        .filter_map(|task| task_line(task, &headlines, &names, window))
+        .filter_map(|task| task_line(task, &headlines, &names, window, &zone))
         .collect())
 }
 
@@ -426,6 +427,7 @@ fn task_line(
     headlines: &[Headline],
     names: &HashMap<Uuid, String>,
     window: &Window<'_>,
+    zone: &TimeZone,
 ) -> Option<SpaceNewsItem> {
     let (agent, time, said) = if task.state == "done"
         && task.agent_id != Some(window.reader.agent)
@@ -444,13 +446,11 @@ fn task_line(
     let name = names
         .get(&agent)
         .map_or_else(|| FORMER_AGENT.to_owned(), |name| quote_for_agent(name));
-    let utc = time.with_timezone(&Utc);
+    let time = agent_time(time.to_utc(), zone, TimeStyle::DayOffset);
     let line = format!(
-        "- {name} · {} {} · {} {} UTC · {said}",
+        "- {name} · {} {} · {time} · {said}",
         format_key(KeyKind::Task, task.number),
         quote_for_agent(&task.title),
-        utc.format("%b %-d"),
-        english_clock(utc),
     );
     Some(
         SpaceNewsItem::builder()

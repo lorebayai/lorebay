@@ -16,7 +16,7 @@ import {
 import { changeNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased } from "../../capabilities";
 import type { WebMessageKey } from "../../../messages";
-import { routePath } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
 import {
   accountDeletedCookie,
   accountDeletedCookiePath,
@@ -51,6 +51,7 @@ export type ProfileActionResult =
       detail?: string;
       messageKey?: WebMessageKey;
       suggestion?: string;
+      retryAt?: string;
     };
 
 export type DeleteSessionActionResult = ActionResult<
@@ -136,7 +137,17 @@ const deleteAccountInput = z
   .object({
     viewerId: z.string().min(1),
     idempotencyKey: z.uuidv7(),
-    returnPath: z.enum([routePath("settings"), routePath("settings_profile")]),
+    returnPath: z.string().refine((path) => {
+      const match = matchRoute(path);
+      return (
+        match !== null &&
+        path === routePath(match.id, match.params) &&
+        (match.id === "settings" ||
+          match.id === "settings_profile" ||
+          (match.id === "step_up_link" &&
+            /^[0-9a-hjkmnp-tv-z]{8}$/u.test(match.params.token ?? "")))
+      );
+    }),
     confirm: z.string(),
   })
   .strict();
@@ -212,9 +223,12 @@ export async function updateProfileAction(
     returnPath === routePath("settings") ? "settings" : "settings_profile";
 
   let suggestion: string | undefined;
+  let retryAt: string | undefined;
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
-    async () => {
+    async (): Promise<
+      { done: z.output<typeof changeProfile.answer> } | { refused: WebApiError }
+    > => {
       const viewer = await requireViewer(await inPageNamespace(returnPath));
       if (viewer.userId !== viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
@@ -251,13 +265,18 @@ export async function updateProfileAction(
               ...(time_zone !== undefined ? { time_zone } : {}),
             };
       try {
-        return await call(changeProfile, patch, { idempotencyKey });
+        return { done: await call(changeProfile, patch, { idempotencyKey }) };
       } catch (error) {
         if (error instanceof WebApiError) {
           suggestion = error.suggestion;
+          if (error.code === "sign_in.locked") retryAt = error.retryAt;
           if (email !== undefined) {
             const challenge = freshChallengeCookie(error);
             if (challenge) (await cookies()).set(challenge);
+            // Thrown, `answerAction` would redirect before the page holds the change.
+            if (error.code === "session.fresh_sign_in_required") {
+              return { refused: error };
+            }
           }
         }
         throw error;
@@ -266,7 +285,15 @@ export async function updateProfileAction(
     { messageKey: "web.account.profile.saved.failed" },
   );
 
-  if (result.ok) return result;
+  if (result.ok) {
+    const { value } = result;
+    if ("done" in value) return { ok: true, value: value.done };
+    return {
+      ok: false,
+      code: "session.fresh_sign_in_required",
+      detail: value.refused.detail,
+    };
+  }
   const fieldDetail = result.fieldErrors?.[0]?.detail;
   return {
     ok: false,
@@ -274,6 +301,7 @@ export async function updateProfileAction(
     detail: fieldDetail ?? result.detail,
     messageKey: fieldDetail ? undefined : (refusalKey ?? result.messageKey),
     suggestion,
+    retryAt,
   };
 }
 
@@ -492,7 +520,11 @@ export async function deleteAccountAction(raw: {
   }
   const { viewerId, idempotencyKey, returnPath, confirm } = parsed.data;
   const route =
-    returnPath === routePath("settings") ? "settings" : "settings_profile";
+    returnPath === routePath("settings")
+      ? "settings"
+      : returnPath === routePath("settings_profile")
+        ? "settings_profile"
+        : "step_up_link";
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
     async (): Promise<
@@ -514,7 +546,11 @@ export async function deleteAccountAction(raw: {
         gate(route),
         readReleasedSurfaces(),
       ]);
-      if (access.kind !== "open" || !isReleased("account_deletion", released)) {
+      if (
+        access.kind !== "open" ||
+        !isReleased("account_deletion", released) ||
+        (route === "step_up_link" && !isReleased("short_links", released))
+      ) {
         return {
           featureUnsupported:
             "Account deletion isn’t available on this web host.",

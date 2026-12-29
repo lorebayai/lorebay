@@ -15,21 +15,21 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     Caller, CallerPolicy, DecisionNotificationRead, FactsReader, IdenticalQuestionAsk, InboxTask,
-    LibrarySettings, NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision,
-    RequestNotificationFacts, RequestNotificationRead, TenantKind, active_tenant_links_in,
-    identical_questions_in, inbox_scope_in, moment_facts, notification_names_in,
-    read_comment_notifications_in, read_decisions_in, read_inbox_records_by_policy,
-    read_notifications_in, request_notifications_in, savable_exports_in, space_paths_in,
-    waiting_agent_sponsors_in,
+    LibrarySettings, LinkKind, NotificationObjectKind, NotificationReadCandidate,
+    NotificationReadDecision, RequestNotificationFacts, RequestNotificationRead, TenantKind,
+    active_tenant_links_in, identical_questions_in, inbox_scope_in, moment_facts,
+    notification_names_in, read_comment_notifications_in, read_decisions_in,
+    read_inbox_records_by_policy, read_notifications_in, request_notifications_in,
+    savable_exports_in, short_link_address, space_paths_in, waiting_agent_sponsors_in,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs, Value};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, CommentNoticeFacts, CurrentNotification,
     DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY, DecisionFacts, EXPORT_READY_TYPE_KEY,
-    EmailLookup, IdenticalAsk, NotificationCandidate, NotificationFacts, NotificationReadKind,
-    NotificationReader, NotificationSource, RELAY_COPY_TYPE_KEY, REQUESTS_ANSWERED_TYPE_KEY,
-    RecipientDirectory, RequestFacts, personal_org, qualified_agent,
+    EmailLookup, GoalNoticeFacts, IdenticalAsk, NotificationCandidate, NotificationFacts,
+    NotificationReadKind, NotificationReader, NotificationSource, RELAY_COPY_TYPE_KEY,
+    REQUESTS_ANSWERED_TYPE_KEY, RecipientDirectory, RequestFacts, personal_org, qualified_agent,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
@@ -514,6 +514,7 @@ fn decision_notification(read: DecisionNotificationRead) -> CurrentNotification 
         vendor_name: read.vendor_name,
         option_label: read.option_label,
         voided: read.voided,
+        voided_by: read.voided_by,
         decider_id: read.decider_id,
         decision: read.decision,
         request_kind: read.request_kind,
@@ -576,7 +577,11 @@ async fn read_notifications_on(
             }
         }
     }
-    out.extend(map_decisions(dec, &extra));
+    out.extend(map_decisions(
+        dec,
+        &extra,
+        (&directory.web_base, directory.short_links_released),
+    ));
     let names = out.values_mut().filter_map(|current| match current {
         CurrentNotification::Ready(facts) => Some(&mut facts.names),
         _ => None,
@@ -1082,6 +1087,7 @@ async fn resolve_auth_names<C: ConnectionTrait + Sync>(
 fn map_decisions(
     dec: HashMap<Uuid, NotificationReadDecision>,
     extra: &BTreeMap<Uuid, String>,
+    (web_base, short_links_released): (&Url, bool),
 ) -> HashMap<Uuid, CurrentNotification> {
     let mut out = HashMap::with_capacity(dec.len());
     for (id, d) in dec {
@@ -1090,6 +1096,7 @@ fn map_decisions(
             NotificationReadDecision::Ready {
                 mut names,
                 proposal,
+                goal,
                 unresolved_ids,
             } => {
                 for k in unresolved_ids {
@@ -1097,9 +1104,15 @@ fn map_decisions(
                         names.insert(k, v.clone());
                     }
                 }
+                let goal = goal.map(|(title, token)| {
+                    let short_link = short_links_released
+                        .then(|| short_link_address(web_base.as_str(), LinkKind::Goal, &token));
+                    Box::new(GoalNoticeFacts { title, short_link })
+                });
                 let f = NotificationFacts::builder()
                     .names(as_values(names))
                     .proposal(proposal)
+                    .goal(goal)
                     .build();
                 CurrentNotification::Ready(f)
             }

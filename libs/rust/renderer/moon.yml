@@ -24,6 +24,7 @@ tasks:
         filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
       - "Dockerfile"
       - "Dockerfile.dockerignore"
+      - "@group(rust-notices)"
       - "tests/probe/**/*"
       - "scripts/test-images.sh"
     options:

@@ -16,7 +16,7 @@ import styles from "./bar-series.module.css";
 export interface BarSeriesPoint {
   id: string;
   label: string;
-  /** Finite, nonnegative amount for a single period. */
+  /** Finite amount for a single period; negative corrections show as text with no bar. */
   value: number;
   tick?: string;
   incomplete?: boolean;
@@ -156,32 +156,74 @@ function fixedLayout(
     root.querySelectorAll<HTMLElement>(`.${String(styles.column)}`),
   );
   const bounds = columns.map((column) => column.getBoundingClientRect());
+  const plotHeight =
+    root.querySelector<HTMLElement>(`.${String(styles.columns)}`)
+      ?.clientHeight ?? 0;
   root.style.setProperty("--bar-plot-width", `${String(axis.clientWidth)}px`);
   let labelRoom = 0;
-  columns.forEach((column, index) => {
-    const label = column.querySelector<HTMLElement>(`.${String(styles.value)}`);
+  const placed: { left: number; right: number; bottom: number; top: number }[] =
+    [];
+  for (let index = columns.length - 1; index >= 0; index -= 1) {
+    const label = columns[index]?.querySelector<HTMLElement>(
+      `.${String(styles.value)}`,
+    );
     const boundsAtIndex = bounds[index];
-    if (!label || !boundsAtIndex) return;
-    labelRoom = Math.max(labelRoom, label.offsetHeight + 4);
+    if (!label || !boundsAtIndex) continue;
+    const height = label.offsetHeight;
     const over = label.offsetWidth > boundsAtIndex.width;
     label.toggleAttribute("data-start", over && index === 0);
     label.toggleAttribute("data-end", over && index > 0 && index === last);
-    if (!over) {
-      label.style.removeProperty("--bar-value-lift");
-      return;
-    }
     const { left, right } = label.getBoundingClientRect();
-    // Keep a value wider than its slot clear of the bars it straddles.
-    const lift = Math.max(
-      ...columns.map((neighbor, neighborIndex) => {
-        const box = bounds[neighborIndex];
-        return box && box.right > left && box.left < right
-          ? Number.parseFloat(neighbor.style.getPropertyValue("--bar-height"))
-          : 0;
-      }),
-    );
-    label.style.setProperty("--bar-value-lift", `${String(lift)}%`);
-  });
+    const ownHeight =
+      Number.parseFloat(
+        columns[index]?.style.getPropertyValue("--bar-height") ?? "0",
+      ) || 0;
+    let basePct = ownHeight;
+    if (over) {
+      // Keep a value wider than its slot clear of the bars it straddles.
+      basePct = Math.max(
+        ownHeight,
+        ...columns.map((neighbor, neighborIndex) => {
+          const box = bounds[neighborIndex];
+          return box && box.right > left && box.left < right
+            ? Number.parseFloat(
+                neighbor.style.getPropertyValue("--bar-height"),
+              ) || 0
+            : 0;
+        }),
+      );
+      label.style.setProperty("--bar-value-lift", `${String(basePct)}%`);
+    } else {
+      label.style.removeProperty("--bar-value-lift");
+    }
+    const base = (basePct / 100) * plotHeight;
+    let extra = 0;
+    const hits = () =>
+      placed.find(
+        (p) =>
+          left < p.right + 4 &&
+          right + 4 > p.left &&
+          base + extra < p.top + 2 &&
+          base + extra + height + 2 > p.bottom,
+      );
+    let collision = hits();
+    while (collision) {
+      extra = collision.top + 4 - base;
+      collision = hits();
+    }
+    if (extra > 0) {
+      label.style.setProperty("--bar-value-offset", `${String(extra)}px`);
+    } else {
+      label.style.removeProperty("--bar-value-offset");
+    }
+    placed.push({
+      left,
+      right,
+      bottom: base + extra,
+      top: base + extra + height,
+    });
+    labelRoom = Math.max(labelRoom, base + extra + height + 8 - plotHeight);
+  }
   root.style.setProperty("--bar-label-room", `${String(labelRoom)}px`);
 }
 
@@ -219,8 +261,11 @@ export function BarSeries({
   const axisRef = useRef<HTMLDivElement>(null);
   const word = size === "word";
   const hasPositiveValue = points.some(({ value }) => value > 0);
+  const hasNegativeValue = points.some(({ value }) => value < 0);
   const draft =
-    !hasPositiveValue && !points.some(({ unallocated }) => unallocated);
+    !hasPositiveValue &&
+    !hasNegativeValue &&
+    !points.some(({ unallocated }) => unallocated);
   const last = points.length - 1;
   const peak = points.reduce(
     (high, point, index) =>
@@ -260,7 +305,13 @@ export function BarSeries({
   const averageText =
     reference === undefined
       ? undefined
-      : t("ui.charts.barSeries.average", { value: formatValue(reference) });
+      : t("ui.charts.barSeries.average", {
+          value: formatValue(
+            Math.abs(reference) >= 0.01
+              ? Math.round(reference * 100) / 100
+              : reference,
+          ),
+        });
 
   const chart = draft ? (
     <div className={styles.columns} dir="ltr">
@@ -292,11 +343,14 @@ export function BarSeries({
       >
         {points.map((point, index) => {
           const isLast = index === last;
+          const isNegative = point.value < 0;
+          const isZero = point.value <= 0;
           const value = formatValue(point.value);
           const printed =
             !word &&
-            hasPositiveValue &&
-            (values === "all" ||
+            (hasPositiveValue || hasNegativeValue) &&
+            (isNegative ||
+              values === "all" ||
               (values === "peak" && index === peak) ||
               (isLast && (values === "last" || values === "peak")));
           return (
@@ -308,10 +362,11 @@ export function BarSeries({
               detail={value}
               style={
                 {
-                  "--bar-height": percentage(point.value, top),
+                  "--bar-height": percentage(Math.max(0, point.value), top),
                 } as CSSProperties
               }
-              data-zero={point.value === 0 || undefined}
+              data-negative={isNegative || undefined}
+              data-zero={isZero || undefined}
               data-unallocated={point.unallocated || undefined}
               data-soft={(variant === "latest" && !isLast) || undefined}
               data-incomplete={
@@ -321,7 +376,8 @@ export function BarSeries({
               <span
                 className={styles.bar}
                 data-figure-anchor=""
-                data-zero={point.value === 0 || undefined}
+                data-negative={isNegative || undefined}
+                data-zero={isZero || undefined}
                 aria-hidden="true"
               />
               {printed && (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
@@ -55,12 +56,17 @@ import {
   StartMove,
   WatchLiveSpace,
 } from "./moved-address";
-import type { LeaveGuard } from "../../shell/hold-move";
+import { HoldDraft, type LeaveGuard } from "../../shell/hold-move";
+import { KeptDraftOwner } from "../../shell/kept-draft";
+import { useDraftSession } from "../../shell/draft-session";
+import { forgetTypedText, hasDraftText } from "../../shell/typed-text";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import { latestNavigation } from "../../live/navigation-start";
+import { bindPageReader, sessionAddress } from "../../live/page-reads";
+import { readerChangedHeader } from "../../live/session-headers";
 import { liveStreamAddress } from "../../live/scope";
 import { useWebSettings } from "../../shell/web-settings";
 import {
@@ -109,6 +115,7 @@ import {
   DeletedBanner,
   OfflineNotice,
   SignOutFailedNotice,
+  SignedOutDraft,
 } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import {
@@ -211,12 +218,6 @@ function sameRouteMatch(
     leftKeys.length === rightKeys.length &&
     leftKeys.every((key) => left.params[key] === right.params[key])
   );
-}
-
-function sessionAddress(base: string, reader: string) {
-  const url = new URL(base + "/web/counts");
-  url.searchParams.set("reader", reader);
-  return url;
 }
 
 function countsAddress(base: string, namespaceId: string, reader: string) {
@@ -446,37 +447,90 @@ export default function FrameRoute({
   const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
   const leavingSession = useRef(false);
+  const leaveGuards = useRef(new Set<LeaveGuard>());
+  const heldDrafts = useRef(new Set<object>());
+  const holdDraft = useCallback(() => {
+    const draft = {};
+    heldDrafts.current.add(draft);
+    return () => {
+      heldDrafts.current.delete(draft);
+    };
+  }, []);
   const signInHref = base + routePath("sign_in");
   const isSessionEnding = useCallback(
     () => signingOut.current || leavingSession.current,
     [],
   );
+  const hasDraft = useCallback(
+    () =>
+      heldDrafts.current.size > 0 ||
+      leaveGuards.current.size > 0 ||
+      hasDraftText(),
+    [],
+  );
+  const {
+    current: draftSession,
+    held: sessionHold,
+    hold,
+    resume,
+    readGuard,
+    checkpoint,
+  } = useDraftSession(hasDraft);
   const leaveSignedOut = useCallback(
-    (destination: "sign_in" | "reload") => {
-      if (isSessionEnding()) return;
+    (destination: "sign_in" | "reload", keepDraft = true) => {
+      if (isSessionEnding()) return false;
+      if (keepDraft && hold()) return true;
       signingOut.current = true;
+      forgetTypedText();
       flushSync(() => {
         setRegisteredView(undefined);
         setEndingSession(true);
       });
       if (destination === "sign_in") window.location.replace(signInHref);
       else window.location.reload();
+      return true;
     },
-    [isSessionEnding, signInHref],
+    [hold, isSessionEnding, signInHref],
   );
   useSignOutListener(basePath, () => {
     leaveSignedOut("sign_in");
   });
+  useLayoutEffect(
+    () =>
+      bindPageReader({
+        base,
+        reader,
+        hasDraft: () => draftSession.current.held === "draft" || hasDraft(),
+        readGuard,
+        onEnded: (changed) => leaveSignedOut("reload", !changed),
+      }),
+    [base, reader, draftSession, hasDraft, readGuard, leaveSignedOut],
+  );
+  useLayoutEffect(() => forgetTypedText, [reader]);
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(
     async (url: URL, signal?: AbortSignal) => {
       if (signal?.aborted || isSessionEnding()) return undefined;
+      const { isCurrent, held } = checkpoint();
+      if (held && url.searchParams.has("namespace")) return undefined;
       const response = await fetch(url, { signal }).catch(() => undefined);
-      if (signal?.aborted || isSessionEnding()) return undefined;
-      if (response?.status === 401) {
-        leaveSignedOut("reload");
+      if (signal?.aborted || isSessionEnding() || !isCurrent())
         return undefined;
+      if (response?.status === 401) {
+        leaveSignedOut(
+          "reload",
+          !response.headers.has(readerChangedHeader) &&
+            response.headers.get("X-Lorebay-Account-Deleted") !== "1",
+        );
+        return undefined;
+      }
+      if (held) {
+        if (response?.status !== 204) {
+          setOffline(response ? "away" : "offline");
+          return undefined;
+        }
+        resume();
       }
       const unanswered =
         !response ||
@@ -491,7 +545,7 @@ export default function FrameRoute({
       }
       return answer;
     },
-    [isSessionEnding, leaveSignedOut],
+    [checkpoint, isSessionEnding, leaveSignedOut, resume],
   );
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
   const hinted = useRef(false);
@@ -520,7 +574,7 @@ export default function FrameRoute({
     };
   }, [refresh]);
   const isOffline = offline !== false;
-  useSessionWatch({
+  const retrySession = useSessionWatch({
     enabled: !endingSession,
     watchPopstate: true,
     shouldRetry: isOffline,
@@ -532,6 +586,7 @@ export default function FrameRoute({
         setRestoring(true);
       });
     },
+    onReplace: () => hold(true),
     onLook: async (signal, fromRetry) => {
       const change = noteChange();
       const answer = await askServer(sessionAddress(base, reader), signal);
@@ -567,7 +622,6 @@ export default function FrameRoute({
       setWatchedSpace((current) => (current === id ? undefined : current));
     };
   }, []);
-  const leaveGuards = useRef(new Set<LeaveGuard>());
   const registerLeaveGuard = useCallback((guard: LeaveGuard) => {
     leaveGuards.current.add(guard);
     return () => {
@@ -786,6 +840,7 @@ export default function FrameRoute({
   }, []);
   const livePage =
     !endingSession &&
+    !sessionHold &&
     isReleased("live_view", frame.released) &&
     match?.id === "task_live" &&
     registeredView?.reader === reader &&
@@ -796,7 +851,8 @@ export default function FrameRoute({
     registeredView.key === match.params.key
       ? registeredView
       : undefined;
-  const live = !endingSession && isReleased("live", frame.released);
+  const live =
+    !endingSession && !sessionHold && isReleased("live", frame.released);
   const leaveLostNamespace = useCallback(() => {
     if (signingOut.current || leavingNamespace.current === namespaceId) return;
     leavingNamespace.current = namespaceId;
@@ -1201,6 +1257,7 @@ export default function FrameRoute({
     spacePageHrefs,
     pageRoutes: pages,
     pageKey: `${namespaceId}:${path}`,
+    hostPage: match !== null && !isRouteId(match.id),
     filteredPageSearch: targets !== undefined && targets.length > 0,
     searchGroups: targets
       ? [{ id: "pages", label: t("web.shell.frame.pages"), items: targets }]
@@ -1391,38 +1448,49 @@ export default function FrameRoute({
   if (endingSession) return null;
   return (
     <>
-      {restoring && offline && (
+      {(restoring || sessionHold === "checking") && offline ? (
         <AddressStateView
           state={offline === "away" ? "error" : "offline"}
           outside="standalone"
-          onRetry={refresh}
+          onRetry={retrySession}
         />
-      )}
-      <Activity mode={restoring ? "hidden" : "visible"}>
+      ) : sessionHold === "checking" ? (
+        <AddressStateView state="loading" />
+      ) : null}
+      {sessionHold === "draft" && <SignedOutDraft href={signInHref} />}
+      <Activity mode={restoring || sessionHold ? "hidden" : "visible"}>
         <PageRoutesContext.Provider value={pages}>
           <AppNavigateScope.Provider value={navigate}>
             <AppRefreshScope.Provider value={refresh}>
-              <StartMove value={startMove}>
-                <WatchLiveSpace value={watchSpace}>
-                  <RegisterLeaveGuard value={registerLeaveGuard}>
-                    <HoldMove value={holdMove}>
-                      <MoveHeld
-                        value={
-                          offline !== false ||
-                          following > 0 ||
-                          moving ||
-                          heldMoves > 0
-                        }
-                      >
-                        <DropMovedNotice />
-                        <ServerAway value={offline === "away"}>
-                          {shell}
-                        </ServerAway>
-                      </MoveHeld>
-                    </HoldMove>
-                  </RegisterLeaveGuard>
-                </WatchLiveSpace>
-              </StartMove>
+              <OutcomeRefresh.Provider value={refresh}>
+                <StartMove value={startMove}>
+                  <WatchLiveSpace value={watchSpace}>
+                    <RegisterLeaveGuard value={registerLeaveGuard}>
+                      <HoldMove value={holdMove}>
+                        <MoveHeld
+                          value={
+                            offline !== false ||
+                            following > 0 ||
+                            moving ||
+                            heldMoves > 0
+                          }
+                        >
+                          <DropMovedNotice />
+                          <HoldDraft value={holdDraft}>
+                            <ServerAway value={offline === "away"}>
+                              <KeptDraftOwner
+                                value={`${reader}:${namespaceId}`}
+                              >
+                                {shell}
+                              </KeptDraftOwner>
+                            </ServerAway>
+                          </HoldDraft>
+                        </MoveHeld>
+                      </HoldMove>
+                    </RegisterLeaveGuard>
+                  </WatchLiveSpace>
+                </StartMove>
+              </OutcomeRefresh.Provider>
             </AppRefreshScope.Provider>
           </AppNavigateScope.Provider>
         </PageRoutesContext.Provider>

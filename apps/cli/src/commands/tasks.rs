@@ -16,6 +16,7 @@ use crate::http::{self, Http};
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
 use super::pages::Paging;
+use super::person_requests;
 use super::records::{self, RecordKind};
 use super::{
     Listing, content, display_field, display_time, display_value, list_page_with_total, next_page,
@@ -26,6 +27,9 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
     match command {
         TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
             run_verdict(command, store).await
+        }
+        TaskCommand::AskSponsor { space, task, words } => {
+            ask_sponsor(store, space.as_deref(), &task, &words).await
         }
         TaskCommand::Cancel {
             space,
@@ -75,6 +79,18 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             ..
         } => run_verify(space, task, (item, pass, evidence, note, version), store).await,
     }
+}
+
+async fn ask_sponsor(
+    store: &Store,
+    space: Option<&str>,
+    task: &str,
+    words: &str,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space, task).await?;
+    let path = space.path(&[TASKS, &task, "ask-sponsor"])?;
+    let payload = json!({ "words": words });
+    person_requests::request(&space.session, (Method::POST, path), Some(&payload), None).await
 }
 
 async fn run_cancel(

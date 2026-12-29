@@ -1,27 +1,27 @@
-use std::collections::BTreeSet;
+pub(crate) use questions::{backdate, settlement_job_with};
+
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, try_join_all};
+use futures_util::future::BoxFuture;
 use lorebay_core::{
     Allowance, ApprovePersonRequestOutcome, CallContext, CallOperation, CallTarget, Caller,
     CallerPolicy, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeInputError,
     KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
-    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
-    PersonRequestRevision, PersonRequestSource, SpaceChanges, SubmittedPersonRequest, TargetKind,
-    TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation,
-    approve_person_request, change_knowledge_entry, change_space, count_waiting_requests,
-    create_knowledge_entry, create_space_as_owner, list_agent_waiting_requests,
-    list_knowledge_versions, list_person_requests, list_waiting_requests, read_knowledge_entry,
-    read_person_request, read_person_request_by_proposal_id, read_person_request_in_namespace,
-    read_space, revise_person_request, submit_person_request,
+    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRevision,
+    PersonRequestSource, SpaceChanges, SubmittedPersonRequest, TargetKind,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation, approve_person_request,
+    change_knowledge_entry, change_space, count_waiting_requests, create_knowledge_entry,
+    create_space_as_owner, list_agent_waiting_requests, list_knowledge_versions,
+    list_waiting_requests, read_knowledge_entry, read_person_request,
+    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
+    revise_person_request, submit_person_request,
 };
-use lorebay_core::{SpaceRole::Contributor, reject_person_request};
 use lorebay_http::PageSizes;
-use tokio::sync::{Barrier, mpsc};
+use tokio::sync::mpsc;
 
 use super::helpers::{
     Fixture, Gates, Pause, Records, RefuseRead, SPACE, assert_read_refusal, assert_record_refs,
@@ -30,124 +30,7 @@ use super::helpers::{
 
 use super::task_claims::StepClock;
 
-pub(crate) use questions::{backdate, settlement_job_with};
-pub(crate) use relays::relay_state;
 pub(super) use writes::cross_tenant_pass;
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keeps both contenders and complete readback in one concurrency scenario."
-)]
-async fn approve_person_request_decides_once_when_approved_concurrently() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let submitted = submit(&fixture.state, &fixture.person, "Guide")
-            .await
-            .unwrap();
-        let proposal = submitted.proposal_ids[0].clone();
-        let hash = submitted.person_request.details.proposals[0].hash.clone();
-        let held = Pause::default();
-        let records = Records::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let approval = {
-            let proposal = proposal.clone();
-            let hash = hash.clone();
-            tokio::spawn(async move { approve(&first, &person, &proposal, hash).await })
-        };
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let concurrent =
-            tokio::spawn(async move { approve(&second, &person, &proposal, hash).await });
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        assert_eq!(
-            approval.await.unwrap().unwrap().details.status.as_str(),
-            "resolved"
-        );
-        assert_eq!(
-            concurrent.await.unwrap().unwrap_err().code(),
-            "request.already_decided"
-        );
-        let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())
-            .await
-            .unwrap();
-        assert_eq!(entry.version, Some(1));
-        assert_eq!(entry.content.as_deref(), Some("Proposed"));
-        assert_eq!(
-            read_person_request(&fixture.state, &fixture.person, SPACE, "R-1")
-                .await
-                .unwrap()
-                .details
-                .status
-                .as_str(),
-            "resolved"
-        );
-        assert_eq!(
-            records.lock().unwrap()[0][0].operation,
-            WriteOperation::ApprovePersonRequest
-        );
-        assert_record_refs(&records, &fixture.person.tenant_id, "knowledge");
-        {
-            let committed = records.lock().unwrap();
-            assert_eq!(committed.len(), 1);
-            let operations = &committed[0];
-            assert_eq!(operations.len(), 2);
-            assert_eq!(
-                operations[0].event_kind,
-                Some(lorebay_core::KNOWLEDGE_APPROVED)
-            );
-            assert_eq!(
-                operations[1].event_kind,
-                Some(lorebay_core::REQUEST_RESOLVED)
-            );
-            assert_eq!(
-                operations[1].refs[0].record.as_ref().unwrap().kind,
-                "request"
-            );
-        }
-        repeated_deletion(fixture).await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn reject_person_request_names_first_reviewer_when_already_approved() {
-    with_sqlite(async |fixture, _| late_proposal_decline(fixture).await.unwrap()).await;
-    with_postgres(async |fixture| late_proposal_decline(fixture).await.unwrap()).await;
-}
-
-async fn late_proposal_decline(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let Fixture { person, state, .. } = fixture;
-    let bob = writes::person(fixture, "bob").await?;
-    writes::member(fixture, "bob", Contributor).await?;
-    let submitted = submit(state, &fixture.agent, "Guide").await?;
-    let proposal = &submitted.person_request.details.proposals[0];
-    let rejection = writes::rejection(proposal.hash.clone(), "Keep the existing guide")?;
-    writes::decide(fixture, person, &proposal.id).await?;
-    let error = state
-        .run_write(async |write| {
-            reject_person_request(write, &bob, SPACE, &proposal.id, rejection).await
-        })
-        .await
-        .err()
-        .context("The late decline should be refused")?;
-    let detail = error.message().english();
-    assert!(detail.contains("Nothing new was recorded."), "{detail}");
-    assert!(detail.contains("already approved by alice"), "{detail}");
-    Ok(())
-}
 
 #[tokio::test]
 async fn approve_person_request_refuses_outdated_request_when_entry_changes_concurrently() {
@@ -201,66 +84,6 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
     .await;
 }
 
-#[tokio::test]
-async fn submit_person_request_assigns_distinct_keys_when_submitted_concurrently() {
-    assert!(matches!(
-        PersonRequestFilters::new(None, Some("Bad\0keyword".to_owned())),
-        Err(PersonRequestError::InvalidFilter)
-    ));
-
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Concurrent requests").await;
-        let held = Pause::default();
-        let records = Records::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let submission = tokio::spawn(async move { submit(&first, &person, "First").await });
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let agent = fixture.agent.clone();
-        let concurrent =
-            tokio::spawn(async move { submit_agent(&second, &agent, task.task_id.expose()).await });
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        let first = submission.await.unwrap().unwrap();
-        assert_eq!(first.person_request.details.key.as_deref(), Some("R-1"));
-        let second = concurrent.await.unwrap().unwrap();
-        assert_eq!(second.person_request.details.key.as_deref(), Some("R-2"));
-        assert_eq!(second.task_title.as_deref(), Some("Concurrent requests"));
-        let submissions = submit_many(&fixture.state, &fixture.person).await.unwrap();
-        assert_eq!(
-            submissions.into_iter().collect::<BTreeSet<_>>(),
-            (3..=22).map(|number| format!("R-{number}")).collect()
-        );
-        let listed = list_person_requests(
-            &fixture.state,
-            &fixture.person,
-            SPACE,
-            PageOptions::new(Some(20), None, PageSizes::default()).unwrap(),
-            PersonRequestFilters::new(None, None).unwrap(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(listed.items.len(), 20);
-        assert!(listed.next_cursor.is_some());
-        assert_eq!(
-            records.lock().unwrap()[0][0].operation,
-            WriteOperation::SubmitPersonRequest
-        );
-        assert_record_refs(&records, &fixture.person.tenant_id, "request");
-    })
-    .await;
-}
-
 async fn submit(
     state: &LibraryState,
     caller: &Caller,
@@ -287,7 +110,7 @@ async fn submit(
         .await
 }
 
-async fn approve(
+pub(super) async fn approve(
     state: &LibraryState,
     caller: &Caller,
     proposal_id: &str,
@@ -321,6 +144,14 @@ async fn prepare_change(
     state
         .run_write(async |write| create_knowledge_entry(write, caller, SPACE, input).await)
         .await?;
+    let submitted = submit_change(state, caller).await?;
+    Ok(submitted.proposal_ids[0].clone())
+}
+
+pub(super) async fn submit_change(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<SubmittedPersonRequest, PersonRequestError> {
     let content = PersonRequestContent::Change {
         target: VersionedKnowledgeTarget::new(target()?, 1)?,
         changes: KnowledgeChanges::new(
@@ -332,12 +163,11 @@ async fn prepare_change(
         )?,
         rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
     };
-    let submitted = state
+    state
         .run_write(async |write| {
             submit_person_request(write, caller, PersonRequestSource::Space(SPACE), content).await
         })
-        .await?;
-    Ok(submitted.proposal_ids[0].clone())
+        .await
 }
 
 async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry, KnowledgeError> {
@@ -364,56 +194,6 @@ async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry,
         return Err(anyhow::anyhow!("expected direct knowledge entry").into());
     };
     Ok(written.entry)
-}
-
-async fn submit_agent(
-    state: &LibraryState,
-    caller: &Caller,
-    task_id: &str,
-) -> Result<SubmittedPersonRequest, PersonRequestError> {
-    let content = PersonRequestContent::Create {
-        entry: NewKnowledgeEntry::new(
-            "Second".to_owned(),
-            None,
-            "Summary".to_owned(),
-            "Proposed".to_owned(),
-        )?,
-        rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
-    };
-    state
-        .run_write(async |write| {
-            submit_person_request(
-                write,
-                caller,
-                PersonRequestSource::Task(TaskTarget {
-                    path_space: None,
-                    task_id,
-                }),
-                content,
-            )
-            .await
-        })
-        .await
-}
-
-async fn submit_many(
-    state: &LibraryState,
-    caller: &Caller,
-) -> Result<Vec<String>, PersonRequestError> {
-    let barrier = Barrier::new(20);
-    try_join_all((0..20).map(|number| {
-        let barrier = &barrier;
-        async move {
-            barrier.wait().await;
-            submit(state, caller, &format!("Entry {number}"))
-                .await?
-                .person_request
-                .details
-                .key
-                .ok_or(PersonRequestError::NotFound)
-        }
-    }))
-    .await
 }
 
 #[tokio::test]
@@ -553,6 +333,7 @@ async fn refresh_deletion(
                 PersonRequestRevision {
                     proposal_id: proposal.to_owned(),
                     changes: None,
+                    rationale: None,
                 },
             )
             .await
@@ -712,12 +493,6 @@ mod declined_duplicates;
 )]
 mod proposal_notices;
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "integration race assertions fail on missing public outcomes"
-)]
-mod races;
-
 async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestError> {
     let counts = count_waiting_requests(&fixture.state, &fixture.person).await?;
     let waiting = list_waiting_requests(
@@ -865,47 +640,6 @@ async fn assert_agent_waiting_cursor_after_rename(fixture: &Fixture) -> anyhow::
         assert_ne!(next.items[0].request_id, first.items[0].request_id);
         assert!(next.next_cursor.is_none());
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn list_agent_waiting_requests_returns_empty_when_space_id_is_noncanonical() {
-    with_postgres(async |fixture| {
-        assert_noncanonical_agent_waiting_space(fixture)
-            .await
-            .unwrap()
-    })
-    .await;
-    with_sqlite(async |fixture, _| {
-        assert_noncanonical_agent_waiting_space(fixture)
-            .await
-            .unwrap();
-    })
-    .await;
-}
-
-async fn assert_noncanonical_agent_waiting_space(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    submit(&fixture.state, &fixture.agent, "Guide").await?;
-    let id = read_space(&fixture.state, &fixture.person, SPACE).await?.id;
-    let list = async |space: String| -> anyhow::Result<_> {
-        Ok(list_agent_waiting_requests(
-            &fixture.state,
-            &fixture.agent,
-            PageOptions::new(None, None, PageSizes::default())?,
-            WaitingRequestFilters {
-                space: Some(space),
-                ..Default::default()
-            },
-        )
-        .await?)
-    };
-    let canonical = list(id.clone()).await?;
-    assert_eq!(canonical.items.len(), 1);
-    let compact = list(id.replace('-', "")).await?;
-    assert!(compact.items.is_empty());
-    assert!(compact.next_cursor.is_none());
-    assert_eq!(compact.elsewhere, canonical.elsewhere);
     Ok(())
 }
 

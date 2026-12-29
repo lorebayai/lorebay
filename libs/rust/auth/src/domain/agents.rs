@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime};
 
 use chrono::DateTime;
 
-use lorebay_core::Caller;
 use lorebay_core::{
     AGENT_NAME_MAX_CHARS, AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest,
     AgentListItemFacts, AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError,
@@ -16,6 +15,7 @@ use lorebay_core::{
     load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
     read_agent_prompt_transaction, read_agent_transaction,
 };
+use lorebay_core::{Caller, tool_base_name};
 use lorebay_database::{Database, cursor_timestamp};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
@@ -37,7 +37,7 @@ use super::caller::{PersonCallerError, VerifiedCaller};
 use super::personal_context::is_personal_tool;
 use super::plugin_offer::awaits_plugin;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::wire_client_id;
+use super::{oauth_tool_name, wire_client_id};
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
 use crate::messages;
 use crate::problem::one_value_message;
@@ -498,6 +498,10 @@ pub(crate) struct AgentSignIn {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Tool {
     pub name: String,
+    /// The supplied name when the display name is replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reported_name: Option<String>,
     pub software_id: Option<String>,
     pub version: Option<String>,
 }
@@ -2122,19 +2126,6 @@ pub(super) fn last_use(row: &agent_sign_in::Model) -> i64 {
     wire_time(row.last_used_at.unwrap_or(row.created_at))
 }
 
-/// A tool's name without one bracketed part at its end: Claude Code adds its connection's name there.
-pub(super) fn tool_base_name(name: &str) -> &str {
-    let name = name.trim();
-    name.strip_suffix(')')
-        .and_then(|rest| rest.rsplit_once(" ("))
-        .map(|(base, part)| (base.trim_end(), part))
-        // A name that is nothing but brackets would be cut down to another such name.
-        .filter(|(base, part)| {
-            !part.contains(['(', ')']) && !(base.starts_with('(') && base.ends_with(')'))
-        })
-        .map_or(name, |(base, _)| base)
-}
-
 fn is_unused_connection(row: &agent_sign_in::Model, time: ProjectionTime<'_>) -> bool {
     time.now.saturating_sub(last_use(row)) >= time.unused
 }
@@ -2166,7 +2157,7 @@ fn agent_ending(agent: &agent::Model) -> Option<Ending> {
 fn agent_vendor(agent: &agent::Model, index: &AgentFactsIndex<'_>, now: i64) -> AgentVendor {
     AgentVendor {
         code: agent.vendor_code.clone(),
-        name: agent.vendor_name.clone(),
+        name: oauth_tool_name(&agent.vendor_name).to_owned(),
         strength: index.weakest_live_strength(agent.id, now),
     }
 }
@@ -2327,7 +2318,7 @@ fn build_listed_agent(
         current_task,
         last_task_at,
         joined_at: ApiTime(agent.created_at.with_timezone(&chrono::Utc)),
-        awaiting_first_space: false,
+        awaiting_first_space: core.awaiting_first_space,
         refusal,
         refusal_code: agent.refusal_code,
         refusal_values,
@@ -2452,18 +2443,20 @@ fn project_connection(
     let disconnects_at = (state == "unused")
         .then(|| disconnect_time(row, time.timers))
         .transpose()?;
+    let name = oauth_tool_name(&row.tool_name);
     Ok(AgentSignIn {
         id: row.id.to_string(),
         sponsor: row.sponsor_person_id.to_string(),
         client_id: wire_client_id(client),
         tool: Tool {
-            name: row.tool_name.clone(),
+            name: name.to_owned(),
+            reported_name: (name != row.tool_name).then(|| row.tool_name.clone()),
             software_id: row.tool_code.clone(),
             version: row.software_version.clone(),
         },
         vendor: Vendor {
             code: row.vendor_code.clone(),
-            name: row.vendor_name.clone(),
+            name: oauth_tool_name(&row.vendor_name).to_owned(),
             strength: row.vendor_strength.clone(),
         },
         kind: row.kind.clone(),
@@ -2501,25 +2494,4 @@ fn disconnect_time(
         .deadline(last_use(row))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(ApiTime(stored_time(deadline)?.with_timezone(&chrono::Utc)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::tool_base_name;
-
-    #[test]
-    fn tool_base_name_ignores_one_bracketed_part_at_end() {
-        for (name, base) in [
-            ("Claude Code", "Claude Code"),
-            (" Claude Code (lorebay-acme) ", "Claude Code"),
-            ("Claude Code (one) (two)", "Claude Code (one)"),
-            ("Claude Code (a (b))", "Claude Code (a (b))"),
-            ("(foo)", "(foo)"),
-            ("(foo) (bar)", "(foo) (bar)"),
-            ("() (x)", "() (x)"),
-            ("(beta) Tool (x)", "(beta) Tool"),
-        ] {
-            assert_eq!(tool_base_name(name), base, "{name}");
-        }
-    }
 }

@@ -314,6 +314,9 @@ pub struct NotificationFacts {
     /// Current facts for a Reply or Relayed update, read only for its authorized recipient.
     #[builder(default = None)]
     pub decision: Option<Box<DecisionFacts>>,
+    /// Current goal title and short link, read only for an authorized recipient.
+    #[builder(default = None)]
+    pub goal: Option<Box<GoalNoticeFacts>>,
     /// The ID and current name of the person of the update's agent; none once they are erased.
     /// A request's names already word its agent with the person, so its answer may omit this.
     #[builder(default = None)]
@@ -328,6 +331,15 @@ impl NotificationFacts {
             .filter(|(person, _)| Some(*person) != reader)
             .map(|(_, name)| name.clone())
     }
+}
+
+/// The current title and short link of a goal referenced by an update.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalNoticeFacts {
+    pub title: String,
+    #[builder(default = None)]
+    pub short_link: Option<String>,
 }
 
 /// The transient quote and record facts used to render a mention update.
@@ -401,6 +413,8 @@ pub struct DecisionFacts {
     pub option_label: Option<String>,
     #[builder(default = false)]
     pub voided: bool,
+    #[builder(default = None)]
+    pub voided_by: Option<String>,
     #[builder(default = None)]
     pub asker_id: Option<Uuid>,
     #[builder(default = false)]

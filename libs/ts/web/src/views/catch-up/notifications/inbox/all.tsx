@@ -6,6 +6,7 @@ import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { BellRing, CircleAlert, MailOpen } from "lucide-react";
 import { useContext, type RefObject, type ReactNode } from "react";
@@ -24,6 +25,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
 import {
+  isTakenBack,
   kindLabel,
   kindSelectKey,
   taskVerdict,
@@ -255,6 +257,7 @@ export function ActivityRow({
   selected,
   unread,
   error,
+  takenBack,
   undo,
   readPending,
   mark,
@@ -272,6 +275,7 @@ export function ActivityRow({
   selected?: boolean;
   unread: boolean;
   error?: string;
+  takenBack?: boolean;
   undo?: () => void;
   readPending: ReadonlySet<string>;
   mark?: (item: Activity, read: boolean) => void;
@@ -345,15 +349,21 @@ export function ActivityRow({
           })
         : verbLabel(t, item.outcomeState.verb)
       : item.state;
-  const rowState =
-    (taskRequest && item.receipt) || verdict ? undefined : shownState;
+  // A phone row holds no button, so a held answer's line says where Undo is.
+  const held = phone && choose && !href && !takenBack && undo;
+  const context = held ? [t("web.catchUp.inbox.openToUndo")] : subline;
+  const rowState = takenBack
+    ? t("web.catchUp.inbox.takenBack")
+    : held || (taskRequest && item.receipt) || verdict
+      ? undefined
+      : shownState;
   const heading =
     phone && item.request?.question
       ? item.request.question
       : taskTitle ||
         (item.title ?? item.text ?? capital(requestObject(t, item)));
   const undoName = item.request?.question.trim() || heading.trim();
-  const hasContext = Boolean(subline.length || rowState);
+  const hasContext = Boolean(context.length || rowState);
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
@@ -372,8 +382,8 @@ export function ActivityRow({
       ) : (
         item.title && item.text && `${item.title} · `
       )}
-      {taskRequest || verdict ? (
-        <DotValues values={subline} leads />
+      {held || taskRequest || verdict ? (
+        <DotValues values={context} leads />
       ) : (
         <>
           {taskActivity || <Sentence item={item} />}
@@ -419,9 +429,12 @@ export function ActivityRow({
       ) : (
         hasContext && (
           <span className={css.activityContext} aria-hidden="true">
-            {subline.length > 0 && (
-              <span className={css.activitySpace}>
-                <DotValues values={subline} leads />
+            {context.length > 0 && (
+              <span
+                className={css.activitySpace}
+                data-wraps={held ? true : undefined}
+              >
+                <DotValues values={context} leads />
               </span>
             )}
             {rowState && (
@@ -488,7 +501,7 @@ export function ActivityRow({
           {t("web.catchUp.inbox.undo")}
         </Button>
       )}
-      {mark && item.updateId && !isOpenRequest(item) && (
+      {mark && item.updateId && !isOpenRequest(item) && !undo && (
         <IconButton
           icon={unread ? MailOpen : BellRing}
           label={
@@ -523,6 +536,7 @@ export function AllList({
   rowHref,
   onNavigate,
   end,
+  takenBack,
   undos,
   errors,
 }: {
@@ -541,6 +555,7 @@ export function AllList({
   rowHref?: (item: Activity) => string | undefined;
   onNavigate?: RouteNavigation["onNavigate"];
   end?: ReactNode;
+  takenBack?: string | ReadonlySet<string>;
   undos?: Readonly<Record<string, (() => void) | undefined>>;
   errors?: Readonly<Record<string, string | undefined>>;
 }) {
@@ -572,6 +587,7 @@ export function AllList({
                 selected={item.id === selected}
                 unread={unread.has(item.id)}
                 error={errors?.[item.id]}
+                takenBack={isTakenBack(takenBack, item.id)}
                 undo={undos?.[item.id]}
                 readPending={readPending}
                 mark={mark}
@@ -734,6 +750,14 @@ export function ActivityDetail({
               {!phone && open}
             </div>
           )}
+      {item.approvedText?.summary && <p>{item.approvedText.summary}</p>}
+      {item.approvedText?.content && (
+        <MarkdownView
+          markdown={item.approvedText.content}
+          headingLevel={3}
+          variant="review"
+        />
+      )}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {

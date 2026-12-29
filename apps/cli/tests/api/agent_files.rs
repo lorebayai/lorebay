@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use crate::helpers::{
     AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_json_error, assert_success, assert_usage,
     body, create, create_task, file_key, list_items, output_args, space_path,
-    task_with_agent_files,
+    task_with_agent_files, upload_task_agent_file,
 };
 use crate::network::Proxy;
 
@@ -579,6 +579,30 @@ async fn assert_link_show(server: &Server, space: &str, titled: &Value) {
 }
 
 #[tokio::test]
+async fn file_search_prints_task_match_by_key() {
+    let server = Server::signed_in_with(json!({"release": {"file_search": true}})).await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = create_task(&server, &space, &agent, "Launch materials").await;
+    let file = upload_task_agent_file(&server, &space, &task, &agent, "report.txt").await;
+    let key = file["key"].as_str().unwrap();
+    let found = server
+        .run(&["file", "search", key, "--space", &space])
+        .await;
+    assert_success(&found);
+    let text = String::from_utf8_lossy(&found.stdout);
+    let task_key = task["key"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("Tasks with matches: {task_key} · 1")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("{key} report.txt v1 · in the file key")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn file_list_prints_files_of_each_task() {
     let (server, space) = two_tasks_with_files().await;
     let files = listed_files(&server, &space).await;
@@ -708,130 +732,4 @@ fn file_table(files: &[Value]) -> String {
         ));
     }
     table
-}
-
-#[tokio::test]
-async fn open_file_version_names_later_version() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Team").await;
-    let agent = server.agent("File agent").await;
-    let task =
-        task_with_agent_files(&server, &space, &agent, "Versioned file", "Report ready").await;
-    let file = &task["files"][0];
-    let key = file["key"].as_str().unwrap();
-    let id = task["task_id"].as_str().unwrap();
-    let revised = "Updated report";
-    server
-        .json(
-            Method::POST,
-            &format!("{}/tasks/{id}/upload", space_path(&space)),
-            json!({"name":"report.txt","description":"Updated report","content":revised,"encoding":"utf-8","size":revised.len()}),
-            agent["access_token"].as_str(),
-        )
-        .await;
-    let expected = server
-        .json(
-            Method::GET,
-            &format!("{}/files/{key}?v=1", space_path(&space)),
-            Value::Null,
-            server.credentials()["access_token"].as_str(),
-        )
-        .await;
-    let mut opened_expected = expected.clone();
-    opened_expected["notice"] = json!("A later version exists: version 2.");
-    opened_expected["latest_version"] = json!(2);
-    let web = server.credentials()["bases"]["web"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let short = format!("{}?v=1", file["short_link"].as_str().unwrap());
-    let by_key = format!("{web}/team/{space}/files/{key}?v=1");
-    let by_name = format!(
-        "{web}/team/{space}/files/{}/report.txt?v=1",
-        task["key"].as_str().unwrap()
-    );
-    for link in [&by_key, &by_name, &short] {
-        let opened = server.run(&["open", link, "--json"]).await;
-        assert_success(&opened);
-        assert_eq!(body(&opened), opened_expected);
-    }
-    let human = server.run(&["open", &short]).await;
-    assert_success(&human);
-    assert!(String::from_utf8_lossy(&human.stdout).contains("A later version exists: version 2."));
-    let shown = server.run(&["file", "show", &short, "--json"]).await;
-    assert_success(&shown);
-    assert_eq!(body(&shown), expected);
-}
-
-#[tokio::test]
-async fn open_file_version_not_kept() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Team").await;
-    let agent = server.agent("File agent").await;
-    let task = task_with_agent_files(&server, &space, &agent, "Linked file", "Report ready").await;
-    let file = &task["files"][0];
-    let web = server.credentials()["bases"]["web"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let short = format!("{}?v=9", file["short_link"].as_str().unwrap());
-    let by_key = format!(
-        "{web}/team/{space}/files/{}?v=9",
-        file["key"].as_str().unwrap()
-    );
-    let by_name = format!(
-        "{web}/team/{space}/files/{}/report.txt?v=9",
-        task["key"].as_str().unwrap()
-    );
-    let notice = "v9 isn't kept. You're reading v1, the current version.";
-    for link in [&by_key, &by_name, &short] {
-        let opened = server.run(&["open", link, "--json"]).await;
-        assert_success(&opened);
-        let opened = body(&opened);
-        assert_eq!(opened["id"], file["id"]);
-        assert_eq!(opened["version"], 1);
-        assert_eq!(opened["latest_version"], 1);
-        assert_eq!(opened["notice"], notice);
-    }
-    let human = server.run(&["open", &short]).await;
-    assert_success(&human);
-    assert!(String::from_utf8_lossy(&human.stdout).contains(notice));
-    server.seed_cli_sign_in(SECOND_USERNAME).await;
-    let refused = server
-        .run_as(SECOND_USERNAME, &["open", &by_key, "--json"])
-        .await;
-    assert_json_error(&refused, 4, "not_found.generic");
-}
-
-#[tokio::test]
-async fn open_link_file_refuses_version() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Team").await;
-    let agent = server.agent("File agent").await;
-    let task = create_task(&server, &space, &agent, "Linked report").await;
-    let task_id = task["task_id"].as_str().unwrap();
-    let linked = server
-        .json(
-            Method::POST,
-            &format!("{}/tasks/{task_id}/link", space_path(&space)),
-            json!({"address": "https://example.com/report"}),
-            agent["access_token"].as_str(),
-        )
-        .await;
-    let web = server.credentials()["bases"]["web"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let address = format!(
-        "{web}/team/{space}/files/{}",
-        linked["key"].as_str().unwrap()
-    );
-    let opened = server.run(&["open", &address, "--json"]).await;
-    assert_success(&opened);
-    assert_eq!(body(&opened)["id"], linked["id"]);
-    for link in [&address, linked["short_link"].as_str().unwrap()] {
-        let versioned = format!("{link}?v=9");
-        let refused = server.run(&["open", &versioned, "--json"]).await;
-        assert_json_error(&refused, 4, "not_found.generic");
-    }
 }

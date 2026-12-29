@@ -3,7 +3,6 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
-import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -13,6 +12,7 @@ import {
   useState,
   useTransition,
 } from "react";
+import { useForgetKeptDraft } from "../../shell/kept-draft";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -211,6 +211,7 @@ export function FocusedRequestClient({
 }) {
   const t = useTranslations();
   const notMeMessages = useNotMeMessages();
+  const forgetDraft = useForgetKeptDraft();
   const router = useRouter();
   const refresh = useAppRefresh();
   const pathname = usePathname();
@@ -241,10 +242,6 @@ export function FocusedRequestClient({
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
-  const [refusedDecline, setRefusedDecline] = useState<{
-    requestId: string;
-    words: string;
-  }>();
   const failedDecline =
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
@@ -261,7 +258,6 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
-      setRefusedDecline(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
@@ -286,7 +282,6 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold?.until !== undefined ||
-    (refusedDecline !== undefined && refusedDecline.requestId === model?.id) ||
     (failedWrite !== undefined &&
       (model?.status === "pending" || Boolean(closed && failedDecline)));
   useEffect(
@@ -371,11 +366,9 @@ export function FocusedRequestClient({
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     if (closed) return;
-    const sentId = currentModel.id;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
-    if (intent.kind === "decline_knowledge") setRefusedDecline(undefined);
     const send = () =>
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
@@ -408,16 +401,16 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
-        if (intent.kind === "decline_knowledge" && intent.text?.trim())
-          setRefusedDecline({ requestId: sentId, words: intent.text });
         setErrorCode(result.code);
         setError({
           messageKey: result.messageKey,
           detail: result.detail,
           fallback: "decision",
         });
+        // A refused pick rereads too, to show the pick another tab holds.
         if (
           refreshErrorCodes.has(result.code) ||
+          intent.kind === "option" ||
           intent.kind === "approve_knowledge" ||
           intent.kind === "decline_knowledge"
         ) {
@@ -427,6 +420,13 @@ export function FocusedRequestClient({
       }
 
       setFailedWrite(undefined);
+      // A pick can be undone and a Knowledge decision is one change's, so their request keeps its words.
+      if (
+        intent.kind === "text" ||
+        intent.kind === "approve" ||
+        intent.kind === "decline"
+      )
+        forgetDraft(currentModel.request.recordId ?? currentModel.request.id);
       switch (intent.kind) {
         case "undo":
           setHold(undefined);
@@ -472,6 +472,7 @@ export function FocusedRequestClient({
         }
         case "approve_knowledge":
         case "decline_knowledge": {
+          if (intent.kind === "decline_knowledge") intent.onRecorded?.();
           const value = result.value;
           if ("kind" in value && value.kind === "waiting") {
             const messageKey =
@@ -506,7 +507,7 @@ export function FocusedRequestClient({
               },
             }));
           router.refresh();
-          return;
+          return true;
         }
       }
     } finally {
@@ -520,13 +521,13 @@ export function FocusedRequestClient({
       failedWrite && sameWriteIntent(failedWrite.intent, intent)
         ? failedWrite.idempotencyKey
         : newIdempotencyKey();
-    void runWrite(intent, key);
+    return runWrite(intent, key);
   }
 
   function handleUndo() {
     if (!activeHold || busy) return;
     const intent = undoIntent(currentModel);
-    if (intent) submitIntent(intent);
+    if (intent) void submitIntent(intent);
   }
 
   function handleDecision(
@@ -537,7 +538,7 @@ export function FocusedRequestClient({
   ) {
     if (busy) return;
     const intent = decisionIntent(currentModel, verb, answer, details);
-    if (intent) submitIntent(intent);
+    if (intent) void submitIntent(intent);
   }
 
   async function runNotMe(decisionId: string, phase: "hold" | "undo") {
@@ -716,7 +717,7 @@ export function FocusedRequestClient({
             return hash
               ? () => {
                   if (!busy)
-                    submitIntent({
+                    void submitIntent({
                       kind: "approve_knowledge",
                       proposal: id,
                       hash,
@@ -728,15 +729,18 @@ export function FocusedRequestClient({
             if (settled[id]) return undefined;
             const hash = currentModel.knowledge[id]?.decline;
             return hash
-              ? (_reason, details) => {
-                  if (!busy)
-                    submitIntent({
+              ? async (_reason, details) => {
+                  if (busy) return false;
+                  return Boolean(
+                    await submitIntent({
                       kind: "decline_knowledge",
                       proposal: id,
                       hash,
                       selectedId: details?.reasonChoice ?? null,
                       text: details?.reasonText,
-                    });
+                      onRecorded: details?.onRecorded,
+                    }),
+                  );
                 }
               : undefined;
           },
@@ -780,14 +784,6 @@ export function FocusedRequestClient({
                 void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
               }
         }
-      />
-    ) : refusedDecline?.requestId === currentModel.id ? (
-      <UnsentWords
-        words={refusedDecline.words}
-        phone={phone}
-        onDismiss={() => {
-          setRefusedDecline(undefined);
-        }}
       />
     ) : undefined;
 

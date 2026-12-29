@@ -14,15 +14,17 @@ use crate::StoredReason;
 use crate::domain::agent_departure::bounded_reason_name;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
+use crate::domain::people::people_with_former;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
     space_goal as goal, space_goal_check as check, space_goal_finding as finding,
     space_goal_term_check as term_check, space_goal_terms as terms, space_task,
 };
-use crate::{Caller, Write, people_names};
+use crate::{Caller, Write};
 
-pub(super) type Names = HashMap<String, String>;
+/// Each person's name, and whether they have left the tenant.
+pub(super) type Names = HashMap<String, (String, bool)>;
 
 pub(super) async fn names<'a, C: ConnectionTrait>(
     tx: &C,
@@ -58,7 +60,7 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
             collect_text_ids(value, &mut ids);
         }
     }
-    Ok(people_names(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
+    Ok(people_with_former(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
 }
 
 fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
@@ -83,13 +85,11 @@ fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
 }
 
 pub(super) fn person(names: &Names, id: Uuid) -> Result<PersonRef, GoalError> {
-    Ok(PersonRef {
-        id,
-        name: names
-            .get(&id.to_string())
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Missing goal person"))?,
-    })
+    let (name, former) = names
+        .get(&id.to_string())
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Missing goal person"))?;
+    Ok(PersonRef { id, name, former })
 }
 
 pub(super) fn enum_value<T: DeserializeOwned>(value: &str) -> Result<T, GoalError> {
@@ -112,35 +112,30 @@ pub(super) fn health(
         .transpose()
         .map_err(anyhow::Error::from)?
         .unwrap_or_default();
-    let deadline = terms
-        .deadline
-        .as_deref()
-        .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
     let key = format_key(KeyKind::Goal, row.number);
-    let reason_for = |rule: &super::health::HealthRule| {
-        if matches!(rule, super::health::HealthRule::OverBudget) {
-            terms
-                .budget_amount
-                .zip(terms.budget_unit.as_deref())
-                .map_or_else(String::new, |(budget, unit)| {
-                    let total = figures
-                        .iter()
-                        .filter(|figure| figure.unit.to_lowercase() == unit.to_lowercase())
-                        .map(|figure| figure.amount)
-                        .sum();
-                    super::spend_words::over_budget_words(total, budget, unit)
-                })
-        } else {
-            rule.reason(deadline, today, &key)
-        }
+    let reason_for =
+        |rule: &super::health::HealthRule| health_rule_reason(rule, (terms, today, &key), figures);
+    let reason_index = rules
+        .iter()
+        .position(|rule| Some(rule.health().as_str()) == row.health.as_deref());
+    let listed = if instead.is_none() {
+        reason_index
+    } else {
+        None
     };
-    let listed = usize::from(instead.is_none());
     let reason = if let Some(instead) = instead {
         instead
     } else if row.state == "dropped" {
         dropped(row)
+    } else if row.state == "declined" {
+        message!(
+            messages,
+            "goal-health-ended",
+            state = MessageValue::Text("declined".into())
+        )
+        .english()
     } else {
-        rules.first().map_or_else(
+        reason_index.and_then(|index| rules.get(index)).map_or_else(
             || {
                 if pursued {
                     "New".into()
@@ -157,7 +152,9 @@ pub(super) fn health(
         stated: None,
         fired: rules
             .iter()
-            .skip(listed)
+            .enumerate()
+            .filter(|(index, _)| Some(*index) != listed)
+            .map(|(_, rule)| rule)
             .map(|rule| GoalHealthReason {
                 health: rule.health(),
                 reason: reason_for(rule),
@@ -353,6 +350,7 @@ pub(super) fn terms(
             channel: row.made_channel.clone(),
             relayed: None,
             edited: None,
+            taken_back: None,
         },
     })
 }
@@ -504,5 +502,31 @@ fn ended_notice(goal: &goal::Model) -> &'static str {
         "goal_achieved"
     } else {
         "goal_dropped"
+    }
+}
+
+fn health_rule_reason(
+    rule: &super::health::HealthRule,
+    (terms, today, key): (&terms::Model, chrono::NaiveDate, &str),
+    figures: &[GoalSpendFigure],
+) -> String {
+    let deadline = terms
+        .deadline
+        .as_deref()
+        .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
+    if matches!(rule, super::health::HealthRule::OverBudget) {
+        terms
+            .budget_amount
+            .zip(terms.budget_unit.as_deref())
+            .map_or_else(String::new, |(budget, unit)| {
+                let total = figures
+                    .iter()
+                    .filter(|figure| figure.unit.to_lowercase() == unit.to_lowercase())
+                    .map(|figure| figure.amount)
+                    .sum();
+                super::spend_words::over_budget_words(total, budget, unit)
+            })
+    } else {
+        rule.reason(deadline, today, key)
     }
 }

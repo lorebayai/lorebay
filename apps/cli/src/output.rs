@@ -8,15 +8,45 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::constants::{CLI_CANCELLED, DETAIL, NOTICE};
 
 use crate::args::OutputMode;
+use crate::credentials::{ReviewedProposal, Session};
 use crate::device::Ending;
 use crate::error::{Failure, Result};
 
 pub(crate) trait Render: Debug {
     fn human(&self) -> String;
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum AfterOutput {
+    EndSignIns(Ending),
+    RememberProposal(Box<ProposalReviewDelivery>),
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ProposalReviewDelivery {
+    session: Session,
+    request: Uuid,
+    proposal: ReviewedProposal,
+}
+
+impl AfterOutput {
+    pub async fn run(self) -> Result<()> {
+        match self {
+            Self::EndSignIns(ending) => ending.run().await,
+            Self::RememberProposal(delivery) => {
+                delivery
+                    .session
+                    .remember_proposal(delivery.request, delivery.proposal)
+                    .await
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -44,7 +74,7 @@ pub(crate) struct Outcome {
     #[builder(default = None)]
     pub delivery: Option<(&'static str, Value)>,
     #[builder(default = None)]
-    pub ending: Option<Ending>,
+    pub ending: Option<AfterOutput>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -89,8 +119,12 @@ impl Outcome {
     }
 
     pub fn streamed() -> Self {
+        Self::streamed_with_code(0)
+    }
+
+    pub fn streamed_with_code(code: u8) -> Self {
         let mut outcome = Self::plain(String::new());
-        outcome.shape = JsonShape::Streamed;
+        outcome.shape = JsonShape::Streamed(code);
         outcome
     }
 
@@ -148,7 +182,9 @@ impl Outcome {
             .parts(vec![self.human, then.human])
             .separator("\n\n")
             .build();
-        Self::list(vec![self.body, then.body], human)
+        let mut outcome = Self::list(vec![self.body, then.body], human);
+        outcome.ending = self.ending.or(then.ending);
+        outcome
     }
 
     pub fn with_notice(mut self, notice: &str) -> Self {
@@ -216,15 +252,15 @@ impl Render for Table {
 }
 
 pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
-    if matches!(outcome.shape, JsonShape::Streamed) {
-        return Ok(0);
+    if let JsonShape::Streamed(code) = outcome.shape {
+        return Ok(code);
     }
     let mut stdout = io::stdout().lock();
     if matches!(outcome.shape, JsonShape::Plain) {
         writeln!(stdout, "{}", outcome.human.human())?;
         return Ok(0);
     }
-    if let Some(code) = write_receipt(&mut stdout, mode, &outcome.body)? {
+    if let Some(code) = write_receipt(&mut stdout, mode, &outcome)? {
         if matches!(mode, OutputMode::Human) {
             write_delivery_text(&mut stdout, &outcome)?;
         }
@@ -264,10 +300,11 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
             }
         }
     }
+    stdout.flush()?;
     Ok(0)
 }
 
-pub(crate) fn failure(mode: OutputMode, error: &Failure) {
+pub(crate) fn failure(mode: OutputMode, error: &Failure) -> Result<()> {
     let text = match mode {
         OutputMode::Human => match error {
             Failure::Usage(_) => multiline(&error.human()).trim_end_matches('\n').to_owned(),
@@ -275,7 +312,10 @@ pub(crate) fn failure(mode: OutputMode, error: &Failure) {
         },
         OutputMode::Json => error.body().to_string(),
     };
-    let _ = writeln!(io::stderr().lock(), "{text}");
+    let mut stderr = io::stderr().lock();
+    writeln!(stderr, "{text}")?;
+    stderr.flush()?;
+    Ok(())
 }
 
 pub(crate) fn help(text: &str) -> Result<()> {
@@ -367,7 +407,7 @@ enum JsonShape {
     List,
     Plain,
     Record,
-    Streamed,
+    Streamed(u8),
 }
 
 #[derive(Clone, Debug)]
@@ -447,14 +487,26 @@ fn is_terminal_control(c: char) -> bool {
         || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}')
 }
 
-fn write_receipt(stdout: &mut impl Write, mode: OutputMode, body: &Value) -> Result<Option<u8>> {
+fn write_receipt(
+    stdout: &mut impl Write,
+    mode: OutputMode,
+    outcome: &Outcome,
+) -> Result<Option<u8>> {
+    let body = &outcome.body;
     let (code, receipt) = match body.get(OUTCOME).and_then(Value::as_str) {
         Some(OUTCOME_WAITING) => (WAITING_EXIT, waiting_receipt(body)),
         Some(OUTCOME_PARTLY_DONE) => (PARTLY_DONE_EXIT, partly_done_receipt(body)),
         _ => return Ok(None),
     };
     match mode {
-        OutputMode::Human => writeln!(stdout, "{receipt}")?,
+        OutputMode::Human => {
+            let receipt = if receipt.is_empty() {
+                outcome.human.human()
+            } else {
+                receipt
+            };
+            writeln!(stdout, "{receipt}")?;
+        }
         OutputMode::Json => writeln!(stdout, "{body}")?,
     }
     Ok(Some(code))

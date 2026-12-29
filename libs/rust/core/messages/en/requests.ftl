@@ -1,9 +1,10 @@
 # The sentences lorebay-core words for requests.
 
-request-channel-chat-relay = in chat, relayed by { $agent } ({ $vendor })
+request-channel-chat-relay = in chat, relayed by { $agent }
 request-channel-cli = CLI
 request-channel-cli-device = CLI, { $device }
-request-channel-cli-relay = relayed by { $agent } ({ $vendor })
+request-channel-cli-relay = relayed by { $agent }
+request-channel-relayer = { $agent } ({ $vendor })
 request-channel-step-up = on the step-up page
 request-channel-step-up-tool = on the step-up page, opened from { $tool }
 request-channel-web = on the web
@@ -47,6 +48,7 @@ core-validation-failed-decision-id = Provide a decision UUID.
 core-validation-failed-decline-text = Provide nonempty text without NUL bytes.
 core-validation-failed-distinct-options = Option labels must be distinct.
 core-validation-failed-duplicate-of = Name a live published entry in this space.
+core-validation-failed-edit-restores-deleted-entry = A proposal restoring a deleted entry cannot be edited during approval.
 core-validation-failed-either-part = { $first } or { $second }
 core-validation-failed-field-too-long = { $field } has { $actual } characters; the limit is { $limit }.
 core-validation-failed-future-version = The answer names a future version.
@@ -146,7 +148,9 @@ request-decision-noun = { $operation ->
     [confirm_goal] confirmation
     [not_yet_goal] Not yet
     [return_task] request for changes
+    [dismiss_goal] dismissal
     [dismiss_question] dismissal
+    [up_to_date_knowledge] mark
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
@@ -169,6 +173,13 @@ request-not-decider-waits = This request waits on { $decider }; { $decider } dec
 request-not-decider-waits-unnamed = This request waits on its decider; its decider decides it from the request in Lorebay.
 request-preview-changed = What taking back the { $noun } does changed; read the new preview, then confirm.
     .title = Preview changed
+request-change-label-finds = Who can find it
+request-change-label-joins = Who can join
+request-change-open-to-organization = Anyone in the organization can find this space and join it. Those who join get the { $role } role.
+request-change-open-space-role = Anyone in the organization can find this space and join it. Those who join get the role the space gives when they join, now { $role }.
+request-change-space-prompt = Change { $space }
+request-change-private = Only its members and anyone with reach into every space can find this space.
+
 request-archive-prompt = Archive this space
 request-archive-label-effect = What happens
 request-archive-effect = Archiving makes this space read-only and removes it from the space switcher. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.
@@ -210,7 +221,7 @@ request-take-back-leaves = Leaves { $task }'s v{ $version } { $verdict ->
     [accepted] accepted
     [changes_requested] returned
    *[declined] declined
-} by { $who }
+} by { $who } (review revision { $revision })
 request-take-back-removed = { $name } was removed since; takes back v{ $version }'s approval and changes nothing else
 request-take-back-removes = Removes { $name } and reopens { $asker }'s change
 request-take-back-reopens = Reopens { $request } waiting on { $person }
@@ -221,8 +232,8 @@ request-take-back-returns-agent = Returns { $agent } to { $goal }
 request-take-back-returns-pursuer = Returns the pursuing agent to { $goal }
 request-take-back-reverses = Keeps v{ $latest } of { $name } and opens a Proposal reversing v{ $version }'s change
 request-take-back-reverses-withdrawn = Keeps v{ $latest } of { $name } and opens a Proposal reversing it, since { $request } was withdrawn
-request-take-back-stale-state = Marks { $request } stale, since { $task } is { $state }
-request-take-back-stale-version = Marks { $request } stale, since { $task } is at v{ $version }
+request-take-back-stale-state = { $request } is out of date then: { $task } is { $state }.
+request-take-back-stale-version = { $request } is out of date then: { $task } already has a newer result.
 request-take-back-unreviews = Makes { $task }'s v{ $version } unreviewed again
 request-take-back-withdraws-offer = Withdraws { $request } instead of reopening it; the offer can no longer be taken or declined
 # What names a request that has no key, inside another sentence.
@@ -255,9 +266,23 @@ core-validation-failed-kind-goal-proposal = Use goal approve or goal decline wit
 work-end-space-archived = { $space } was archived
 work-end-target-gone = The member is no longer in this space.
 work-end-agent-gone = The agent no longer exists.
+work-end-person-left = No change was made. { $name } has left the organization.
+work-end-no-change = No change was made. { $holds ->
+    [agent] The agent is already disconnected.
+    [in-org] { $name } is already in { $place }.
+    [member] { $name } is already a member of { $place }.
+    [not-member] { $name } is no longer a member of { $place }.
+    [person-removed] The person is already removed.
+    [person-change] The person already has that name and role.
+    [out] The agent is already out of this space.
+    [role] { $name } already has the { $role } role in { $place }.
+    [settings] { $name } already has these settings.
+   *[sign-in] The sign-in is already disconnected.
+}
 work-end-control-target-gone = The target no longer exists.
 
 request-stale-goal-dropped = { $goal } was dropped
+request-stale-entry-removed = { $entry } was removed
 request-stale-goal-returned-to-proposed = { $goal } returned to Proposed
 request-stale-check-lost-pass = { $goal }'s { $check } lost its pass
 request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
@@ -266,3 +291,12 @@ request-already-withdrawn-reason-period = Nothing was recorded. { $request } was
 work-end-task-ended = { $task } ended
 
 request-channel-cli-token = CLI, token { $token }
+request-stale-goal-ended = { $goal } was { $state }
+request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
+request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
+request-feed-taken-back-unnamed = { $answer } · taken back (Not me)
+request-relayed-answer-quote = Relayed words “{ $quote }”
+
+task-take-back-leaves-returned = Takes { $task } out of Returned
+request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
+task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.

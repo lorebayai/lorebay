@@ -119,6 +119,7 @@ const declineSchema = z.strictObject({
 
 export type KnowledgeConflict = {
   version: number;
+  merged?: string;
   conflict: {
     path: string;
     name: string;
@@ -191,7 +192,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   input: z.input<Schema>,
   fallback: { detail: string; messageKey: WebMessageKey },
   run: (data: Omit<z.output<Schema>, "reader">) => Promise<Output>,
-): Promise<ActionResult<Output>> {
+): Promise<ActionResult<Output> & { requestKey?: string }> {
   const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   let localKey: WebMessageKey | undefined;
@@ -234,6 +235,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
     code: result.code,
     detail: details?.length ? details.join(" ") : result.detail,
     messageKey: details?.length ? undefined : (localKey ?? result.messageKey),
+    ...(result.requestKey !== undefined && { requestKey: result.requestKey }),
   };
 }
 
@@ -242,17 +244,33 @@ async function readConflict(
   space: string,
   entry: string,
   fallbackVersion: number,
-): Promise<KnowledgeConflict> {
+  refusal?: WebApiError,
+): Promise<Extract<KnowledgeActionAnswer, { kind: "conflict" | "removed" }>> {
   const [latest, timeZone, locale] = await Promise.all([
     call(readKnowledge, { namespace, space, entry }),
     readFrameTimeZone(),
     getLocale(),
   ]);
+  if (latest.state === "removed")
+    return {
+      kind: "removed",
+      who: latest.removed?.by.name,
+      date: latest.removed
+        ? formats(locale, timeZone).date(latest.removed.at, Date.now())
+        : undefined,
+    };
+  const merged = refusal?.members?.merged;
   const provenance = latest.provenance;
   const writer = provenance?.written_by;
   const putBack = provenance?.put_back;
   return {
+    kind: "conflict",
     version: latest.version ?? fallbackVersion,
+    merged:
+      typeof merged === "string" &&
+      refusal?.members?.current_version === latest.version
+        ? merged
+        : undefined,
     conflict: {
       path: latest.path,
       name: latest.name,
@@ -282,19 +300,8 @@ async function readRemovedEntry(
   entry: string,
 ): Promise<Extract<KnowledgeActionAnswer, { kind: "removed" }> | undefined> {
   try {
-    const [latest, timeZone, locale] = await Promise.all([
-      call(readKnowledge, { namespace, space, entry }),
-      readFrameTimeZone(),
-      getLocale(),
-    ]);
-    if (latest.state !== "removed") return undefined;
-    return {
-      kind: "removed",
-      who: latest.removed?.by.name,
-      date: latest.removed
-        ? formats(locale, timeZone).date(latest.removed.at, Date.now())
-        : undefined,
-    };
+    const result = await readConflict(namespace, space, entry, 0);
+    if (result.kind === "removed") return result;
   } catch {
     return undefined;
   }
@@ -352,15 +359,13 @@ export async function editEntryAction(input: z.input<typeof editSchema>) {
           if (removed) return removed;
         }
         if (!isVersionConflict(error)) throw error;
-        return {
-          kind: "conflict",
-          ...(await readConflict(
-            body.namespace,
-            body.space,
-            body.entry,
-            body.version,
-          )),
-        };
+        return readConflict(
+          body.namespace,
+          body.space,
+          body.entry,
+          body.version,
+          error,
+        );
       }
     },
   );
@@ -424,10 +429,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             if (removed) return removed;
           }
           if (!isVersionConflict(error)) throw error;
-          return {
-            kind: "conflict",
-            ...(await readConflict(namespace, space, entry, version)),
-          };
+          return readConflict(namespace, space, entry, version, error);
         }
       }
 
@@ -444,14 +446,17 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           if (removed) return removed;
         }
         if (!isVersionConflict(error)) throw error;
-        return {
-          kind: "conflict",
-          ...(await readConflict(namespace, space, entry, version)),
-        };
+        return readConflict(
+          namespace,
+          space,
+          entry,
+          version,
+          Object.keys(edits).length ? undefined : error,
+        );
       }
       if ("requests" in moved || Object.keys(edits).length === 0)
         return summarizeWrite(moved);
-      const movedVersion = moved.version ?? version + 1;
+      const movedVersion = version + 1;
       try {
         const edited = await call(
           editKnowledge,
@@ -483,7 +488,9 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             space,
             moved.id,
             movedVersion,
+            error,
           );
+          if (conflict.kind === "removed") return conflict;
           return {
             kind: "moved-partial",
             path: moved.path,

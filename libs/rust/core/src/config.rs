@@ -47,6 +47,12 @@ pub struct Config {
     /// The characters of an entry's text a Knowledge search shows around a match: 40 to 1,000, 160 by default.
     #[builder(default = None)]
     pub knowledge_snippet_characters: Option<usize>,
+    /// Days without a person or agent read before a Knowledge entry is flagged Unused: 1 to 3,650, 90 by default.
+    #[builder(default = None)]
+    pub knowledge_unused_days: Option<u32>,
+    /// Days of agent reads counted for Knowledge ranking and display: 1 to 365, 14 by default.
+    #[builder(default = None)]
+    pub knowledge_agent_reads_days: Option<u32>,
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub subtasks_named: Option<usize>,
@@ -100,6 +106,8 @@ pub struct Settings {
     pub check_findings_shown: NonZeroU32,
     pub export_record_kept: Duration,
     pub knowledge_snippet_characters: NonZeroUsize,
+    pub knowledge_unused_days: NonZeroU32,
+    pub knowledge_agent_reads_days: NonZeroU32,
     /// From `capacity`, as are `previews_at_once`, `pages` and `filter_ids`.
     pub exports_at_once: NonZeroUsize,
     pub previews_at_once: NonZeroUsize,
@@ -137,6 +145,8 @@ pub struct Settings {
     pub write_time: Duration,
     /// From `capacity`: the time for a short call. The server sets it.
     pub quick_request_timeout: Duration,
+    /// From `capacity.request_timeout`: how long an Office report waits. The server sets it.
+    pub report_wait: Duration,
 }
 
 impl Config {
@@ -175,7 +185,31 @@ impl Config {
         self.check_news(group, &mut settings);
         self.check_text_safety(group, &mut settings);
         self.check_snippet(group, &mut settings);
+        self.check_knowledge_reads(group, &mut settings);
         settings
+    }
+
+    fn check_knowledge_reads(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let unused = &mut settings.knowledge_unused_days;
+        let checked_unused = group.count(
+            "knowledge_unused_days",
+            self.knowledge_unused_days.map(|days| days as usize),
+            unused.get() as usize,
+            KNOWLEDGE_UNUSED_DAYS_RANGE,
+        );
+        if let Ok(days) = u32::try_from(checked_unused.value) {
+            *unused = NonZeroU32::new(days).unwrap_or(*unused);
+        }
+        let reads = &mut settings.knowledge_agent_reads_days;
+        let checked_reads = group.count(
+            "knowledge_agent_reads_days",
+            self.knowledge_agent_reads_days.map(|days| days as usize),
+            reads.get() as usize,
+            KNOWLEDGE_AGENT_READS_DAYS_RANGE,
+        );
+        if let Ok(days) = u32::try_from(checked_reads.value) {
+            *reads = NonZeroU32::new(days).unwrap_or(*reads);
+        }
     }
 
     fn check_snippet(&self, group: &mut Group<'_>, settings: &mut Settings) {
@@ -302,6 +336,8 @@ impl Default for Settings {
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             export_record_kept: DEFAULT_EXPORT_RECORD_KEPT,
             knowledge_snippet_characters: DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS,
+            knowledge_unused_days: DEFAULT_KNOWLEDGE_UNUSED_DAYS,
+            knowledge_agent_reads_days: DEFAULT_KNOWLEDGE_AGENT_READS_DAYS,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             previews_at_once: DEFAULT_PREVIEWS_AT_ONCE,
             pages: PageSizes::default(),
@@ -327,9 +363,12 @@ impl Default for Settings {
             viewers_asked: DEFAULT_VIEWERS_ASKED,
             write_time: DEFAULT_WRITE_TIME,
             quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
+            report_wait: DEFAULT_REPORT_WAIT,
         }
     }
 }
+
+const DEFAULT_REPORT_WAIT: Duration = Duration::from_secs(25);
 
 const DEFAULT_CHANGES_KEPT: Duration = Duration::from_secs(90 * 86_400);
 const DEFAULT_CATCH_UP: Duration = Duration::from_secs(14 * 86_400);
@@ -344,6 +383,10 @@ const DEFAULT_PASSAGE_LINES_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_a
 const PASSAGE_LINES_NAMED_MAX: usize = 100;
 const DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(159);
 const KNOWLEDGE_SNIPPET_CHARACTERS_RANGE: RangeInclusive<usize> = 40..=1_000;
+const DEFAULT_KNOWLEDGE_UNUSED_DAYS: NonZeroU32 = NonZeroU32::MIN.saturating_add(89);
+const KNOWLEDGE_UNUSED_DAYS_RANGE: RangeInclusive<usize> = 1..=3_650;
+const DEFAULT_KNOWLEDGE_AGENT_READS_DAYS: NonZeroU32 = NonZeroU32::MIN.saturating_add(13);
+const KNOWLEDGE_AGENT_READS_DAYS_RANGE: RangeInclusive<usize> = 1..=365;
 pub(crate) const DEFAULT_REMOVED_ITEMS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const REMOVED_ITEMS_NAMED_MAX: usize = 100;
 pub(crate) const DEFAULT_SCAN_BYTES_PER_CHARACTER: NonZeroUsize =

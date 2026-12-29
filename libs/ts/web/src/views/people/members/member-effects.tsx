@@ -134,8 +134,56 @@ function stoppedEffects(t: Translate, format: Formats, impact: RemovalImpact) {
   return rows;
 }
 
+function ownerLines(
+  t: Translate,
+  format: Formats,
+  impact: RemovalImpact,
+  viewerId: string,
+) {
+  type Owners = NonNullable<RemovalImpact["spaceOwners"]>[number]["owners"];
+  const groups = new Map<string, { spaces: string[]; owners: Owners }>();
+  for (const { name, owners } of impact.spaceOwners ?? []) {
+    if (!owners.length) continue;
+    const key = JSON.stringify(owners.map(({ id }) => id).sort());
+    const group = groups.get(key) ?? { spaces: [], owners };
+    group.spaces.push(isolate(t, name));
+    groups.set(key, group);
+  }
+  const lines = [...groups].map(([key, group]) => {
+    const spaces = format.list(group.spaces, "and");
+    const others = group.owners.filter(({ id }) => id !== viewerId);
+    const names = format.list(
+      others.map(({ name }) => isolate(t, name)),
+      "and",
+    );
+    const yours = others.length < group.owners.length;
+    const sentence = yours
+      ? others.length
+        ? t("web.people.memberEffects.youCoOwn", { spaces, names })
+        : t("web.people.memberEffects.youOwn", { spaces })
+      : others.length === 1
+        ? t("web.people.memberEffects.personOwns", { spaces, name: names })
+        : t("web.people.memberEffects.peopleOwn", { spaces, names });
+    return <p key={key}>{sentence}</p>;
+  });
+  const { spaces = 0, yours = 0 } = impact.privateSpaceOwners ?? {};
+  const privateLines = [
+    ["private-yours", yours, "web.people.memberEffects.youOwnPrivate"],
+    [
+      "private-others",
+      spaces - yours,
+      "web.people.memberEffects.privateNewOwners",
+    ],
+  ] as const;
+  for (const [key, count, message] of privateLines) {
+    if (count > 0) lines.push(<p key={key}>{t(message, { count })}</p>);
+  }
+  return lines;
+}
+
 export function MemberEffects({
   phone,
+  viewerId,
   name,
   organization,
   impact,
@@ -146,6 +194,7 @@ export function MemberEffects({
   finalFocus,
 }: {
   phone?: boolean;
+  viewerId: string;
   name: string;
   organization: string;
   impact: RemovalImpact;
@@ -240,10 +289,13 @@ export function MemberEffects({
       heading: t("web.people.memberEffects.whatStops"),
       rows: stops,
     });
-  if (handoffs.length)
+  const ownership = ownerLines(t, format, impact, viewerId);
+  if (handoffs.length || ownership.length)
     sections.push({
       heading: t("web.people.memberEffects.whoTakesOver"),
-      rows: handoffs,
+      ...(handoffs.length > 0 && { rows: handoffs }),
+      contentStyle: "plain",
+      content: ownership,
     });
   if (impact.hostLines?.length)
     sections.push({

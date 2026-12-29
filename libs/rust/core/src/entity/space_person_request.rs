@@ -98,6 +98,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::agent_arrival::Entity")]
     AgentArrival,
+    #[sea_orm(has_many = "super::agent_org_join::Entity")]
+    AgentOrgJoin,
     #[sea_orm(
         belongs_to = "super::space::Entity",
         from = "(Column::TenantId, Column::SpaceId)",
@@ -116,6 +118,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceGoal,
+    #[sea_orm(has_many = "super::space_goal_proposal_version::Entity")]
+    SpaceGoalProposalVersion,
     #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
     SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
@@ -188,6 +192,12 @@ impl Related<super::agent_arrival::Entity> for Entity {
     }
 }
 
+impl Related<super::agent_org_join::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentOrgJoin.def()
+    }
+}
+
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
@@ -203,6 +213,12 @@ impl Related<super::space_agent_approval::Entity> for Entity {
 impl Related<super::space_goal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoal.def()
+    }
+}
+
+impl Related<super::space_goal_proposal_version::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalProposalVersion.def()
     }
 }
 
@@ -251,6 +267,19 @@ impl Related<super::space_request_relay::Entity> for Entity {
 impl Related<super::space_step_up::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceStepUp.def()
+    }
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_proposal_version::Relation::SpacePerson.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_goal_proposal_version::Relation::SpacePersonRequest
+                .def()
+                .rev(),
+        )
     }
 }
 

@@ -1559,6 +1559,14 @@ const proposalStates: Readonly<Record<string, ReviewProposal>> = {
   "proposal-comments-decided-viewer": { ...users, condition: "viewer" },
   "proposal-comments-batch": crew,
   "proposal-comments-rule": rule,
+  "request-erased": {
+    ...users,
+    title: "Erased · Nov 19",
+    rationale: "",
+    changes: [],
+    condition: "decided",
+    erasedAt: "2026-11-19T10:00:00.000Z",
+  },
   "proposal-erased": {
     ...users,
     age: "3 d",
@@ -1638,6 +1646,7 @@ export const reviewOptions = {
   "review-others-rule": "Review · another’s Rule change",
   "review-decided": "Review · decided elsewhere",
   "review-mixed": "Review · partly stale, one declined",
+  "review-taken-back": "Review · one approval taken back",
   "review-empty": "Review · nothing waiting",
   "review-end": "R-34 · end of batch",
   "can-also-decide": "Review · can also decide",
@@ -1651,6 +1660,7 @@ export const reviewOptions = {
   "proposal-comments-batch": "R-34 · Comments on a batch",
   "proposal-comments-rule": "R-15 · Comments on a Rule change",
   "proposal-erased": "R-55 · erased",
+  "request-erased": "R-55 · erased request",
 };
 const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-rule": rule,
@@ -1670,6 +1680,12 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-others-rule": othersRule,
   "review-decided": decided,
   "review-mixed": mixed,
+  "review-taken-back": {
+    ...crew,
+    changes: crew.changes.map((change, index) =>
+      index === 0 ? { ...change, takenBackBy: approvers.elena.name } : change,
+    ),
+  },
 };
 
 const elenaReviewer = { kind: "person" as const, ...approvers.elena };
@@ -1684,6 +1700,10 @@ export function initialDecisions(state: string): Record<string, Decision> {
     };
   if (state === "review-mixed")
     return { "r34-name": { kind: "declined", reason: "Not needed" } };
+  if (state === "review-taken-back")
+    return Object.fromEntries(
+      crew.changes.map(({ id }) => [id, { kind: "approved" }]),
+    );
   if (state === "proposal-comments-decided-viewer")
     return {
       "r55-users": {

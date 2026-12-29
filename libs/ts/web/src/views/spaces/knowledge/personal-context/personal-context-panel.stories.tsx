@@ -626,10 +626,7 @@ export const SendDropped: Story = {
     });
     await press(panel, "Preview");
     await press(panel, "Send for review");
-    await panel.findByText(
-      "You appear to be offline. Reconnect and try again.",
-    );
-    await panel.findByRole("button", { name: "Try again" });
+    await panel.findByText("No answer came back. It may have been saved.");
   }),
   name: "Send with the connection dropped",
 };

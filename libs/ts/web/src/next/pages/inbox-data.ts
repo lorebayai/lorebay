@@ -400,6 +400,16 @@ export async function readFocusedRequest(
         inbox,
       })
     : await call(getInboxNamespaceRequest, { namespace, request, inbox });
+  if (!("id" in row)) {
+    const closed = new WebApiError(
+      409,
+      `request.already_${row.state}`,
+      "problem",
+      "This request is no longer open.",
+    );
+    closed.messageKey = "web.catchUp.inbox.requestClosed";
+    throw closed;
+  }
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
   return row;
@@ -720,18 +730,14 @@ export async function readInboxReview(
     if (typeof version !== "number") invalidProjection();
     const exact = words.proposals.length === 1 ? words.proposals[0] : undefined;
     const change = exact && "fields" in exact ? exact : undefined;
-    const goal = await call(getGoal, {
-      ...scope,
-      goal: target.id,
-      v: change ? undefined : version,
-    });
+    const goal = await call(getGoal, { ...scope, goal: target.id });
     if (goal.id !== target.id || goal.space.id !== space.id)
       invalidProjection();
     if (
       goal.state === "proposed" &&
       goal.terms &&
       goal.owner &&
-      goal.terms.version === version
+      goal.proposed?.version === version
     )
       return { kind: "goal-terms", terms: goal.terms, owner: goal.owner };
     if (

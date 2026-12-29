@@ -1,4 +1,5 @@
 use lorebay_messages::{Message, Value, message};
+use lorebay_problem::Problem;
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -100,6 +101,7 @@ pub enum PersonRequestSource<'a> {
 pub struct PersonRequestRevision {
     pub proposal_id: String,
     pub changes: Option<KnowledgeChanges>,
+    pub rationale: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -261,6 +263,8 @@ pub enum PersonRequestError {
     Decided,
     #[error("{}", self.message().english())]
     EmptyBatch,
+    #[error("The goal proposal changed to version {current}.")]
+    GoalVersionChanged { current: i64 },
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
@@ -295,7 +299,7 @@ pub enum PersonRequestError {
     NameTaken,
     /// The person's own approval over a channel that isn't their browser; nothing was recorded.
     #[error("{}", self.message().english())]
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     /// No page of this server could approve what was asked, so nothing was asked.
     #[error("{}", self.message().english())]
     NoApprovalPage(Message),
@@ -312,8 +316,14 @@ pub enum PersonRequestError {
         noun: Message,
         preview: Vec<Message>,
     },
+    /// A server layer's operation's own refusal, answered as it stands.
     #[error("{}", self.message().english())]
-    ProposalChanged { proposal: Box<KnowledgeProposal> },
+    Problem(Box<Problem>),
+    #[error("{}", self.message().english())]
+    ProposalChanged {
+        proposal: Box<KnowledgeProposal>,
+        difference: Vec<String>,
+    },
     #[error("{}", self.message().english())]
     ProposalStale,
     #[error("{}", self.message().english())]
@@ -370,6 +380,7 @@ impl PersonRequestError {
             Self::InvalidProposal => "validation.failed",
             Self::Withdrawn(_) => "request.already_withdrawn",
             Self::AmbiguousKey => "request.invalid_query",
+            Self::Problem(problem) => problem.code.code,
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
@@ -386,6 +397,7 @@ impl PersonRequestError {
                 "knowledge.proposal_out_of_date"
             }
             Self::ProposalChanged { .. } => "knowledge.proposal_changed",
+            Self::GoalVersionChanged { .. } => "goal.version_changed",
             Self::ProposalStale => "knowledge.proposal_stale",
             Self::Space(error) => error.code(),
             Self::StalePlan => "server.timeout",
@@ -463,12 +475,18 @@ impl PersonRequestError {
                 agent_proposed: true,
             } => message!(messages, "core-access-role-not-allowed-own-proposal-agent"),
             Self::LeavePreviewChanged { detail, .. } => detail.clone(),
+            Self::Problem(problem) => problem.detail.clone(),
             Self::PreviewChanged { noun, .. } => message!(
                 messages,
                 "request-preview-changed",
                 noun = Value::Message(noun.clone())
             ),
             Self::ProposalChanged { .. } => message!(messages, "knowledge-proposal-changed"),
+            Self::GoalVersionChanged { current } => message!(
+                messages,
+                "goal-change-version-changed",
+                version = Value::Count(*current)
+            ),
             Self::ProposalStale => message!(messages, "knowledge-proposal-stale"),
             Self::RevisionNeedsContent { current_version } => message!(
                 messages,

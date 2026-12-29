@@ -3,6 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use chrono::Local;
 use reqwest::Method;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 use url::form_urlencoded;
 use uuid::Uuid;
 
@@ -32,6 +33,9 @@ pub(super) async fn run(
         Some(id) => Some(Uuid::parse_str(&id).map_err(|_| Failure::not_found())?),
         None => given,
     };
+    if store.agent.is_some() {
+        return ask_as_agent(&session, person, id, mode).await;
+    }
     // A removal sent before keeps its person: the name may be someone else's by now.
     let sent = WriteKey::saved_target(store, &session.sign_in).await?;
     let (id, labels, preview, note) = match sent {
@@ -67,53 +71,91 @@ pub(super) async fn run(
     result
 }
 
+async fn ask_as_agent(
+    session: &Session,
+    person: Option<String>,
+    id: Option<Uuid>,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let id = match id {
+        Some(id) => id.to_string(),
+        None => {
+            let name = person.unwrap_or_default();
+            only_one(
+                &people_named(&Http::new()?, session, &name).await?,
+                &name,
+                mode,
+            )?
+        }
+    };
+    let body = Http::new()?
+        .authorized(
+            session,
+            Method::DELETE,
+            &person_path(session, &id)?,
+            Some(&json!({})),
+        )
+        .await?;
+    Ok(Outcome::completion_with_body(body, "Person removed."))
+}
+
 /// Shows what the removal changes and returns once the person agrees to it.
 async fn ask(
     session: &Session,
     id: &str,
     (yes, mode): (bool, OutputMode),
 ) -> Result<(Labels, Value)> {
-    let preview = preview(&Http::new()?, session, &person_path(session, id)?).await?;
-    let labels = labels(session, id).await?;
-    let (org, name) = (&labels.org, &labels.name);
-    let refusal = items(&preview).find(|item| item["kind"] == "refusal");
-    // A refusal carries the list itself, so a failure stays one object on standard error.
-    let asking = !yes && refusal.is_none();
-    print_list(
-        &preview,
-        mode,
-        asking,
-        &format!("Removing {name} from {org}:"),
-    )?;
-    if let Some(refusal) = refusal {
-        let mut body = json!({
-            "code": refusal["code"],
-            "detail": refusal["sentence"],
-            "status": refusal["status"],
-            "exit_code": 1,
-            "preview": preview,
-        });
-        if !refusal["members"].is_null() {
-            body["members"] = refusal["members"].clone();
+    let http = Http::new()?;
+    let path = person_path(session, id)?;
+    let mut reviewed = preview(&http, session, &path).await?;
+    loop {
+        let labels = labels(session, id).await?;
+        let refusal = items(&reviewed).find(|item| item["kind"] == "refusal");
+        // A refusal carries the list itself, so a failure stays one object on standard error.
+        print_list(&reviewed, mode, !yes && refusal.is_none(), &labels)?;
+        if let Some(refusal) = refusal {
+            let mut body = json!({
+                "code": refusal["code"],
+                "detail": refusal["sentence"],
+                "status": refusal["status"],
+                "exit_code": 1,
+                "preview": reviewed,
+            });
+            if !refusal["members"].is_null() {
+                body["members"] = refusal["members"].clone();
+            }
+            return Err(Failure::server(body));
         }
-        return Err(Failure::server(body));
-    }
-    if !yes {
+        if yes {
+            return Ok((labels, reviewed));
+        }
+        let (org, name) = (&labels.org, &labels.name);
         output::confirm("Remove", &format!("{name} from {org}")).map_err(|error| {
             if matches!(mode, OutputMode::Json) {
-                error.local_with_preview(preview.clone())
+                error.local_with_preview(reviewed.clone())
             } else {
                 error
             }
         })?;
+        if WriteKey::saved_target(&session.store, &session.sign_in)
+            .await?
+            .is_some_and(|target| target.id.to_string() != id)
+        {
+            return Err(bound_elsewhere());
+        }
+        let current = preview(&http, session, &path).await?;
+        if current == reviewed {
+            return Ok((labels, current));
+        }
+        reviewed = current;
     }
-    Ok((labels, preview))
 }
 
 struct Labels {
     org: String,
     name: String,
     actor: String,
+    actor_id: String,
 }
 
 async fn labels(session: &Session, id: &str) -> Result<Labels> {
@@ -124,6 +166,7 @@ async fn labels(session: &Session, id: &str) -> Result<Labels> {
         org: required_text(&namespace, "name")?.to_owned(),
         name: person_name(&http, session, id).await?,
         actor: person_name(&http, session, actor).await?,
+        actor_id: actor.to_owned(),
     })
 }
 
@@ -131,7 +174,9 @@ async fn confirmed(
     session: &Session,
     id: &str,
     write: &WriteKey,
-    Labels { org, name, actor }: &Labels,
+    Labels {
+        org, name, actor, ..
+    }: &Labels,
     (preview, note): (Value, &str),
 ) -> Result<Outcome> {
     let http = Http::new()?;
@@ -266,20 +311,94 @@ fn items(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
 }
 
-fn print_list(preview: &Value, mode: OutputMode, asking: bool, heading: &str) -> Result<()> {
+fn print_list(preview: &Value, mode: OutputMode, asking: bool, labels: &Labels) -> Result<()> {
     if matches!(mode, OutputMode::Json) {
         if asking && io::stdin().is_terminal() {
             writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
         }
         return Ok(());
     }
-    output::hint(heading)?;
+    output::hint(&format!("Removing {} from {}:", labels.name, labels.org))?;
+    let mut ownership = owner_lines(preview, &labels.actor_id);
     for item in items(preview).filter(|item| item["kind"] != "refusal") {
-        if let Some(line) = describe(item) {
+        if item["kind"] == "space_owners" {
+            for line in ownership.drain(..) {
+                output::hint(&format!("  {line}"))?;
+            }
+        } else if let Some(line) = describe(item) {
             output::hint(&format!("  {line}"))?;
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct OwnerGroup<'a> {
+    owners: Vec<(&'a str, &'a str)>,
+    spaces: Vec<String>,
+}
+
+fn owner_lines(preview: &Value, viewer: &str) -> Vec<String> {
+    let mut groups: Vec<OwnerGroup<'_>> = Vec::new();
+    for item in items(preview).filter(|item| item["kind"] == "space_owners") {
+        let mut owners: Vec<_> = items(&item["owners"])
+            .filter_map(|owner| Some((owner["id"].as_str()?, owner["name"].as_str()?)))
+            .collect();
+        owners.sort_unstable_by_key(|&(id, _)| id);
+        let Some(space) = item["space_name"].as_str().filter(|_| !owners.is_empty()) else {
+            continue;
+        };
+        if let Some(group) = groups.iter_mut().find(|group| {
+            group
+                .owners
+                .iter()
+                .map(|&(id, _)| id)
+                .eq(owners.iter().map(|&(id, _)| id))
+        }) {
+            group.spaces.push(output::safe(space));
+        } else {
+            groups.push(
+                OwnerGroup::builder()
+                    .owners(owners)
+                    .spaces(vec![output::safe(space)])
+                    .build(),
+            );
+        }
+    }
+    groups
+        .into_iter()
+        .map(|group| owner_line(group, viewer))
+        .collect()
+}
+
+fn owner_line(group: OwnerGroup<'_>, viewer: &str) -> String {
+    let spaces = and_list(&group.spaces);
+    let yours = group.owners.iter().any(|&(id, _)| id == viewer);
+    let others: Vec<_> = group
+        .owners
+        .into_iter()
+        .filter(|&(id, _)| id != viewer)
+        .map(|(_, name)| output::safe(name))
+        .collect();
+    match (yours, others.as_slice()) {
+        (true, []) => format!("You become the owner of {spaces}"),
+        (true, names) => format!(
+            "You become an owner of {spaces}, along with {}",
+            and_list(names)
+        ),
+        (false, [name]) => format!("{name} becomes the owner of {spaces}"),
+        (false, names) => format!("{} become owners of {spaces}", and_list(names)),
+    }
+}
+
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, last] => format!("{first} and {last}"),
+        [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+    }
 }
 
 fn describe(item: &Value) -> Option<String> {
@@ -314,6 +433,7 @@ fn describe(item: &Value) -> Option<String> {
         }
         Some("requests") => passing(item, count, &space),
         Some("private_requests") => private_requests(item, count),
+        Some("private_space_owners") => return private_owner_lines(item),
         Some("credentials") => {
             format!(
                 "{} ended",
@@ -323,6 +443,24 @@ fn describe(item: &Value) -> Option<String> {
         Some(_) => output::safe(&item.to_string()),
     };
     Some(line)
+}
+
+fn private_owner_lines(item: &Value) -> Option<String> {
+    let yours = number(item, "yours");
+    let others = number(item, "spaces").saturating_sub(yours);
+    let mut lines = Vec::new();
+    if yours > 0 {
+        lines.push(format!(
+            "You become the owner of {}",
+            many(yours, "private space")
+        ));
+    }
+    if others == 1 {
+        lines.push("1 private space gets a new owner".to_owned());
+    } else if others > 0 {
+        lines.push(format!("{others} private spaces get new owners"));
+    }
+    (!lines.is_empty()).then(|| lines.join(" · "))
 }
 
 fn passing(item: &Value, count: u64, space: &str) -> String {

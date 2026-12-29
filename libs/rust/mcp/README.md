@@ -35,7 +35,6 @@ ID, request identity, current waiter and explanatory words. The response
 also includes an `Arrived` text part. Repeated responses retain the same
 assignment identity; reading a response does not mark a request viewed. Only
 handoffs in spaces the asking agent can still read are included.
-
 `list_people` reads namespace people with name search, role and person-ID
 filters, former people, name or role ordering, cursor paging and totals.
 It returns live sponsored-agent counts and RFC 3339 join and departure
@@ -43,7 +42,6 @@ times, and never searches by email address. An org admin's agent also gets each
 person's `space_role_cap`, `reach` and `takes_ownerless`. Any other agent gets
 `space_role_cap` alone, and only when it names, in `space_id`, a space it has
 joined where its person may add people.
-
 `list_spaces` and `get_space` read spaces the agent has joined with an active
 sponsor membership; `space_id` is optional with one space. `list_spaces` takes
 `q`, `view`, and `visibility`. Both return `caller_person` (the name) and
@@ -52,8 +50,10 @@ sponsor membership; `space_id` is optional with one space. `list_spaces` takes
 goal, multiple active or waiting spaces need `space_id`. Personal context
 and `list_goals` have separate space rules. With `operation`, `ask_approval`
 needs `space_id` for a space change, including `remove_agent`;
-`disconnect_agent` and `disconnect_sign_in` take none. Targets are stored by
-ID, and the person's browser approval makes the change. A Question with
+`disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person` and
+`change_person` take none. Removing or changing a person takes `person`; a
+change also takes `name`, `role` (`admin` or `member`), or both. Targets are
+stored by ID; the person's browser approval makes the change. A Question with
 `task_id` and `wait: true`, or an Approval with `task_id`, holds its holder's
 task Waiting. Reads list `waiting_requests`; resolving its last blocking
 request resumes it. `change_task` cannot set or clear Waiting; `goal_id`
@@ -79,8 +79,8 @@ using route-only idempotency (storing no submitted text) and returning
 working or waiting task. `list_files` pages a space's library (grouped by
 task) or one task's files (`requested` first, then `supporting`, then links).
 `get_file` returns a completed version's extracted text (hidden runs omitted
-and counted, cut past `files.advanced.scanned_text`) for text and PDF,
-metadata and `download` for other stored files, or metadata for link records.
+and counted, cut past `files.advanced.scanned_text`) for text, PDF, and
+scanned Office files, metadata and `download` for other files, or link info.
 `start_task` starts and holds a parentless Working task (offering active goals in
 `goals_to_file_under` when unfiled, with `more_goals: true` when capped);
 `create_task` plans a child under a held `parent`. `change_task` renames held

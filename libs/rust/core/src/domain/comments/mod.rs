@@ -123,6 +123,10 @@ pub struct PersonRef {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub name: String,
+    /// Set by comment, goal and file reads when the person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

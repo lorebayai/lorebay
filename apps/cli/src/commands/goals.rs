@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
-    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalReference, GoalRound,
-    GoalSet, GoalSpendOptions, OutputMode, Page,
+    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
+    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -24,7 +24,7 @@ use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
-use super::pages::parse_date;
+use super::pages::{parse_date, person_name};
 use super::records::{self, RecordKind};
 use super::space_members;
 use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
@@ -37,13 +37,7 @@ pub(super) async fn run(
 ) -> Result<Outcome> {
     match command {
         GoalCommand::Propose(options) => {
-            set_goal_input(
-                store,
-                options.goal,
-                goal_matches(matches, "propose")?,
-                GoalCreation::Proposed(options.inferred),
-            )
-            .await
+            propose(store, *options, goal_matches(matches, "propose")?).await
         }
         GoalCommand::Approve {
             target,
@@ -72,6 +66,12 @@ pub(super) async fn run(
             )
             .await
         }
+        GoalCommand::History {
+            target,
+            chapter,
+            limit,
+            cursor,
+        } => history(store, &target, (chapter, limit, cursor)).await,
         GoalCommand::Bearings(target) => context_read(store, &target, "bearings", None).await,
         GoalCommand::DoneCondition(target) => {
             context_read(store, &target, "done-condition", None).await
@@ -94,6 +94,7 @@ async fn run_existing(
         GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
+        | GoalCommand::History { .. }
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
         | GoalCommand::DeadEnds { .. }
@@ -133,6 +134,7 @@ async fn run_existing(
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::Spend(options) => spend(store, options).await,
+        GoalCommand::Update(options) => update(store, options).await,
         GoalCommand::List {
             space,
             filters,
@@ -299,9 +301,52 @@ async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Res
         )
         .await?
     } else {
-        change_current(&space, &goal, request).await?
+        change_current(&space, &goal, request, (Method::PATCH, None)).await?
     };
-    Ok(terms_outcome(body, Some("changed")))
+    // The change is made: a failed read of the old version only leaves the line unsaid.
+    let before = terms_before(&space, &goal, &body).await.unwrap_or_default();
+    let mut lines = vec![record_line(&body), terms_line(&body, Some("changed"))];
+    lines.extend(cleared_lines(&before, &body));
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn terms_before(space: &Space, goal: &str, changed: &Value) -> Result<Value> {
+    let version = changed["terms"]["version"]
+        .as_i64()
+        .ok_or_else(invalid_response)?;
+    let path = space.path(&[GOALS, goal])?;
+    Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &format!("{path}?v={}", version - 1),
+            None,
+        )
+        .await
+}
+
+fn cleared_lines(before: &Value, after: &Value) -> Vec<String> {
+    let checks = |goal: &Value| goal["terms"]["checks"].as_array().cloned();
+    let earlier = checks(before).unwrap_or_default();
+    checks(after)
+        .unwrap_or_default()
+        .iter()
+        .filter(|check| check["state"] == "not_checked")
+        .filter_map(|check| {
+            let held = earlier.iter().find(|held| held["id"] == check["id"])?;
+            let result = match held["state"].as_str()? {
+                "claimed_pass" => "claimed pass",
+                "failed" => "failure",
+                "passed" => "pass",
+                _ => return None,
+            };
+            let key = display_value(&check["key"]);
+            Some(format!("{key} changed, so its {result} cleared."))
+        })
+        .collect()
 }
 
 fn change_body(options: &GoalChange) -> Result<Value> {
@@ -333,7 +378,12 @@ fn change_body(options: &GoalChange) -> Result<Value> {
     Ok(request)
 }
 
-async fn change_current(space: &Space, goal: &str, mut request: Value) -> Result<Value> {
+async fn change_current(
+    space: &Space,
+    goal: &str,
+    mut request: Value,
+    (method, suffix): (Method, Option<&str>),
+) -> Result<Value> {
     let store = &space.session.store;
     let http = Http::new()?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -366,12 +416,12 @@ async fn change_current(space: &Space, goal: &str, mut request: Value) -> Result
             }
         };
         request["version"] = json!(target.version);
+        let id = target.id.to_string();
+        let mut path = vec![GOALS, id.as_str()];
+        path.extend(suffix);
         http.authorized_write(
             &space.session,
-            (
-                Method::PATCH,
-                &space.path(&[GOALS, &target.id.to_string()])?,
-            ),
+            (method, &space.path(&path)?),
             &request,
             &write,
         )
@@ -1084,7 +1134,10 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
     if let Some(attribution) = attribution {
         line.push_str(&format!(
             " · {attribution} by {} · {}",
-            display_value(&terms["made"]["by"]["name"]),
+            person_name(
+                &terms["made"]["by"]["name"],
+                terms["made"]["by"]["former"] == true
+            ),
             display_time(&terms["made"]["at"])
         ));
     }
@@ -1102,7 +1155,7 @@ fn gate_lines(body: &Value) -> Vec<String> {
                 "{}. {} · asks {}",
                 index + 1,
                 attributed_text(&gate["wording"]),
-                display_value(&gate["person"]["name"])
+                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
             )
         })
         .collect()
@@ -1516,10 +1569,11 @@ fn check_lines(terms: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     for check in terms["checks"].as_array().into_iter().flatten() {
         lines.push(format!(
-            "{} · {} · {}",
+            "{} · {} · {} · wording version {}",
             display_value(&check["key"]),
             attributed_text(&check["wording"]),
-            display_value(&check["state_line"])
+            display_value(&check["state_line"]),
+            display_value(&check["wording_version"])
         ));
         for finding in check["findings"].as_array().into_iter().flatten() {
             let file = &finding["evidence"]["file"];
@@ -1576,7 +1630,7 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
         let finished = &body["finished"];
         lines.push(format!(
             "Finished by {} · {}",
-            display_value(&finished["by"]["name"]),
+            person_name(&finished["by"]["name"], finished["by"]["former"] == true),
             display_time(&finished["at"])
         ));
         if let Some(reason) = finished["reason"].as_str() {
@@ -1659,14 +1713,18 @@ fn usage(text: impl Into<String>) -> Failure {
 
 fn mark_proposal(body: &mut Value) {
     for key in ["outcome", "constraints"] {
-        mark_field(&mut body[key]);
+        if let Some(value) = body.get_mut(key) {
+            mark_field(value);
+        }
     }
     if body["budget"].is_object() {
         mark_field(&mut body["budget"]["words"]);
     }
     for check in body["checks"].as_array_mut().into_iter().flatten() {
         for key in ["wording", "evidence_needed"] {
-            mark_field(&mut check[key]);
+            if let Some(value) = check.get_mut(key) {
+                mark_field(value);
+            }
         }
     }
     for gate in body["gates"].as_array_mut().into_iter().flatten() {
@@ -1723,9 +1781,12 @@ async fn proposal_target(
             None,
         )
         .await?;
-    let version = version
-        .or_else(|| read["proposed"]["version"].as_i64())
-        .ok_or_else(|| usage("Read the goal's proposal version before deciding it."))?;
+    let version = match version {
+        Some(version) => version,
+        None => proposal_version(space, &read).await?.ok_or_else(|| {
+            usage("Read one pending goal proposal before deciding it, or use its request.")
+        })?,
+    };
     let id = read["id"]
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
@@ -1847,4 +1908,251 @@ async fn spend(store: &Store, options: GoalSpendOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+async fn propose(store: &Store, options: GoalPropose, matches: &ArgMatches) -> Result<Outcome> {
+    if options.reference.is_some() {
+        return propose_change(store, options, matches).await;
+    }
+    let input = GoalSet {
+        space: options.space,
+        outcome: options
+            .outcome
+            .ok_or_else(|| usage("A new goal needs --outcome."))?,
+        due: options
+            .due
+            .ok_or_else(|| usage("A new goal needs --due."))?,
+        title: options.title,
+        constraints: options.constraints,
+        cadence: options.cadence,
+        budget: options.budget,
+        check: options.check,
+        target: options.target,
+        decided_by: options.decided_by,
+        evidence: options.evidence,
+        gate: options.gate,
+        person: options.person,
+    };
+    set_goal_input(
+        store,
+        input,
+        matches,
+        GoalCreation::Proposed(options.inferred),
+    )
+    .await
+}
+
+async fn propose_change(
+    store: &Store,
+    options: GoalPropose,
+    matches: &ArgMatches,
+) -> Result<Outcome> {
+    let target = GoalReference {
+        goal: options.reference.clone().ok_or_else(invalid_response)?,
+        space: options.space.clone(),
+    };
+    let (space, goal) = goal_named(store, &target).await?;
+    let change = change_from_proposal(&options, target);
+    let mut request = change_body(&change)?;
+    let mut checks = changed_checks(matches)?;
+    let mut people = People::builder().build();
+    bind_people(&space, &mut people, &mut checks).await?;
+    request["checks"] = json!(checks);
+    request["rationale"] = json!(
+        options
+            .rationale
+            .ok_or_else(|| usage("A change proposal needs --rationale."))?
+    );
+    if let Some(reason) = options.drop {
+        request["drop"] = json!(reason);
+    }
+    let mut gates = gates(matches)?;
+    if gates.len() > 1 {
+        return Err(usage("Propose one ask-first gate at a time."));
+    }
+    for gate in &mut gates {
+        gate["person"] = json!(
+            people
+                .resolve(&space, gate["person"].as_str().unwrap_or_default())
+                .await?
+        );
+    }
+    request["gates"] = json!(gates);
+    mark_proposal(&mut request);
+    for field in &options.inferred {
+        mark_inferred(&mut request, field)?;
+    }
+    let gates = request
+        .as_object_mut()
+        .ok_or_else(invalid_response)?
+        .remove("gates")
+        .unwrap_or(Value::Null);
+    if let Some(gate) = gates.as_array().and_then(|g| g.first()) {
+        request["gate"] = gate.clone();
+    }
+    let body = if let Some(version) = options.version {
+        request["version"] = json!(version);
+        Http::new()?
+            .authorized(
+                &space.session,
+                Method::POST,
+                &space.path(&[GOALS, &goal, "changes"])?,
+                Some(&request),
+            )
+            .await?
+    } else {
+        change_current(&space, &goal, request, (Method::POST, Some("changes"))).await?
+    };
+    Ok(terms_outcome(body, Some("proposed")))
+}
+
+fn change_from_proposal(options: &GoalPropose, target: GoalReference) -> GoalChange {
+    GoalChange {
+        target_goal: target,
+        version: options.version,
+        title: options.title.clone(),
+        outcome: options.outcome.clone(),
+        constraints: options.constraints.clone(),
+        due: options.due.clone(),
+        cadence: options.cadence.clone(),
+        budget: options.budget.clone(),
+        no_budget: options.no_budget,
+        check: options.check.clone(),
+        target: options.target.clone(),
+        edit_check: options.edit_check.clone(),
+        wording: options.wording.clone(),
+        kind: options.kind.clone(),
+        decided_by: options.decided_by.clone(),
+        evidence: options.evidence.clone(),
+        remove: options.remove.clone(),
+    }
+}
+
+async fn proposal_version(space: &Space, goal: &Value) -> Result<Option<i64>> {
+    if let Some(version) = goal["proposed"]["version"].as_i64() {
+        return Ok(Some(version));
+    }
+    let pending = goal["waiting"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["kind"] == "proposal")
+        .collect::<Vec<_>>();
+    let [proposal] = pending.as_slice() else {
+        return Ok(None);
+    };
+    let id = proposal["request"]["id"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    let request = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&["requests", id])?,
+            None,
+        )
+        .await?;
+    Ok(request["target"]["version"].as_i64())
+}
+
+async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the update body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
+    };
+    request.insert("headline".into(), json!(options.headline));
+    request.insert("health".into(), json!(options.health));
+    request.insert("done".into(), json!(options.done));
+    if let Some(reason) = options.stopped {
+        request.insert("stopped".into(), json!(reason));
+    }
+    if let Some(spend) = super::spend::report(options.spend) {
+        request.insert("spend".into(), spend);
+    }
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let path = space.path(&[GOALS, &goal, "updates"])?;
+    let body = super::spend::send(
+        &space.session,
+        (Method::POST, &path),
+        Value::Object(request),
+        digest.as_deref(),
+    )
+    .await?;
+    let mut lines = vec![format!(
+        "Update recorded · period {}",
+        display_value(&body["period"])
+    )];
+    let counts = &body["counts"];
+    lines.push(format!(
+        "{} results · {} tasks ended · {} findings · {} rounds",
+        display_value(&counts["results"]),
+        display_value(&counts["tasks_ended"]),
+        display_value(&counts["findings"]),
+        display_value(&counts["rounds"])
+    ));
+    for rule in body["fired"].as_array().into_iter().flatten() {
+        lines.push(health_line(rule));
+    }
+    if let Some(due) = body["next_update_due"].as_str() {
+        lines.push(format!("Next update due {}", display_time(&json!(due))));
+    }
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn history(
+    store: &Store,
+    target: &GoalReference,
+    (chapter, limit, cursor): (Option<i64>, Option<u64>, Option<String>),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let mut query = chapter
+        .map(|n| vec![("chapter", n.to_string())])
+        .unwrap_or_default();
+    if let Some(limit) = limit {
+        query.push(("limit", limit.to_string()));
+    }
+    let listing = Listing::builder()
+        .path(space.path(&[GOALS, &goal, "history"])?)
+        .command(format!(
+            "goal history {} --space {}",
+            output::shell_word(&goal),
+            space.argument()
+        ))
+        .query(query)
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let body = read_page(&space.session, &Page { after: cursor }, &listing).await?;
+    let items = body["items"].as_array().ok_or_else(invalid_response)?;
+    let mut lines = Vec::new();
+    for item in items {
+        lines.push(format!(
+            "Chapter {} · {} · {}",
+            display_value(&item["number"]),
+            display_value(&item["dates"]),
+            display_value(&item["name"])
+        ));
+        for event in item["events"].as_array().ok_or_else(invalid_response)? {
+            lines.push(format!(
+                "  {} · {}",
+                display_time(&event["at"]),
+                display_value(&event["words"])
+            ));
+        }
+    }
+    let next = body["next_cursor"].as_str().map(|cursor| {
+        let cap = limit.map(|n| format!(" --limit {n}")).unwrap_or_default();
+        format!(
+            "lorebay {}{} --cursor {}",
+            listing.command,
+            cap,
+            output::shell_word(cursor)
+        )
+    });
+    let mut outcome = Outcome::text(body, lines.join("\n"));
+    outcome.next = next;
+    Ok(outcome)
 }

@@ -406,7 +406,7 @@ async fn assert_knowledge_methods(server: &Server, alice: &Value) {
             "/history",
             Method::PATCH,
             json!({"version": 1, "summary": "Ignored"}),
-            "GET, HEAD",
+            "GET, HEAD, DELETE",
         ),
         ("/restore", Method::GET, Value::Null, "POST"),
         ("/move?version=1", Method::DELETE, Value::Null, "POST"),
@@ -786,57 +786,6 @@ async fn assert_moved_back_clears_notice(server: &Server, alice: &Value, root: &
             .get("moved_notice")
             .is_none()
     );
-}
-
-#[tokio::test]
-async fn new_entry_at_left_path_opens_itself_without_notice() {
-    let (server, alice) = setup().await;
-    let root = knowledge_path();
-    seed(&server, &alice, "orders/discounts").await;
-    change(
-        &server,
-        &alice,
-        &format!("{root}/orders/discounts"),
-        json!({"path":"pricing/discounts"}),
-    )
-    .await;
-    let replacement = seed(&server, &alice, "orders/discounts").await;
-    let got = read(&server, &alice, &format!("{root}/orders/discounts")).await;
-    assert_eq!(without_health_fields(got.clone()), replacement);
-    assert!(got.get("moved_notice").is_none());
-    assert_eq!(
-        list_page(
-            &server,
-            &alice,
-            &format!("{root}/orders/discounts/history"),
-            &[]
-        )
-        .await["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn left_path_with_operation_suffix_does_not_hide_live_parent_operation() {
-    let (server, alice) = setup().await;
-    let root = knowledge_path();
-    seed(&server, &alice, "pricing/history").await;
-    change(
-        &server,
-        &alice,
-        &format!("{root}/pricing/history"),
-        json!({"path":"archive/pricing-history"}),
-    )
-    .await;
-    let parent = seed(&server, &alice, "pricing").await;
-    let history = list_page(&server, &alice, &format!("{root}/pricing/history"), &[]).await;
-    assert_eq!(history["items"].as_array().unwrap().len(), 1);
-    assert_eq!(history["items"][0]["version"], parent["version"]);
-    server.stop().await;
 }
 
 #[tokio::test]

@@ -1,9 +1,12 @@
 "use client";
 
 import { announce } from "@ui-sdk/core";
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import { useTranslations } from "#translator";
 import { Notice, type NoticeProps } from "../../primitives/notice";
+
+/** Re-reads the current page once when a write ends without an answer. */
+export const OutcomeRefresh = createContext<(() => void) | null>(null);
 
 export type WriteOutcome = {
   kind: "refused" | "pending" | "unknown" | "failed";
@@ -47,7 +50,9 @@ export function OutcomeLine({
         : kind === "unknown"
           ? t("ui.patterns.outcomeLine.unknown")
           : undefined);
+  const refresh = useContext(OutcomeRefresh);
   const said = useRef<string | undefined>(undefined);
+  const refreshed = useRef<string | undefined>(undefined);
   useEffect(() => {
     const key = kind && text ? `${kind}:${text}` : undefined;
     // Strict Mode runs effects twice; each new outcome is read once.
@@ -58,7 +63,15 @@ export function OutcomeLine({
         priority:
           kind === "refused" || kind === "failed" ? "assertive" : "polite",
       });
-  }, [kind, text]);
+    if (kind === "unknown" && refresh) {
+      if (key !== refreshed.current) {
+        refreshed.current = key;
+        refresh();
+      }
+    } else {
+      refreshed.current = undefined;
+    }
+  }, [kind, refresh, text]);
   if (!kind || !text) return null;
   return (
     <Notice
@@ -67,9 +80,11 @@ export function OutcomeLine({
       data-outcome={kind}
       action={
         action ??
-        (kind === "failed" && onRetry
-          ? { label: t("ui.patterns.outcomeLine.tryAgain"), onClick: onRetry }
-          : undefined)
+        (kind === "unknown" && refresh
+          ? { label: t("ui.patterns.outcomeLine.checkAgain"), onClick: refresh }
+          : kind === "failed" && onRetry
+            ? { label: t("ui.patterns.outcomeLine.tryAgain"), onClick: onRetry }
+            : undefined)
       }
     >
       {text}

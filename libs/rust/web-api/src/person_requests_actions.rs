@@ -13,9 +13,10 @@ use lorebay_core::{
     PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, StoredReason, TargetKind,
     Write, WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
     approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
-    check_archive_asker, control_wait, decline_request, decline_request_in_namespace, offer_task,
-    read_person_request, read_person_request_by_id, read_person_request_in_namespace, read_space,
-    resent_approval_words, write_once,
+    ask_task_sponsor, check_archive_asker, control_wait, decline_request,
+    decline_request_in_namespace, offer_task, prepare_control_approval, read_person_request,
+    read_person_request_by_id, read_person_request_in_namespace, read_space, resent_approval_words,
+    write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_messages::{Message, message};
@@ -85,6 +86,27 @@ struct QuestionBody {
     task_id: Option<String>,
     #[schema(nullable = false)]
     wait: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AskSponsorBody {
+    words: String,
+    /// The sponsor and agent shown when the person started writing the question.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<SponsorSnapshot>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SponsorSnapshot {
+    #[schema(value_type = String, format = "uuid")]
+    person_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    agent_id: Uuid,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -193,6 +215,44 @@ pub(crate) async fn offer<S: WebApiState>(
         &caller,
         (prepared, ids),
         (WriteOperation::AskQuestion, "POST", route, key),
+        &hash_body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor", operation_id = "ask_sponsor",
+    params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path, description = "Task key or ID")),
+    request_body = AskSponsorBody, responses(
+        (status = 201, body = WriteResult<ActionResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
+pub(crate) async fn ask_sponsor<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<AskSponsorBody>,
+) -> Result<Response, ApiProblem> {
+    caller.person()?;
+    let (space, task, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let hash_body = serde_json::to_value(&body).map_err(anyhow::Error::from)?;
+    let action = Action::AskSponsor(Secret::from(task), body);
+    let route = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor";
+    perform_prepared(
+        state.library(),
+        &caller,
+        ((Some(space), String::new(), action), ids),
+        (WriteOperation::AskSponsor, "POST", route, key),
         &hash_body,
     )
     .await
@@ -379,7 +439,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed; session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.preview_changed; request.version_changed; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -417,7 +477,7 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed; session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.preview_changed; request.version_changed; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -567,6 +627,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(offer::<S>),
         )
         .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor",
+            post(ask_sponsor::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/requests/ask",
             post(ask::<S>),
         )
@@ -615,6 +679,7 @@ enum Action {
     Ask(AskQuestion),
     AskApproval(AskApproval),
     AskControl(AskControlOperation),
+    AskSponsor(Secret<String>, AskSponsorBody),
     Decline(RequestDecline),
     NotMe(NotMeRequestInput),
     Offer(OfferTask),
@@ -661,6 +726,7 @@ impl Action {
             Self::Ask(_)
             | Self::AskApproval(_)
             | Self::AskControl(_)
+            | Self::AskSponsor(..)
             | Self::NotMe(_)
             | Self::Offer(_) => None,
         };
@@ -680,7 +746,7 @@ impl Action {
         caller: &Caller,
         space: Option<&str>,
         request: &str,
-    ) -> Result<(PersonRequest, AskWords, Vec<String>), ApproveExit> {
+    ) -> Result<(ActionResult, Option<Uuid>), ApproveExit> {
         let decided = match (self, space) {
             (Self::NotMe(input), Some(space)) => lorebay_core::not_me_request(
                 write,
@@ -694,6 +760,12 @@ impl Action {
             (Self::NotMe(_), None) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
             (Self::Ask(input), Some(space)) => {
                 return asked(ask_question(write, caller, space, input).await);
+            }
+            (Self::AskSponsor(task, body), Some(space)) => {
+                let expected = body.expected.map(|ids| (ids.person_id, ids.agent_id));
+                return asked(
+                    ask_task_sponsor(write, caller, space, &task, (body.words, expected)).await,
+                );
             }
             (Self::AskApproval(input), Some(space)) => {
                 return asked(lorebay_core::ask_approval(write, caller, space, input).await);
@@ -719,13 +791,21 @@ impl Action {
             (Self::Offer(input), Some(space)) => {
                 return asked(offer_task(write, caller, space, input).await);
             }
-            (Self::Ask(_) | Self::AskApproval(_) | Self::Offer(_), None) => {
+            (Self::Ask(_) | Self::AskApproval(_) | Self::AskSponsor(..) | Self::Offer(_), None) => {
                 return Err(ApproveExit::Problem(ApiProblem::not_found()));
             }
         };
-        let DecidedRequest { request, removed } = decided;
-        Ok((request, (None, None), removed))
+        Ok(decided_action(decided))
     }
+}
+
+fn decided_action(decided: DecidedRequest) -> (ActionResult, Option<Uuid>) {
+    let DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id,
+    } = decided;
+    ((request, (None, None), removed), erasure_entry_id)
 }
 
 fn decided_exit(
@@ -740,11 +820,14 @@ fn decided_exit(
 
 fn asked(
     result: Result<AskedRequest, PersonRequestError>,
-) -> Result<(PersonRequest, AskWords, Vec<String>), ApproveExit> {
+) -> Result<(ActionResult, Option<Uuid>), ApproveExit> {
     let asked = result
         .map_err(ApiProblem::from)
         .map_err(ApproveExit::Problem)?;
-    Ok((asked.request, (asked.say, asked.address), asked.removed))
+    Ok((
+        (asked.request, (asked.say, asked.address), asked.removed),
+        None,
+    ))
 }
 
 async fn approve_outcome(
@@ -768,7 +851,7 @@ async fn approve_outcome(
         ApproveRequestOutcome::Done(decided) | ApproveRequestOutcome::Withdrawn(decided) => {
             Ok(*decided)
         }
-        ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+        ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(Box::new(wait))),
     }
 }
 
@@ -798,8 +881,8 @@ pub async fn ask_for_change(
 /// An ask's sentence and the request's web address.
 type AskWords = (Option<String>, Option<String>);
 
-type ActionWriteResult =
-    Result<lorebay_core::Written<(PersonRequest, AskWords, Vec<String>)>, ApproveExit>;
+type ActionResult = (PersonRequest, AskWords, Vec<String>);
+type ActionWriteResult = Result<lorebay_core::Written<ActionResult>, ApproveExit>;
 
 async fn perform<S: WebApiState>(
     state: &S,
@@ -870,8 +953,18 @@ async fn perform_prepared(
         _ if asking => StatusCode::CREATED,
         _ => StatusCode::OK,
     };
+    if let Action::Approve(input) = &action {
+        let target = match space.as_deref() {
+            Some(space) => PersonRequestTarget::Space {
+                space,
+                request: &request,
+            },
+            None => PersonRequestTarget::Id(&request),
+        };
+        prepare_control_approval(state, caller, target, keyed.as_ref(), input).await?;
+    }
     let written = write_once(state, call, async |write| {
-        let result = action
+        let (result, erasure_entry_id) = action
             .write(write, caller, space.as_deref(), &request)
             .await?;
         // An approval that only withdrew its request commits, and answers a conflict.
@@ -883,7 +976,7 @@ async fn perform_prepared(
         let outcome = RecordedOutcome {
             status: answered.as_u16(),
             result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
-            erasure_entry_id: None,
+            erasure_entry_id,
         };
         Ok::<_, ApproveExit>((result, outcome))
     })
@@ -920,7 +1013,7 @@ async fn finish_action(
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(wait)),
+                Json(WaitingApprovalResponse::from(*wait)),
             )
                 .into_response());
         }

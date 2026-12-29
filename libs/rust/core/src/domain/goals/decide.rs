@@ -1,3 +1,7 @@
+use crate::domain::person_request_apply::waiting_person_name;
+use crate::domain::short_links::request_short_link;
+use crate::domain::step_ups::spend_step_up;
+use crate::entity::space_goal_proposal_version;
 use crate::messages;
 use sea_orm::{IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
@@ -10,6 +14,7 @@ use super::confirm::{
     decided, goal_relay_error, lock_decided_goal, reject_person_quote, resolve,
     stale_request_error, withdrawn,
 };
+use super::confirmation::{self, Touched};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::DeciderRefusal;
@@ -26,7 +31,7 @@ use crate::domain::request_relays::{
     RelayAct, RelayContext, RelayTarget, refusal_words, relay_gate, relay_words,
 };
 use crate::domain::space_access::AuthorizedSpace;
-use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::stored::stored_id;
 use crate::domain::task_input::validate_one_line;
 use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
@@ -48,7 +53,7 @@ pub struct GoalApproval {
     pub quote: Option<String>,
 }
 
-/// The exact proposal version the owner declines, and why.
+/// The exact proposal version the owner declines; a blank `reason` records none.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalDecline {
@@ -57,36 +62,39 @@ pub struct GoalDecline {
     pub from_step_up_page: bool,
     pub request: Option<String>,
     pub version: i64,
+    #[serde(default)]
     pub reason: String,
     pub quote: Option<String>,
 }
 
-/// Approves a proposed goal, activating its existing terms.
+/// Approves the exact goal proposal or proposed change version.
 pub async fn approve_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
     input: GoalApproval,
-) -> Result<GoalWrite, GoalError> {
+) -> Result<super::ConfirmGoalOutcome, GoalError> {
     decide(write, caller, target, (input, GoalDecision::Approve)).await
 }
 
-/// Declines a proposed goal without discarding its terms.
+/// Declines a goal proposal or change without applying it.
 pub async fn decline_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
     input: GoalDecline,
 ) -> Result<GoalWrite, GoalError> {
-    let mut reason = input.reason;
+    let mut reason = Some(input.reason);
     let reason_limit = write.state().settings().core.texts.reason;
-    super::input::clean(&mut reason, "reason", reason_limit)?;
-    validate_one_line(&reason, reason_limit).map_err(|_| {
-        super::input::invalid(
-            "reason",
-            lorebay_messages::message!(messages, "core-validation-failed-goal-reason-line"),
-        )
-    })?;
+    super::input::optional(&mut reason, "reason", reason_limit, None)?;
+    if let Some(reason) = &reason {
+        validate_one_line(reason, reason_limit).map_err(|_| {
+            super::input::invalid(
+                "reason",
+                lorebay_messages::message!(messages, "core-validation-failed-goal-reason-line"),
+            )
+        })?;
+    }
     let approval = GoalApproval {
         from_step_up_page: input.from_step_up_page,
         request: input.request,
@@ -100,12 +108,18 @@ pub async fn decline_goal(
         (approval, GoalDecision::Decline(reason)),
     )
     .await
+    .and_then(|outcome| match outcome {
+        super::ConfirmGoalOutcome::Done(goal) => Ok(*goal),
+        super::ConfirmGoalOutcome::Waiting(_) => {
+            Err(anyhow::anyhow!("A decline cannot wait for step-up").into())
+        }
+    })
 }
 
 #[derive(Clone, Debug)]
 enum GoalDecision {
     Approve,
-    Decline(String),
+    Decline(Option<String>),
 }
 
 impl GoalDecision {
@@ -142,7 +156,7 @@ impl GoalDecision {
     fn text(&self) -> Option<&str> {
         match self {
             Self::Approve => None,
-            Self::Decline(reason) => Some(reason),
+            Self::Decline(reason) => reason.as_deref(),
         }
     }
     fn resolution(self) -> (&'static str, Option<String>, RelayAct) {
@@ -152,7 +166,7 @@ impl GoalDecision {
             name,
             match self {
                 Self::Approve => None,
-                Self::Decline(reason) => Some(reason),
+                Self::Decline(reason) => reason,
             },
             act,
         )
@@ -164,30 +178,11 @@ async fn decide(
     caller: &Caller,
     target: PursuitTarget<'_>,
     (mut input, decision): (GoalApproval, GoalDecision),
-) -> Result<GoalWrite, GoalError> {
+) -> Result<super::ConfirmGoalOutcome, GoalError> {
     let (space, row) = lock_decided_goal(write, caller, target, decision.operation()).await?;
     reject_person_quote(caller, input.quote.as_deref())?;
-    if matches!(decision, GoalDecision::Approve) {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_open_under_goal(row.id)
-            .await?;
-    }
-    let request = request(
-        write,
-        caller,
-        (&space, &row),
-        (&input, decision.name(), decision.text()),
-    )
-    .await?;
-    if input.version != request.target_version {
-        return Err(GoalError::ProposalVersionChanged {
-            goal: goal_key(&row),
-            given: input.version,
-            current: request.target_version,
-        });
-    }
+    let request =
+        lock_proposal_decision(write, caller, (&space, &row), (&input, &decision)).await?;
     let target = RelayTarget::Goal {
         goal: &row,
         request: Some(&request),
@@ -212,7 +207,19 @@ async fn decide(
     .await
     .map_err(goal_relay_error)?;
     if request.status == "resolved" {
-        return repeated(write, caller, row, &space).await;
+        return repeated(write, caller, row, &space)
+            .await
+            .map(|goal| super::ConfirmGoalOutcome::Done(Box::new(goal)));
+    }
+    if request.kind == "goal_change" {
+        return decide_change(
+            write,
+            caller,
+            (&space, &row, request),
+            (input, decision),
+            relay.as_ref(),
+        )
+        .await;
     }
     commit_decision(
         write,
@@ -222,6 +229,7 @@ async fn decide(
         relay.as_ref(),
     )
     .await
+    .map(|goal| super::ConfirmGoalOutcome::Done(Box::new(goal)))
 }
 
 async fn commit_decision(
@@ -259,7 +267,7 @@ async fn commit_decision(
         .by_id(&id.to_string())
         .await?
         .ok_or(GoalError::NotFound)?;
-    queue_answer_arrival(write, &answered, super::health::now(write)?);
+    queue_answer_arrival(write, &answered, (super::health::now(write)?, None));
     if approved {
         record_terms(write, row, &answered).await?;
     }
@@ -287,9 +295,23 @@ async fn request(
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
     (input, decision, reason): (&GoalApproval, &str, Option<&str>),
 ) -> Result<space_person_request::Model, GoalError> {
-    let row = selected_request(write, caller, (space, goal), input.request.as_deref()).await?;
+    let observed = selected_request(write, caller, (space, goal), input.request.as_deref()).await?;
+    let row = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked(
+            &goal.space_id.to_string(),
+            ItemRef::parse(KeyKind::Request, &observed.id.to_string()),
+        )
+        .await?
+        .ok_or(GoalError::NotFound)?;
     match row.status.as_str() {
-        "pending" if goal.state == "proposed" => Ok(row),
+        "pending"
+            if goal.state == "proposed"
+                || (row.kind == "goal_change" && goal.state == "active") =>
+        {
+            Ok(row)
+        }
         "resolved"
             if row.decided_by == stored_id(caller.person_id())
                 && row.resolution_decision.as_deref() == Some(decision)
@@ -342,12 +364,14 @@ async fn selected_request(
             }
         }
     };
-    repo.locked(
+    repo.read(
         &goal.space_id.to_string(),
         ItemRef::parse(KeyKind::Request, &selected),
     )
     .await?
-    .filter(|row| row.kind == "goal_proposal" && row.goal_id == Some(goal.id))
+    .filter(|row| {
+        matches!(row.kind.as_str(), "goal_proposal" | "goal_change") && row.goal_id == Some(goal.id)
+    })
     .ok_or(GoalError::NotFound)
 }
 
@@ -365,19 +389,24 @@ async fn activate(
     row: &space_goal::Model,
     state: GoalState,
 ) -> Result<space_goal::Model, GoalError> {
+    let now = super::health::now(write)?;
     let mut updated = row.clone().into_active_model();
-    let now = stored_time(write.now_millis()?)?;
     updated.state = Set(enum_text(state)?);
-    if state == GoalState::Active {
-        updated.active_since = Set(now);
-    }
     let mut facts = row.clone();
     facts.state = enum_text(state)?;
     if state == GoalState::Active {
-        facts.active_since = now;
+        let active_since = now.fixed_offset();
+        updated.active_since = Set(active_since);
+        facts.active_since = active_since;
+        let terms = GoalTermsRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .at_version(row.id, row.terms_version)
+            .await?
+            .ok_or(GoalError::NotFound)?;
+        super::periods::open(write, &facts, &terms).await?;
     }
     let latest = latest_row(write, row.id).await?;
-    let now = super::health::now(write)?;
     apply_health(write, (row, updated, &facts), latest.as_ref(), now).await
 }
 
@@ -401,7 +430,7 @@ async fn record_terms(
         let relay = crate::repository::RequestRelayRepository::builder()
             .connection(write.transaction())
             .build()
-            .by_ids(&request.decision_id.into_iter().collect::<Vec<_>>())
+            .by_ids(request.tenant_id, request.decision_id.as_slice())
             .await?;
         if relay.first().is_some_and(|relay| relay.via_chat) {
             "chat"
@@ -442,6 +471,15 @@ async fn recheck_people(
             .flatten()
             .filter_map(|gate| gate["person_id"].as_str().and_then(stored_id)),
     );
+    check_decider_ids(write, caller, space, ids).await
+}
+
+async fn check_decider_ids(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    ids: BTreeSet<uuid::Uuid>,
+) -> Result<(), GoalError> {
     if ids.is_empty() {
         return Ok(());
     }
@@ -525,4 +563,273 @@ async fn repeated(
         None,
     )
     .await
+}
+
+async fn decide_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, goal, request): (
+        &AuthorizedSpace,
+        &space_goal::Model,
+        space_person_request::Model,
+    ),
+    (input, decision): (GoalApproval, GoalDecision),
+    relay: Option<&RelayContext>,
+) -> Result<super::ConfirmGoalOutcome, GoalError> {
+    let version = super::change_proposal::version(write.transaction(), &request).await?;
+    if goal.terms_version != version.base_terms_version {
+        return Err(GoalError::ChangeStale {
+            goal: goal_key(goal),
+            current: goal.terms_version,
+        });
+    }
+    if let Some(wait) = change_step_up(write, caller, &request, (&input, &decision, relay)).await? {
+        return Ok(super::ConfirmGoalOutcome::Waiting(wait));
+    }
+    let id = request.id;
+    let approved = matches!(decision, GoalDecision::Approve);
+    resolve(
+        write,
+        caller,
+        (goal, request),
+        decision.resolution(),
+        (relay, input.from_step_up_page),
+    )
+    .await?;
+    let answered = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&id.to_string())
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let saved = apply_change(write, caller, (space, goal, &answered), (version, approved)).await?;
+    queue_answer_arrival(
+        write,
+        &answered,
+        (
+            super::health::now(write)?,
+            approved.then_some(saved.terms.version),
+        ),
+    );
+    Ok(super::ConfirmGoalOutcome::Done(Box::new(saved)))
+}
+
+async fn recheck_draft(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    (goal, draft): (&space_goal::Model, &super::change::Draft),
+) -> Result<(), GoalError> {
+    if draft.checks.is_empty() {
+        return Err(super::input::invalid(
+            "checks",
+            lorebay_messages::message!(messages, "core-validation-failed-goal-keep-check"),
+        ));
+    }
+    let base = super::change::draft(write, goal).await?;
+    let checks = draft
+        .checks
+        .iter()
+        .filter(|check| {
+            !base.checks.iter().any(|old| {
+                old.check_id == check.check_id
+                    && old.decider_person_id == check.decider_person_id
+                    && old.kind == check.kind
+            })
+        })
+        .filter_map(|c| c.decider_person_id);
+    let gates = draft
+        .terms
+        .gates
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|gate| {
+            base.terms.gates.as_array().is_none_or(|old| {
+                !old.iter()
+                    .any(|old| old["id"] == gate["id"] && old["person_id"] == gate["person_id"])
+            })
+        })
+        .filter_map(|g| g["person_id"].as_str().and_then(stored_id));
+    check_decider_ids(write, caller, space, checks.chain(gates).collect()).await
+}
+
+async fn change_wait(
+    write: &Write<'_>,
+    caller: &Caller,
+    request: &space_person_request::Model,
+) -> Result<crate::StepUpWait, GoalError> {
+    let waiting = waiting_person_name(write.transaction(), &caller.tenant_id, request, caller)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let link = request_short_link(write.state().settings(), &request.link_token);
+    let destination = crate::step_up_served(write.state().settings())
+        .then(|| link.clone())
+        .flatten();
+    let detail = lorebay_messages::message!(
+        messages,
+        "goal-change-step-up-wait",
+        link = lorebay_messages::Value::Text(destination.clone().unwrap_or_default())
+    );
+    Ok(crate::StepUpWait::builder()
+        .waiting_on(waiting)
+        .request_id(request.id.to_string())
+        .short_link(link)
+        .destination(destination)
+        .detail(detail)
+        .build())
+}
+
+async fn lock_proposal_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, row): (&AuthorizedSpace, &space_goal::Model),
+    (input, decision): (&GoalApproval, &GoalDecision),
+) -> Result<space_person_request::Model, GoalError> {
+    let observed = selected_request(write, caller, (space, row), input.request.as_deref()).await?;
+    if matches!(decision, GoalDecision::Approve) {
+        if observed.kind == "goal_change"
+            && observed
+                .values
+                .as_ref()
+                .is_some_and(|v| v["drop_reason"].is_string())
+        {
+            super::finish::lock_open_with_descendants(write, row.id).await?;
+        } else {
+            TaskRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .lock_open_under_goal(row.id)
+                .await?;
+        }
+    }
+    super::change_proposal::lock_requests(write, row.id, Some(observed.id)).await?;
+    let request = request(
+        write,
+        caller,
+        (space, row),
+        (input, decision.name(), decision.text()),
+    )
+    .await?;
+    if input.version != request.target_version {
+        return Err(GoalError::ProposalVersionChanged {
+            goal: goal_key(row),
+            given: input.version,
+            current: request.target_version,
+        });
+    }
+    Ok(request)
+}
+
+async fn change_step_up(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &space_person_request::Model,
+    (input, decision, relay): (&GoalApproval, &GoalDecision, Option<&RelayContext>),
+) -> Result<Option<crate::StepUpWait>, GoalError> {
+    if matches!(decision, GoalDecision::Approve)
+        && request
+            .values
+            .as_ref()
+            .is_some_and(|v| v["requires_step_up"] == true)
+    {
+        if caller.is_agent() {
+            let detail = agent_only(
+                "This change rewords a check. Its owner reviews and approves it in Lorebay.",
+            );
+            if crate::step_up_served(write.state().settings()) {
+                return Err(GoalError::StepUpRelay {
+                    request_id: request.id,
+                    tool_name: relay.ok_or(GoalError::NotFound)?.sign_in.tool_name.clone(),
+                    detail,
+                });
+            }
+            return Err(GoalError::RelayNotAllowed(detail));
+        }
+        let spent = input.from_step_up_page
+            && spend_step_up(
+                write.transaction(),
+                caller,
+                crate::domain::step_ups::StepUpFor {
+                    request: Some(request.id),
+                    goal: None,
+                    target: crate::StepUpTarget::GoalChange {
+                        version: input.version,
+                    },
+                },
+            )
+            .await
+            .map_err(goal_relay_error)?;
+        if !spent {
+            let wait = change_wait(write, caller, request).await?;
+            write.finish_without_record();
+            return Ok(Some(wait));
+        }
+    }
+    Ok(None)
+}
+
+async fn apply_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, goal, answered): (
+        &AuthorizedSpace,
+        &space_goal::Model,
+        &space_person_request::Model,
+    ),
+    (version, approved): (space_goal_proposal_version::Model, bool),
+) -> Result<GoalWrite, GoalError> {
+    let saved = if !approved {
+        write.record_kind_metadata(
+            crate::WriteOperation::DeclineGoal,
+            crate::GOAL_CHANGE_DECLINED,
+            &caller.tenant_id,
+            (
+                vec![object_refs("goal", goal.id, Some(goal.space_id))],
+                Default::default(),
+            ),
+        );
+        render(
+            (write.transaction(), write.state(), caller),
+            goal.clone(),
+            space,
+            None,
+        )
+        .await?
+    } else if let Some(reason) = version.drop_reason {
+        let tasks = super::finish::lock_open_with_descendants(write, goal.id).await?;
+        let saved = super::finish::end_goal(
+            write,
+            caller,
+            goal,
+            (super::finish::Ending::Dropped(reason), tasks),
+        )
+        .await?;
+        confirmation::sync(write, (caller, space), &saved, Touched::Nothing).await?;
+        render(
+            (write.transaction(), write.state(), caller),
+            saved,
+            space,
+            None,
+        )
+        .await?
+    } else {
+        let mut draft: super::change::Draft =
+            serde_json::from_value(version.draft.ok_or(GoalError::NotFound)?)
+                .map_err(anyhow::Error::from)?;
+        recheck_draft(write, caller, space, (goal, &draft)).await?;
+        super::change::next_version(write, caller, goal, &mut draft).await?;
+        let mut facts = goal.clone();
+        facts.terms_version = draft.terms.version;
+        record_terms(write, &facts, answered).await?;
+        super::change::save_version(
+            write,
+            (caller, space),
+            goal.clone(),
+            draft,
+            WriteOperation::ApproveGoal,
+        )
+        .await?
+    };
+    Ok(saved)
 }

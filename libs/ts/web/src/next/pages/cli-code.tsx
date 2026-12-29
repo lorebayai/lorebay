@@ -26,7 +26,7 @@ import {
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
-import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
+import { CliCodeClient, CliCodeLapsed, CliCodeUsed } from "./cli-code-client";
 
 export const generateMetadata = authPageMetadata("sign_in_code");
 
@@ -59,6 +59,8 @@ const Page = withAuthPageRetry(async function CliCodePage() {
     request = await call(getDeviceRequest, input.data);
   } catch (error) {
     endSessionOnRefusal(error, path);
+    if (error instanceof WebApiError && error.code === "sign_in.already_used")
+      return <CliCodeUsed />;
     if (error instanceof WebApiError && error.code === "not_found.generic")
       return <CliCodeLapsed />;
     if (error instanceof WebApiError && error.code === "sign_in.locked")
@@ -72,6 +74,12 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   }
 
   const namespaces = "namespaces" in request ? request.namespaces : [];
+  const requested = singleQuery(url.searchParams, "namespace");
+  const initialNamespace =
+    requested && !("step" in request)
+      ? namespaces.find((org) => org.id === requested || org.slug === requested)
+          ?.id
+      : undefined;
   const webBase = new URL(host.bases.web);
   const webRoot = `${webBase.host}${webBase.pathname.replace(/\/+$/u, "")}`;
   const t = await getTranslations();
@@ -85,6 +93,7 @@ const Page = withAuthPageRetry(async function CliCodePage() {
       email={profile?.email ?? undefined}
       expires={request.expires_at}
       step={"step" in request ? request.step : undefined}
+      initialNamespace={initialNamespace}
       namespaces={namespaces.map((org) => ({
         id: org.id,
         name: namespaceName(t, org),

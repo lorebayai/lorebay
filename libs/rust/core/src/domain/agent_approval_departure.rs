@@ -7,8 +7,10 @@ use uuid::Uuid;
 
 use crate::domain::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{member, space_agent_approval, space_person_request};
-use crate::repository::{AgentApprovalRepository, MemberRepository, PersonRequestRepository};
+use crate::entity::{agent_org_join, member, space_agent_approval, space_person_request};
+use crate::repository::{
+    AgentApprovalRepository, AgentOrgJoinRepository, MemberRepository, PersonRequestRepository,
+};
 use crate::{Write, WriteOperation};
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -29,9 +31,30 @@ pub(crate) async fn withdraw_host_joins(
     cause: &str,
 ) -> anyhow::Result<()> {
     let person_id = require_stored_id(person)?;
-    let parents = locked_host_joins(write.transaction(), tenant, person_id).await?;
+    let mut parents = locked_host_joins(write.transaction(), tenant, person_id).await?;
+    parents.retain(|row| row.status == "pending" && row.waits_on == Some(person_id));
+    let ids: Vec<_> = parents.iter().map(|row| row.id).collect();
+    let repo = AgentOrgJoinRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let org_requests: BTreeSet<_> = repo
+        .pending_for_requests(&ids)
+        .await?
+        .iter()
+        .filter_map(|row| row.request_id)
+        .collect();
+    repo.update_pending(
+        &ids,
+        agent_org_join::ActiveModel {
+            state: Set("declined".into()),
+            updated_at: Set(stored_time(super::time::now_millis()?)?),
+            ..Default::default()
+        },
+    )
+    .await?;
     for parent in parents {
-        withdraw_host_join_parent(write, tenant, &parent, person_id, cause).await?;
+        let has_org_join = org_requests.contains(&parent.id);
+        withdraw_host_join_parent(write, tenant, &parent, (person_id, has_org_join), cause).await?;
     }
     Ok(())
 }
@@ -40,10 +63,10 @@ async fn withdraw_host_join_parent(
     write: &mut Write<'_>,
     tenant: &str,
     parent: &space_person_request::Model,
-    person: Uuid,
+    (person, has_org_join): (Uuid, bool),
     cause: &str,
 ) -> anyhow::Result<()> {
-    if parent.status != "pending" {
+    if parent.status != "pending" || parent.waits_on != Some(person) {
         return Ok(());
     }
     let approvals = AgentApprovalRepository::builder()
@@ -53,7 +76,7 @@ async fn withdraw_host_join_parent(
         .await?;
     let matching = matching_host_approvals(approvals, person, &BTreeSet::new());
     let pending_members = pending_host_members(write.transaction(), &matching).await?;
-    if pending_members.is_empty() {
+    if pending_members.is_empty() && !has_org_join {
         return Ok(());
     }
     let now = super::time::now_millis()?;
@@ -117,7 +140,7 @@ pub(crate) async fn plan_host_join_withdrawals(
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let mut parents = requests.pending_agent_approvals(tenant, person).await?;
+    let mut parents = host_join_candidates(transaction, tenant, person).await?;
     parents.retain(|row| !already_withdrawn.contains(&row.id));
     if parents.is_empty() {
         return Ok(parents);
@@ -132,7 +155,12 @@ pub(crate) async fn plan_host_join_withdrawals(
         ended_members,
     );
     let members = pending_host_members(transaction, &matching).await?;
-    if members.is_empty() {
+    let org_rows = crate::repository::AgentOrgJoinRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_for_requests(&parent_ids)
+        .await?;
+    if members.is_empty() && org_rows.is_empty() {
         return Ok(Vec::new());
     }
     let pending_members: BTreeSet<_> = members.iter().copied().collect();
@@ -140,6 +168,7 @@ pub(crate) async fn plan_host_join_withdrawals(
         .iter()
         .filter(|row| pending_members.contains(&row.member_id))
         .map(|row| row.request_id)
+        .chain(org_rows.iter().filter_map(|row| row.request_id))
         .collect();
     parents.retain(|row| selected_parents.contains(&row.id));
     let sibling_ids: Vec<_> = approvals
@@ -187,11 +216,13 @@ async fn withdraw_host_join_records(
         .build()
         .withdraw(&[parent.id], actor, now, (cause, None))
         .await?;
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .end_agents_with_cause(pending_members, (JOIN_WITHDRAWN_CAUSE, false), None, now)
-        .await?;
+    if !pending_members.is_empty() {
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .end_agents_with_cause(pending_members, (JOIN_WITHDRAWN_CAUSE, false), None, now)
+            .await?;
+    }
     let mut closed = parent.clone();
     closed.status = "withdrawn".into();
     closed.cause = Some(cause.into());
@@ -299,7 +330,7 @@ async fn finish_join(
                 (parent.id, parent.from_task_id),
                 Some(decision_id),
                 Some(decider),
-                now,
+                (now, None),
             ),
         );
     }
@@ -314,7 +345,7 @@ async fn locked_host_joins(
     let repo = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let candidates = repo.pending_agent_approvals(tenant, person).await?;
+    let candidates = host_join_candidates(transaction, tenant, person).await?;
     let request_ids: Vec<Uuid> = candidates.iter().map(|row| row.id).collect();
     let mut space_ids: BTreeSet<Uuid> = candidates.iter().filter_map(|row| row.space_id).collect();
     if !request_ids.is_empty() {
@@ -397,4 +428,30 @@ pub(super) fn plan_join_lead_pass(
             .admits(admits)
             .build(),
     )
+}
+
+async fn host_join_candidates(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: Uuid,
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let repo = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut rows = repo.pending_agent_approvals(tenant, person).await?;
+    let org = crate::repository::AgentOrgJoinRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_waiting_on(require_stored_id(tenant)?, person)
+        .await?;
+    let ids: Vec<_> = org
+        .iter()
+        .filter_map(|row| row.request_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    rows.extend(repo.by_ids(&ids).await?);
+    rows.sort_by_key(|row| row.id);
+    rows.dedup_by_key(|row| row.id);
+    Ok(rows)
 }

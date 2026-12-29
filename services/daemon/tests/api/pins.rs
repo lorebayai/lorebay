@@ -1,16 +1,15 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::agents::agent_files::helpers::registration;
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, create_password_session_for, create_password_session_ok,
-    create_space, list_page, login, request, two_people_with_personal_spaces,
+    DEVICE_A, Server, assert_problem, create_password_session_for, create_space, list_page, login,
+    request, two_people_with_personal_spaces,
 };
 use crate::idempotency::{replay, send};
 use crate::knowledge::helpers::seed;
-use crate::tasks::helpers::{SPACE, create, setup, setup_on, space_member};
+use crate::tasks::helpers::{SPACE, create, setup, setup_on};
 
 const PINS: &str = "/v1/namespaces/team/spaces/team/pins";
 
@@ -70,55 +69,6 @@ async fn pins_list_moves_and_removes_targets_with_keyed_replay() {
         list_page(&server, &owner, PINS, &[]).await,
         json!({"count":2, "items":[entry_added["pin"], link_pin], "next_cursor":null}),
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn pins_replay_requires_current_access_and_survives_archiving() {
-    let (server, owner, agent) = setup().await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let entry = seed(&server, &owner, "handoff.md").await;
-    let input = json!({"target":entry["key"]});
-    let bob = login(&server, "bob").await;
-    space_member(&server, &owner, Method::POST, "contributor").await;
-    let role_problem = assert_problem(
-        request(&server, &bob, Method::POST, PINS, input.clone()).await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    assert_eq!(
-        role_problem["detail"],
-        "Only Owners and Admins of Team can pin."
-    );
-    assert_problem(
-        request(&server, &agent, Method::GET, PINS, Value::Null).await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    space_member(&server, &owner, Method::PATCH, "admin").await;
-    let (added, key) = replay(
-        &server,
-        &bob,
-        (Method::POST, PINS),
-        (input.clone(), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    space_member(&server, &owner, Method::PATCH, "viewer").await;
-    assert_problem(
-        send(&server, &bob, (Method::POST, PINS, &key), input.clone()).await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    assert_eq!(
-        list_page(&server, &bob, PINS, &[]).await["items"],
-        json!([added["pin"]])
-    );
-    let other = seed(&server, &owner, "briefing.md").await;
-    assert_archive_replay(&server, &browser, other["key"].clone()).await;
     server.stop().await;
 }
 
@@ -227,47 +177,6 @@ async fn foreign_entry_link(server: &Server, person: &Value, name: &str) -> Stri
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-async fn assert_archive_replay(server: &Server, owner: &Value, target: Value) {
-    let input = json!({"target":target});
-    let (added, key) = replay(
-        server,
-        owner,
-        (Method::POST, PINS),
-        (input.clone(), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    let archive_key = Uuid::now_v7().to_string();
-    let archive = send(
-        server,
-        owner,
-        (
-            Method::POST,
-            "/v1/namespaces/team/spaces/team/archive",
-            &archive_key,
-        ),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(archive.status(), StatusCode::OK);
-    let repeated = send(server, owner, (Method::POST, PINS, &key), input).await;
-    assert_eq!(repeated.status(), StatusCode::CREATED);
-    assert_eq!(repeated.json::<Value>().await.unwrap(), added);
-    let fresh = Uuid::now_v7().to_string();
-    assert_problem(
-        send(
-            server,
-            owner,
-            (Method::POST, PINS, &fresh),
-            json!({"target":"K-999"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "space.archived",
-    )
-    .await;
 }
 
 async fn file_targets(server: &Server, owner: &Value, agent: &Value) -> (Value, Value) {

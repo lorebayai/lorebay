@@ -66,3 +66,9 @@ pub(crate) mod agent_lifecycle;
 
 mod control_operations;
 pub use control_operations::agent_control_operations;
+
+mod control_people;
+pub use control_people::person_control_operations;
+
+mod control_person_add;
+pub use control_person_add::add_person_control_operation;

@@ -29,7 +29,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import {
   ReturnedAndFailed,
-  type ReturnedAndFailedProps,
+  type ReturnedAndFailedAgentProps,
 } from "@lorebay/ui/returned-and-failed";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/request-pane";
@@ -124,6 +124,7 @@ import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 type Selection =
   { kind: "agent" | "request"; id: string } | { kind: "join" } | null;
 type Empty = {
+  accountJoin?: boolean;
   createSpaceHref?: string;
   onCreateSpace?: () => void;
   /** The org's name, while it has a space the person in none may join. */
@@ -154,7 +155,7 @@ export interface MyAgentsViewProps {
   otherNamespaces?: readonly { slug: string; name: string; count: number }[];
   agentSpend?: Omit<AgentSpendProps, "size">;
   connectedTools?: Omit<ConnectedToolsProps, "size">;
-  returnedAndFailed?: Omit<ReturnedAndFailedProps, "size">;
+  returnedAndFailed?: Omit<ReturnedAndFailedAgentProps, "size">;
   spaces: readonly AgentSpace[];
   state?:
     | "ready"
@@ -357,14 +358,25 @@ function AgentSetup({
   const lined = filled(setupLine);
   if (!lined && viewerOnly && hasSpaces)
     return (
-      <Card className={styles.setupCard}>
-        <h2>{t("web.agents.myAgents.noAgentsYet")}</h2>
-        <p>
-          {t("web.agents.myAgents.viewerOnlyLine", {
-            namespace: `\u2068${namespace}\u2069`,
-          })}
-        </p>
-      </Card>
+      <>
+        <Card className={styles.setupCard}>
+          <h2>{t("web.agents.myAgents.noAgentsYet")}</h2>
+          <p>
+            {t("web.agents.myAgents.viewerOnlyLine", {
+              namespace: `\u2068${namespace}\u2069`,
+            })}
+          </p>
+        </Card>
+        {join && (
+          <JoinCard
+            {...join}
+            namespace={namespace}
+            phone={phone}
+            offline={offline}
+            primary
+          />
+        )}
+      </>
     );
   return (
     <section
@@ -421,7 +433,7 @@ function AgentSetup({
             setupCardLine={setupCardLine}
           />
         </div>
-      ) : empty?.connect ? (
+      ) : empty?.connect && !empty.accountJoin ? (
         <>
           {empty.connect}
           {createSpace}
@@ -436,7 +448,7 @@ function AgentSetup({
           </h2>
           <p>{t("web.agents.myAgents.firstSpaceLine")}</p>
           <div className={styles.setupActions}>
-            {join && (
+            {join && (!offline || !empty?.accountJoin) && (
               <Button
                 size={phone ? "touch" : "lg"}
                 variant="primary"
@@ -784,9 +796,11 @@ export function MyAgentsView({
   };
   const canOpenAgent = routeIsVisible(navigation, "agent");
   const myAgentsHref = basedRouteHref(webBase, "my_agents");
-  const returnedWidget = isReleased("returned_failed", frame.released)
-    ? returnedAndFailed
-    : undefined;
+  const returnedWidget =
+    isReleased("figures", frame.released) &&
+    isReleased("returned_failed", frame.released)
+      ? returnedAndFailed
+      : undefined;
   const inboxHref = allowedRouteHref(
     webBase,
     navigation,

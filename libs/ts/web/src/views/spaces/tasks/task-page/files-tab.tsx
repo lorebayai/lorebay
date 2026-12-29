@@ -103,9 +103,12 @@ function Group({
   const listId = useId();
   if (!files.length) return null;
   const firstVersion = files[0]?.version;
-  const groupVersion = files.every(({ version }) => version === firstVersion)
-    ? firstVersion
-    : undefined;
+  // Other groups' files stand outside the result, and their shared version would read as its.
+  const groupVersion =
+    groupId === "review" &&
+    files.every(({ version }) => version === firstVersion)
+      ? firstVersion
+      : undefined;
   const fold = groupId === "support";
   const visible = fold && !expanded ? files.slice(0, 5) : files;
   const canExpand = fold && files.length > 5;

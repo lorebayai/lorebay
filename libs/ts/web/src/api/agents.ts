@@ -93,6 +93,7 @@ const agentSignIn = z.object({
   client_id: z.string(),
   tool: z.object({
     name: z.string(),
+    reported_name: z.string().optional(),
     software_id: z.string().nullable(),
     version: z.string().nullable(),
   }),

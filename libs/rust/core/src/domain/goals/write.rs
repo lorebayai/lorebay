@@ -4,7 +4,7 @@ use sea_orm::{Set, prelude::DateTimeWithTimeZone};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::input::{deciding_person, invalid, validate};
+use super::input::{deciding_person, invalid, is_target_sentence, validate};
 use super::propose::{ProposedGoal, ProposedGoalCheck};
 use super::read::render;
 use super::{GoalCheckKind, GoalError, GoalWrite, NewGoal};
@@ -73,6 +73,7 @@ pub async fn set_goal(
     .await?;
     insert_terms(write, caller, &row, (&input, None), (gates, now)).await?;
     insert_checks(write, caller, &row, (&input, None), (&deciders, now)).await?;
+    let row = super::periods::initialize(write, row).await?;
     write.record_metadata(
         WriteOperation::SetGoal,
         &caller.tenant_id,
@@ -158,19 +159,7 @@ pub(super) async fn insert_goal(
                 + 1),
             health: Set(None),
             health_rules: Set(None),
-            health_due_at: Set(super::health::derive(
-                super::health::HealthFacts {
-                    spend: None,
-                    state: &stored_state,
-                    deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
-                    unpursued_since: Some(now.with_timezone(&Utc)),
-                    standings: &[],
-                },
-                now.with_timezone(&Utc).date_naive(),
-                (now.with_timezone(&Utc), write.task_settings().stalled_after),
-            )
-            .due_at
-            .map(|at| at.fixed_offset())),
+            health_due_at: Set(None),
             finished_at: Set(None),
             finished_by_person_id: Set(None),
             drop_reason: Set(None),
@@ -221,6 +210,7 @@ pub(super) async fn insert_terms(
             reopened_from_achieved: Set(false),
             made_by_person_id: Set(require_stored_id(caller.person_id())?),
             decision_id: Set(None),
+            takes_back_decision_id: Set(None),
             made_channel: Set(channel(caller).into()),
             made_at: Set(now),
             created_at: Set(now),
@@ -313,12 +303,25 @@ fn check_wording(
         )
     })?;
     Ok(match proposed {
-        None => quoted(wording, caller),
-        Some(check) => check.wording.as_ref().map_or_else(
-            || json!({"parts":[{"inferred":wording}]}),
-            |text| text.marked(caller),
-        ),
+        None => check_words(check, wording, caller),
+        Some(check) => check
+            .wording
+            .as_ref()
+            .map_or_else(|| inferred(wording), |text| text.marked(caller)),
     })
+}
+
+/// Quotes a person's words; Lorebay's own target sentence is never theirs.
+pub(super) fn check_words(check: &NewGoalCheck, wording: &str, caller: &Caller) -> Value {
+    if is_target_sentence(check) {
+        inferred(wording)
+    } else {
+        quoted(wording, caller)
+    }
+}
+
+fn inferred(text: &str) -> Value {
+    json!({"parts": [{"inferred": text}]})
 }
 
 fn budget_words(

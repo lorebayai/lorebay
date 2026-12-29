@@ -1,6 +1,5 @@
 # lorebay
-
-The command-line client for people using Lorebay.
+The Lorebay CLI. In agent shells, person changes await approval (exit 5, link).
 ## Usage
 On Linux, get `lorebay` from a release, as the [root README](../../README.md#getting-started) shows. Elsewhere, install it with Cargo at the server's release tag.
 ```bash
@@ -12,7 +11,8 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status # or: profile show --json
 cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
-cargo run -p lorebay-cli -- namespace list
+cargo run -p lorebay-cli -- account delete # confirm in the browser
+cargo run -p lorebay-cli -- namespace list # or: namespace join-prompt acme --tool codex --prompt-only
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
@@ -29,7 +29,7 @@ cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes # or: space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
-cargo run -p lorebay-cli -- person add 'Lee Park' --username lee
+cargo run -p lorebay-cli -- person add 'Lee Park' --username lee # agent: asks
 cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove 'Ana Ruiz'
 cargo run -p lorebay-cli -- server setup-link <person-id> # confirm in the browser to reset the person's sign-in
 cargo run -p lorebay-cli -- member list --space acme/team
@@ -37,10 +37,11 @@ cargo run -p lorebay-cli -- member add alice --space acme/team # or: member chan
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
+cargo run -p lorebay-cli -- task ask-sponsor T-1 --space acme/team --words 'Is the review still running?'
 cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
-cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team
+cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team when released
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
@@ -51,7 +52,8 @@ cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
-cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1 # or: knowledge restore K-1 --space acme/team --version 1, or knowledge not-me K-1 --space acme/team --version 2
+cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1 # or: knowledge restore K-1 --space acme/team --version 1, or knowledge not-me K-1 --space acme/team --version 2, or --mark <mark>
+cargo run -p lorebay-cli -- knowledge health --space acme/team # or: knowledge up-to-date K-1 --space acme/team, or knowledge review-date K-1 --space acme/team --on 2026-11-01
 cargo run -p lorebay-cli -- request list # or: request show 'acme/team#R-1', or request not-me 'acme/team#R-1'
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test' # or: request delete K-1 --space acme/team --version 1
@@ -66,16 +68,17 @@ cargo run -p lorebay-cli -- feed list --space acme/team --since 2026-11-18
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
-Device-code `login` asks or reuses a server; commands use its last namespace.
-`space use` keeps that ID; `--namespace <slug or ID>` selects another once.
+Sign in per server and namespace with a device code; `login` uses the last
+server or asks. Commands use the namespace last signed in to or set by
+`space use`, kept by ID; `--namespace <slug or ID>` selects another once, or preselects one on `login`.
 Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
-act as the agent (`--rationale` on `request create`/`change`/`delete`).
+act as the agent (`--rationale` on `request create`/`change`/`delete`, optional on `revise`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
-`member list` nests agents in Agents and JSON. `--space` takes a slug or
-`<namespace>/<space>` (namespace slug or ID). `request approve` takes Knowledge
-proposals and joins (browser; `--no-wait` exits 5); Approvals need the browser
-(exit 5 with link). `decline` takes all three. `answer` uses `--proposal-id`.
+`member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
+`request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.
+Approving a join opens the browser (`--no-wait` exits 5). Approvals return a
+browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
 agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
 cover the namespace. Request IDs need no space; `open` checks requests first.
@@ -85,8 +88,7 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites. `goal check --file` attaches evidence and `file remove` removes a check file. `file restore F-1 --version 1` lets a space lead copy a version of a Done task's file. `file compare F-1 v1 v2` shows line changes in text versions.
-Knowledge opens old paths with the current path in `moved_notice`; History shows
-path/title changes. `--name` sets the title; `move --to` sets the path.
+Knowledge opens old paths with the current path in `moved_notice`; History shows path/title changes. `--name` sets the title; `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration
 | Environment variable | Default | Values |
@@ -96,5 +98,5 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 | `LOREBAY_TOKEN`, `LOREBAY_SERVER` | Unset | An opaque personal-token secret, stored and sent by scripts exactly as printed without taking it apart, and its server; used without saving or refreshing credentials. An unattended run takes precedence; an agent shell refuses the token. Paths use the namespace ID carried by the secret; status reads the namespace name from the server. |
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
-| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in, after its result |
+| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in after its result, or cancelling a pending device sign-in on Ctrl-C |
 | `BROWSER` | System browser | Browser opener preference on Linux |

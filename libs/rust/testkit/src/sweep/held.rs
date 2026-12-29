@@ -6,7 +6,8 @@ use uuid::Uuid;
 use crate::{AuthKind, RunningServer, TwoTenants};
 
 use super::archived::{
-    PERSON_WRITES, ask_approval, mark_seed_task, person_body, remove_seed_comment, state_change,
+    PERSON_WRITES, ask_approval, erase_seed_entry, mark_seed_task, person_body,
+    remove_seed_comment, state_change,
 };
 use super::mcp::{arguments, rpc, tool};
 use super::routes::{Target, created, problem, read};
@@ -93,6 +94,8 @@ async fn finish_held_space(
     let path = target.path(SPACE)?;
     remove_seed_comment(server, target).await?;
     ledger.insert("case held_RemoveComment".into());
+    erase_seed_entry(server, target).await?;
+    ledger.insert("case held_EraseKnowledge".into());
     mark_seed_task(server, target).await?;
     ledger.insert("case held_MarkSeen".into());
     let remove = format!("{path}/members/{}", fixture.bob.username);
@@ -158,6 +161,7 @@ async fn refused_person_writes(
         if !matches!(
             operation,
             "ChangeSpace"
+                | "AskSponsor"
                 | "RotateJoinCode"
                 | "AddPin"
                 | "MovePin"
@@ -168,6 +172,7 @@ async fn refused_person_writes(
                 | "HideSetupCard"
                 | "DismissSetupCard"
                 | "NotMeKnowledge"
+                | "UpToDateKnowledge"
                 | "DismissKnowledge"
                 | "ApproveGoal"
                 | "DeclineGoal"
@@ -240,35 +245,41 @@ async fn assert_hold_refusal(response: Response) -> Result<()> {
     Ok(())
 }
 
+const HELD_TOOLS: &[(&str, &str)] = &[
+    ("join_space", "JoinSpace"),
+    ("change_task", "ChangeTask"),
+    ("add_finding", "AddFinding"),
+    ("add_round", "AddRound"),
+    ("add_spend_report", "AddSpendReport"),
+    ("add_goal_update", "AddGoalUpdate"),
+    ("revise_plan", "RevisePlan"),
+    ("approve_goal", "ApproveGoal"),
+    ("decline_goal", "DeclineGoal"),
+    ("propose_goal", "ProposeGoal"),
+    ("propose_goal_change", "ProposeGoalChange"),
+    ("confirm_goal", "ConfirmGoal"),
+    ("join_goal", "JoinGoal"),
+    ("not_yet_goal", "NotYetGoal"),
+    ("pursue_goal", "PursueGoal"),
+    ("release_goal", "ReleaseGoal"),
+    ("bind_goal", "BindGoal"),
+    ("decline_knowledge", "RejectPersonRequest"),
+    ("not_me_request", "NotMeRequest"),
+    ("not_me_task", "NotMeTask"),
+    ("answer_request", "AnswerRequest"),
+    ("decline_request", "DeclineRequest"),
+    ("not_me_knowledge", "NotMeKnowledge"),
+    ("up_to_date_knowledge", "UpToDateKnowledge"),
+    ("set_personal_context", "SetPersonalContext"),
+];
+
 async fn refused_mcp(
     server: &RunningServer,
     target: &Target,
     (joiner, own): (&crate::TokenHandle, &Value),
     ledger: &mut Ledger,
 ) -> Result<()> {
-    for (name, operation) in [
-        ("join_space", "JoinSpace"),
-        ("change_task", "ChangeTask"),
-        ("add_finding", "AddFinding"),
-        ("add_round", "AddRound"),
-        ("add_spend_report", "AddSpendReport"),
-        ("revise_plan", "RevisePlan"),
-        ("approve_goal", "ApproveGoal"),
-        ("decline_goal", "DeclineGoal"),
-        ("propose_goal", "ProposeGoal"),
-        ("confirm_goal", "ConfirmGoal"),
-        ("join_goal", "JoinGoal"),
-        ("not_yet_goal", "NotYetGoal"),
-        ("pursue_goal", "PursueGoal"),
-        ("release_goal", "ReleaseGoal"),
-        ("bind_goal", "BindGoal"),
-        ("decline_knowledge", "RejectPersonRequest"),
-        ("not_me_request", "NotMeRequest"),
-        ("answer_request", "AnswerRequest"),
-        ("decline_request", "DeclineRequest"),
-        ("not_me_knowledge", "NotMeKnowledge"),
-        ("set_personal_context", "SetPersonalContext"),
-    ] {
+    for &(name, operation) in HELD_TOOLS {
         let (token, args) = if name == "join_space" {
             (
                 joiner,

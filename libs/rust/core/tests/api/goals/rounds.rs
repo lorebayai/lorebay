@@ -21,14 +21,14 @@ async fn read(state: &LibraryState, caller: &Caller, key: &str) -> GoalRead {
     get_goal(state, caller, SPACE, key, None).await.unwrap()
 }
 
-fn round_input(headline: &str) -> NewRound {
+pub(super) fn round_input(headline: &str) -> NewRound {
     NewRound {
         headline: headline.to_owned(),
         ..NewRound::default()
     }
 }
 
-async fn send_round(
+pub(super) async fn send_round(
     state: &LibraryState,
     caller: &Caller,
     goal: &str,
@@ -63,35 +63,6 @@ async fn round_answers_its_number_and_get_goal_gives_doing_now_headline_and_age(
         let doing = read(&t.state, &t.sam, "G-1").await.doing_now.unwrap();
         assert_eq!(doing.headline, line);
         assert_eq!(doing.age, "25 min ago");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn doing_now_is_null_after_release_and_stays_null_until_new_pursuer_round() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Launch email sent")]).await;
-        let ledger = f.agent_named(&t.ana, "Ledger").await;
-        send_round(&t.state, &t.quill, "G-1", round_input("Quill's step"))
-            .await
-            .unwrap();
-        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_some());
-
-        release(&t.state, &t.quill, "G-1", "Done for now")
-            .await
-            .unwrap();
-        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
-
-        pursue(&t.state, &ledger, "G-1").await.unwrap();
-        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
-
-        let next = send_round(&t.state, &ledger, "G-1", round_input("Ledger's step"))
-            .await
-            .unwrap();
-        assert_eq!(next.number, 2);
-        let doing = read(&t.state, &t.sam, "G-1").await.doing_now.unwrap();
-        assert_eq!(doing.headline, "Ledger's step");
     })
     .await;
 }

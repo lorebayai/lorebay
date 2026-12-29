@@ -40,7 +40,9 @@ import {
   basedRouteHref,
   followRouteLink,
   routeIsVisible,
+  viewStateKey,
 } from "../../../../shell/route-navigation";
+import type { DeclineReasons } from "../../../spaces/requests/waiting-on-you/review-evidence";
 import {
   AppFrame,
   FrameInboxKey,
@@ -53,7 +55,11 @@ import {
   leaveBackStep,
   useBackStep,
 } from "../../../../shell/back-step";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
+import {
+  useForgetKeptDraft,
+  useKeptEntries,
+} from "../../../../shell/kept-draft";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -70,6 +76,7 @@ import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
+  isTakenBack,
   kindLabel,
   kindSelectKey,
   pagingStates,
@@ -93,7 +100,12 @@ import css from "./inbox-view.module.css";
 
 export type { InboxViewProps } from "./inbox-model";
 
-export function inboxEmptyTitle(t: Translate, name?: string) {
+export function inboxEmptyTitle(t: Translate, name?: string, waitsOn?: string) {
+  if (waitsOn !== undefined)
+    return t.rich("web.catchUp.inbox.waitingOnName", {
+      name: waitsOn,
+      v: (chunks) => <bdi>{chunks}</bdi>,
+    });
   return name === undefined
     ? t("web.catchUp.inbox.nothingWaitingWithoutNamespace")
     : t.rich("web.catchUp.inbox.nothingWaiting", {
@@ -205,8 +217,32 @@ export function InboxView(view: InboxViewProps) {
 type AcceptedAction = {
   key: string;
   row: string;
-  run: () => void | Promise<void>;
+  /** The decline reason this send carries. */
+  reason?: string;
+  run: (() => void | Promise<void>) | (() => Promise<boolean>);
+  done?: (ok: boolean) => void;
 };
+
+/** Half-written words: an answer by request, a decline reason by request and proposal. */
+type Written = {
+  requestId: string;
+  text: string;
+  proposalId?: string;
+  selectedId: string | null;
+  /** While its send or retry is open, it may still be recorded. */
+  sent?: boolean;
+};
+
+function without<T>(
+  map: Readonly<Record<string, T>>,
+  keys: readonly string[],
+): Readonly<Record<string, T>> {
+  return keys.some((key) => key in map)
+    ? Object.fromEntries(
+        Object.entries(map).filter(([key]) => !keys.includes(key)),
+      )
+    : map;
+}
 
 type FoldSelection = {
   parentKey: string;
@@ -374,21 +410,18 @@ function InboxContent(projection: InboxViewProps) {
   const [viewed, setViewed] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});
-  // Half-written answers outlive the record, which Back closes.
-  const [written, setWritten] = useState<Readonly<Record<string, string>>>({});
+  // Half-written words outlive the record, which Back closes.
+  const [written, setWritten] = useState<Readonly<Record<string, Written>>>({});
   const [writtenTitles, setWrittenTitles] = useState<
     Readonly<Record<string, string>>
   >({});
+  const forgetDraft = useForgetKeptDraft();
   const [sentDrafts, setSentDrafts] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const dropWritten = (id: string) => {
-    const without = (map: Readonly<Record<string, string>>) =>
-      id in map
-        ? Object.fromEntries(Object.entries(map).filter(([key]) => key !== id))
-        : map;
-    setWritten(without);
-    setWrittenTitles(without);
+  const dropWritten = (...keys: string[]) => {
+    setWritten((prior) => without(prior, keys));
+    setWrittenTitles((prior) => without(prior, keys));
   };
   const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
   const queueList = useRef<HTMLDivElement>(null);
@@ -452,9 +485,8 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
-  const holdMove = useContext(HoldMove);
-  const holdDraft = Object.values(written).some((text) => text !== "");
-  useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
+  const holdDraft = Object.values(written).some(({ text }) => text !== "");
+  useDraftMoveHold(holdDraft);
   useEffect(() => {
     if (!holdDraft) return;
     const ask = (event: BeforeUnloadEvent) => {
@@ -470,16 +502,50 @@ function InboxContent(projection: InboxViewProps) {
     sentDrafts.has(id) ||
     Object.values(localDecisions).some((entry) => entry.requestId === id);
   const spent = Object.keys(written).filter(
-    (id) => written[id] && sentHere(id) && !heldPicks[id],
+    (id) => written[id]?.text && sentHere(id) && !heldPicks[id],
   );
-  if (spent.length) {
-    const without = (map: Readonly<Record<string, string>>) =>
-      Object.fromEntries(
-        Object.entries(map).filter(([id]) => !spent.includes(id)),
-      );
-    setWritten(without);
-    setWrittenTitles(without);
-  }
+  if (spent.length) dropWritten(...spent);
+  // Another change's send or retry says nothing of this one's words.
+  const sendOpen = (requestId: string, proposalId: string) =>
+    busy.has(viewStateKey(requestId, proposalId)) ||
+    Boolean(
+      projection.writeRetries?.some(
+        ({ id, declines }) => id === requestId && declines === proposalId,
+      ),
+    );
+  const declineReasons = (requestId: string): DeclineReasons => ({
+    entries: Object.entries(written).flatMap(
+      ([key, { proposalId, selectedId, text, sent, ...entry }]) =>
+        proposalId && entry.requestId === requestId
+          ? [
+              {
+                proposalId,
+                title: writtenTitles[key] ?? "",
+                value: { selectedId, text },
+                pending: sent && sendOpen(requestId, proposalId),
+              },
+            ]
+          : [],
+    ),
+    set: (proposalId, value, title) => {
+      const key = viewStateKey(requestId, proposalId);
+      if (!value.text && !value.selectedId) {
+        dropWritten(key);
+        return;
+      }
+      // Typing picks the record, so a closing request says so before another takes its place.
+      if (!written[key] && projection.selected?.id === requestId)
+        projection.onSelect(projection.selected);
+      setWritten((prior) => ({
+        ...prior,
+        [key]: { ...value, requestId, proposalId },
+      }));
+      setWrittenTitles((prior) => ({ ...prior, [key]: title }));
+    },
+    clear: (proposalId) => {
+      dropWritten(viewStateKey(requestId, proposalId));
+    },
+  });
   const orgActor: KindActor | undefined =
     projection.org ??
     (projection.frame && {
@@ -488,7 +554,11 @@ function InboxContent(projection: InboxViewProps) {
       type: "org",
       logo: projection.frame.namespace.logo,
     });
-  const emptyTitle = inboxEmptyTitle(t, orgActor?.name);
+  const emptyTitle = inboxEmptyTitle(
+    t,
+    orgActor?.name,
+    projection.joinWaitsOn?.name,
+  );
   const view: InboxViewProps = {
     ...projection,
     ...facts,
@@ -522,8 +592,9 @@ function InboxContent(projection: InboxViewProps) {
   const flush = useCallback(function flushAccepted() {
     for (const action of accepted.current.splice(0)) {
       async function run() {
+        let ok = false;
         try {
-          await action.run();
+          ok = (await action.run()) !== false;
         } catch {
           if (active.current)
             setErrors((previous) => ({
@@ -532,11 +603,15 @@ function InboxContent(projection: InboxViewProps) {
             }));
         } finally {
           pending.current.delete(action.key);
-          if (active.current)
-            setBusy(
-              (previous) =>
-                new Set([...previous].filter((key) => key !== action.key)),
-            );
+          action.done?.(ok);
+          setBusy(
+            (previous) =>
+              new Set(
+                [...previous].filter(
+                  (key) => key !== action.key && key !== action.reason,
+                ),
+              ),
+          );
           flushAccepted();
         }
       }
@@ -565,12 +640,16 @@ function InboxContent(projection: InboxViewProps) {
   }
 
   function accept(action: AcceptedAction) {
-    if (pending.current.has(action.key)) return;
+    if (pending.current.has(action.key)) return false;
     pending.current.add(action.key);
     accepted.current.push(action);
-    setBusy((previous) => new Set(previous).add(action.key));
+    setBusy(
+      (previous) =>
+        new Set([...previous, action.key, action.reason ?? action.key]),
+    );
     dropError(action.row);
     queueMicrotask(flush);
+    return true;
   }
 
   const requests = view.requests;
@@ -720,6 +799,7 @@ function InboxContent(projection: InboxViewProps) {
   if (foldSelection && !activeFold) setFoldSelection(undefined);
   const foldChild = current?.fold?.find(({ id }) => id === activeFold?.id);
   const paneRequest = foldChild ?? current;
+  useKeptEntries("written", written, setWritten, paneRequest?.id);
   const paneRecordId =
     recordVisible && !paneRequest?.fold
       ? (paneRequest?.id ?? activity?.id)
@@ -894,18 +974,55 @@ function InboxContent(projection: InboxViewProps) {
     details?: DecisionDetails,
     willHold = Boolean(details?.pickedOptionId),
   ) {
-    if (view.canDecide && !view.canDecide(request)) return;
-    if (view.unavailable?.[request.id] || (view.offline && !willHold)) return;
+    if (view.canDecide && !view.canDecide(request))
+      return Promise.resolve(false);
+    if (view.unavailable?.[request.id] || (view.offline && !willHold))
+      return Promise.resolve(false);
     const subject = requestSubject(namespaceId, request, binding);
     const key = requestKey(request);
     const action = { ...binding };
     const send = view.onDecision;
-    accept({
+    const draftKey =
+      action.operation === "decline_knowledge" && action.targetId
+        ? viewStateKey(request.id, action.targetId)
+        : undefined;
+    const words = draftKey ? written[draftKey] : undefined;
+    const reason =
+      words &&
+      words.text.trim() === details?.reasonText?.trim() &&
+      words.selectedId === (details.reasonChoice ?? null)
+        ? draftKey
+        : undefined;
+    const sent = reason
+      ? {
+          ...details,
+          // Words changed since a send that got no answer were never sent.
+          onRecorded: () => {
+            setWritten((prior) =>
+              prior[reason]?.text.trim() === words?.text.trim() &&
+              prior[reason]?.selectedId === words?.selectedId
+                ? without(prior, [reason])
+                : prior,
+            );
+          },
+        }
+      : details;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const queued = accept({
       key: `decision:${subject.id}`,
       row: subject.id,
+      reason,
+      done: resolve,
       run: async () => {
-        const result = await send(subject, action, answer, details);
-        if (!active.current || !result) return;
+        const result = await send(subject, action, answer, sent);
+        if (!active.current || !result) return false;
+        if (
+          action.operation === "approve_knowledge" ||
+          action.operation === "decline_knowledge" ||
+          action.operation === "dismiss_knowledge"
+        )
+          return true;
+        if (!willHold) forgetDraft(request.recordId ?? request.id);
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));
@@ -932,8 +1049,16 @@ function InboxContent(projection: InboxViewProps) {
               ),
           );
         }
+        return true;
       },
     });
+    if (!queued) resolve(false);
+    else if (reason)
+      setWritten((prior) => {
+        const entry = prior[reason];
+        return entry ? { ...prior, [reason]: { ...entry, sent: true } } : prior;
+      });
+    return promise;
   }
 
   function undo(request: Request) {
@@ -1183,11 +1308,15 @@ function InboxContent(projection: InboxViewProps) {
       answerScope={phone ? detail : answerScope}
       focusPane={focusPane}
       written={written}
+      declineReasons={declineReasons}
       answerSent={Boolean(
         paneRequest && sentHere(paneRequest.id) && !heldPicks[paneRequest.id],
       )}
       onWrite={(id, text) => {
-        setWritten((prior) => ({ ...prior, [id]: text }));
+        setWritten((prior) => ({
+          ...prior,
+          [id]: { requestId: id, selectedId: null, text },
+        }));
         const source =
           current?.id === id
             ? current
@@ -1353,14 +1482,19 @@ function InboxContent(projection: InboxViewProps) {
       allRows.flatMap(({ request }) => (request ? [request] : [])),
     ),
   ]);
-  const leftList = Object.entries(written).flatMap(([id, text]) =>
-    text.trim() &&
-    !openIds.has(id) &&
-    paneRecordId !== id &&
-    !view.lostReplies?.has(id) &&
-    !busy.has(`decision:${id}`)
-      ? [{ id, text, title: writtenTitles[id] }]
-      : [],
+  // An activity's record shows no words, so only the request's own record takes them off this list.
+  const paneRequestId = paneRecordId && paneRequest?.id;
+  const leftList = Object.entries(written).flatMap(
+    ([key, { requestId, proposalId, sent, text }]) =>
+      text.trim() &&
+      !openIds.has(requestId) &&
+      paneRequestId !== requestId &&
+      !view.lostReplies?.has(requestId) &&
+      !(proposalId
+        ? sent && sendOpen(requestId, proposalId)
+        : busy.has(`decision:${requestId}`))
+        ? [{ id: key, text, title: writtenTitles[key] }]
+        : [],
   );
   const receiptShown =
     refusedRow !== undefined &&
@@ -1534,6 +1668,9 @@ function InboxContent(projection: InboxViewProps) {
                 words={text}
                 phone={phone}
                 onDismiss={() => {
+                  // One Knowledge change's words leave the others under its request.
+                  if (!written[id]?.proposalId)
+                    forgetDraft(written[id]?.requestId ?? id);
                   dropWritten(id);
                 }}
               />
@@ -1731,10 +1868,11 @@ function InboxContent(projection: InboxViewProps) {
                               readChange(item, true);
                             pick(item.id, "all", keyboard);
                           }}
+                          takenBack={view.takenBack}
                           undos={Object.fromEntries(
                             allRows.map((item) => [
                               item.id,
-                              item.id === view.takenBack
+                              isTakenBack(view.takenBack, item.id)
                                 ? takeBack(item, true)
                                 : item.request && undo(item.request),
                             ]),

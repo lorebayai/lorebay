@@ -1319,10 +1319,10 @@ export function MembersClient({
             saved = saveResume(resumeEntry);
           }
           window.location.assign(
-            freshSignInUrl(
-              webBase,
-              saved ? { resumeKey: result.held.key } : undefined,
-            ),
+            freshSignInUrl(webBase, {
+              resumeKey: saved ? result.held.key : undefined,
+              purpose: self ? "leave-organization" : undefined,
+            }),
           );
           return await new Promise<MemberWrite>(() => {});
         }

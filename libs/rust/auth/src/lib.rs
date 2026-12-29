@@ -12,7 +12,9 @@ pub use client_document::*;
 pub use config::*;
 pub use database_accounts::*;
 pub use domain::account_deletion::account_is_live;
-pub use domain::agent_control_operations;
+pub use domain::{
+    add_person_control_operation, agent_control_operations, person_control_operations,
+};
 pub use messages::*;
 
 pub use domain::{
@@ -22,19 +24,19 @@ pub use domain::{
     agent_notices::event_kinds,
     agent_session_start::{
         check_session_start, get_session_start, get_session_start_with_news,
-        get_space_session_start, join_space_as_caller, join_space_as_caller_with_news,
-        list_agent_arrivals, list_agent_arrivals_with_news, read_space_session_start,
-        read_space_session_start_with_news,
+        get_space_session_start, join_org_as_caller, join_space_as_caller,
+        join_space_as_caller_with_news, list_agent_arrivals, list_agent_arrivals_with_news,
+        read_space_session_start, read_space_session_start_with_news,
     },
     agents::{agent_hears_next_chat, audit_agent_names, live_agent_tools},
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     named_agents::{
-        AgentControl, CreateSpaceOutcome, JoinSpaceInput, NamedAgentError, NamedJoin,
+        AgentControl, CreateSpaceOutcome, JoinOrgInput, JoinSpaceInput, NamedAgentError, NamedJoin,
         bind_agent_session, create_space_as_named, create_space_for_agent, create_space_key,
         create_space_without_agent_name, decide_hand_off, disconnect_agent,
-        disconnect_agent_for_sponsor, disconnect_sign_in, join_space, join_space_key,
-        named_space_key,
+        disconnect_agent_for_sponsor, disconnect_sign_in, join_org, join_org_key, join_space,
+        join_space_key, named_space_key,
     },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},

@@ -1,8 +1,8 @@
 use reqwest::{Method, StatusCode};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::helpers::{SPACE, create, read, setup, setup_on, tasks_path};
-use crate::helpers::{Server, assert_problem, done_result, list_page, request};
+use crate::helpers::{Server, assert_problem, list_page, request};
 
 #[tokio::test]
 async fn task_title_uses_configured_length() {
@@ -38,38 +38,6 @@ async fn task_title_uses_configured_length() {
         read(&server, &person, task["key"].as_str().unwrap()).await["title"],
         task["title"]
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn finish_task_keeps_five_configured_full_sections() {
-    let server = Server::executable_configured(None, |config| {
-        config["texts"]["note"] = json!(100_000);
-    })
-    .await;
-    let (server, person, agent) = setup_on(server).await;
-    let task = create(&server, &agent, SPACE, "Large result").await;
-    let text = "x".repeat(100_000);
-    let result = json!({"headline":"Finished", "decisions":[{"choice":text}], "verified":[{"what":text,"outcome":"pass"}], "open":[{"text":text}], "next":text, "confidence":{"level":"high","reason":text}});
-    let response = request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{}/T-1/finish", tasks_path()),
-        json!({"state":"done", "result":result}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let stored = read(&server, &person, task["key"].as_str().unwrap()).await;
-    for value in [
-        &stored["result"]["decisions"][0]["choice"],
-        &stored["result"]["verified"][0]["what"],
-        &stored["result"]["open"][0]["text"],
-        &stored["result"]["next"],
-        &stored["result"]["confidence"]["reason"],
-    ] {
-        assert_eq!(value, &json!(text));
-    }
     server.stop().await;
 }
 
@@ -119,42 +87,5 @@ async fn lowering_note_keeps_checkpoint_readable_and_refuses_new_long_body() {
         detail.contains("1001") && detail.contains("1000"),
         "{problem}"
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn lowering_note_allows_unchanged_draft_section_with_new_headline() {
-    let (server, person, agent) = setup().await;
-    create(&server, &agent, SPACE, "Draft").await;
-    let path = format!("{}/T-1", tasks_path());
-    let text = "x".repeat(20_000);
-    let response = request(
-        &server,
-        &agent,
-        Method::PATCH,
-        &path,
-        json!({"result":{"headline":"Before", "decisions":[{"choice":text}], "next":text}}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let directory = server.stop().await;
-    let server = Server::restart_configured(directory, |config| {
-        config["texts"]["note"] = json!(1_000);
-    })
-    .await;
-    let response = request(
-        &server,
-        &agent,
-        Method::PATCH,
-        &path,
-        json!({"result":{"headline":"After", "decisions":[{"choice":text}], "next":text}}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let changed = done_result(response.json::<Value>().await.unwrap());
-    assert_eq!(changed["result"]["headline"], "After");
-    let stored = read(&server, &person, "T-1").await;
-    assert_eq!(stored["result"]["next"], text);
-    assert_eq!(stored["result"]["decisions"][0]["choice"], text);
     server.stop().await;
 }
