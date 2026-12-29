@@ -268,6 +268,26 @@ export const ReceiptPhone = {
   name: "Resolved on a phone",
 };
 
+export const RecordedByAgents = {
+  ...scenario("relayed"),
+  name: "Recorded by agents",
+};
+
+export const RecordedByAgentsPhone = {
+  ...scenario("relayed", true),
+  name: "Recorded by agents on a phone",
+};
+
+export const RecordedByAgentsEmpty = {
+  ...scenario("relayed-empty"),
+  name: "Recorded by agents · empty",
+};
+
+export const RecordedByAgentsEmptyPhone = {
+  ...scenario("relayed-empty", true),
+  name: "Recorded by agents · empty on a phone",
+};
+
 export const TakenBack = { ...scenario("taken-back"), name: "Taken back" };
 
 export const TakenBackPhone = {

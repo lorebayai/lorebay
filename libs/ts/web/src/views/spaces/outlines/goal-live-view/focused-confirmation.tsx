@@ -160,7 +160,7 @@ function ScopedConfirmation({
       titleSize="section"
       brand={
         <div className={styles.confirmationBrand}>
-          <Logo />
+          <Logo size="lg" />
           {scope.targetHref && (
             <div className={styles.confirmationReturn}>
               <Link

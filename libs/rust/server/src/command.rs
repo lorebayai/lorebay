@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 /// Commands shared by standalone servers and embedding hosts.
 #[derive(Clone, Debug, Default, Subcommand)]
@@ -84,6 +85,8 @@ pub enum AllowlistAction {
 pub enum RestoreAction {
     /// Hold the server at its next start.
     Hold,
+    /// Release the open hold with this ID after cleaning pre-release state.
+    Release { hold_id: Uuid },
     /// Report the open hold and the records that need review.
     Status,
 }

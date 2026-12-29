@@ -252,14 +252,6 @@ export const SettingsIndexOnAPhone: StoryObj = {
               external: true,
             },
           ],
-          helpLine: (
-            <>
-              <a href="mailto:help@lorebay.example.com">
-                Email us help@lorebay.example.com
-              </a>
-              <a href="/api">API reference</a>
-            </>
-          ),
           onNavigate: (event) => {
             event.preventDefault();
           },

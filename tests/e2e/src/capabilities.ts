@@ -18,7 +18,7 @@ export type Capability =
   | `sign_up.${NonNullable<Capabilities["sign_up"]>}`
   | `account.${Capabilities["account"][number]}`
   | `sign_in_methods.${(typeof methods)[number] | "oidc"}`
-  | `flow_modes.${keyof FlowModes}.${NonNullable<FlowModes[keyof FlowModes]>}`
+  | `flow_modes.${keyof FlowModes}.${NonNullable<FlowModes[keyof FlowModes]> | "none"}`
   | `notifier_channels.${Capabilities["notifier_channels"][number]}`
   | `preview_kinds.${Capabilities["preview_kinds"][number]}`
   | (typeof flags)[number]
@@ -32,9 +32,9 @@ export function listedCapabilities({
   const listed = [
     ...surfaces.map((surface) => `surface.${surface}`),
     ...capabilities.account.map((item) => `account.${item}`),
-    ...Object.entries(capabilities.flow_modes).flatMap(([flow, mode]) =>
-      mode === null ? [] : [`flow_modes.${flow}.${mode}`],
-    ),
+    ...Object.entries(capabilities.flow_modes).flatMap(([flow, mode]) => [
+      `flow_modes.${flow}.${mode ?? "none"}`,
+    ]),
     ...methods
       .filter((method) => capabilities.sign_in_methods[method] === true)
       .map((method) => `sign_in_methods.${method}`),

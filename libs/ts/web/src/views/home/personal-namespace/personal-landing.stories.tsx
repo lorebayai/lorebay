@@ -371,11 +371,10 @@ export const CreatePersonalSpace: Story = {
     await expect(
       await canvas.findByRole("heading", { name: "Field draft" }),
     ).toBeVisible();
-    const { userEvent } = context;
-    await userEvent.click(canvas.getByRole("button", { name: "More" }));
-    await userEvent.click(
-      await canvas.findByRole("button", { name: "Cursor" }),
-    );
+    const { userEvent, canvasElement } = context;
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("combobox", { name: "Tool" }));
+    await userEvent.click(await page.findByRole("option", { name: "Cursor" }));
     await expect(
       await canvas.findByText(/join my Lorebay space field-draft/),
     ).toHaveTextContent("/dana");
