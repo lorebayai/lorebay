@@ -11,7 +11,7 @@ use crate::messages;
 #[serde(rename_all = "snake_case")]
 #[expect(
     clippy::arbitrary_source_item_ordering,
-    reason = "variants are ordered by severity: change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date, orphaned"
+    reason = "variants are ordered by severity: change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date, orphaned, unused"
 )]
 pub enum KnowledgeFlagCode {
     ChangeWaiting,
@@ -19,15 +19,17 @@ pub enum KnowledgeFlagCode {
     ReviewDatePassed,
     ChangedSinceMarkedUpToDate,
     Orphaned,
+    Unused,
 }
 
 impl KnowledgeFlagCode {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ChangeWaiting,
         Self::BrokenLink,
         Self::ReviewDatePassed,
         Self::ChangedSinceMarkedUpToDate,
         Self::Orphaned,
+        Self::Unused,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -37,6 +39,7 @@ impl KnowledgeFlagCode {
             Self::ReviewDatePassed => "review_date_passed",
             Self::ChangedSinceMarkedUpToDate => "changed_since_marked_up_to_date",
             Self::Orphaned => "orphaned",
+            Self::Unused => "unused",
         }
     }
 
@@ -47,6 +50,7 @@ impl KnowledgeFlagCode {
             "review_date_passed" => Some(Self::ReviewDatePassed),
             "changed_since_marked_up_to_date" => Some(Self::ChangedSinceMarkedUpToDate),
             "orphaned" => Some(Self::Orphaned),
+            "unused" => Some(Self::Unused),
             _ => None,
         }
     }
@@ -58,11 +62,15 @@ impl KnowledgeFlagCode {
             Self::ReviewDatePassed => 2,
             Self::ChangedSinceMarkedUpToDate => 3,
             Self::Orphaned => 4,
+            Self::Unused => 5,
         }
     }
 
     pub const fn is_drift(self) -> bool {
-        matches!(self, Self::ChangedSinceMarkedUpToDate | Self::Orphaned)
+        matches!(
+            self,
+            Self::ChangedSinceMarkedUpToDate | Self::Orphaned | Self::Unused
+        )
     }
 
     pub const fn visible_to(self, role: SpaceRole) -> bool {
@@ -90,6 +98,7 @@ pub(super) struct FlagInputs {
     pub second_party_reviewed: bool,
     pub nested: bool,
     pub inbound_links: u64,
+    pub unused: bool,
 }
 
 /// Returns true when a review date is strictly before `today_utc` and has neither a change
@@ -120,6 +129,9 @@ pub(super) fn derive_flags(inputs: FlagInputs, role: SpaceRole) -> Vec<Knowledge
     if inputs.nested && inputs.inbound_links == 0 && KnowledgeFlagCode::Orphaned.visible_to(role) {
         flags.push(plain_flag(PlainFlag::Orphaned));
     }
+    if inputs.unused && KnowledgeFlagCode::Unused.visible_to(role) {
+        flags.push(plain_flag(PlainFlag::Unused));
+    }
     flags
 }
 
@@ -149,6 +161,7 @@ enum CountedFlag {
 enum PlainFlag {
     ChangedSinceMarkedUpToDate,
     Orphaned,
+    Unused,
 }
 
 fn review_date_flag(date: NaiveDate) -> KnowledgeFlag {
@@ -193,6 +206,10 @@ fn plain_flag(kind: PlainFlag) -> KnowledgeFlag {
         PlainFlag::Orphaned => (
             KnowledgeFlagCode::Orphaned,
             message!(messages, "knowledge-flag-orphaned"),
+        ),
+        PlainFlag::Unused => (
+            KnowledgeFlagCode::Unused,
+            message!(messages, "knowledge-flag-unused"),
         ),
     };
     KnowledgeFlag {

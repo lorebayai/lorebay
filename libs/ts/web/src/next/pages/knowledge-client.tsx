@@ -385,12 +385,12 @@ function KnowledgeAddress({
   const [editor, setEditor] = useState<EditorSession>();
   // "away": the draft closed for another address. "back": it closed for this one, which may still be empty.
   const [leaving, setLeaving] = useState<"away" | "back">();
-  const { replaced, shown, gone, routeKey } = resolveKeptKnowledge(
+  const { replaced, kept, shown, gone, routeKey } = resolveKeptKnowledge(
     held,
     resolved,
     editor !== undefined || leaving === "away",
   );
-  if (!replaced && resolved && resolved !== held) setHeld(resolved);
+  if (!kept && resolved && resolved !== held) setHeld(resolved);
   if (!shown || !routeKey) notFound();
 
   return (

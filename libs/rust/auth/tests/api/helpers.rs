@@ -2642,6 +2642,7 @@ fn add_control_operations(settings: &mut LibrarySettings, parts: &Parts) -> Resu
     let operations = &mut settings.control_operations.0;
     operations.extend(lorebay_auth::agent_control_operations(parts)?);
     operations.push(lorebay_auth::add_person_control_operation(parts)?);
+    operations.extend(lorebay_auth::person_control_operations(parts)?);
     Ok(())
 }
 

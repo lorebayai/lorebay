@@ -463,6 +463,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::CreateStepUp
+        | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordStepUpOpener
         | WriteOperation::BindAgentSession
         | WriteOperation::AddRun

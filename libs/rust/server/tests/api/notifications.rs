@@ -62,6 +62,8 @@ macro_rules! db_insert {
     }};
 }
 
+mod digest;
+
 #[derive(Debug)]
 struct HostMilestoneHandler;
 

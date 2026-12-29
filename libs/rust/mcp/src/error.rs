@@ -418,6 +418,11 @@ impl From<KnowledgeError> for ToolError {
             KnowledgeError::InvalidFilter => {
                 Self::validation_field("keyword", "invalid", &error.to_string())
             }
+            KnowledgeError::InvalidInput {
+                field,
+                code,
+                detail,
+            } => Self::validation_field(field, code, &detail.english()),
             KnowledgeError::InvalidCursor => Self::invalid_cursor(),
             KnowledgeError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             error => Self::from_operation(error.code(), &error),

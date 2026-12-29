@@ -53,7 +53,16 @@ test("core/spaces/knowledge: Open entries and folders by names with spaces, acce
   await knowledge.openEntry("Überblick", "HR%20Policies/%C3%9Cberblick");
   await knowledge.expectEntryText("At HR Policies/Überblick.");
 
-  await knowledge.moveToNewFolder("Überblick", "🌴 Team Offsite");
+  await knowledge.moveToNewFolder(
+    "Überblick",
+    "🌴 Team Offsite",
+    "HR Policies",
+  );
+  await expect(session.page).toHaveURL(
+    /\/knowledge\/%F0%9F%8C%B4%20Team%20Offsite\/%C3%9Cberblick$/u,
+  );
+  await knowledge.expectEntryText("At HR Policies/Überblick.");
+  await open("HR Policies/Überblick");
   await expect(session.page).toHaveURL(
     /\/knowledge\/%F0%9F%8C%B4%20Team%20Offsite\/%C3%9Cberblick$/u,
   );
