@@ -1,4 +1,6 @@
 use chrono::{DateTime, Utc};
+use sea_orm::QueryTrait;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, Func, Order, OverStatement, Query, SelectStatement, WindowStatement,
 };
@@ -132,4 +134,22 @@ fn ranked(tenant: Uuid, goals: &[Uuid]) -> SelectStatement {
         .and_where(Column::TenantId.eq(tenant))
         .and_where(Column::GoalId.is_in(goals.iter().copied()))
         .to_owned()
+}
+
+impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
+    pub async fn history_through(
+        &self,
+        tenant: Uuid,
+        goal: Uuid,
+        through: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal))
+            .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
 }

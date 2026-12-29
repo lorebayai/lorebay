@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Display;
 use std::iter;
 use std::slice::from_ref;
 
@@ -19,7 +20,8 @@ use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
 use crate::repository::{GoalSpendReportRepository, TaskRepository, unique_uuids};
 use crate::{Caller, LibraryState, PersonRef, messages};
 
-pub(in crate::domain) fn amount(amount: f64, unit: &str) -> String {
+/// Preserves the amount's displayed precision, with USD as dollars and other units after it.
+pub fn amount(amount: impl Display, unit: &str) -> String {
     if unit.eq_ignore_ascii_case("usd") {
         format!("${amount}")
     } else {
