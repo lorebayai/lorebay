@@ -21,9 +21,10 @@ use super::knowledge::folded_condition;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
+    held_void_scope,
 };
 use super::space::addressable_space;
-use super::task_snapshot::SnapshotTimes;
+use super::task_snapshot::{SnapshotTimes, holding_from, not_superseded_not_me};
 use super::{
     DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
     TaskKnowledgeRepository,
@@ -34,10 +35,12 @@ use crate::domain::key::{KeyKind, parse_key};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{
     GroupPosition, GroupQuery, LapseCursor, TaskGroup, TaskReviewState, TaskState,
+    WebGroupPosition, WebGroupQuery, WebTaskGroup,
 };
 use crate::entity::space_checkpoint as checkpoint;
 use crate::entity::space_person_request as request;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::space_task_blocker as blocker;
 use crate::entity::{space, space_hold as hold};
 use crate::entity::{
     space_task_result as task_result, space_task_result_decision as task_result_decision,
@@ -127,6 +130,26 @@ impl TaskSnapshot {
         Self::from_scope(conn, scope, db_now, lease).await
     }
 
+    pub async fn for_spaces_all_requests<C: ConnectionTrait>(
+        conn: &C,
+        spaces: &[Uuid],
+        db_now: DateTime<Utc>,
+        lease: Duration,
+    ) -> Result<Self, DbErr> {
+        let scope = Entity::find().filter(Column::SpaceId.is_in(spaces.iter().copied()));
+        let picks = RequestHoldRepository::builder()
+            .connection(conn)
+            .build()
+            .all_task_deadlines(scope, db_now)
+            .await?;
+        Ok(Self {
+            db_now,
+            lease,
+            picks,
+            times: SnapshotTimes::Resume,
+        })
+    }
+
     pub async fn for_namespace<C: ConnectionTrait>(
         conn: &C,
         query: &NamespaceTaskQuery<'_>,
@@ -193,6 +216,21 @@ pub(crate) struct GroupTask {
     pub task: Model,
     pub flag: i32,
     pub time: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct WebGroupTask {
+    pub task: Model,
+    pub rank: i32,
+    pub time: Option<i64>,
+}
+
+#[derive(Clone, Debug, FromQueryResult)]
+struct WebRankedRow {
+    #[sea_orm(nested)]
+    task: Model,
+    rank: i32,
+    wait_at: DateTimeWithTimeZone,
 }
 
 #[derive(Clone, Debug, FromQueryResult)]
@@ -931,7 +969,12 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .condition(self.connection.get_database_backend()),
             )
             .limit(group.limit);
-        let (query, after) = apply_exact_key(query, exact_key, group.after);
+        let (query, skip_after) = apply_exact_key(
+            query,
+            exact_key,
+            group.after.map(|position| position.number),
+        );
+        let after = group.after.filter(|_| !skip_after);
         if matches!(
             group.group,
             TaskGroup::WaitingOnPeople | TaskGroup::ToReview | TaskGroup::Returned
@@ -940,8 +983,12 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             return self.list_special_group(query, group).await;
         }
         let query = match group.group {
-            TaskGroup::Planned => planned_order(query, after),
-            TaskGroup::Working => newest_first(query, Column::LastActivityAt, after)?,
+            TaskGroup::Planned => planned_order(query, after.map(|p| (p.agent, p.number))),
+            TaskGroup::Working => newest_first(
+                query,
+                Column::LastActivityAt,
+                after.and_then(|p| p.time.map(|time| (time, p.number))),
+            )?,
             _ => {
                 let query = if group.group == TaskGroup::Done {
                     let recent = Column::StateChangedAt.gte(stored_time(group.done_after)?);
@@ -953,7 +1000,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 } else {
                     query
                 };
-                newest_first(query, Column::StateChangedAt, after)?
+                newest_first(
+                    query,
+                    Column::StateChangedAt,
+                    after.and_then(|p| p.time.map(|time| (time, p.number))),
+                )?
             }
         };
         Ok(query
@@ -964,6 +1015,149 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 task,
                 flag: 0,
                 time: None,
+            })
+            .collect())
+    }
+
+    fn web_base_query(
+        &self,
+        (tenant_id, space_id): (Uuid, Uuid),
+        filter: &TaskListFilter<'_>,
+    ) -> Select<Entity> {
+        self.query()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Record,
+                Expr::col((Entity, Column::Id)),
+            )))
+            .filter(filter.condition(self.connection.get_database_backend()))
+    }
+
+    pub async fn web_group_counts(
+        &self,
+        (tenant_id, space_id): (Uuid, Uuid),
+        filter: &TaskListFilter<'_>,
+        reader: Option<Uuid>,
+        done_after: i64,
+    ) -> Result<Vec<(Option<String>, i64, i32)>, DbErr> {
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .ok_or_else(|| DbErr::Custom("Task snapshot required".into()))?;
+        let ctx = WebGroupCtx {
+            snapshot,
+            reader,
+            done_after: stored_time(done_after)?,
+            exact_key: filter.keyword.and_then(task_key_number),
+        };
+        let failed: SimpleExpr = Expr::case(Column::State.eq("failed"), 1)
+            .finally(0)
+            .max()
+            .into();
+        self.web_base_query((tenant_id, space_id), filter)
+            .select_only()
+            .column_as(ctx.web_group_expression(), "task_group")
+            .column_as(Expr::col(Asterisk).count(), "total")
+            .column_as(failed, "has_failed")
+            .group_by(Expr::col(Alias::new("task_group")))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn list_web_group(
+        &self,
+        group: WebGroupQuery<'_>,
+    ) -> Result<Vec<WebGroupTask>, DbErr> {
+        if group.group == WebTaskGroup::WaitingOnYou && group.reader.is_none() {
+            return Ok(Vec::new());
+        }
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .ok_or_else(|| DbErr::Custom("Task snapshot required".into()))?;
+        let exact_key = group.filter.keyword.and_then(task_key_number);
+        let ctx = WebGroupCtx {
+            snapshot,
+            reader: group.reader,
+            done_after: stored_time(group.done_after)?,
+            exact_key,
+        };
+        let query = self
+            .web_base_query((group.tenant_id, group.space_id), group.filter)
+            .filter(Expr::expr(ctx.web_group_expression()).eq(group.group.as_str()))
+            .limit(group.limit);
+        let (query, skip) = apply_exact_key(query, exact_key, group.after.map(|p| p.number));
+        let after = group.after.filter(|_| !skip);
+        let by_time = after.and_then(|p| p.time.map(|time| (time, p.number)));
+        let rows = match group.group {
+            WebTaskGroup::WaitingOnYou => {
+                let wait = ctx.waiting_on_you_wait_at();
+                return self
+                    .list_web_ranked(query, (Expr::val(0i32), wait), after)
+                    .await;
+            }
+            WebTaskGroup::NeedsALook => {
+                let pair = (ctx.needs_a_look_rank(), ctx.needs_a_look_wait_at());
+                return self.list_web_ranked(query, pair, after).await;
+            }
+            WebTaskGroup::Planned => {
+                planned_order(query, after.map(|p| (p.agent, p.number)))
+                    .all(self.connection)
+                    .await?
+            }
+            WebTaskGroup::Working => {
+                newest_first(query, Column::LastActivityAt, by_time)?
+                    .all(self.connection)
+                    .await?
+            }
+            WebTaskGroup::Done => {
+                newest_first(query, Column::StateChangedAt, by_time)?
+                    .all(self.connection)
+                    .await?
+            }
+        };
+        Ok(rows
+            .into_iter()
+            .map(|task| WebGroupTask {
+                task,
+                rank: 0,
+                time: None,
+            })
+            .collect())
+    }
+
+    async fn list_web_ranked(
+        &self,
+        mut query: Select<Entity>,
+        (rank, wait_at): (SimpleExpr, SimpleExpr),
+        after: Option<&WebGroupPosition>,
+    ) -> Result<Vec<WebGroupTask>, DbErr> {
+        if let Some(a) = after
+            && let Some(time) = a.time
+        {
+            let r = Expr::expr(rank.clone());
+            let w = Expr::expr(wait_at.clone());
+            let tie = w.clone().eq(time).and(Column::Number.gt(a.number));
+            let same_rank = r.clone().eq(a.rank).and(w.gt(time).or(tie));
+            query = query.filter(r.gt(a.rank).or(same_rank));
+        }
+        let rows = query
+            .column_as(rank, "rank")
+            .column_as(wait_at, "wait_at")
+            .order_by_asc(Expr::col(Alias::new("rank")))
+            .order_by_asc(Expr::col(Alias::new("wait_at")))
+            .order_by_asc(Column::Number)
+            .into_model::<WebRankedRow>()
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| WebGroupTask {
+                task: row.task,
+                rank: row.rank,
+                time: Some(row.wait_at.timestamp_micros()),
             })
             .collect())
     }
@@ -1484,7 +1678,12 @@ fn returned_order(
         .case(Column::PersonId.eq(reader), 1)
         .finally(0)
         .into();
-    let returned_at: SimpleExpr = SimpleExpr::SubQuery(
+    let returned_at = returned_at_expr();
+    flagged_time_order(query, mine, returned_at, "review_changed_at", after)
+}
+
+fn returned_at_expr() -> SimpleExpr {
+    SimpleExpr::SubQuery(
         None,
         Box::new(
             Query::select()
@@ -1505,8 +1704,7 @@ fn returned_order(
                 .take()
                 .into(),
         ),
-    );
-    flagged_time_order(query, mine, returned_at, "review_changed_at", after)
+    )
 }
 
 fn flagged_time_order(
@@ -1541,25 +1739,25 @@ fn flagged_time_order(
         .order_by_asc(Column::Number))
 }
 
-fn planned_order(mut query: Select<Entity>, after: Option<&GroupPosition>) -> Select<Entity> {
+fn planned_order(mut query: Select<Entity>, after: Option<(Option<Uuid>, i64)>) -> Select<Entity> {
     let owner_agent: Expr = Func::coalesce([
         Expr::col(Column::PlannerAgentId),
         Expr::col(Column::AgentId),
     ])
     .into();
-    if let Some(after) = after {
-        let condition = match after.agent {
+    if let Some((agent, number)) = after {
+        let condition = match agent {
             Some(agent) => Condition::any()
                 .add(owner_agent.clone().is_null())
                 .add(owner_agent.clone().gt(agent))
                 .add(
                     Condition::all()
                         .add(owner_agent.clone().eq(agent))
-                        .add(Column::Number.gt(after.number)),
+                        .add(Column::Number.gt(number)),
                 ),
             None => Condition::all()
                 .add(owner_agent.clone().is_null())
-                .add(Column::Number.gt(after.number)),
+                .add(Column::Number.gt(number)),
         };
         query = query.filter(condition);
     }
@@ -1576,16 +1774,14 @@ fn planned_order(mut query: Select<Entity>, after: Option<&GroupPosition>) -> Se
 fn newest_first(
     mut query: Select<Entity>,
     column: Column,
-    after: Option<&GroupPosition>,
+    after: Option<(DateTimeWithTimeZone, i64)>,
 ) -> Result<Select<Entity>, DbErr> {
-    if let Some(after) = after
-        && let Some(time) = after.time
-    {
+    if let Some((time, number)) = after {
         query = query.filter(
             Condition::any().add(column.lt(time)).add(
                 Condition::all()
                     .add(column.eq(time))
-                    .add(Column::Number.lt(after.number)),
+                    .add(Column::Number.lt(number)),
             ),
         );
     }
@@ -1623,12 +1819,12 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
 fn apply_exact_key(
     mut query: Select<Entity>,
     exact_key: Option<i64>,
-    after: Option<&GroupPosition>,
-) -> (Select<Entity>, Option<&GroupPosition>) {
+    after_number: Option<i64>,
+) -> (Select<Entity>, bool) {
     let Some(number) = exact_key else {
-        return (query, after);
+        return (query, false);
     };
-    if after.is_some() {
+    if after_number.is_some() {
         query = query.filter(Column::Number.ne(number));
     } else {
         let exact_first: Expr = CaseStatement::new()
@@ -1637,7 +1833,7 @@ fn apply_exact_key(
             .into();
         query = query.order_by_asc(exact_first);
     }
-    (query, after.filter(|position| position.number != number))
+    (query, after_number == Some(number))
 }
 
 fn task_key_number(keyword: &str) -> Option<i64> {
@@ -1782,6 +1978,223 @@ fn group_expression() -> SimpleExpr {
     )
     .finally(Expr::col(Column::State))
     .into()
+}
+
+struct WebGroupCtx<'a> {
+    snapshot: &'a TaskSnapshot,
+    reader: Option<Uuid>,
+    done_after: DateTimeWithTimeZone,
+    exact_key: Option<i64>,
+}
+
+impl WebGroupCtx<'_> {
+    fn open_req(&self, kind: SimpleExpr, reader: Option<Uuid>) -> SelectStatement {
+        let (re, rc) = (request::Entity, request::Column::FromTaskId);
+        let snap = self.snapshot;
+        let mut q = Query::select();
+        q.from(re)
+            .and_where(Expr::col((re, rc)).equals((Entity, Column::Id)))
+            .and_where(kind)
+            .cond_where(held_void_scope())
+            .and_where(effective_request_status(snap.db_now, &snap.picks).eq("pending"));
+        if let Some(reader) = reader {
+            q.and_where(Expr::expr(effective_waits_on(snap.db_now, &snap.picks)).eq(reader));
+        }
+        q
+    }
+
+    fn open_task_ask(&self, reader: Option<Uuid>) -> SelectStatement {
+        let mut q = self.open_req(
+            request::Column::Kind.is_in(["question", "approval"]),
+            reader,
+        );
+        q.and_where(not_superseded_not_me());
+        q
+    }
+
+    fn open_result_effective(&self, reader: Option<Uuid>) -> SelectStatement {
+        self.open_req(request::Column::Kind.eq("result"), reader)
+    }
+
+    fn is_waiting_on_you(&self) -> SimpleExpr {
+        let Some(reader) = self.reader else {
+            return Expr::val(false).into();
+        };
+        let ask = Expr::exists(
+            self.open_task_ask(Some(reader))
+                .expr(Expr::val(1))
+                .to_owned(),
+        );
+        let result = Expr::exists(
+            self.open_result_effective(Some(reader))
+                .expr(Expr::val(1))
+                .to_owned(),
+        );
+        Column::State
+            .is_in(["planned", "working", "waiting"])
+            .and(ask)
+            .or(Column::State
+                .eq("done")
+                .and(unreviewed_result())
+                .and(result))
+    }
+
+    fn open_blocker_from(&self) -> SelectStatement {
+        let bt = Alias::new("bt");
+        Query::select()
+            .from(blocker::Entity)
+            .join_as(
+                JoinType::InnerJoin,
+                Entity,
+                bt.clone(),
+                Expr::col((bt.clone(), Column::TenantId))
+                    .equals((blocker::Entity, blocker::Column::TenantId))
+                    .and(
+                        Expr::col((bt.clone(), Column::SpaceId))
+                            .equals((blocker::Entity, blocker::Column::SpaceId)),
+                    )
+                    .and(
+                        Expr::col((bt.clone(), Column::Id))
+                            .equals((blocker::Entity, blocker::Column::BlockedById)),
+                    ),
+            )
+            .and_where(
+                Expr::col((blocker::Entity, blocker::Column::TenantId))
+                    .equals((Entity, Column::TenantId)),
+            )
+            .and_where(
+                Expr::col((blocker::Entity, blocker::Column::SpaceId))
+                    .equals((Entity, Column::SpaceId)),
+            )
+            .and_where(
+                Expr::col((blocker::Entity, blocker::Column::TaskId)).equals((Entity, Column::Id)),
+            )
+            .and_where(Expr::col((bt.clone(), Column::State)).is_not_in(["done", "canceled"]))
+            .and_where(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Record,
+                Expr::col((bt, Column::Id)),
+            )))
+            .to_owned()
+    }
+
+    fn has_open_blocker(&self) -> SimpleExpr {
+        Column::State
+            .is_in(["planned", "working", "waiting"])
+            .and(Expr::exists(
+                self.open_blocker_from().expr(Expr::val(1)).to_owned(),
+            ))
+    }
+
+    fn needs_a_look_rank(&self) -> SimpleExpr {
+        let other_result = Expr::exists(
+            self.open_result_effective(None)
+                .expr(Expr::val(1))
+                .to_owned(),
+        );
+        Expr::case(Column::State.eq("failed"), 0)
+            .case(self.has_open_blocker(), 1)
+            .case(Column::State.eq("working").and(Column::Quiet.eq(true)), 2)
+            .case(Column::State.eq("done").and(returned_result()), 3)
+            .case(
+                Column::State.eq("waiting").or(Column::State
+                    .eq("done")
+                    .and(unreviewed_result())
+                    .and(other_result)),
+                4,
+            )
+            .finally(Option::<i32>::None)
+            .into()
+    }
+
+    fn recent_done(&self) -> SimpleExpr {
+        match self.exact_key {
+            Some(number) => Column::StateChangedAt
+                .gte(self.done_after)
+                .or(Column::Number.eq(number)),
+            None => Column::StateChangedAt.gte(self.done_after),
+        }
+    }
+
+    fn web_group_expression(&self) -> SimpleExpr {
+        let rank = self.needs_a_look_rank();
+        Expr::case(
+            self.is_waiting_on_you(),
+            WebTaskGroup::WaitingOnYou.as_str(),
+        )
+        .case(
+            Expr::expr(rank).is_not_null(),
+            WebTaskGroup::NeedsALook.as_str(),
+        )
+        .case(Column::State.eq("working"), WebTaskGroup::Working.as_str())
+        .case(Column::State.eq("planned"), WebTaskGroup::Planned.as_str())
+        .case(
+            Column::State
+                .is_in(["done", "canceled"])
+                .and(self.recent_done()),
+            WebTaskGroup::Done.as_str(),
+        )
+        .finally(Option::<&str>::None)
+        .into()
+    }
+
+    fn waiting_on_you_wait_at(&self) -> SimpleExpr {
+        let ask_min = min_request_created(self.open_task_ask(self.reader));
+        let res_min = min_request_created(self.open_result_effective(self.reader));
+        let raw: SimpleExpr = Expr::case(Column::State.eq("done"), res_min)
+            .finally(ask_min)
+            .into();
+        Func::coalesce([raw, Expr::col(Column::StateChangedAt)]).into()
+    }
+
+    fn needs_a_look_wait_at(&self) -> SimpleExpr {
+        let blocked_at: SimpleExpr = SimpleExpr::SubQuery(
+            None,
+            Box::new(
+                self.open_blocker_from()
+                    .expr(Func::min(Expr::col((
+                        blocker::Entity,
+                        blocker::Column::CreatedAt,
+                    ))))
+                    .to_owned()
+                    .into(),
+            ),
+        );
+        let holding_min = min_request_created(holding_from(
+            self.snapshot.db_now.fixed_offset(),
+            &self.snapshot.picks,
+        ));
+        let res_min = min_request_created(self.open_result_effective(None));
+        let rank4: SimpleExpr = Expr::case(Column::State.eq("done"), res_min)
+            .finally(holding_min)
+            .into();
+        let rank = self.needs_a_look_rank();
+        let changed = Expr::col(Column::StateChangedAt);
+        let raw: SimpleExpr = Expr::case(Expr::expr(rank.clone()).eq(0), changed.clone())
+            .case(Expr::expr(rank.clone()).eq(1), blocked_at)
+            .case(
+                Expr::expr(rank.clone()).eq(2),
+                Expr::col(Column::LastHolderWriteAt),
+            )
+            .case(Expr::expr(rank).eq(3), returned_at_expr())
+            .finally(rank4)
+            .into();
+        Func::coalesce([raw, changed]).into()
+    }
+}
+
+fn min_request_created(mut query: SelectStatement) -> SimpleExpr {
+    SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            query
+                .expr(Func::min(Expr::col((
+                    request::Entity,
+                    request::Column::CreatedAt,
+                ))))
+                .to_owned()
+                .into(),
+        ),
+    )
 }
 
 #[cfg(test)]

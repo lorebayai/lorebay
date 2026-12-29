@@ -77,6 +77,7 @@ core-validation-failed-single-line = Must be a single line.
 core-validation-failed-task-change-required = Provide a title, state, result or goal.
 core-validation-failed-task-claimable-conflict = Claimable tasks cannot be combined with person, agent or state.
 core-validation-failed-task-group = Must be waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done or canceled.
+core-validation-failed-web-task-group = Must be waiting_on_you, needs_a_look, working, planned or done.
 core-validation-failed-task-state = Expected planned, working, waiting, done, failed or canceled.
 core-validation-failed-too-many-links = Give at most { $max } { $kind ->
     [tasks] tasks

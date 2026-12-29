@@ -110,3 +110,62 @@ impl TryFrom<&str> for TaskGroup {
             .ok_or(TaskGroupError)
     }
 }
+
+/// A task's group on the web list; display order is WebTaskGroup::ORDER.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebTaskGroup {
+    Done,
+    NeedsALook,
+    Planned,
+    WaitingOnYou,
+    Working,
+}
+
+#[derive(Debug, Error)]
+#[error("{}", self.message().english())]
+pub struct WebTaskGroupError;
+
+impl WebTaskGroupError {
+    pub const FIELD: &str = "group";
+
+    pub const fn field(&self) -> &'static str {
+        Self::FIELD
+    }
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-web-task-group")
+    }
+}
+
+impl WebTaskGroup {
+    pub const ORDER: [Self; 5] = [
+        Self::WaitingOnYou,
+        Self::NeedsALook,
+        Self::Working,
+        Self::Planned,
+        Self::Done,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::NeedsALook => "needs_a_look",
+            Self::Planned => "planned",
+            Self::WaitingOnYou => "waiting_on_you",
+            Self::Working => "working",
+        }
+    }
+}
+
+impl TryFrom<&str> for WebTaskGroup {
+    type Error = WebTaskGroupError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::ORDER
+            .into_iter()
+            .find(|group| group.as_str() == value)
+            .ok_or(WebTaskGroupError)
+    }
+}

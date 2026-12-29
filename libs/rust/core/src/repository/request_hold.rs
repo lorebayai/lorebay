@@ -322,17 +322,33 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         tasks: Select<task::Entity>,
         now: DateTime<Utc>,
     ) -> Result<PickDeadlines, DbErr> {
+        self.task_deadlines_for(tasks, now, true).await
+    }
+
+    pub async fn all_task_deadlines(
+        &self,
+        tasks: Select<task::Entity>,
+        now: DateTime<Utc>,
+    ) -> Result<PickDeadlines, DbErr> {
+        self.task_deadlines_for(tasks, now, false).await
+    }
+
+    async fn task_deadlines_for(
+        &self,
+        tasks: Select<task::Entity>,
+        now: DateTime<Utc>,
+        blocking_only: bool,
+    ) -> Result<PickDeadlines, DbErr> {
         let ids = QuerySelect::query(&mut tasks.select_only().column(task::Column::Id))
             .clear_order_by()
             .to_owned();
-        self.deadlines(
-            request::Entity::find()
-                .filter(request::Column::FromTaskId.in_subquery(ids))
-                .filter(request::Column::Blocking.eq(true))
-                .filter(held_void_scope()),
-            now,
-        )
-        .await
+        let mut scope = request::Entity::find()
+            .filter(request::Column::FromTaskId.in_subquery(ids))
+            .filter(held_void_scope());
+        if blocking_only {
+            scope = scope.filter(request::Column::Blocking.eq(true));
+        }
+        self.deadlines(scope, now).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
