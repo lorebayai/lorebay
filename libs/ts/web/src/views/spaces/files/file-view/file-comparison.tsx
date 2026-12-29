@@ -157,6 +157,10 @@ export function FileComparisonContent({
   const t = useTranslations();
   const { difference, unavailable, largest, sides } = file.comparison;
   const texts = difference === null ? undefined : splitDifference(difference);
+  const hidden = sides.some(({ hiddenRuns }) => hiddenRuns);
+  const identical = texts && !texts.changed;
+  const literal =
+    file.kindCode !== "markdown" || source || texts?.before === texts?.after;
   return (
     <div className={css.comparison}>
       {sides.map(({ number, hiddenRuns }) =>
@@ -169,7 +173,7 @@ export function FileComparisonContent({
           </Notice>
         ) : null,
       )}
-      {unavailable || difference === null || !texts ? (
+      {unavailable || !texts ? (
         <>
           <p>
             {unavailable === "too_large"
@@ -195,27 +199,44 @@ export function FileComparisonContent({
             )}
           </div>
         </>
-      ) : !texts.changed && !source ? (
-        <p>
-          {t("web.files.fileView.compareIdentical", {
-            from: sides[0]?.number ?? "",
-            to: sides[1]?.number ?? "",
-          })}
-        </p>
-      ) : file.kindCode !== "markdown" ||
-        source ||
-        texts.before === texts.after ? (
-        <div className={css.compareSource}>
-          <PlainTextDiff difference={difference} dir={dir} />
-        </div>
       ) : (
-        <DiffView
-          path={file.filename}
-          title={file.title}
-          surface="embedded"
-          header="legend"
-          changes={[{ byline: null, body: texts }]}
-        />
+        <>
+          {identical && (
+            <p>
+              {t("web.files.fileView.compareIdentical", {
+                from: sides[0]?.number ?? "",
+                to: sides[1]?.number ?? "",
+              })}
+            </p>
+          )}
+          {(!identical || hidden || source) &&
+            (literal ? (
+              <div className={css.compareSource}>
+                {sides.map(({ number }, index) => (
+                  <section key={number}>
+                    <h2>
+                      {t("web.files.fileView.fileVersion", { version: number })}
+                    </h2>
+                    <PlainTextDiff
+                      marked={texts.rows}
+                      side={index === 0 ? "before" : "after"}
+                      dir={dir}
+                    />
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <DiffView
+                path={file.filename}
+                title={file.title}
+                surface="embedded"
+                header="legend"
+                discloseInvisible
+                context={hidden ? "full" : "folded"}
+                changes={[{ byline: null, body: texts }]}
+              />
+            ))}
+        </>
       )}
     </div>
   );

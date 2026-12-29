@@ -320,6 +320,7 @@ export type MarkdownBodyProps = {
   topDepth?: number | "first";
   entries: Entries | undefined;
   review?: boolean;
+  reveal?: boolean;
   discloseAddresses?: boolean;
 };
 
@@ -333,6 +334,7 @@ export function MarkdownBody({
   topDepth = 0,
   entries,
   review,
+  reveal,
   discloseAddresses,
 }: MarkdownBodyProps) {
   const t = useTranslations();
@@ -345,6 +347,7 @@ export function MarkdownBody({
       ? reviewText(text)
       : renderMarkdownInline(text, entries, {
           review,
+          reveal,
           showAddress: discloseAddresses ? reviewAddress : undefined,
         });
   const top =

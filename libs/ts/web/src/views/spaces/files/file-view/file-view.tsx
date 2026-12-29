@@ -21,7 +21,6 @@ import {
   ConfirmDialogPresence,
   type ConfirmationPresence,
 } from "../../../../shell/confirm-dialog-presence";
-import { DiffView } from "@lorebay/ui/diff-view";
 import { personLabel } from "@lorebay/ui/person-label";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { FoldRow } from "@lorebay/ui/fold-row";
@@ -38,13 +37,7 @@ import {
   type RecordPinControls,
   readerPin,
 } from "@lorebay/ui/pin-button";
-import {
-  Paper,
-  ink,
-  type Block,
-  type Doc,
-  type Text,
-} from "@lorebay/ui/result-reader";
+import { Paper } from "@lorebay/ui/result-reader";
 import { ScanNotice } from "@lorebay/ui/scan-notice";
 import {
   Agent,
@@ -246,30 +239,6 @@ function Author({ actor }: { actor: FileActor }) {
   ) : (
     <Person name={actor.name} former={actor.former} />
   );
-}
-
-function reverseChanges(doc: Doc): Doc {
-  const flip = (text: Text): Text =>
-    typeof text === "string"
-      ? text
-      : text.map((run) =>
-          typeof run === "string" ? run : { was: run.now, now: run.was },
-        );
-  const reverseBlock = (block: Block): Block => {
-    switch (block.kind) {
-      case "table":
-        return { ...block, rows: block.rows.map((row) => row.map(flip)) };
-      case "list":
-        return { ...block, items: block.items.map(flip) };
-      case "heading":
-      case "title":
-      case "button":
-        return block;
-      default:
-        return { ...block, text: flip(block.text) };
-    }
-  };
-  return { ...doc, pages: doc.pages.map((page) => page.map(reverseBlock)) };
 }
 
 function Picture({
@@ -1732,43 +1701,6 @@ function FileRecordView({
         )}
       />
     );
-  else if (comparing && source)
-    preview = (
-      <div className={css.sourcePair}>
-        {[first, last].map((version) => (
-          <section key={version.number}>
-            <h2>
-              {t("web.files.fileView.fileVersion", { version: version.number })}
-            </h2>
-            <pre dir={textDir}>{sourceText(version)}</pre>
-          </section>
-        ))}
-      </div>
-    );
-  else if (comparing && doc)
-    preview = (
-      <Paper
-        className={css.paper}
-        doc={first.basis > last.basis ? reverseChanges(doc) : doc}
-        version={last.basis}
-        folded={first.basis !== last.basis}
-      />
-    );
-  else if (comparing && first.source !== undefined && last.source !== undefined)
-    preview = (
-      <DiffView
-        path={file.filename}
-        title={file.title}
-        surface="embedded"
-        header="legend"
-        changes={[
-          {
-            byline: null,
-            body: { before: sourceText(first), after: sourceText(last) },
-          },
-        ]}
-      />
-    );
   else if (comparing)
     preview = previewMoment(
       t("web.files.fileView.noPreviewTitle"),
@@ -1866,10 +1798,8 @@ function FileRecordView({
       label: t("web.files.fileView.download"),
       run: download,
     });
-  if (previews && opening && !file.preview && doc) {
-    const label = comparing
-      ? t("web.files.fileView.renderedDifference")
-      : t("web.files.fileView.renderedPreview");
+  if (previews && opening && !comparing && !file.preview && doc) {
+    const label = t("web.files.fileView.renderedPreview");
     previewActions.push({
       label: source ? label : t("web.files.fileView.source"),
       run: () => {
@@ -2008,14 +1938,12 @@ function FileRecordView({
                 ? file.filename
                 : undefined;
             const showVerdict = !comparing && opening && copy.verdict;
-            const showLegend = comparing && doc && !source;
             if (
               !distinctFilename &&
               !comparing &&
               !showVersions &&
               !showVerdict &&
-              !scanNotice &&
-              !showLegend
+              !scanNotice
             ) {
               return undefined;
             }
@@ -2046,17 +1974,6 @@ function FileRecordView({
                   <Dot word={fileStateLabel(t, copy.state)} />
                 )}
                 {scanNotice}
-                {showLegend && (
-                  <span
-                    className={[ink, css.compareLegend]
-                      .filter(Boolean)
-                      .join(" ")}
-                    aria-label={t("web.files.fileView.differenceKey")}
-                  >
-                    <ins>{t("web.files.fileView.added")}</ins>{" "}
-                    <del>{t("web.files.fileView.removed")}</del>
-                  </span>
-                )}
               </span>
             );
           })()}

@@ -4,7 +4,8 @@ import { Fragment, useContext } from "react";
 import { useTranslations } from "#translator";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
-import { diffLines, type LineRow } from "./diff";
+import { diffLines, markedLineDiff, type LineRow } from "./diff";
+import type { DifferenceLine } from "./difference";
 import { DiffCells } from "./diff-context";
 import { DiffMark } from "./diff-body";
 import { reviewText } from "../markdown-view/review-text";
@@ -13,13 +14,13 @@ import styles from "./diff-view.module.css";
 type TextPair = {
   before: string;
   after: string;
-  side: "before" | "after";
 };
 
 export type PlainTextDiffProps = (
-  TextPair | { difference: string; dir: "ltr" | "auto" }
+  TextPair | { marked: readonly DifferenceLine[]; dir: "ltr" | "auto" }
 ) & {
   className?: string;
+  side: "before" | "after";
 };
 
 type ChangedSpans = Extract<LineRow, { kind: "changed" }>["spans"];
@@ -61,35 +62,25 @@ function renderChangedLine(
 
 /** Shows one side of a plain-text comparison whole, with changed lines marked. */
 export function PlainTextDiff(props: PlainTextDiffProps) {
-  if ("difference" in props) {
-    const source = reviewText(props.difference, false, true).replaceAll(
-      "\t",
-      "[U+0009]",
-    );
-    return (
-      <pre dir={props.dir} className={props.className}>
-        {source}
-      </pre>
-    );
-  }
-  return <TextPairDiff {...props} />;
-}
-
-function TextPairDiff({
-  before,
-  after,
-  side,
-  className,
-}: TextPair & { className?: string }) {
   const t = useTranslations();
   const diffCells = useContext(DiffCells);
   const blankLineLabel = t("ui.diffView.diffView.blankLine");
-  const rows = diffLines(before, after, diffCells);
-  const beforeSide = side === "before";
+  const marked = "marked" in props;
+  const rows = marked
+    ? markedLineDiff(
+        props.marked.map(({ mark, text }) => ({
+          mark,
+          text: reviewText(text, false, true).replaceAll("\t", "[U+0009]"),
+        })),
+        diffCells,
+      )
+    : diffLines(props.before, props.after, diffCells);
+  const beforeSide = props.side === "before";
+  const dir = marked ? props.dir : "auto";
 
   return (
     <span
-      className={cx(styles.inline, styles.plainText, className)}
+      className={cx(styles.inline, styles.plainText, props.className)}
       data-prose=""
     >
       {rows.map((row, index) => {
@@ -97,7 +88,8 @@ function TextPairDiff({
         if (!beforeSide && row.kind === "removed") return null;
         if (row.kind === "unchanged") {
           return (
-            <span key={index} className={styles.plainLine} dir="auto">
+            <span key={index} className={styles.plainLine} dir={dir}>
+              {marked && "  "}
               {row.text}
             </span>
           );
@@ -125,8 +117,9 @@ function TextPairDiff({
             key={index}
             className={cx(styles.plainLine, styles.redline)}
             data-change={change}
-            dir="auto"
+            dir={dir}
           >
+            {marked && (beforeSide ? "- " : "+ ")}
             {content}
           </span>
         );

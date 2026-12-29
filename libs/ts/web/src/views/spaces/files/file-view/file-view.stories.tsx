@@ -103,16 +103,20 @@ export const Compare: Story = {
   play: async ({ canvas, userEvent }) => {
     await expect(canvas.getByText("Support for your crew")).toBeVisible();
     await expect(canvas.getByText(/contains 2 hidden runs/)).toBeVisible();
+    const preview = canvas.getByRole("region", { name: "File preview" });
+    await expect(preview).toHaveTextContent("center[U+200B] reach");
     const source = canvas.getByRole("button", { name: "Source" });
     await userEvent.click(source);
-    const preview = canvas.getByRole("region", { name: "File preview" });
+    const [before, after] = [1, 2].map((version) =>
+      canvas.getByRole("heading", { name: `File v${version}` }),
+    );
+    await expect(before).toBeVisible();
+    await expect(after).toBeVisible();
     await expect(preview).toHaveTextContent(
-      "+ <!-- Confirm the help address with Support. -->",
+      /\+.*<!-- Confirm the help address with Support\. -->/u,
     );
     await expect(preview).toHaveTextContent("[U+200B]");
-    await expect(preview).toHaveTextContent(/\+ \n\+ <!--/u, {
-      normalizeWhitespace: false,
-    });
+    await expect(preview).toHaveTextContent(/\+ added: blank line/iu);
     await userEvent.click(source);
     await expect(canvas.getByText("Support for your crew")).toBeVisible();
   },
@@ -120,6 +124,12 @@ export const Compare: Story = {
 export const CompareCsv: Story = {
   ...story("compare-csv"),
   name: "Compare CSV versions",
+  play: async ({ canvas }) => {
+    const preview = canvas.getByRole("region", { name: "File preview" });
+    await expect(preview).toHaveTextContent(/- Troubleshooting,.*phone/u);
+    await expect(preview).toHaveTextContent(/\+ Troubleshooting,.*email/u);
+    await expect(preview).not.toHaveTextContent("[U+000D]");
+  },
 };
 export const CompareLarge: Story = {
   ...story("compare-large"),

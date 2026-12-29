@@ -70,6 +70,7 @@ async function readFileRoute(
         )
       : undefined;
   return {
+    kind: "file" as const,
     ...page,
     filePath,
     fileId: live?.id,

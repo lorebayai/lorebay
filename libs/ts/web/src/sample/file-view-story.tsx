@@ -73,7 +73,7 @@ import { world } from "@lorebay/ui/story-data";
 import { useContext, useLayoutEffect, useState } from "react";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import { crewAddress, fileFixtures, linkRecord } from "./space-files";
-import { resolveFileSelection } from "./file-address";
+import { resolveFileSelection, sampleFileComparison } from "./file-address";
 import {
   crewRequestDelta,
   goalWithCrewPayment,
@@ -147,8 +147,8 @@ function comparisonFiles(state: string): FileViewRecord[] {
     : first;
   const versions = file.versions.length >= 2 ? file.versions : first.versions;
   const difference = csv
-    ? "  request,channel\n- Troubleshooting,phone\n+ Troubleshooting,email\n"
-    : "  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ <!-- Confirm the help address with Support. -->\n+ Requests from the help center\u200B reach the same queue.\n";
+    ? "  request,channel\r\n- Troubleshooting,phone\r\n+ Troubleshooting,email\r\n"
+    : "  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ Requests from the help center\u200B reach the same queue.\n+ \n+ <!-- Confirm the help address with Support. -->\n";
   const unavailable =
     state === "compare-large"
       ? "too_large"
@@ -631,8 +631,11 @@ function FileRecordStory({
     );
   }
   const files = sourceFiles.map((file): FileViewRecord => {
+    const versioned = fileWithResult(file, results, taskRecords);
     const loaded = fileAtAddress(
-      fileWithResult(file, results, taskRecords),
+      file.id === address.record
+        ? sampleFileComparison(versioned, address.compare)
+        : versioned,
       address,
       results,
     );

@@ -384,7 +384,22 @@ export const CataloguePhysicalVersions: Story = {
       ).not.toBeInTheDocument();
     });
     await expect(returns).toHaveTextContent(/^0$/u);
-    for (const label of faqVersions.slice(1).map(([label]) => label)) {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Conflicting selections" }),
+    );
+    await expect(
+      await canvas.findByRole("combobox", { name: "To version" }),
+    ).toHaveTextContent("File v2");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Malformed comparison" }),
+    );
+    await expect(
+      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("combobox", { name: "To version" }),
+    ).not.toBeInTheDocument();
+    for (const label of ["Repeated version", "Missing version"]) {
       await userEvent.click(canvas.getByRole("button", { name: label }));
       await expect(await canvas.findByText(unavailableFile)).toBeVisible();
       await expect(

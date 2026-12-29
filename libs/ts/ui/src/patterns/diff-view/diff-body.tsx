@@ -47,6 +47,7 @@ type BodyProps = {
   rows: readonly DiffRow[];
   entries?: Entries;
   context: "folded" | "full";
+  discloseInvisible?: boolean;
   onReveal: (message: string) => void;
   headingLevel: 1 | 2 | 3 | 4;
 };
@@ -269,12 +270,14 @@ function TableSource({ runs }: { runs: readonly RedlineRun[] }) {
 function Redline({
   row,
   side,
+  discloseInvisible,
   entries,
   headingLevel,
   top,
 }: {
   row: Changed;
   side: Side;
+  discloseInvisible?: boolean;
   entries: Entries | undefined;
   headingLevel: BodyProps["headingLevel"];
   top: number;
@@ -310,7 +313,7 @@ function Redline({
       ? reviewText(text, blank)
       : renderMarkdownInline(text, entries, {
           review: true,
-          reveal,
+          reveal: discloseInvisible || reveal,
           showAddress: changed ? reviewAddress : undefined,
         });
   };
@@ -445,12 +448,14 @@ function Redline({
 
 function Fold({
   blocks,
+  discloseInvisible,
   entries,
   headingLevel,
   top,
   onReveal,
 }: {
   blocks: readonly Block[];
+  discloseInvisible?: boolean;
   entries: Entries | undefined;
   headingLevel: BodyProps["headingLevel"];
   top: number;
@@ -477,6 +482,8 @@ function Fold({
         >
           <MarkdownBody
             review
+            reveal={discloseInvisible}
+            discloseAddresses={discloseInvisible}
             markdown={blockMarkdown(blocks)}
             entries={entries}
             headingLevel={headingLevel}
@@ -513,6 +520,7 @@ function Fold({
 
 export function InlineDiff({
   rows,
+  discloseInvisible,
   context,
   entries,
   headingLevel,
@@ -537,6 +545,7 @@ export function InlineDiff({
           return (
             <Redline
               row={row}
+              discloseInvisible={discloseInvisible}
               key={index}
               side="inline"
               entries={entries}
@@ -551,6 +560,8 @@ export function InlineDiff({
           <Fragment key={index}>
             <MarkdownBody
               review
+              reveal={discloseInvisible}
+              discloseAddresses={discloseInvisible}
               markdown={blockMarkdown(
                 fold ? row.blocks.slice(0, fold.leading) : row.blocks,
               )}
@@ -562,6 +573,7 @@ export function InlineDiff({
               <>
                 <Fold
                   blocks={row.blocks.slice(fold.leading, fold.end)}
+                  discloseInvisible={discloseInvisible}
                   onReveal={onReveal}
                   entries={entries}
                   headingLevel={headingLevel}
@@ -569,6 +581,8 @@ export function InlineDiff({
                 />
                 <MarkdownBody
                   review
+                  reveal={discloseInvisible}
+                  discloseAddresses={discloseInvisible}
                   markdown={blockMarkdown(row.blocks.slice(fold.end))}
                   entries={entries}
                   headingLevel={headingLevel}
@@ -585,6 +599,7 @@ export function InlineDiff({
 
 export function ComparedDiff({
   rows,
+  discloseInvisible,
   entries,
   headingLevel,
 }: Omit<BodyProps, "context" | "onReveal">) {
@@ -636,6 +651,8 @@ export function ComparedDiff({
                 ) : row.kind === "unchanged" ? (
                   <MarkdownBody
                     review
+                    reveal={discloseInvisible}
+                    discloseAddresses={discloseInvisible}
                     markdown={blockMarkdown(row.blocks)}
                     entries={entries}
                     headingLevel={headingLevel}
@@ -644,6 +661,7 @@ export function ComparedDiff({
                 ) : (
                   <Redline
                     row={row}
+                    discloseInvisible={discloseInvisible}
                     side={side}
                     entries={entries}
                     headingLevel={headingLevel}

@@ -13,7 +13,7 @@ import type { FileActionResult } from "../views/spaces/files/file-view/file-view
 import { routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 import { allowedRouteHref, basedRouteHref } from "../shell/route-navigation";
-import { resolveFileSelection } from "./file-address";
+import { resolveFileSelection, sampleFileComparison } from "./file-address";
 import {
   intersectSampleRouteScope,
   sampleRouteAddress,
@@ -1549,7 +1549,11 @@ function SpaceFilesStory({
           version: selectedVersion,
           compare: comparison,
         },
-        files: records,
+        files: records.map((record) =>
+          record.id === selectedId
+            ? sampleFileComparison(record, comparison)
+            : record,
+        ),
         link,
         mayReportLink: canAct,
         namespaceId: world.org.id,

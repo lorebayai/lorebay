@@ -4,6 +4,7 @@ import {
   wholeLink,
 } from "../markdown-view/link-destination";
 import { parseMarkdown } from "../markdown-view/parse-markdown";
+import type { DifferenceLine } from "./difference";
 import {
   fenceMetadata,
   hasFenceMetadata,
@@ -328,6 +329,39 @@ function wordDiff(
 export type LineRow =
   | { kind: "unchanged" | "added" | "removed"; text: string }
   | { kind: "changed"; spans: Span[] };
+
+export function markedLineDiff(
+  lines: readonly DifferenceLine[],
+  cells = maxAlignmentCells,
+): LineRow[] {
+  const budget = { remaining: cells };
+  const rows: LineRow[] = [];
+  let before: string[] = [];
+  let after: string[] = [];
+  const flush = () => {
+    if (!before.length && !after.length) return;
+    for (let i = 0; i < Math.max(before.length, after.length); i++) {
+      const left = before[i];
+      const right = after[i];
+      if (left !== undefined && right !== undefined)
+        rows.push({ kind: "changed", spans: wordDiff(left, right, budget) });
+      else if (left !== undefined) rows.push({ kind: "removed", text: left });
+      else if (right !== undefined) rows.push({ kind: "added", text: right });
+    }
+    before = [];
+    after = [];
+  };
+  for (const { mark, text } of lines) {
+    if (mark === "-") before.push(text);
+    else if (mark === "+") after.push(text);
+    else {
+      flush();
+      rows.push({ kind: "unchanged", text });
+    }
+  }
+  flush();
+  return rows;
+}
 
 export function markdownSpanComparer(cells = maxAlignmentCells) {
   const budget = { remaining: cells };

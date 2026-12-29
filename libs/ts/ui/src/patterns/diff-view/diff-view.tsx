@@ -47,6 +47,7 @@ export interface DiffViewProps {
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
   layout?: "inline" | "side-by-side";
   context?: "folded" | "full";
+  discloseInvisible?: boolean;
   surface?: "card" | "embedded";
   headingLevel?: 1 | 2 | 3;
   /** `legend` leaves the path, title and byline to the text around the diff. */
@@ -147,6 +148,7 @@ export function DiffView({
   entries,
   layout = "inline",
   context = "folded",
+  discloseInvisible,
   surface = "card",
   headingLevel = 1,
   header = "full",
@@ -308,6 +310,7 @@ export function DiffView({
           {layout === "side-by-side" && (
             <ComparedDiff
               rows={rows}
+              discloseInvisible={discloseInvisible}
               entries={entries}
               headingLevel={redlineHeadingLevel}
             />
@@ -315,6 +318,7 @@ export function DiffView({
           <div className={styles.inlineLayout}>
             <InlineDiff
               rows={rows}
+              discloseInvisible={discloseInvisible}
               entries={entries}
               context={context}
               onReveal={setAnnouncement}
