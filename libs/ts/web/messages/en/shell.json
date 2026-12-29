@@ -1,4 +1,7 @@
 {
+  "knowledge": {
+    "editedBy": "{named, select, yes {Edited by {name} before approving.} other {Edited before approval.}}"
+  },
   "agentPane": {
     "back": "Back to My agents",
     "close": "Close"

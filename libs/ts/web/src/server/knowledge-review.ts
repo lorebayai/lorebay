@@ -246,6 +246,7 @@ function mapDecision(
   const at = item.decided_at ?? req.decided_at ?? undefined;
   return {
     kind,
+    edited: kind === "approved" && item.edited === true,
     revision: String(item.revision),
     ...(kind === "declined" ? { reason: declineReasonText(t, item) } : {}),
     ...(actor && at
@@ -798,8 +799,43 @@ export async function readKnowledgeReviewData({
       const baseSummary =
         item.action === "create" ? "" : (baseEntry?.summary ?? "");
       const summary = item.new_summary ?? undefined;
+      const content = item.new_content ?? baseEntry?.content;
+      const editable =
+        item.status === "pending" &&
+        !item.outdated &&
+        item.hash &&
+        canApproveProposal(item) &&
+        (!item.rule_change || (stepUpReleased && req.short_link)) &&
+        typeof content === "string" &&
+        (item.action === "create" ||
+          (item.action === "change" &&
+            typeof baseEntry?.content === "string" &&
+            liveEntries.get(entryRefOf(item))?.kind === "content"))
+          ? {
+              read: {
+                path: proposedPath,
+                name: newName,
+                summary: summary ?? baseSummary,
+                body: content,
+                rule: proposedRule ?? existingIsRule,
+                folder: placementFolder,
+                folderPath: targetSegments,
+              },
+              before: {
+                path: item.action === "create" ? "" : basePath,
+                name: item.action === "create" ? "" : baseName,
+                summary: baseSummary,
+                body: baseContent,
+                rule: existingIsRule,
+                folder: folderPathLabel(nextRoot, fromSegments, rootName),
+                folderPath: fromSegments,
+              },
+            }
+          : undefined;
       return {
         id: item.id,
+        editable,
+        edited: item.edited,
         takenBackBy: item.taken_back_by,
         title: newName,
         entryId: item.target.id || item.target.key || item.target.path,

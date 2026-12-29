@@ -2,6 +2,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
+import type { EntryParts } from "../editor/entry-draft";
 
 export type ReviewEntryIntent = {
   kind: "edit-reversal";
@@ -71,6 +72,8 @@ export interface ReviewChange {
   revision?: string;
   /** The approval hash, which covers the entry's text where the change leaves it alone. */
   hash?: string;
+  editable?: { read: EntryParts; before: EntryParts };
+  edited?: boolean;
   /** The entry as it stood when `hash` was taken. */
   base?: { name: string; body: string; summary: string };
   revisedAt?: string;
@@ -213,6 +216,7 @@ export interface ReviewEdits {
 }
 
 export interface Decision extends ReviewEdits {
+  edited?: boolean;
   kind: "approved" | "declined";
   recordedBy?: { reviewer: ReviewContext["reviewer"]; at: string };
   reason?: string;
@@ -227,6 +231,7 @@ export type RuleLimit =
   { used: number; max: number } | { share: number; max: number };
 
 export interface ReviewContext {
+  editHref?: (change: ReviewChange) => string | undefined;
   space: { name: string; href: string };
   folderName: string;
   reviewer: { kind: "person"; name: string; initials: string };
@@ -417,6 +422,7 @@ export type DecisionStatusCode = "declined" | "editedAndApproved" | "approved";
 export function decisionStatusCode(decision: Decision): DecisionStatusCode {
   if (decision.kind === "declined") return "declined";
   if (
+    decision.edited ||
     decision.after !== undefined ||
     decision.name !== undefined ||
     decision.destinationPath

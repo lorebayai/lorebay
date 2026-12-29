@@ -87,7 +87,11 @@ const editableParts: readonly EditablePart[] = [
   "body",
 ];
 
-function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
+export function conflictFields(
+  t: Translate,
+  initial: Draft,
+  latest: EntryParts,
+) {
   const kind = (rule?: boolean) =>
     rule
       ? t("web.library.editor.kindRule")
@@ -146,14 +150,19 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
 }
 
 function ConflictSection({
-  conflict: { latest, who, date },
+  conflict: { latest, who, date, heading: title },
   initial,
   draft,
   phone,
   entryLinks,
   onResolve,
 }: {
-  conflict: { latest: EntryParts; who?: string; date: string };
+  conflict: {
+    latest: EntryParts;
+    who?: string;
+    date: string;
+    heading?: string;
+  };
   initial: Draft;
   draft: Draft;
   phone: boolean;
@@ -187,7 +196,7 @@ function ConflictSection({
   const lostWords = lost.map((part) =>
     t("web.library.editor.partName", { part }),
   );
-  const heading = t("web.library.editor.conflictHeading");
+  const heading = title ?? t("web.library.editor.conflictHeading");
   return (
     <section className={css.conflict} aria-label={heading}>
       <h2>{heading}</h2>
@@ -350,6 +359,7 @@ export function EntryEditor({
   entryLinks,
   impact,
   blocked,
+  allowUnchanged,
   onConfirm,
   formId,
   creating,
@@ -367,7 +377,12 @@ export function EntryEditor({
   phone: boolean;
   canAttach: boolean;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who?: string; date: string };
+  conflict?: {
+    latest: EntryParts;
+    who?: string;
+    date: string;
+    heading?: string;
+  };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
   mergedBy?: string;
@@ -379,6 +394,7 @@ export function EntryEditor({
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   impact: ReturnType<typeof ruleImpact>;
   blocked?: string;
+  allowUnchanged?: boolean;
   onConfirm: (draft: Draft) => void;
   formId: string;
   creating: boolean;
@@ -566,7 +582,8 @@ export function EntryEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!hasDraftChanges(draft, initial) || blocked) return;
+        if ((!allowUnchanged && !hasDraftChanges(draft, initial)) || blocked)
+          return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
           refuse(t("web.library.editor.missingFields"));
           return;

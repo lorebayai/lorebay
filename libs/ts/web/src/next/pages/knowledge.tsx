@@ -52,6 +52,10 @@ type Search = {
   r?: string | string[];
   view?: string | string[];
   request?: string | string[];
+  edit?: string | string[];
+  record?: string | string[];
+  entry?: string | string[];
+  from?: string | string[];
 };
 
 function singleQuery(value: string | string[] | undefined): string | undefined {
@@ -125,6 +129,8 @@ async function readKnowledgePage(params: Params, search: Search) {
   ]);
   const requestedVersion = parseVersionQuery(search.r);
   const reviewView = singleQuery(search.view) === "review";
+  const editProposal =
+    reviewView && !params.path?.length ? singleQuery(search.edit) : undefined;
   // A request opens here only in the focused view.
   const opensRequest = isReleased("focused_view", page.navigation.released);
   const requestKey = opensRequest ? singleQuery(search.request) : undefined;
@@ -180,8 +186,8 @@ async function readKnowledgePage(params: Params, search: Search) {
         timeZone,
         standing: page.space,
         viewerPersonId: page.namespace.person_id,
-        focusRequestKey: requestKey,
-        includeAllOpen: reviewView,
+        focusRequestKey: editProposal ? singleQuery(search.record) : requestKey,
+        includeAllOpen: reviewView && !editProposal,
         stepUpReleased:
           isReleased("step_up", page.navigation.released) &&
           isReleased("short_links", page.navigation.released),
@@ -398,6 +404,12 @@ async function KnowledgePage({
           review={review}
           wayToChange={wayToChange}
           reviewMode={reviewMode}
+          editProposal={
+            reviewMode ? singleQuery(resolvedSearch.edit) : undefined
+          }
+          editRecord={singleQuery(resolvedSearch.record)}
+          editEntry={singleQuery(resolvedSearch.entry)}
+          editFrom={singleQuery(resolvedSearch.from)}
           focusedRequestKey={focusedRequestKey}
           today={today}
           needsTool={needsTool}

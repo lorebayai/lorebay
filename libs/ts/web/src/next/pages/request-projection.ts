@@ -33,7 +33,10 @@ import {
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
 import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
-import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import {
+  editedKnowledgeReceipt,
+  knowledgeBatchOutcome,
+} from "../../views/spaces/requests/knowledge-batch-receipt";
 
 const minute = 60_000;
 
@@ -419,6 +422,7 @@ function buildResolvedState(
           t("web.requests.channel.words", where),
           res.relay?.attribution ?? undefined,
         ),
+        editedKnowledgeReceipt(t, req.proposals),
         target?.state === "voided" &&
           !res.outcome_names_take_back &&
           !batch &&

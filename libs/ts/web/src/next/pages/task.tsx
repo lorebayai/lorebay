@@ -197,6 +197,7 @@ async function readTaskPage(
           page.space,
           focusedRaw,
           page.namespace.person_id,
+          { includeHeldEdits: true },
         )
           .then((review) =>
             withUnlisted(
@@ -213,6 +214,7 @@ async function readTaskPage(
               page.space,
               page.navigation,
               review,
+              "request",
             ),
           )
           .catch((error: unknown) => {

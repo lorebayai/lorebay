@@ -429,7 +429,29 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     const inbox = new InboxPage(session.page, web);
     await inbox.open(org.slug);
     await inbox.select("Checklist.md");
-    await inbox.revealAndDecide("Approve change");
+    const editsOnWeb = test.needs("surface.space_pages");
+    const approvedText = editsOnWeb
+      ? "# Release\n\nTag, announce, and archive the release notes."
+      : "# Release\n\nTag, announce, and archive.";
+    if (editsOnWeb) {
+      await session.page.getByText("Edit first", { exact: true }).click();
+      const field = await new KnowledgePage(session.page, web).write();
+      await field.fill(approvedText);
+      await session.page
+        .getByRole("button", { name: "Review my edits" })
+        .click();
+      await revealAndClick(session.page, "Approve with my edits");
+      await expect(
+        session.page.getByText("archive the release notes", { exact: false }),
+      ).toBeVisible();
+      await session.page.getByRole("button", { name: /Approved on/ }).click();
+      await expect(
+        session.page.getByText(/Edited by .+ before approving\./),
+      ).toBeVisible();
+      await inbox.open(org.slug);
+    } else {
+      await inbox.revealAndDecide("Approve change");
+    }
     await expect(
       session.page
         .locator("[data-queue-row]")
@@ -446,7 +468,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     await inbox.expectInAll("Notes.md", "Declined");
     expect(await showEntry(session, space, entry.key)).toMatchObject({
       version: current.version + 1,
-      content: "# Release\n\nTag, announce, and archive.",
+      content: approvedText,
     });
     expect(await showEntry(session, space, notes.key)).toMatchObject({
       version: notesCurrent.version,

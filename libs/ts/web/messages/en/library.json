@@ -173,6 +173,16 @@
     "ruleEditorUnapprovable": "Rule changes can’t be approved here yet."
   },
   "confirm": {
+    "reviewEdits": "Review my edits",
+    "approveEdits": "Approve with my edits",
+    "entryDetails": "Entry details",
+    "proposedBy": "Proposed by",
+    "editedDifference": "Difference from the version in force",
+    "proposalChanged": "The proposed change changed since you opened it",
+    "editsClosed": "This change is no longer waiting for your approval. Copy any text you want to keep.",
+    "editsOutdated": "A newer version of the entry was saved. Copy any text you want to keep.",
+    "continueApproval": "Continue to approval",
+    "approvalUnanswered": "The result of approving these edits didn’t come back. Try again.",
     "eraseTitle": "Erase for good?",
     "eraseReadOnly": "This entry is read-only.",
     "eraseProposalDescription": "{brand} erases the proposal’s text, rationale and difference. Its decision record stays.",

@@ -32,7 +32,10 @@ import type {
   InboxFilterChoices,
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import {
+  editedKnowledgeReceipt,
+  knowledgeBatchOutcome,
+} from "../../views/spaces/requests/knowledge-batch-receipt";
 import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
 import {
   spaceOnlyTarget,
@@ -568,7 +571,12 @@ export function resolutionOutcome(
     verb,
     actor: resolution.by?.name,
     answer,
-    channel: channelWords(t, resolution),
+    channel: [
+      channelWords(t, resolution),
+      editedKnowledgeReceipt(t, row.proposals),
+    ]
+      .filter(Boolean)
+      .join(" · "),
     message: resolution.by ? undefined : resolution.outcome,
   };
 }

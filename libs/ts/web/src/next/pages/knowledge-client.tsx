@@ -121,6 +121,7 @@ import {
   type Location,
 } from "../../views/spaces/knowledge/library/model";
 import { FocusedReview } from "../../views/spaces/knowledge/review/focused-review";
+import { ProposalConfirmation } from "../../views/spaces/knowledge/editor/proposal-confirmation";
 import { previewLibrary } from "../../views/spaces/knowledge/review/review-preview";
 import {
   knowledgeRootName,
@@ -178,6 +179,10 @@ export interface KnowledgeClientProps {
   wayToChange?: Awaited<ReturnType<typeof readWayToChange>>;
   reviewMode: boolean;
   focusedRequestKey?: string;
+  editProposal?: string;
+  editRecord?: string;
+  editEntry?: string;
+  editFrom?: string;
   today: string;
   needsTool: boolean;
   /** A host's line, above the page's own notices. */
@@ -194,9 +199,10 @@ type EditorSession = {
   draft: Draft;
   replacedRemoved?: { id: string; path?: string };
   pendingConflict?: KnowledgeConflict;
+  proposalHash?: string;
   beforeUsingLatest?: Pick<
     EditorSession,
-    "base" | "draft" | "version" | "pendingConflict"
+    "base" | "draft" | "version" | "pendingConflict" | "proposalHash"
   >;
   pendingRemoved?: { who?: string; date?: string };
 };
@@ -254,6 +260,10 @@ type BannerReceipt = {
 
 // Module state outlives navigation and sign-out, and paths can be reused.
 let pendingReceipt: { target: string; value: BannerReceipt } | undefined;
+
+function savePendingReceipt(receipt: typeof pendingReceipt) {
+  pendingReceipt = receipt;
+}
 
 function receiptPathKey(target: string): string {
   try {
@@ -361,7 +371,7 @@ type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
 };
 
 export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
-  const { scene, reviewMode, focusedRequestKey } = props;
+  const { scene, reviewMode, focusedRequestKey, editProposal } = props;
   return (
     <KnowledgeAddress
       key={viewStateKey(
@@ -369,7 +379,7 @@ export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
         scene.spaceId,
         address,
         reviewMode,
-        focusedRequestKey,
+        editProposal ?? focusedRequestKey,
       )}
       {...props}
     />
@@ -382,7 +392,22 @@ function KnowledgeAddress({
 }: Omit<KnowledgeClientProps, "address">) {
   const { knowledgeFocus } = useSpacePanelKept();
   const [held, setHeld] = useState(resolved);
-  const [editor, setEditor] = useState<EditorSession>();
+  const [editor, setEditor] = useState<EditorSession | undefined>(() => {
+    const change =
+      props.editProposal &&
+      props.review?.proposals
+        .flatMap(({ changes }) => changes)
+        .find(({ id }) => id === props.editProposal);
+    if (!change || !change.editable) return undefined;
+    return {
+      recordId: change.entryId,
+      creating: change.kind === "new",
+      version: 1,
+      base: change.editable.read,
+      draft: change.editable.read,
+      proposalHash: change.hash,
+    };
+  });
   // "away": the draft closed for another address. "back": it closed for this one, which may still be empty.
   const [leaving, setLeaving] = useState<"away" | "back">();
   const { replaced, kept, shown, gone, routeKey } = resolveKeptKnowledge(
@@ -439,6 +464,10 @@ function KnowledgeWorkspace({
   wayToChange,
   reviewMode,
   focusedRequestKey,
+  editProposal,
+  editRecord,
+  editEntry,
+  editFrom,
   today,
   needsTool,
   hostBanner,
@@ -525,6 +554,21 @@ function KnowledgeWorkspace({
       ),
     [allEntries, knowledgeBase, resolved.root],
   );
+  const editScope = { namespace: scene.namespace, space: scene.spaceSlug };
+  const editReview = review?.proposals.find(({ changes }) =>
+    changes.some(({ id }) => id === editProposal),
+  );
+  const editChange = editReview?.changes.find(({ id }) => id === editProposal);
+  const backToReview = `${knowledgeBase}?view=review${editReview && editRecord ? `&request=${encodeURIComponent(editRecord)}` : ""}`;
+  const originEntry = editEntry && entryUrlById.get(editEntry);
+  const editBack =
+    editFrom === "entry" && originEntry
+      ? `${originEntry}${editChange?.editable && editRecord ? `?request=${encodeURIComponent(editRecord)}` : ""}`
+      : editFrom === "inbox" && editRecord
+        ? `${spaceHref(webBase, "inbox", {})}?${new URLSearchParams({ namespace: scene.namespace, request: editRecord })}`
+        : editFrom === "request" && editReview && editRecord
+          ? spaceHref(webBase, "request", { ...editScope, key: editRecord })
+          : backToReview;
   const entryLinks = useMemo(
     () =>
       knowledgeLinks(resolved.root, knowledgeBase, availableEntries, {
@@ -574,6 +618,7 @@ function KnowledgeWorkspace({
   const [pendingLeave, setPendingLeave] = useState<PendingLeave | undefined>(
     undefined,
   );
+  const [editRefusal, setEditRefusal] = useState<string>();
   const [receipt, setReceipt] = useState<BannerReceipt | undefined>(() =>
     takeMatchingPendingReceipt(currentReceiptTarget),
   );
@@ -602,7 +647,7 @@ function KnowledgeWorkspace({
 
   useEffect(() => {
     if (pendingReceipt?.target === currentReceiptTarget) {
-      pendingReceipt = undefined;
+      savePendingReceipt(undefined);
     }
   }, [currentReceiptTarget, receipt]);
 
@@ -671,6 +716,7 @@ function KnowledgeWorkspace({
       return true;
     }
     setEditor(undefined);
+    if (editProposal) navigate(editBack);
     return false;
   });
 
@@ -706,10 +752,25 @@ function KnowledgeWorkspace({
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
-  const blocked =
-    editor && !canWrite
-      ? (readOnlyReason ?? t("web.library.client.writeLost"))
+  const editConflict =
+    editor?.proposalHash &&
+    editChange?.editable &&
+    editChange.hash !== editor.proposalHash
+      ? editChange.editable.read
       : undefined;
+  const editBlocked =
+    editProposal && (!editChange?.editable || !canWrite)
+      ? t(
+          editChange?.stale
+            ? "web.library.confirm.editsOutdated"
+            : "web.library.confirm.editsClosed",
+        )
+      : undefined;
+  const blocked =
+    editBlocked ??
+    (editor && !canWrite
+      ? (readOnlyReason ?? t("web.library.client.writeLost"))
+      : undefined);
   const contributor = role === "contributor";
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
@@ -745,7 +806,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setRemoveTarget(undefined);
   }
-  if (dialog === "publish" && blocked && !sendingPublish) {
+  if (dialog === "publish" && (blocked || editConflict) && !sendingPublish) {
     setDialog(undefined);
   }
   if (dialog === "restore" && !canWrite) {
@@ -874,7 +935,7 @@ function KnowledgeWorkspace({
     : undefined;
 
   function navigateToLocation(next: Location) {
-    pendingReceipt = undefined;
+    savePendingReceipt(undefined);
     const sameTarget =
       next.path.join("/") === resolved.path.join("/") &&
       next.entryId === currentEntry?.id;
@@ -972,25 +1033,28 @@ function KnowledgeWorkspace({
   }
 
   const inlineConfirmation =
-    !phone && (dialog === "publish" || dialog === "restore");
+    !phone && ((dialog === "publish" && !editProposal) || dialog === "restore");
   const editorActionsProps = editor && {
     phone,
     formId,
     spaceName,
     base: editor.base,
     draft: editor.draft,
-    contributor,
+    contributor: contributor && !editProposal,
+    submitLabel: editProposal
+      ? t("web.library.confirm.reviewEdits")
+      : undefined,
+    allowUnchanged: Boolean(editChange?.edited),
     restriction: blocked ?? impact.restriction,
-    conflict: Boolean(conflict),
+    conflict: Boolean(conflict || editConflict),
     removed: Boolean(removedEntry),
-    onClose: (dirty: boolean) => {
-      if (sendingPublish) return;
-      if (dirty) setDialog("discard");
-      else {
-        setEditor(undefined);
-      }
-    },
   };
+  function closeEditor(dirty: boolean) {
+    if (sendingPublish) return;
+    if (dirty) setDialog("discard");
+    else if (editProposal) leaveWithConfirm(editBack);
+    else setEditor(undefined);
+  }
   const historySelection =
     resolved.mode === "history"
       ? resolved.versions.find((item) => item.n === resolved.selected)
@@ -1079,15 +1143,15 @@ function KnowledgeWorkspace({
     entryId: string | undefined,
   ) {
     if (!next) {
-      pendingReceipt = undefined;
+      savePendingReceipt(undefined);
       return;
     }
     const target = receiptTarget(targetHref, entryId);
     if (target === currentReceiptTarget) {
-      pendingReceipt = undefined;
+      savePendingReceipt(undefined);
       setReceipt(next);
     } else {
-      pendingReceipt = { target, value: next };
+      savePendingReceipt({ target, value: next });
     }
   }
 
@@ -1214,10 +1278,10 @@ function KnowledgeWorkspace({
         );
         const message = failure?.message ?? notMeMessages.unavailable;
         if (!inReview && result.code !== "unavailable") {
-          pendingReceipt = {
+          savePendingReceipt({
             target: currentReceiptTarget,
             value: { tone: "warning", title: message },
-          };
+          });
         }
         return message;
       }
@@ -1302,10 +1366,10 @@ function KnowledgeWorkspace({
           return;
         }
         setTakeBackDialog(undefined);
-        pendingReceipt = {
+        savePendingReceipt({
           target: currentReceiptTarget,
           value: { tone: "warning", title: message },
-        };
+        });
         setReceipt({ tone: "warning", title: message });
         router.refresh();
         return;
@@ -1334,10 +1398,10 @@ function KnowledgeWorkspace({
         }
         attemptRef.current = undefined;
         setTakeBackDialog(undefined);
-        pendingReceipt = {
+        savePendingReceipt({
           target: currentReceiptTarget,
           value: { tone: "warning", title: notMeMessages.previewChanged },
-        };
+        });
         setReceipt({ tone: "warning", title: notMeMessages.previewChanged });
         router.refresh();
         return;
@@ -1415,9 +1479,151 @@ function KnowledgeWorkspace({
     }
   }
 
+  const chosenFolder =
+    editor?.proposalHash && resolveFolderSegments(t, editor.draft);
+  const editedPath =
+    chosenFolder && chosenFolder.ok
+      ? [
+          ...chosenFolder.segments,
+          editor.base.path?.split("/").at(-1) ?? "",
+        ].join("/")
+      : undefined;
+  const editedDraft =
+    editor && editedPath
+      ? { ...editor.draft, path: editedPath, rule: Boolean(editor.draft.rule) }
+      : undefined;
+  const patch =
+    editedDraft && editor
+      ? {
+          path:
+            editedDraft.path !== editor.base.path
+              ? editedDraft.path
+              : undefined,
+          name:
+            editedDraft.name !== editor.base.name
+              ? editedDraft.name
+              : undefined,
+          summary:
+            editedDraft.summary !== editor.base.summary
+              ? editedDraft.summary
+              : undefined,
+          content:
+            editedDraft.body !== editor.base.body
+              ? editedDraft.body
+              : undefined,
+        }
+      : undefined;
+  const marker = viewStateKey(
+    reader,
+    scene.namespaceId,
+    scene.spaceId,
+    editProposal,
+    editor?.proposalHash,
+    JSON.stringify(patch),
+  );
+
+  async function approveEditedProposal() {
+    const hash = editor?.proposalHash;
+    if (
+      !editProposal ||
+      !hash ||
+      !editedDraft ||
+      blocked ||
+      editConflict ||
+      publishingRef.current
+    )
+      return;
+    publishingRef.current = true;
+    setEditRefusal(undefined);
+    const fallback = t("web.library.confirm.approvalUnanswered");
+    try {
+      const result = await approveProposalAction({
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        reader,
+        proposal: editProposal,
+        hash,
+        idempotencyKey: idempotencyKeyFor(marker),
+        edit:
+          patch && Object.values(patch).some((value) => value !== undefined)
+            ? patch
+            : undefined,
+      });
+      if (!result.ok) {
+        setEditRefusal(refusalText(t, result) ?? fallback);
+        if (result.code === "knowledge.proposal_changed") router.refresh();
+        return;
+      }
+      const answer = result.value;
+      const removed = answer.removed ?? [];
+      const handoff =
+        answer.kind === "waiting" &&
+        isReleased("step_up", scene.navigation.released)
+          ? allowedRouteHref(
+              webBase,
+              scene.navigation,
+              answer.destination ?? undefined,
+              ["request_link", "step_up_link"],
+            )
+          : undefined;
+      if (answer.kind === "waiting" && (!handoff || removed.length > 0)) {
+        if (handoff)
+          setReceipt({
+            tone: "warning",
+            title: removed.join(" "),
+            backHref: handoff,
+            backLabel: t("web.library.confirm.continueApproval"),
+          });
+        else setEditRefusal([answer.detail, ...removed].join(" "));
+        router.refresh();
+        return;
+      }
+      await leaveBackStep();
+      releaseLeaveGuard();
+      skipUnloadRef.current = true;
+      setEditor(undefined);
+      if (answer.kind === "done" && answer.entryId) {
+        navigateToEntryTarget({
+          id: answer.entryId,
+          path: answer.path ?? answer.entryId,
+          removed,
+        });
+      } else navigate(handoff || editBack);
+    } catch (error) {
+      const answer = thrownWrite(error);
+      setEditRefusal(
+        ("messageKey" in answer ? refusalText(t, answer) : answer.message) ??
+          fallback,
+      );
+    } finally {
+      publishingRef.current = false;
+      setDialog(undefined);
+    }
+  }
+
+  const proposalConfirmation = dialog === "publish" &&
+    editReview &&
+    editChange?.editable &&
+    editedDraft &&
+    !blocked &&
+    !editConflict && (
+      <ProposalConfirmation
+        before={editChange.editable.before}
+        after={editedDraft}
+        mark={viewStateKey(marker, JSON.stringify(editChange.effects))}
+        author={editReview.person?.name ?? editReview.agent}
+        phone={phone}
+        close={() => {
+          setDialog(undefined);
+        }}
+        approve={approveEditedProposal}
+      />
+    );
+
   const confirmation:
     ReactElement<ComponentProps<typeof EntryConfirmation>> | undefined =
     dialog &&
+    (!editProposal || dialog === "discard") &&
     (editor || dialog === "restore" || (dialog === "remove" && removeTarget)) &&
     confirmationBaseDraft &&
     confirmationDraft ? (
@@ -1534,7 +1740,7 @@ function KnowledgeWorkspace({
             releaseLeaveGuard();
             if (nextLeave) {
               if ("href" in nextLeave) {
-                pendingReceipt = undefined;
+                savePendingReceipt(undefined);
                 skipUnloadRef.current = true;
                 setLeaving("away");
                 if (nextLeave.proceed) nextLeave.proceed();
@@ -1542,6 +1748,8 @@ function KnowledgeWorkspace({
               } else {
                 navigateToLocation(nextLeave);
               }
+            } else if (editProposal) {
+              navigate(editBack);
             }
             return undefined;
           }
@@ -1997,7 +2205,7 @@ function KnowledgeWorkspace({
                     : t("web.library.client.savedEarlier"),
               });
             } else {
-              pendingReceipt = undefined;
+              savePendingReceipt(undefined);
             }
             router.refresh();
             return undefined;
@@ -2031,6 +2239,7 @@ function KnowledgeWorkspace({
     notKeptVersion ||
     (olderVersion && entryHref) ||
     receipt ||
+    editRefusal ||
     copiedMessage ||
     manualCopy,
   );
@@ -2038,6 +2247,7 @@ function KnowledgeWorkspace({
   const spaceBanner = hasBanner ? (
     <>
       {hostBanner}
+      {editRefusal && <Notice tone="warning">{editRefusal}</Notice>}
       {notKeptVersion && (
         <Banner
           tone="neutral"
@@ -2182,6 +2392,20 @@ function KnowledgeWorkspace({
     : scene.navigation;
   function buildReviewContext(proposal: ReviewProposal): ReviewContext {
     return {
+      editHref: (change) => {
+        const binding = review?.bindings[change.id];
+        if (!canWrite || !change.editable || !binding) return;
+        const query = new URLSearchParams({
+          view: "review",
+          edit: change.id,
+          record: binding.requestId,
+        });
+        if (currentEntry) {
+          query.set("from", "entry");
+          query.set("entry", currentEntry.id);
+        }
+        return `${knowledgeBase}?${query}`;
+      },
       space: {
         name: spaceName,
         href: spaceHref(webBase, "space", {
@@ -2354,7 +2578,18 @@ function KnowledgeWorkspace({
     />
   );
 
-  if (reviewMode && review) {
+  if (editProposal && !editor) {
+    return (
+      <Notice tone="warning">
+        {editBlocked ?? t("web.library.confirm.editsClosed")}{" "}
+        <UiLink render={<Link href={editBack} />}>
+          {t("web.library.history.back")}
+        </UiLink>
+      </Notice>
+    );
+  }
+
+  if (reviewMode && review && !editProposal) {
     const reviewView = (
       <ReviewView
         {...scene}
@@ -2471,6 +2706,7 @@ function KnowledgeWorkspace({
 
   return (
     <>
+      {!phone && proposalConfirmation}
       {currentEntry && (
         <Opening
           namespace={scene.namespaceId}
@@ -2578,7 +2814,8 @@ function KnowledgeWorkspace({
                 )}
                 folders={folderOptions}
                 creating={editor.creating}
-                contributor={contributor}
+                contributor={contributor && !editProposal}
+                allowUnchanged={Boolean(editChange?.edited)}
                 blocked={blocked}
                 // TODO(#706): the write actions don't send the file.
                 canAttach={false}
@@ -2587,14 +2824,33 @@ function KnowledgeWorkspace({
                 impact={impact}
                 today={today}
                 conflict={
-                  conflict && {
-                    latest: latestParts(conflict),
-                    who: conflict.who,
-                    date: conflict.date,
-                  }
+                  editConflict
+                    ? {
+                        latest: editConflict,
+                        date: today,
+                        heading: t("web.library.confirm.proposalChanged"),
+                      }
+                    : conflict && {
+                        latest: latestParts(conflict),
+                        who: conflict.who,
+                        date: conflict.date,
+                      }
                 }
                 onResolveConflict={(keep) => {
                   setEditor((current) => {
+                    if (current && editConflict && editChange?.hash) {
+                      return {
+                        ...current,
+                        ...rebaseDraft(
+                          current.draft,
+                          current.base,
+                          editConflict,
+                          keep,
+                        ),
+                        proposalHash: editChange.hash,
+                        beforeUsingLatest: keep ? undefined : current,
+                      };
+                    }
                     if (!current?.pendingConflict) return current;
                     const { version, conflict } = current.pendingConflict;
                     return {
@@ -2676,15 +2932,23 @@ function KnowledgeWorkspace({
                 entryLinks={entryLinks}
                 actions={
                   editorActionsProps && (
-                    <EntryEditorActions {...editorActionsProps} />
+                    <EntryEditorActions
+                      {...editorActionsProps}
+                      onClose={closeEditor}
+                    />
                   )
                 }
-                overlay={phone ? confirmationPresence : undefined}
-                onBack={() =>
-                  editorActionsProps?.onClose(
-                    hasDraftChanges(editor.draft, editor.base),
-                  )
+                overlay={
+                  phone ? (
+                    <>
+                      {confirmationPresence}
+                      {proposalConfirmation}
+                    </>
+                  ) : undefined
                 }
+                onBack={() => {
+                  closeEditor(hasDraftChanges(editor.draft, editor.base));
+                }}
                 onDialog={(nextDialog) => {
                   if (publishingRef.current) return;
                   if (nextDialog === "publish" && blocked) return;
@@ -2696,6 +2960,10 @@ function KnowledgeWorkspace({
                     return;
                   }
                   if (nextDialog === "publish") {
+                    if (editor.proposalHash && !editedPath) {
+                      setEditRefusal(t("web.library.editor.invalidFolderName"));
+                      return;
+                    }
                     setPublishOutcome(undefined);
                     setPublishProposalKey(undefined);
                   }

@@ -853,6 +853,7 @@ export function FocusedReview({
   }
 
   const actions = {
+    editHref: context.editHref,
     held,
     decisions,
     phone,

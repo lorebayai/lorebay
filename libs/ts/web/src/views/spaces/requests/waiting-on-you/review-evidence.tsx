@@ -69,6 +69,11 @@ import {
 } from "../../knowledge/review/change-to-decide";
 import { TakeBack } from "../../knowledge/review/review-change-actions";
 import { redoLine } from "../../knowledge/review/review-model";
+import {
+  editFirstText,
+  heldEditText,
+} from "../../knowledge/review/review-text";
+import { editedByText } from "../../../../shell/knowledge-credit";
 import { ActionRow } from "./action-row";
 import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
@@ -970,6 +975,9 @@ export function KnowledgeProposal({
   const notMeWords = useNotMeMessages();
   const byHand = proposal.mine === "person";
   const open = proposal.state === "open";
+  const editHref = open && !suspended ? proposal.editHref : undefined;
+  const heldEditNotice =
+    sheet?.notice ?? (proposal.edited && open ? heldEditText(t) : undefined);
   const outdated = proposal.out_of_date || proposal.unfit;
   // Their own hand change is taken back, not declined, once it is out of date or someone else's to approve.
   const declines =
@@ -1057,7 +1065,9 @@ export function KnowledgeProposal({
                 t("web.requestReview.evidence.proposalState", {
                   state: proposal.state,
                 }),
-                proposal.decidedBy,
+                proposal.edited && proposal.decidedBy
+                  ? editedByText(t, proposal.decidedBy)
+                  : proposal.decidedBy,
                 proposal.rejectReason,
               ]
         }
@@ -1131,11 +1141,11 @@ export function KnowledgeProposal({
           )
         }
         notices={
-          sheet?.notice ||
+          heldEditNotice ||
           line ||
           (proposal.out_of_date && proposal.written_for !== null) ? (
             <>
-              {sheet?.notice && <Notice tone="info">{sheet.notice}</Notice>}
+              {heldEditNotice && <Notice tone="info">{heldEditNotice}</Notice>}
               {line ? (
                 <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
               ) : (
@@ -1340,7 +1350,7 @@ export function KnowledgeProposal({
           }}
         />
       ) : (
-        (approve || declines || takeBack) && (
+        (approve || editHref || declines || takeBack) && (
           <ActionRow sticky={Boolean(around && around.named !== false)}>
             {approve && (
               <ReadFirstButton
@@ -1355,6 +1365,11 @@ export function KnowledgeProposal({
               >
                 {t("web.requestReview.evidence.approveChange")}
               </ReadFirstButton>
+            )}
+            {editHref && (
+              <Button variant="secondary" render={<a href={editHref} />}>
+                {editFirstText(t)}
+              </Button>
             )}
             {takeBack && (
               <TakeBack

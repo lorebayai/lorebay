@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { Link } from "@lorebay/ui/link";
 import {
   isTextRead,
   ReadFirstButton,
@@ -21,6 +22,7 @@ import {
   ReasonForm,
 } from "../waiting-on-you/decision-reason";
 import { KnowledgeProposal } from "../waiting-on-you/review-evidence";
+import { editedByText } from "../../../../shell/knowledge-credit";
 import {
   initialCardState,
   type RuleStepUpCardState,
@@ -207,6 +209,7 @@ export function RuleStepUpView({
                   dateTime: change.decidedAt ?? undefined,
                 }}
               />
+              {change.edited && actor && <p>{editedByText(t, actor.name)}</p>}
             </section>
           );
         }
@@ -296,9 +299,19 @@ export function RuleStepUpView({
                       </figure>
                     ),
                     details: openerDetails,
-                    notice: change.edited
-                      ? t("web.requestStepUp.dialog.heldEditNotice")
-                      : undefined,
+                    notice: change.edited ? (
+                      <>
+                        {t("web.requestStepUp.dialog.heldEditNotice")}
+                        {change.editHref && !card.pending && (
+                          <>
+                            {" "}
+                            <Link render={<a href={change.editHref} />}>
+                              {t("web.requestStepUp.dialog.changeMyEdits")}
+                            </Link>
+                          </>
+                        )}
+                      </>
+                    ) : undefined,
                   }}
                   navigation={navigation}
                   spaceId={model.spaceId}

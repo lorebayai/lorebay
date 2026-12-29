@@ -31,6 +31,8 @@ import {
   type ReviewEdits,
   type ReviewProposal,
 } from "./review-model";
+import { editFirstText, heldEditText } from "./review-text";
+import { editedByText } from "../../../../shell/knowledge-credit";
 import css from "./focused-review.module.css";
 import { WithdrawnOutcome } from "./review-withdrawn";
 
@@ -133,6 +135,7 @@ export function ReviewChangeActions({
   onDecision,
   onMarkViewed,
   editOnApprove = true,
+  editHref,
   approveAll,
   onTakeBack,
   textKey,
@@ -165,6 +168,7 @@ export function ReviewChangeActions({
   onDecision: (change: ReviewChange, decision: Decision) => void;
   onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
+  editHref?: (change: ReviewChange) => string | undefined;
   approveAll: boolean;
   textKey?: string;
   onShowRest?: () => void;
@@ -187,6 +191,13 @@ export function ReviewChangeActions({
     );
   }
   if (decision && !readOnlyDecline) {
+    if (decision.edited) {
+      return (
+        <p className={css.outcome} role="status">
+          {editedByText(t, decision.recordedBy?.reviewer.name)}
+        </p>
+      );
+    }
     const destination =
       decision.destinationPath &&
       folderLabel(folders, decision.destinationPath);
@@ -355,6 +366,8 @@ export function ReviewChangeActions({
     !ownParty && !change.unapprovable && !change.noApproveDecision;
   const showMarkViewed =
     approveAll && !phone && !ownParty && !single && !viewed;
+  const editor =
+    showApprove && !mustView && !held ? editHref?.(change) : undefined;
   const hasButtons =
     showApprove || canEdit || Boolean(takeBack) || declines || showMarkViewed;
 
@@ -362,6 +375,7 @@ export function ReviewChangeActions({
 
   return (
     <div className={css.outcomes}>
+      {change.edited && <p role="status">{heldEditText(t)}</p>}
       {showUnapprovable && <UnapprovableRule />}
       {hasButtons && (
         <ActionRow>
@@ -384,17 +398,23 @@ export function ReviewChangeActions({
                 : t("web.knowledge.reviewActions.approve")}
             </ReadFirstButton>
           )}
-          {canEdit && (
-            <Button
-              ref={editTrigger}
-              size={actionSize}
-              disabled={mustView || held}
-              onClick={() => {
-                onOpenForm("edit");
-              }}
-            >
-              {t("web.knowledge.reviewActions.edit")}
+          {editor ? (
+            <Button size={actionSize} render={<a href={editor} />}>
+              {editFirstText(t)}
             </Button>
+          ) : (
+            canEdit && (
+              <Button
+                ref={editTrigger}
+                size={actionSize}
+                disabled={mustView || held}
+                onClick={() => {
+                  onOpenForm("edit");
+                }}
+              >
+                {t("web.knowledge.reviewActions.edit")}
+              </Button>
+            )
           )}
           {takeBack}
           {declines && decline}

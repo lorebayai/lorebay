@@ -122,6 +122,7 @@ const proposer = z.discriminatedUnion("kind", [
 export const knowledgeProposalReview = requestKnowledgeReview
   .extend({
     request: linked,
+    edited: z.boolean().optional(),
     entry: linked.extend({ path: z.string() }),
     proposed_by: z.intersection(proposer, z.object({ for: named, at: time })),
     revised_at: time.optional(),
@@ -271,6 +272,8 @@ export type DecisionReview =
       kind: "knowledge";
       proposals: (KnowledgeReview & {
         complete: boolean;
+        canEdit?: boolean;
+        editHref?: string;
         previousBody?: string;
         decidedBy?: string;
         takenBackBy?: string;
