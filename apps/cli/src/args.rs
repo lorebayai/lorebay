@@ -1987,7 +1987,7 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
-    /// Ask a quiet task's agent sponsor a question.
+    /// Ask the sponsor of a working or failed task's agent a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
