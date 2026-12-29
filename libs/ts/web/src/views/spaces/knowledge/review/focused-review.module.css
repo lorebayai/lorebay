@@ -55,8 +55,11 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+/* Room inside the scroll area for a focus ring at its edge, which it would otherwise clip. */
 .footScroll {
   max-block-size: calc(60dvh - 2 * var(--space-md));
+  margin: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs);
 }
 
 .head {
