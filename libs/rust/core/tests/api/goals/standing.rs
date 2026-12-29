@@ -769,3 +769,51 @@ async fn standing_health_history_uses_the_due_time_for_silence() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn standing_health_history_ignores_post_due_updates_and_missing_outcomes() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(3600);
+        let mut late = report(GoalHealthValue::OffTrack);
+        late.headline = Some("Grace update".into());
+        send(&state, &f.agent, late).await.unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.starts_with("Update due"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(DAY + 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.starts_with("Update due"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}

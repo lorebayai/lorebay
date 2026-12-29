@@ -313,6 +313,10 @@ impl LoadedFacts {
         self.reset_times.get(&goal).copied()
     }
 
+    pub(super) fn update(&self, goal: Uuid) -> Option<&space_goal_update::Model> {
+        self.updates.get(&goal)
+    }
+
     pub(super) fn snapshot_due(&self, goal: Uuid, now: DateTime<Utc>) -> bool {
         super::periods::snapshot_boundary(self.periods.get(&goal).map_or(&[][..], Vec::as_slice))
             .is_some_and(|at| at <= now)
@@ -405,7 +409,10 @@ pub(super) fn apply_periods(
             .or(ready.then_some(GoalHealthValue::OnTrack));
         let missed = active.iter().rev().find(|p| p.outcome.is_some());
         if rest_until.is_none_or(|until| now >= until)
-            && let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
+            && let Some(period) = missed.filter(|p| {
+                p.outcome.as_deref() == Some("missing")
+                    && p.ended_at.is_some_and(|end| end <= now)
+            })
             && latest.is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
             && update.is_none_or(|u| Some(u.created_at) < period.ended_at)
         {
@@ -471,14 +478,17 @@ async fn load_facts_with(
     {
         periods.entry(period.goal_id).or_default().push(period);
     }
-    let updates = crate::repository::GoalUpdateRepository::builder()
+    let update_repo = crate::repository::GoalUpdateRepository::builder()
         .connection(tx)
-        .build()
-        .latest_for(&ids)
-        .await?
-        .into_iter()
-        .map(|u| (u.goal_id, u))
-        .collect();
+        .build();
+    let updates = if historical {
+        update_repo.latest_through(&ids, now).await?
+    } else {
+        update_repo.latest_for(&ids).await?
+    }
+    .into_iter()
+    .map(|u| (u.goal_id, u))
+    .collect();
     let reset_times = check_reset_times(tx, &pairs).await?;
     let rests = if historical {
         super::requests::rest_until_at(tx, &terms, &ids, now).await?
