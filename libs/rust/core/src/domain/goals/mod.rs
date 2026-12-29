@@ -59,7 +59,6 @@ pub use propose::{
 };
 pub(crate) use propose_change::authorize_change_proposal_repeat;
 pub use propose_change::{ProposedGoalChange, ProposedGoalCheckChange, propose_goal_change};
-pub(in crate::domain) use pursuit::mark_member_departure_reason;
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };

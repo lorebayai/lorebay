@@ -245,9 +245,3 @@ work-end-task-canceled = not needed: { $task } was canceled
 work-end-wont-do = { $agent } won't do this
 
 core-feed-former-member = { $name } · former member
-core-feed-task-ended-departure = { $agent } stopped working · disconnected by Lorebay
-core-feed-task-ended-departure-plain = Stopped working · disconnected by Lorebay
-core-feed-task-canceled-departure = Canceled · { $agent } · disconnected by Lorebay
-core-feed-task-canceled-departure-reason = Canceled · { $agent } · disconnected by Lorebay · "{ $reason }"
-core-feed-task-canceled-departure-plain = Canceled · disconnected by Lorebay
-core-feed-task-canceled-departure-plain-reason = Canceled · disconnected by Lorebay · "{ $reason }"

@@ -624,8 +624,6 @@ fn change_values(event: &Event) -> Value {
         "finding_id",
         "plan_id",
         "agent_id",
-        "cause",
-        "departure",
         "from",
         "to",
         "headline",
@@ -641,11 +639,6 @@ fn change_values(event: &Event) -> Value {
     .collect();
     if event.kind == "member.left" {
         values.insert("left".into(), json!(true));
-    }
-    if !values.contains_key("agent_id")
-        && let Some(agent_id) = id(event, "agent")
-    {
-        values.insert("agent_id".into(), json!(agent_id));
     }
     Value::Object(values)
 }
@@ -694,18 +687,7 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
                 | "failed"
                 | "passed"
         ))?),
-        "edited" | "relayed" | "departure" => json!(input.as_bool()?),
-        "cause" => json!(input.as_str().filter(|value| matches!(
-            *value,
-            "person_left"
-                | "person_removed"
-                | "sponsor_left"
-                | "sponsor_removed"
-                | "sponsor_role_changed"
-                | "agent_disconnected"
-                | "agent_removed"
-                | "space_archived"
-        ))?),
+        "edited" | "relayed" => json!(input.as_bool()?),
         "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
         "action" => json!(
             input

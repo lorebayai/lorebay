@@ -147,7 +147,9 @@ impl Pursuit {
         catalogs: &lorebay_messages::Catalogs,
     ) -> Option<GoalReleased> {
         let at = self.row.ended_at?;
-        let reason = self.released_reason(catalogs)?;
+        let reason = StoredReason::pursuit(&self.row)?
+            .message(catalogs)
+            .english();
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             agent: PersonRef {
                 id: self.agent.id,
@@ -165,12 +167,6 @@ impl Pursuit {
             reason_values: self.row.end_reason_values.clone(),
             at: api_time(at),
         })
-    }
-
-    fn released_reason(&self, catalogs: &lorebay_messages::Catalogs) -> Option<String> {
-        let stored = StoredReason::pursuit(&self.row)?;
-        let marked = mark_member_departure_reason(stored, &self.sponsor, self.sponsor_former);
-        Some(marked.message(catalogs).english())
     }
 }
 
@@ -848,16 +844,6 @@ pub(super) async fn end_pursuits(
     groups: &BTreeMap<&StoredReason, Vec<&space_goal_pursuit::Model>>,
     now: DateTime<Utc>,
 ) -> Result<(), DbErr> {
-    end_pursuits_with(write, tenant, groups, now, false).await
-}
-
-async fn end_pursuits_with(
-    write: &mut Write<'_>,
-    tenant: &str,
-    groups: &BTreeMap<&StoredReason, Vec<&space_goal_pursuit::Model>>,
-    now: DateTime<Utc>,
-    departure: bool,
-) -> Result<(), DbErr> {
     let ids = groups
         .iter()
         .map(|(&reason, rows)| (reason, rows.iter().map(|row| row.id).collect()))
@@ -869,47 +855,17 @@ async fn end_pursuits_with(
         .await?;
     let operation = release_operation(write);
     for row in groups.values().flatten() {
-        let mut metadata = BTreeMap::from([("agent_id".into(), json!(row.agent_id))]);
-        if departure {
-            metadata.insert("departure".into(), json!(true));
-        }
         write.record_kind_metadata(
             operation,
             GOAL_PURSUIT_RELEASED,
             tenant,
             (
                 vec![object_refs("goal", row.goal_id, Some(row.space_id))],
-                metadata,
+                [("agent_id".into(), json!(row.agent_id))].into(),
             ),
         );
     }
     Ok(())
-}
-
-/// Formats a member-departure stored reason with the subject's current former-member mark.
-pub(in crate::domain) fn mark_member_departure_reason(
-    reason: StoredReason,
-    sponsor_name: &str,
-    sponsor_former: bool,
-) -> StoredReason {
-    if !sponsor_former {
-        return reason;
-    }
-    match reason {
-        StoredReason::Coded { code, mut values }
-            if matches!(
-                code.as_str(),
-                "work_end.member_left" | "work_end.member_removed" | "work_end.member_removed_by"
-            ) =>
-        {
-            values.insert(
-                "name".into(),
-                json!(format!("{sponsor_name} · former member")),
-            );
-            StoredReason::Coded { code, values }
-        }
-        other => other,
-    }
 }
 
 // A Host's job ends memberships under no operation of its own.
@@ -935,7 +891,7 @@ pub(in crate::domain) async fn end_departed_pursuits(
         groups.entry(reason).or_default().push(pursuit);
     }
     let now = stored_time(write.now_millis()?)?.to_utc();
-    end_pursuits_with(write, tenant, &groups, now, true).await?;
+    end_pursuits(write, tenant, &groups, now).await?;
     let ended: HashMap<_, _> = pursuits
         .iter()
         .map(|row| {

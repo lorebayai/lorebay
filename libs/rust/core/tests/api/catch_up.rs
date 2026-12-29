@@ -3867,16 +3867,16 @@ async fn assert_departure_feed(fixture: &Fixture, canceled_key: &str) {
         "sam · former member was removed"
     );
     let goal_dep = find_line(&page.items, |l| l.text.contains("G-1"));
-    assert!(goal_dep.actor.is_none(), "{goal_dep:?}");
-    assert_eq!(
-        goal_dep.text,
-        "sam · former member's Harbor stopped working on G-1 · disconnected by Lorebay"
-    );
+    let dep_actor = goal_dep.actor.as_ref().expect("agent actor on goal_ended");
+    assert_eq!(dep_actor.kind, "agent");
+    assert_eq!(dep_actor.name, "Harbor");
+    assert!(dep_actor.sponsor.as_ref().unwrap().former);
+    assert_eq!(goal_dep.text, "Stopped working on G-1");
     let goal_manual = find_line(&page.items, |l| l.text.contains("G-2"));
-    assert_eq!(
-        goal_manual.actor.as_ref().unwrap().id,
-        uid(owner.person_id())
-    );
+    let manual_actor = goal_manual.actor.as_ref().expect("agent actor on G-2");
+    assert_eq!(manual_actor.kind, "agent");
+    assert_eq!(manual_actor.name, "Beacon");
+    assert!(!manual_actor.sponsor.as_ref().unwrap().former);
     assert_eq!(goal_manual.text, "Stopped working on G-2");
     let task_cancel = find_line(&page.items, |l| {
         l.records
@@ -3884,14 +3884,10 @@ async fn assert_departure_feed(fixture: &Fixture, canceled_key: &str) {
             .any(|r| r.key.as_deref() == Some(canceled_key))
     });
     assert!(task_cancel.actor.is_none(), "{task_cancel:?}");
-    for expected in [
-        "Canceled",
-        "sam · former member's Harbor",
-        "disconnected by Lorebay",
-        "sam · former member was removed from",
-    ] {
-        assert!(task_cancel.text.contains(expected), "{}", task_cancel.text);
-    }
+    assert_eq!(
+        task_cancel.text,
+        "Canceled · sam was removed from Team by alice"
+    );
     let filtered = list_feed(
         &fixture.state,
         owner,

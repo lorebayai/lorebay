@@ -130,9 +130,9 @@ async fn request_list_marks_only_outdated_proposals() {
         )
     );
     let listed = person_request_json(&server, &["list", "--space", &space]).await;
-    assert!(listed[0]["waits_on"].is_null());
-    assert!(listed[1]["waits_on"].is_object());
-    assert!(listed[2]["waits_on"].is_object());
+    assert_eq!(listed[0]["waits_on"]["name"], server.username);
+    assert_eq!(listed[1]["waits_on"]["name"], server.username);
+    assert_eq!(listed[2]["waits_on"]["name"], server.username);
     assert!(listed[0]["proposals"][0].get("outdated").is_none());
     assert_eq!(listed[1]["proposals"][0]["outdated"], false);
     assert_eq!(listed[2]["proposals"][0]["outdated"], true);

@@ -373,9 +373,8 @@ async fn pursuit_ends_when_its_agent_loses_access() {
                 "agent_viewer" => format!("Agent{number} became a Viewer of Team"),
                 "sponsor_viewer" | "sponsor_capped" => format!("{name} became a Viewer of Team"),
                 "disconnected" | "agent_removed" => "disconnected by alice".into(),
-                "sponsor_left" => format!("{name} was removed from Team by alice"),
-                "sponsor_removed" => {
-                    format!("{name} · former member was removed from Team by alice")
+                "sponsor_left" | "sponsor_removed" => {
+                    format!("{name} was removed from Team by alice")
                 }
                 _ => "disconnected by Lorebay".into(),
             };

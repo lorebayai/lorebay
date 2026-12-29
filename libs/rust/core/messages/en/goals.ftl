@@ -230,8 +230,6 @@ core-feed-request-answered = { $verb } { $title }
 core-feed-request-answered-plain = { $verb } a request
 core-feed-goal-started = Started working on { $goal }
 core-feed-goal-ended = Stopped working on { $goal }
-core-feed-goal-ended-departure = { $agent } stopped working on { $goal } · disconnected by Lorebay
-core-feed-goal-ended-departure-plain = Stopped working on { $goal } · disconnected by Lorebay
 core-feed-goal-health =
     { $direction ->
         [now] Now { $health ->

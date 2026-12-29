@@ -1629,7 +1629,7 @@ impl RequestProjection<'_> {
             requester_agent_name: row
                 .requester_agent_id
                 .and_then(|id| self.agents.get(row.space_id, id).cloned()),
-            waits_on: self.pending_waits_on(row)?,
+            waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
             target: self.target(row, &proposals),
             proposals,
             assignments: history,
@@ -1637,17 +1637,6 @@ impl RequestProjection<'_> {
             opened_by: row.opened_by,
             achievement_title: self.achievement_title(row),
         })
-    }
-
-    fn pending_waits_on(
-        &self,
-        row: &space_person_request::Model,
-    ) -> Result<Option<PersonRequestPerson>, PersonRequestError> {
-        (row.status == "pending")
-            .then_some(row.waits_on)
-            .flatten()
-            .map(|id| person(self.names, id))
-            .transpose()
     }
 
     fn taken_back_decisions(
