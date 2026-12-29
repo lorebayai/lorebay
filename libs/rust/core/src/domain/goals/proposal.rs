@@ -106,28 +106,16 @@ pub(super) fn waiting(row: &space_person_request::Model, owner: crate::PersonRef
 }
 
 pub(super) fn lines(goal: &super::Goal) -> Vec<String> {
-    let text = |t: &super::GoalText| {
-        t.parts
-            .iter()
-            .map(|p| match p {
-                super::GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
-                super::GoalTextPart::Inferred { inferred } => inferred.as_str(),
-            })
-            .collect::<String>()
-    };
     let mut lines = vec![
         format!("Title: {}", goal.title),
-        format!("Outcome: {}", text(&goal.terms.outcome)),
+        format!("Outcome: {}", plain_text(&goal.terms.outcome)),
     ];
     if let Some(constraints) = &goal.terms.constraints {
-        lines.push(format!("Constraints: {}", text(constraints)));
+        lines.push(format!("Constraints: {}", plain_text(constraints)));
     }
-    lines.extend(
-        goal.terms
-            .checks
-            .iter()
-            .map(|check| format!("{}: {}", check.key, text(&check.wording))),
-    );
+    for check in &goal.terms.checks {
+        proposal_check_lines(&mut lines, check);
+    }
     lines.push(format!(
         "Due: {}",
         goal.terms.deadline.as_deref().unwrap_or_default()
@@ -140,9 +128,51 @@ pub(super) fn lines(goal: &super::Goal) -> Vec<String> {
         goal.terms
             .gates
             .iter()
-            .map(|gate| format!("Ask {}: {}", gate.person.name, text(&gate.wording))),
+            .map(|gate| format!("Ask {}: {}", gate.person.name, plain_text(&gate.wording))),
     );
     lines
+}
+
+fn plain_text(text: &super::GoalText) -> String {
+    text.parts
+        .iter()
+        .map(|part| match part {
+            super::GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
+            super::GoalTextPart::Inferred { inferred } => inferred.as_str(),
+        })
+        .collect()
+}
+
+fn proposal_check_lines(lines: &mut Vec<String>, check: &super::GoalCheck) {
+    lines.push(format!("{}: {}", check.key, plain_text(&check.wording)));
+    if let Some(evidence) = &check.evidence_needed {
+        lines.push(format!("{} evidence: {}", check.key, plain_text(evidence)));
+    }
+    match check.kind {
+        super::GoalCheckKind::PassFail => {}
+        super::GoalCheckKind::Target => {
+            lines.push(format!("{} kind: target", check.key));
+            if let Some(target) = &check.target {
+                let direction = match target.direction {
+                    super::GoalDirection::AtLeast => "at_least",
+                    super::GoalDirection::AtMost => "at_most",
+                };
+                lines.push(format!(
+                    "{} target: {}: {} → {} {} ({direction})",
+                    check.key, target.name, target.baseline, target.target, target.unit
+                ));
+            }
+        }
+        super::GoalCheckKind::Judgment => {
+            lines.push(format!("{} kind: judgment", check.key));
+            if let Some(decider) = &check.decider {
+                lines.push(format!(
+                    "{} decider: {} ({})",
+                    check.key, decider.name, decider.id
+                ));
+            }
+        }
+    }
 }
 
 pub(super) async fn views(
