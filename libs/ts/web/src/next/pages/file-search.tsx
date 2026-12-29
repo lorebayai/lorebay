@@ -3,7 +3,7 @@
 import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -120,9 +120,7 @@ export function searchHitMeta(
     match.version !== file.version;
   const primary: string[] = [];
   const secondary: string[] = [];
-  if (match.place === "key") {
-    primary.push(file.key);
-  }
+  if (match.place === "key") primary.push(file.key);
   primary.push(matchPlaceLabel(t, match));
   if (olderMatch && file.version !== undefined) {
     secondary.push(
@@ -153,7 +151,6 @@ export function searchHitMeta(
 }
 
 interface SearchState {
-  readonly requestId: string;
   readonly requestKey: string;
   readonly status: FileSearchStatus;
   readonly groups: readonly FileHitGroup[];
@@ -178,15 +175,12 @@ type FetchOutcome =
 async function fetchSearchPage(
   url: string,
   signal: AbortSignal,
-  onRefused: (key: string) => void,
-  refusedKey: string,
+  onRefused: () => void,
 ): Promise<FetchOutcome> {
   try {
     const response = await fetch(url, { signal, cache: "no-store" });
     if (signal.aborted) return { kind: "aborted" };
-    if (response.status === 401 || response.status === 404) {
-      onRefused(refusedKey);
-    }
+    if (response.status === 401 || response.status === 404) onRefused();
     if (response.status !== 200) {
       return { kind: "error", status: navigator.onLine ? "failed" : "offline" };
     }
@@ -198,30 +192,21 @@ async function fetchSearchPage(
   }
 }
 
+/** Searches task files by `(words, task, order)`; any change, hide, return, or Back clears hits and reloads. */
 export function useFileSearch({
   baseUrl,
   namespaceId,
   spaceId,
   task,
-  name,
-  canonicalName,
   enabled,
-  invalidated,
-  revision,
   panelOpen,
-  onClearWords,
 }: {
   baseUrl: string;
   namespaceId: string;
   spaceId: string;
   task?: string;
-  name?: string;
-  canonicalName?: string;
   enabled: boolean;
-  invalidated?: boolean;
-  revision: unknown;
   panelOpen: boolean;
-  onClearWords?: () => void;
 }) {
   const searchParams = useSearchParams();
   const addressQuery = enabled ? capQuery(searchParams.get("q") ?? "") : "";
@@ -247,96 +232,93 @@ export function useFileSearch({
 
   const effectiveSort: FileSearchSort = sort === "newest" ? "newest" : "best";
   const trimmed = query.trim();
-  const searching = enabled && !invalidated && trimmed.length > 0;
+  const searching = enabled && trimmed.length > 0;
   const requestKey = `${baseUrl}?${new URLSearchParams({
     namespace: namespaceId,
     space: spaceId,
     ...(task && { task }),
-    ...(name && { name }),
     q: trimmed,
     sort: effectiveSort,
   }).toString()}`;
 
-  const [epoch, setEpoch] = useState(0);
+  const [reload, setReload] = useState(0);
   const [state, setState] = useState<SearchState>();
-  const [hiddenCleared, setHiddenCleared] = useState(false);
-  const requestId = `${requestKey}#${String(epoch)}`;
-  const activeIdRef = useRef(requestId);
+  const activeKeyRef = useRef(requestKey);
   const firstTimerRef = useRef<number>(undefined);
   const firstControllerRef = useRef<AbortController>(undefined);
   const pageControllerRef = useRef<AbortController>(undefined);
-  const pendingPageRef = useRef<string>(undefined);
   const refusedRef = useRef<string>(undefined);
-  const skipDelayRef = useRef(false);
+  const immediateRef = useRef(false);
   const delayMs = useWebSettings().forms.searchDelayMs;
   const refresh = useAppRefresh();
 
-  const onRefused = (key: string) => {
-    if (refusedRef.current === key) return;
-    refusedRef.current = key;
-    refresh();
-  };
+  const onRefused = useCallback(
+    (key: string) => {
+      if (refusedRef.current === key) return;
+      refusedRef.current = key;
+      refresh();
+    },
+    [refresh],
+  );
 
-  const stopRequests = () => {
+  const stopAll = () => {
     window.clearTimeout(firstTimerRef.current);
     firstTimerRef.current = undefined;
     firstControllerRef.current?.abort();
     firstControllerRef.current = undefined;
     pageControllerRef.current?.abort();
     pageControllerRef.current = undefined;
-    pendingPageRef.current = undefined;
   };
 
-  // Clear sensitive snippets and cancel all pending requests on tab hide; recheck on return.
   useEffect(() => {
     if (!enabled) return;
     const hide = () => {
-      activeIdRef.current = "";
-      stopRequests();
+      activeKeyRef.current = "";
+      stopAll();
       flushSync(() => {
         setState(undefined);
-        setHiddenCleared(true);
       });
     };
-    const resume = () => {
+    const restart = () => {
       if (document.visibilityState === "hidden") return;
-      skipDelayRef.current = true;
-      setEpoch((value) => value + 1);
+      stopAll();
+      immediateRef.current = true;
+      setState(undefined);
+      setReload((count) => count + 1);
     };
-    // Keep same-panel Back untouched; only tab hide/return clears and rechecks.
-    return watchReadReturn(hide, resume, () => {});
+    const stopWatch = watchReadReturn(hide, restart);
+    window.addEventListener("popstate", restart);
+    return () => {
+      stopWatch();
+      window.removeEventListener("popstate", restart);
+    };
   }, [enabled]);
 
   useEffect(() => {
-    activeIdRef.current = requestId;
-    stopRequests();
+    activeKeyRef.current = requestKey;
+    stopAll();
     if (!searching || document.visibilityState === "hidden") return;
 
     const controller = new AbortController();
     firstControllerRef.current = controller;
-    const wait = skipDelayRef.current ? 0 : delayMs;
-    skipDelayRef.current = false;
-    const askedId = requestId;
+    const wait = immediateRef.current ? 0 : delayMs;
+    immediateRef.current = false;
+    const askedKey = requestKey;
 
     const run = async () => {
       const result = await fetchSearchPage(
         requestKey,
         controller.signal,
-        (key) => {
-          if (refusedRef.current === key) return;
-          refusedRef.current = key;
-          refresh();
+        () => {
+          onRefused(askedKey);
         },
-        requestKey,
       );
-      if (result.kind === "aborted" || activeIdRef.current !== askedId) {
+      if (result.kind === "aborted" || activeKeyRef.current !== askedKey) {
         return;
       }
       if (result.kind === "error") {
-        setHiddenCleared(false);
         setState({
-          requestId: askedId,
-          requestKey,
+          requestKey: askedKey,
           status: result.status,
           groups: [],
           matches: [],
@@ -344,10 +326,8 @@ export function useFileSearch({
         });
         return;
       }
-      setHiddenCleared(false);
       setState({
-        requestId: askedId,
-        requestKey,
+        requestKey: askedKey,
         status: "ready",
         groups: result.data.items,
         matches: result.data.matches,
@@ -356,19 +336,15 @@ export function useFileSearch({
     };
 
     firstTimerRef.current = window.setTimeout(() => void run(), wait);
-    return () => {
-      stopRequests();
-    };
-  }, [searching, requestId, requestKey, revision, delayMs, refresh]);
+    return stopAll;
+  }, [searching, requestKey, reload, delayMs, onRefused]);
 
   function writeAddress(nextQuery: string, nextSort: FileSearchOrder) {
     if (!enabled || panelOpen) return;
     const address = new URL(window.location.href);
-    if (canonicalName && canonicalName !== address.searchParams.get("name")) {
-      address.searchParams.set("name", canonicalName);
-    }
     if (nextQuery.trim()) {
       address.searchParams.set("q", nextQuery);
+      address.searchParams.delete("name");
       if (nextSort === "newest") address.searchParams.set("sort", "newest");
       else address.searchParams.delete("sort");
     } else {
@@ -382,103 +358,77 @@ export function useFileSearch({
   function setQuery(typed: string) {
     const next = capQuery(typed);
     setQueryState(next);
-    setEpoch((value) => value + 1);
-    if (!next.trim()) {
-      setState(undefined);
-      onClearWords?.();
-    }
+    setState(undefined);
     writeAddress(next, sort);
   }
 
   function setSort(next: FileSearchOrder) {
     setSortState(next);
-    setEpoch((value) => value + 1);
+    setState(undefined);
     writeAddress(query, next);
   }
 
   function retry() {
     if (!searching) return;
-    skipDelayRef.current = true;
+    immediateRef.current = true;
     setState(undefined);
-    setEpoch((value) => value + 1);
+    setReload((count) => count + 1);
   }
 
   async function loadMore() {
-    if (!searching || !state || state.requestId !== requestId) return;
+    if (!searching || state?.requestKey !== requestKey) return;
     const cursor = state.nextCursor;
-    const askedId = requestId;
-    const token = `${askedId}:${cursor ?? ""}`;
-    if (!cursor || pendingPageRef.current === token) return;
-    pendingPageRef.current = token;
+    if (!cursor) return;
+    const askedKey = requestKey;
     pageControllerRef.current?.abort();
     const controller = new AbortController();
     pageControllerRef.current = controller;
     setState((prev) =>
-      prev?.requestId === askedId && prev.nextCursor === cursor
+      prev?.requestKey === askedKey && prev.nextCursor === cursor
         ? { ...prev, paging: "loading" }
         : prev,
     );
-    const pageUrl = new URL(requestKey);
+    const pageUrl = new URL(askedKey);
     pageUrl.searchParams.set("cursor", cursor);
-    try {
-      const result = await fetchSearchPage(
-        pageUrl.href,
-        controller.signal,
-        onRefused,
-        requestKey,
-      );
-      if (
-        result.kind === "aborted" ||
-        activeIdRef.current !== askedId ||
-        pendingPageRef.current !== token
-      ) {
-        return;
-      }
-      if (result.kind === "error") {
-        setState((prev) =>
-          prev?.requestId === askedId && prev.nextCursor === cursor
-            ? { ...prev, paging: result.status }
-            : prev,
-        );
-        return;
-      }
+    const result = await fetchSearchPage(
+      pageUrl.href,
+      controller.signal,
+      () => {
+        onRefused(askedKey);
+      },
+    );
+    if (result.kind === "aborted" || activeKeyRef.current !== askedKey) return;
+    if (result.kind === "error") {
       setState((prev) =>
-        prev?.requestId === askedId && prev.nextCursor === cursor
-          ? {
-              ...prev,
-              status: "ready",
-              groups: mergeFileGroups(prev.groups, result.data.items),
-              matches: result.data.matches,
-              nextCursor: result.data.next_cursor,
-              paging: undefined,
-            }
+        prev?.requestKey === askedKey && prev.nextCursor === cursor
+          ? { ...prev, paging: result.status }
           : prev,
       );
-    } finally {
-      if (pendingPageRef.current === token) {
-        pendingPageRef.current = undefined;
-      }
+      return;
     }
+    setState((prev) =>
+      prev?.requestKey === askedKey && prev.nextCursor === cursor
+        ? {
+            ...prev,
+            status: "ready",
+            groups: mergeFileGroups(prev.groups, result.data.items),
+            matches: result.data.matches,
+            nextCursor: result.data.next_cursor,
+            paging: undefined,
+          }
+        : prev,
+    );
   }
 
-  const current =
-    !invalidated && state?.requestId === requestId ? state : undefined;
+  const current = state?.requestKey === requestKey ? state : undefined;
   const status: FileSearchStatus = !searching
     ? "ready"
     : current
       ? current.status
       : "loading";
   const failedOrOffline = status === "failed" || status === "offline";
-  const groups =
-    invalidated || hiddenCleared || failedOrOffline
-      ? []
-      : current
-        ? current.groups
-        : (state?.groups ?? []);
-  const matches =
-    invalidated || hiddenCleared || failedOrOffline || !current
-      ? []
-      : current.matches;
+  const groups = failedOrOffline || !current ? [] : current.groups;
+  const matches = failedOrOffline || !current ? [] : current.matches;
 
   return {
     query,

@@ -5,6 +5,11 @@ import { ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "../../../primitives/disclosure";
 import { IconButton } from "../../../primitives/icon-button";
 import {
   Menu,
@@ -43,6 +48,7 @@ export interface FileListRowProps {
   id: string;
   title: string;
   description: ReactNode;
+  details?: { label: string; text: string };
   reviewAge?: string;
   cover: FileCoverPreview;
   mark?: string;
@@ -59,6 +65,7 @@ export function FileListRow({
   id,
   title,
   description,
+  details,
   reviewAge,
   cover,
   mark,
@@ -176,6 +183,18 @@ export function FileListRow({
             {secondaryLink.label}
           </Button>
           {more}
+        </div>
+      )}
+      {details && (
+        <div className={css.details}>
+          <Disclosure>
+            <DisclosureTrigger variant="inline">
+              {details.label}
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              <p className={css.detailsText}>{details.text}</p>
+            </DisclosurePanel>
+          </Disclosure>
         </div>
       )}
     </li>

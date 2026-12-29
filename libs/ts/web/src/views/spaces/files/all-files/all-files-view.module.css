@@ -104,19 +104,6 @@
   min-inline-size: 0;
 }
 
-.rowDetails {
-  padding-inline: var(--space-xs);
-  min-inline-size: 0;
-}
-
-.rowDetailsText {
-  margin: 0;
-  padding-block-end: var(--space-xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  overflow-wrap: anywhere;
-}
-
 .matches,
 .rows {
   list-style: none;

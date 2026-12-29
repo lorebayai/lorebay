@@ -40,16 +40,12 @@ import { Tabs, TabsList, TabsTab } from "@lorebay/ui/tabs";
 import { useContext, useId, type ReactNode } from "react";
 import css from "./all-files-view.module.css";
 
-type RowItem = FileListRowProps & {
-  details?: { label: string; text: string };
-};
-
 type Group = {
   id: string;
   title: string;
   byline?: ReactNode;
   summary: string;
-  rows: readonly RowItem[];
+  rows: readonly FileListRowProps[];
   more?: { label: string; show: () => void };
 };
 export type AllFilesViewProps = SceneNavigation & {
@@ -255,10 +251,11 @@ export function AllFilesView(props: AllFilesViewProps) {
           </TabsList>
         </Tabs>
       )}
-      {(props.resultCount || visibleOrders.length > 1) && (
+      {(props.resultCount ||
+        (visibleOrders.length > 1 && props.groups.length > 0)) && (
         <div className={css.status}>
           <span role="status">{props.resultCount}</span>
-          {visibleOrders.length > 1 && (
+          {visibleOrders.length > 1 && props.groups.length > 0 && (
             <SortControl
               label={t("web.files.allFiles.orderLabel")}
               options={visibleOrders}
@@ -347,27 +344,13 @@ export function AllFilesView(props: AllFilesViewProps) {
                 <span className={css.groupSummary}>{group.summary}</span>
               )}
             </li>,
-            ...group.rows.flatMap(({ details, ...file }) => [
+            ...group.rows.map((file) => (
               <FileListRow
                 key={`file:${file.id}`}
                 {...admittedFile(file)}
                 phone={props.phone}
-              />,
-              ...(details
-                ? [
-                    <li key={`details:${file.id}`} className={css.rowDetails}>
-                      <Disclosure>
-                        <DisclosureTrigger variant="inline">
-                          {details.label}
-                        </DisclosureTrigger>
-                        <DisclosurePanel>
-                          <p className={css.rowDetailsText}>{details.text}</p>
-                        </DisclosurePanel>
-                      </Disclosure>
-                    </li>,
-                  ]
-                : []),
-            ]),
+              />
+            )),
             group.more && (
               <li key={`more:${group.id}`} className={css.groupMore}>
                 <Button

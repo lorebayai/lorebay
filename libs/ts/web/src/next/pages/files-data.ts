@@ -38,18 +38,16 @@ function singleSearchParam(
   return value;
 }
 
-export function isBrowseFileName(value: string): boolean {
-  return /^T-[1-9][0-9]*\/[^\0]+$/u.test(value);
-}
-
 export function parseFilesQuery(search: FilesSearch): FilesQuery {
   const view = singleSearchParam(search.view);
   const task = singleSearchParam(search.task) || undefined;
-  const name = singleSearchParam(search.name) || undefined;
+  const rawName = singleSearchParam(search.name) || undefined;
   const q = singleSearchParam(search.q) || undefined;
   const rawSort = singleSearchParam(search.sort);
   if (view !== undefined && view !== "all") notFound();
   const sort = rawSort === "newest" || rawSort === "best" ? rawSort : undefined;
+  // Searching never combines with a File filter; keep the words and drop `name`.
+  const name = q?.trim() ? undefined : rawName;
   return {
     all: view === "all" || task !== undefined || name !== undefined,
     task,
