@@ -71,24 +71,24 @@ Stories in Storybook
 
 ## Delete your account
 
-The 560px dialog asks "Delete your account?" with one sentence explaining that
-access stops now while personal data is deleted later and cannot be undone.
-At most three summary rows stay visible above the closed "See what changes"
-disclosure: non-zero personal data (omitted at top when all personal counts
-are zero), org Private spaces where a newly promoted Owner gains read access
-(naming who can read it), and org passing goals (or canceled tasks / passing
-requests). Server refusals, organization Members links, and required server
-lines always stay visible outside the disclosure. Inside "See what changes",
-personal counts are labeled as personal goals and personal files with "Export
-my spaces ›", followed by each org's stopped work, passing owners (marking
-each gaining Owner), passing goals, and passing requests. The person types
-their email or username (matching their account store) to confirm and signs
-in again if their last sign-in isn't fresh. Equal-width "Cancel" and "Delete
-account" buttons sit at the bottom. On a phone below 600px, the dialog opens
-as a bottom sheet with a handle and no close ×, one short sentence naming
-private-space read access when present, typed confirmation, "Delete account"
-(48px) above "Cancel", and a quiet "See what changes ›" trigger below that
-opens a second bottom sheet with "Back" and the full breakdown.
+The 560px dialog asks "Delete your account?" with two short sentences at most:
+that access ends now and personal data is deleted later for good (plus, once,
+that work made in the org stays marked as from a former member when the server
+says so), and how many agents stop and tasks are canceled. Below that sits the
+shared "Passes on" list (one row per space or goal, lock icon on private
+spaces, "can read it now" only for gaining Owners of that space, one row at
+most for open questions). Server refusals, organization Members links, and
+required server lines stay visible above the field. A quiet "Show N more"
+button aligned with the list's start edge opens remaining "Passes on" rows and
+a second "Also ends" list (one row each, label at start, count at end) and
+moves focus to the first newly revealed row. On a phone below 600px, rows stay
+one line when both parts fit; only pairs that don't fit wrap the person onto a
+second line, and numbers never wrap. The person types their email or username
+(matching their account store) to confirm, and pressing Enter confirms when
+valid (leaving mismatch and composition guards intact). Equal-width "Cancel"
+and "Delete account" buttons sit at the bottom; while empty, the prompt button
+is muted. On a phone below 600px, the dialog opens as a bottom sheet with a
+handle, no close ×, and stacked full-width 48px actions.
 
 Storybook: Delete your account · Held back by the server's rule.
 
@@ -98,11 +98,13 @@ a phone · Held back by the server's rule on a phone.
 ## Delete your account from the CLI
 
 The standalone step-up page uses the focused page frame outside the app shell
-with a 560px reading column. It uses the same summary rows, always-visible
-server refusals and server lines, closed "See what changes" disclosure,
-Export my spaces link, and email-or-username typed confirmation as Delete your
-account, with equal-width "Cancel" (returning to the safe return path or
-Profile) and "Delete account" buttons. The confirmation requires a fresh
+with a 560px reading column. It uses the same two-sentence lead, shared
+"Passes on" and expandable "Also ends" lists (with an `h2` heading under the
+page `h1`), always-visible server refusals and server lines, Export my spaces
+link inside "Also ends" when personal spaces are non-zero, and
+email-or-username typed confirmation as Delete your account, with equal-width
+"Cancel" (returning to the safe return path or Profile) and "Delete account"
+buttons (muted while the field is empty). The confirmation requires a fresh
 sign-in and returns to this page before deletion finishes at Account deleted.
 A server refusal is shown in its own words, with no confirm action. Unknown,
 lapsed and other-account links show the generic not-found page.

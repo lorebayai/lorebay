@@ -95,7 +95,7 @@ export function DeletionStepUpView({
           </Button>
           {canConfirm && (
             <Button
-              variant="danger"
+              variant={emptyPrompt ? "secondary" : "danger"}
               size="lg"
               type="submit"
               form={formId}

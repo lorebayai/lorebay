@@ -311,7 +311,12 @@ export function PassesOn({
                   ? { ref: firstNewRowRef, tabIndex: -1 }
                   : {};
               return (
-                <li key={item.id} className={styles.row} {...rowProps}>
+                <li
+                  key={item.id}
+                  className={styles.row}
+                  data-count=""
+                  {...rowProps}
+                >
                   <span className={styles.item}>{item.label}</span>
                   <span className={styles.target}>{item.value}</span>
                 </li>

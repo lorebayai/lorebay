@@ -35,6 +35,10 @@
   font: var(--type-body-sm);
 }
 
+.row[data-count] {
+  flex-wrap: nowrap;
+}
+
 .row + .row {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
@@ -74,21 +78,19 @@
 .target {
   min-inline-size: 0;
   color: var(--color-on-surface-muted);
-  text-align: end;
+  text-align: start;
 }
 
-/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Matches the below-600px phone sheet breakpoint. */
-@media (width < 600px) {
-  .row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .target {
-    text-align: start;
-  }
+.row[data-count] .target {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 
 .showAll {
   justify-self: start;
+  margin-inline-start: calc(
+    -1 * (var(--button-sm-padding) + var(--space-border))
+  );
 }

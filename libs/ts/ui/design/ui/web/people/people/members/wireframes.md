@@ -46,24 +46,30 @@ head.
 
 ## Remove a member
 
-Jordan opens Priya Shah's record and chooses Remove. The question sheet gives
-her title, one sentence about losing access (including her agents), up to three
-fact rows for lost access/work, new Owners, unassigned requests and passing
-work, and a closed "See what changes" disclosure holding the per-agent,
-per-recipient and credential breakdown. Any server line stays in sight under
-the rows on every width. Her work stays in Rowanfield as a former member's.
-With access alone, there are no rows and no disclosure. Giving Priya a server's
-own role that caps her Space roles at Viewer keeps her read access and uses the
-same question sheet: summary rows in sight, full space and private breakdowns
-behind "See what changes", and server lines always in sight. Lifting that role
-says her higher Space roles apply again and keeps the restored spaces behind
-"See what changes".
+Jordan opens Priya Shah's record and chooses Remove. The 460px dialog (bottom
+sheet below 600px) asks "Remove Priya Nair?" with two short sentences at most:
+the server's access line (or losing access now) and which agents stop / how many
+tasks are canceled. Below that sits the shared "Passes on" list: newly-read
+private spaces first (lock icon, "can read it now" only for gaining Owners of
+that space), other spaces, goals with their space in gray, at most one open
+questions row, and hidden items ("You" for the viewer, "to an Owner" otherwise).
+Rows that grant new private-space access (named or "1 private space | You")
+always show. A quiet "Show N more" button aligned with the list's start edge
+reveals remaining "Passes on" rows and a second "Also ends" list (planned tasks
+returned, goals losing their agent, requests withdrawn, unassigned requests,
+tokens, CLI sign-ins, webhooks — label at start, count at end) and moves focus
+to the first newly revealed row. On a phone below 600px, rows stay one line
+when both parts fit; only pairs that don't fit wrap the person onto a second
+line, and numbers never wrap. Any server line stays in sight on every width.
+With access alone, there are no lists and no expand button. Giving Priya a
+server's own role that caps her Space roles at Viewer keeps her read access and
+uses the existing question sheet with its "See what changes" disclosure.
+Lifting that role says her higher Space roles apply again and keeps the
+restored spaces behind "See what changes".
 
 Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles · Lift a role that caps Space roles · Lift a role that caps Space roles on a phone.
 
 Phone confirmation states: Remove a member · Remove a member with no work · Give a role that caps Space roles.
-
-Each agent is one section inside "See what changes", with what stops for it.
 
 Storybook: Remove a member with many effects.
 
