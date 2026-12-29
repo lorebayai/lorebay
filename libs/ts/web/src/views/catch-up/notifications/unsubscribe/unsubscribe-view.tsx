@@ -170,7 +170,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
         <FocusedPage
           fullScreen
           align="center"
-          brand={<Logo />}
+          brand={<Logo size="lg" />}
           trust={<Seal pose="not-found" size="moment" />}
           titleSize="section"
           title={<h1>{t("web.catchUp.unsubscribe.invalidTitle")}</h1>}
@@ -221,7 +221,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
       return (
         <FocusedPage
           fullScreen
-          brand={<Logo />}
+          brand={<Logo size="lg" />}
           titleSize="section"
           title={<h1>{words.question}</h1>}
           description={<FocusedPageLead>{words.confirm}</FocusedPageLead>}
@@ -252,7 +252,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
         <FocusedPage
           fullScreen
           align="center"
-          brand={<Logo />}
+          brand={<Logo size="lg" />}
           title={
             kept ? (
               <h1>{t("web.catchUp.unsubscribe.keptTitle")}</h1>

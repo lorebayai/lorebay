@@ -271,6 +271,7 @@ export interface AppFrameProps {
   phoneWorkspaceFooter?: ReactNode;
   hidePhoneWorkspaceFooter?: boolean;
   phonePage?: "full";
+  phoneMeOpen?: boolean;
   onInboxNavigate?: () => void;
   back?: { label: string; href: string };
   searchGroups?: readonly CommandPaletteGroup[];
@@ -531,6 +532,7 @@ export function AppFrame({
   phoneWorkspaceFooter,
   hidePhoneWorkspaceFooter,
   phonePage,
+  phoneMeOpen = false,
   back,
   searchGroups,
   searchRecent,
@@ -967,7 +969,7 @@ export function AppFrame({
         : id === "search"
           ? undefined
           : (areaLinks[id] ?? frameHref(areaRoutes[id])),
-    current: id === area,
+    current: !meOpen && !phoneMeOpen && id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
     description:
@@ -991,9 +993,18 @@ export function AppFrame({
           ? (event) => {
               if (!isPlainClick(event)) return;
               event.preventDefault();
+              if (meOpen || phoneMeOpen) {
+                clearMeHistoryFlag();
+                setMeOpen(false);
+              }
               openInbox();
             }
-          : undefined,
+          : meOpen || phoneMeOpen
+            ? () => {
+                clearMeHistoryFlag();
+                setMeOpen(false);
+              }
+            : undefined,
   }));
 
   const meTab: AppShellItem = {
@@ -1562,7 +1573,10 @@ export function AppFrame({
         }
         hideDesktopHeader={hideDesktopHeader}
         phoneWorkspaceFooter={resolvedPhoneFooter}
-        phonePage={phonePage}
+        phonePage={
+          phonePage ??
+          (meOpen && showMe && !settingsNavigation ? "full" : undefined)
+        }
         phoneTabs={phoneTabs}
         areasLabel={t("web.shell.frame.areas")}
         phoneTabsLabel={t("web.shell.frame.phoneNavigation")}
@@ -1706,20 +1720,26 @@ export function AppFrame({
                 <FrameSingleKeys.Provider value={singleKeyShortcuts}>
                   <FrameInboxKey.Provider value={registerInboxKey}>
                     {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
-                    {spacePageLayout ? (
-                      <div
-                        className={css.spacePage}
-                        data-compact={compact || undefined}
-                      >
+                    <div
+                      hidden={
+                        compact && showMe && !settingsNavigation && meOpen
+                      }
+                    >
+                      {spacePageLayout ? (
+                        <div
+                          className={css.spacePage}
+                          data-compact={compact || undefined}
+                        >
+                          <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                            {page}
+                          </FramePhoneFooter.Provider>
+                        </div>
+                      ) : (
                         <FramePhoneFooter.Provider value={phoneFooterSlot}>
                           {page}
                         </FramePhoneFooter.Provider>
-                      </div>
-                    ) : (
-                      <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                        {page}
-                      </FramePhoneFooter.Provider>
-                    )}
+                      )}
+                    </div>
                   </FrameInboxKey.Provider>
                 </FrameSingleKeys.Provider>
               </FrameCompact.Provider>
@@ -1746,21 +1766,6 @@ export function AppFrame({
                 <MeSheet
                   open={meOpen}
                   fetchSummaries={Boolean(frameController)}
-                  onOpenChange={(open) => {
-                    if (!open) closeMe(false);
-                  }}
-                  finalFocus={() => {
-                    if (skipMeFocus.current) {
-                      skipMeFocus.current = false;
-                      return null;
-                    }
-                    if (meOrigin.current?.isConnected) return meOrigin.current;
-                    return (
-                      frameRoot.current?.querySelector<HTMLElement>(
-                        'nav[data-shell-nav="sections"] [data-area="me"]',
-                      ) ?? null
-                    );
-                  }}
                   base={webBase}
                   viewer={viewer}
                   released={released}

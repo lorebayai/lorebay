@@ -180,7 +180,7 @@ export function LinkNoticeView({
       <FocusedPage
         fullScreen
         align={object ? undefined : "center"}
-        brand={<Logo />}
+        brand={<Logo size="lg" />}
         titleSize={object ? "section" : "headline"}
         trust={
           object ? (

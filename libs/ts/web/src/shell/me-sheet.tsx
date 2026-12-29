@@ -2,16 +2,6 @@
 
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
-import { IconButton } from "@lorebay/ui/icon-button";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogBody,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@lorebay/ui/dialog";
-import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
@@ -327,8 +317,6 @@ function avatarInitials(name: string): string {
 
 export function MeSheet({
   open,
-  onOpenChange,
-  finalFocus,
   fetchSummaries = true,
   base,
   viewer,
@@ -338,6 +326,8 @@ export function MeSheet({
   personalLinks,
   personalSettingsNavItems,
   namespace,
+  orgHeading,
+  orgRows,
   current,
   summaries,
   helpEmail,
@@ -346,8 +336,6 @@ export function MeSheet({
   onSignOut,
 }: {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
-  finalFocus?: () => HTMLElement | null;
   fetchSummaries?: boolean;
   base: string;
   viewer: {
@@ -362,6 +350,8 @@ export function MeSheet({
   personalLinks: Partial<FramePersonalLinks>;
   personalSettingsNavItems?: readonly NavEntry[];
   namespace?: string;
+  orgHeading?: string;
+  orgRows?: readonly { id: string; label: string; href: string }[];
   current?: string;
   summaries?: Partial<Record<"agents" | "notifications" | "sessions", string>>;
   helpEmail?: string;
@@ -499,68 +489,40 @@ export function MeSheet({
     }),
   );
 
-  const [present, setPresent] = useState(open);
-  if (open && !present) setPresent(true);
-  if (!open && !present) return null;
+  if (!open) return null;
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      onOpenChangeComplete={setPresent}
-      presentation="dialog"
-    >
-      <DialogBackdrop />
-      <DialogContent
-        layout="full"
-        initialFocus="content"
-        finalFocus={finalFocus}
-        className={styles.page}
-      >
-        <DialogHeader className={styles.header}>
-          <IconButton
-            icon={ArrowLeft}
-            label={t("web.shell.linkNotice.goBack")}
-            className={styles.back}
-            onClick={() => {
-              onOpenChange(false);
-            }}
-          />
-          <DialogTitle className={styles.title}>
-            {t("web.shell.frame.me")}
-          </DialogTitle>
-        </DialogHeader>
-        <DialogBody className={styles.body}>
-          <UserMenuMe
-            name={displayName}
-            initials={initials}
-            email={viewer.email}
-            username={viewer.username}
-            labels={meLabels}
-            settingsIndex={{
-              current,
-              profileLabel: t("web.shell.pageNames.settings_profile"),
-              profileHref: personalLinks.profile ?? "",
-              appearanceHref: personalLinks.appearance,
-              entries: entries.length > 0 ? entries : undefined,
-              developer: developer.length > 0 ? developer : undefined,
-              onNavigate,
-            }}
-            summaries={{
-              agents: agentsSummary,
-              sessions: sessionsSummary,
-              notifications: notificationsSummary,
-            }}
-            actions={{
-              agents: { href: personalLinks.agents },
-              notifications: { href: personalLinks.notifications },
-              sessions: { href: personalLinks.sessions },
-              help: helpHasContent ? { onSelect: onHelp } : undefined,
-              signOut: { onSelect: onSignOut },
-            }}
-          />
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
+    <div className={styles.page} data-phone-header="">
+      <UserMenuMe
+        name={displayName}
+        initials={initials}
+        email={viewer.email}
+        username={viewer.username}
+        labels={meLabels}
+        settingsIndex={{
+          current,
+          profileLabel: t("web.shell.pageNames.settings_profile"),
+          profileHref: personalLinks.profile ?? "",
+          appearanceHref: personalLinks.appearance,
+          orgHeading,
+          orgRows: orgRows && orgRows.length > 0 ? orgRows : undefined,
+          entries: entries.length > 0 ? entries : undefined,
+          developer: developer.length > 0 ? developer : undefined,
+          onNavigate,
+        }}
+        summaries={{
+          agents: agentsSummary,
+          sessions: sessionsSummary,
+          notifications: notificationsSummary,
+        }}
+        actions={{
+          agents: { href: personalLinks.agents },
+          notifications: { href: personalLinks.notifications },
+          sessions: { href: personalLinks.sessions },
+          help: helpHasContent ? { onSelect: onHelp } : undefined,
+          signOut: { onSelect: onSignOut },
+        }}
+      />
+    </div>
   );
 }

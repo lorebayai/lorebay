@@ -397,6 +397,8 @@ export function SettingsFrame({
         area="settings"
         title={unavailable ? undefined : t("web.shell.pageNames.settings")}
         hideDesktopHeader
+        phonePage={unavailable ? undefined : "full"}
+        phoneMeOpen={index === "me"}
         scrollPhoneWorkspace
         scrollDesktopNavigation
         accountLinks={{ personal }}
@@ -411,93 +413,82 @@ export function SettingsFrame({
         {({ compact, openHelp }) => {
           const inlineIndex =
             compact && index === "namespace" && canOpenNamespace;
+          const inlineMe = compact && index === "me";
           const backIndex =
             inNamespace && canOpenNamespace ? "namespace" : "me";
+          const meOrgRows =
+            activeNamespace?.kind === "org"
+              ? indexSections
+                  .filter(({ id }) => id === "members")
+                  .map(({ id, label, href }) => ({ id, label, href }))
+              : undefined;
           const page =
             typeof children === "function" ? children({ compact }) : children;
           return (
             <>
               {controller?.pageBanner}
-              {unavailable ? (
-                page
-              ) : (
-                <SettingsLayout
-                  composition={inlineIndex ? "shell" : composition}
-                  compact={compact}
-                  title={
-                    inlineIndex ? t("web.shell.pageNames.settings") : title
-                  }
-                  count={inlineIndex ? undefined : count}
-                  description={inlineIndex ? undefined : description}
-                  headerAction={
-                    !inlineIndex
-                      ? typeof headerAction === "function"
-                        ? headerAction({ compact })
-                        : headerAction
-                      : undefined
-                  }
-                  hideHeading={!inlineIndex && hideHeading}
-                  back={
-                    !inlineIndex && (
-                      <IconButton
-                        className={styles.back}
-                        data-settings-back=""
-                        label={t("web.shell.apiReference.back")}
-                        icon={ArrowLeft}
-                        onClick={(event) => {
-                          const invoker = event.currentTarget;
-                          changePage(event, "settings-close", () => {
-                            openIndex(backIndex, invoker);
-                          });
-                        }}
-                      />
-                    )
-                  }
-                >
-                  {inlineIndex ? (
-                    <>
-                      <FrameOfflineNotice />
-                      <SettingsOrganizationIndex
-                        label={namespaceSettingsLabel}
-                        current={screen}
-                        sections={indexSections}
-                        requests={
-                          personal.inbox
-                            ? { href: personal.inbox, count: counts.waiting }
-                            : undefined
-                        }
-                        onFollow={follow}
-                      />
-                    </>
-                  ) : (
-                    page
-                  )}
-                </SettingsLayout>
-              )}
-              {compact && !inlineIndex && (
+              <div hidden={inlineMe}>
+                {unavailable ? (
+                  page
+                ) : (
+                  <SettingsLayout
+                    composition={inlineIndex ? "shell" : composition}
+                    compact={compact}
+                    title={
+                      inlineIndex ? t("web.shell.pageNames.settings") : title
+                    }
+                    count={inlineIndex ? undefined : count}
+                    description={inlineIndex ? undefined : description}
+                    headerAction={
+                      !inlineIndex
+                        ? typeof headerAction === "function"
+                          ? headerAction({ compact })
+                          : headerAction
+                        : undefined
+                    }
+                    hideHeading={!inlineIndex && hideHeading}
+                    back={
+                      !inlineIndex && (
+                        <IconButton
+                          className={styles.back}
+                          data-settings-back=""
+                          label={t("web.shell.apiReference.back")}
+                          icon={ArrowLeft}
+                          onClick={(event) => {
+                            const invoker = event.currentTarget;
+                            changePage(event, "settings-close", () => {
+                              openIndex(backIndex, invoker);
+                            });
+                          }}
+                        />
+                      )
+                    }
+                  >
+                    {inlineIndex ? (
+                      <>
+                        <FrameOfflineNotice />
+                        <SettingsOrganizationIndex
+                          label={namespaceSettingsLabel}
+                          current={screen}
+                          sections={indexSections}
+                          requests={
+                            personal.inbox
+                              ? { href: personal.inbox, count: counts.waiting }
+                              : undefined
+                          }
+                          onFollow={follow}
+                        />
+                      </>
+                    ) : (
+                      page
+                    )}
+                  </SettingsLayout>
+                )}
+              </div>
+              {inlineMe && (
                 <MeSheet
-                  open={index === "me"}
+                  open
                   fetchSummaries={Boolean(controller)}
-                  onOpenChange={(open) => {
-                    if (!open) {
-                      if (phoneIndex === undefined) {
-                        popMeHistoryState();
-                      }
-                      setIndex(null);
-                    }
-                  }}
-                  finalFocus={() => {
-                    if (skipMeFocus.current) {
-                      skipMeFocus.current = false;
-                      return null;
-                    }
-                    if (origin.current?.isConnected) return origin.current;
-                    return (
-                      frameRoot.current?.querySelector<HTMLElement>(
-                        'nav[data-shell-nav="sections"] [data-area="me"], button[data-settings-back]',
-                      ) ?? null
-                    );
-                  }}
                   base={webBase}
                   viewer={viewer}
                   released={released}
@@ -510,6 +501,12 @@ export function SettingsFrame({
                       : (frame.personalSettingsNavItems ?? settingsNavItems)
                   }
                   namespace={namespace.slug}
+                  orgHeading={
+                    meOrgRows && meOrgRows.length > 0
+                      ? activeNamespace?.name
+                      : undefined
+                  }
+                  orgRows={meOrgRows}
                   current={unavailable || inNamespace ? undefined : screen}
                   summaries={
                     phoneNotificationsSummary

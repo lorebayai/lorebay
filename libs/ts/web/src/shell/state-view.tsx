@@ -119,7 +119,7 @@ export function SignedOutDraft({ href }: { href: string }) {
   return (
     <FocusedPage
       fullScreen
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       title={<h1>{title}</h1>}
       status={title}
       description={

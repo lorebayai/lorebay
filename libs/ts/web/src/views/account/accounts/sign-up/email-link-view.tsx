@@ -130,10 +130,10 @@ export function EmailSentView({
           next: resendId,
         })}
       />
-      {(resend || challengeField) && (
+      {(challengeField || (resend && challenge)) && (
         <div className={styles.lines}>
           {challengeField}
-          {resend && <ChallengeStatus challenge={challenge} />}
+          {resend && challenge && <ChallengeStatus challenge={challenge} />}
         </div>
       )}
     </AccountFocused>

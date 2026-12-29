@@ -275,7 +275,7 @@ export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
     });
 
   // Once shown it stays: a live region reads out only words that go into it later.
-  if (!last) return null;
+  if (!challenge || !last) return null;
   const unseen = isChecking(challenge)
     ? t("web.account.entry.checking")
     : last.retryFailed && t(validation.securityCheck);
@@ -795,7 +795,7 @@ export function AccountFocused({
     <FocusedPage
       {...props}
       fullScreen
-      brand={<Logo size={props.bare ? "lg" : undefined} />}
+      brand={<Logo size="lg" />}
       title={<h1>{title}</h1>}
       footer={footer}
       bottom={

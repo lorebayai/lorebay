@@ -213,7 +213,8 @@ function AccountIdentity({
   initials,
   avatarSrc,
   phone,
-}: UserIdentity & { phone?: boolean }) {
+  showHandle = true,
+}: UserIdentity & { phone?: boolean; showHandle?: boolean }) {
   return (
     <div className={phone ? styles.phoneIdentity : styles.identity}>
       <AccountAvatar
@@ -223,9 +224,11 @@ function AccountIdentity({
       />
       <div className={styles.identityText}>
         <strong className={styles.name}>{name}</strong>
-        <span className={styles.email}>
-          {phone && username ? `@${username}` : email}
-        </span>
+        {showHandle && (
+          <span className={styles.email}>
+            {phone && username ? `@${username}` : email}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -654,17 +657,10 @@ export function UserMenuMe({
         summary: summaries?.notifications,
       },
     ].filter(({ href }) => Boolean(href));
+    const tokensItem = (settingsIndex.developer ?? []).find(
+      ({ id, href }) => id === "tokens" && Boolean(href),
+    );
     const secondaryRows: IndexRow[] = [
-      ...(settingsIndex.appearanceHref
-        ? [
-            {
-              id: "appearance",
-              label: labels.appearance,
-              icon: SunMoon,
-              href: settingsIndex.appearanceHref,
-            },
-          ]
-        : []),
       ...(settingsIndex.entries ?? []).map(({ id, label, href }) => ({
         id,
         label,
@@ -672,7 +668,7 @@ export function UserMenuMe({
         href,
       })),
       ...(settingsIndex.developer ?? [])
-        .filter(({ href }) => Boolean(href))
+        .filter(({ id, href }) => id !== "tokens" && Boolean(href))
         .map(({ id, label, href, external }) => ({
           id,
           label,
@@ -684,20 +680,15 @@ export function UserMenuMe({
     const orgRows = (settingsIndex.orgRows ?? []).filter(({ href }) =>
       Boolean(href),
     );
-    const secondaryHasCurrent = secondaryRows.some(
-      ({ id }) => id !== undefined && id === settingsIndex.current,
-    );
     const renderIndexItem = (
-      { id, label, icon, href, summary, waiting, disabled }: IndexRow,
+      { id, label, href, summary, waiting, disabled }: IndexRow,
       index: number,
     ) => {
       if (!href) return null;
       const rowSummaryId = `${baseSummaryId}-${id ?? String(index)}`;
       return (
         <SidebarItem
-          current={id !== undefined && id === settingsIndex.current}
           key={id ?? href}
-          icon={icon}
           href={disabled ? undefined : href}
           render={
             summary ? (
@@ -746,11 +737,13 @@ export function UserMenuMe({
         </SidebarItem>
       );
     };
-    const hasOverflowMenu = Boolean(actions?.help || actions?.signOut);
+    const hasMenuSettings = Boolean(settingsIndex.appearanceHref || tokensItem);
+    const hasMenuSession = Boolean(actions?.help || actions?.signOut);
+    const hasOverflowMenu = hasMenuSettings || hasMenuSession;
     return (
       <div className={cx(styles.me, className)}>
         <div className={styles.meHeader}>
-          <AccountIdentity {...identity} phone />
+          <AccountIdentity {...identity} phone showHandle={false} />
           {hasOverflowMenu && (
             <Menu presentation="popover">
               <MenuTrigger
@@ -762,6 +755,45 @@ export function UserMenuMe({
                 }
               />
               <MenuContent align="end">
+                {settingsIndex.appearanceHref && (
+                  <MenuItem
+                    value="appearance"
+                    label={labels.appearance}
+                    render={
+                      <a
+                        href={settingsIndex.appearanceHref}
+                        onClick={(event) => {
+                          if (settingsIndex.appearanceHref)
+                            settingsIndex.onNavigate(
+                              event,
+                              settingsIndex.appearanceHref,
+                            );
+                        }}
+                      />
+                    }
+                  >
+                    <Icon icon={SunMoon} />
+                    {labels.appearance}
+                  </MenuItem>
+                )}
+                {tokensItem && (
+                  <MenuItem
+                    value="tokens"
+                    label={tokensItem.label}
+                    render={
+                      <a
+                        href={tokensItem.href}
+                        onClick={(event) => {
+                          settingsIndex.onNavigate(event, tokensItem.href);
+                        }}
+                      />
+                    }
+                  >
+                    <Icon icon={developerIcons.tokens ?? SlidersHorizontal} />
+                    {tokensItem.label}
+                  </MenuItem>
+                )}
+                {hasMenuSettings && hasMenuSession && <MenuSeparator />}
                 {actions?.help && (
                   <MenuItem
                     value="help"
@@ -774,18 +806,15 @@ export function UserMenuMe({
                   </MenuItem>
                 )}
                 {actions?.signOut && (
-                  <>
-                    {actions.help && <MenuSeparator />}
-                    <MenuItem
-                      value="signOut"
-                      label={labels.signOut}
-                      disabled={actions.signOut.disabled}
-                      onSelect={actions.signOut.onSelect}
-                    >
-                      <Icon icon={LogOut} />
-                      {labels.signOut}
-                    </MenuItem>
-                  </>
+                  <MenuItem
+                    value="signOut"
+                    label={labels.signOut}
+                    disabled={actions.signOut.disabled}
+                    onSelect={actions.signOut.onSelect}
+                  >
+                    <Icon icon={LogOut} />
+                    {labels.signOut}
+                  </MenuItem>
                 )}
               </MenuContent>
             </Menu>
@@ -814,10 +843,7 @@ export function UserMenuMe({
               {mainRows.map((row, index) => renderIndexItem(row, index + 1))}
             </Sidebar>
             {secondaryRows.length > 0 && (
-              <Disclosure
-                defaultOpen={secondaryHasCurrent}
-                className={styles.allSettings}
-              >
+              <Disclosure className={styles.allSettings}>
                 <DisclosureTrigger
                   variant="row"
                   className={styles.allSettingsTrigger}
