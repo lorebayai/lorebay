@@ -3,11 +3,13 @@ use lorebay_core::{
     DisplayNameChange, KnowledgeChanges, KnowledgeEntryState, KnowledgeFilters, KnowledgeFlagCode,
     KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
     NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestError, PersonRequestFilters,
-    PersonRequestSource, PersonRequestStatus, ProposalEditState, SpaceRole, SubmittedPersonRequest,
-    TenantKind, VersionedKnowledgeTarget, approve_person_request_with_edit, change_knowledge_entry,
-    create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_arrivals, list_knowledge,
-    list_knowledge_proposals, list_person_requests, list_waiting_requests, read_knowledge_entry,
-    read_knowledge_health, read_person_request, submit_person_request, submit_person_requests,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, ProposalEditState, SpaceRole,
+    SubmittedPersonRequest, TenantKind, VersionedKnowledgeTarget, approve_person_request_with_edit,
+    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, delete_tenant,
+    list_arrivals, list_knowledge, list_knowledge_proposals, list_person_requests,
+    list_waiting_requests, read_knowledge_entry, read_knowledge_health, read_person_request,
+    record_proposal_views_if_needed, revise_person_request, submit_person_request,
+    submit_person_requests, view_knowledge,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -1142,5 +1144,79 @@ async fn assert_approval_edit_refuses_long_body(
         message.contains("21") && message.contains("20"),
         "{message}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn record_proposal_views_skips_stale_hash_when_revised() {
+    with_postgres(async |fixture| {
+        assert_record_views_skips_stale_hash(fixture).await.unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_record_views_skips_stale_hash(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn assert_record_views_skips_stale_hash(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let entry = create_entry(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Summary",
+        "Original",
+    )
+    .await?;
+    let submitted = submit_change_proposal(
+        &fixture.state,
+        &fixture.agent,
+        &entry.path,
+        "Revision one",
+        (None, "First"),
+    )
+    .await?;
+    let req_id = &submitted.person_request.details.id;
+    let prop_id = &submitted.proposal_ids[0];
+    let mut stale_read =
+        read_person_request(&fixture.state, &fixture.person, SPACE, req_id).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(
+                write,
+                &fixture.agent,
+                SPACE,
+                req_id,
+                PersonRequestRevision {
+                    proposal_id: prop_id.clone(),
+                    changes: Some(KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        None,
+                        Some("Revision two".to_owned()),
+                        None,
+                    )?),
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await?;
+    let latest_read = read_person_request(&fixture.state, &fixture.person, SPACE, req_id).await?;
+    let latest_hash = latest_read.details.proposals[0].hash.clone();
+    fixture
+        .state
+        .run_write(async |write| {
+            view_knowledge(write, &fixture.person, SPACE, prop_id, latest_hash).await
+        })
+        .await?;
+
+    record_proposal_views_if_needed(&fixture.state, &fixture.person, &mut stale_read).await?;
+
+    assert_eq!(stale_read.details.proposals[0].viewed, Some(false));
+    let current = read_person_request(&fixture.state, &fixture.person, SPACE, req_id).await?;
+    assert_eq!(current.details.proposals[0].viewed, Some(true));
     Ok(())
 }

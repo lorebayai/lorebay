@@ -1,9 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lorebay_types::Surface;
-use sea_orm::{IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use uuid::Uuid;
 
+use super::knowledge_diff::find_content_version;
+use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::proposal_viewable;
 use super::person_request_list::PersonRequestListItem;
@@ -14,11 +16,12 @@ use super::{
     PersonRequest, PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskAccessError,
     TaskError, TaskRead, TaskState, TenantError,
 };
+use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeProposalViewRepository, PersonRequestRepository,
-    TaskRepository,
+    KnowledgeProposalRepository, KnowledgeProposalViewRepository, KnowledgeVersionRepository,
+    PersonRequestRepository, TaskRepository,
 };
-use crate::{ActorChannel, Caller, LibraryState, SpaceEntry, Write, WriteOperation};
+use crate::{ActorChannel, Caller, LibraryState, SpaceEntry, SpaceRole, Write, WriteOperation};
 
 /// The web's opened signal: a read may carry `opening` only where this is released.
 pub const OPENED_SIGNAL_SURFACE: Surface = Surface("opened_signal");
@@ -129,10 +132,36 @@ async fn record_proposal_views(
         .build()
         .children(&[row.id])
         .await?;
-    let now = stored_time(write.now_millis()?)?;
-    let mut views = Vec::new();
-    let mut upserted = HashSet::new();
-    for (child, entry) in &children {
+    let views = matching_proposal_views(
+        write.transaction(),
+        caller,
+        (role, person_id, row.reverses_decision),
+        candidates,
+        &children,
+    )
+    .await?;
+    if !views.is_empty() {
+        let now = stored_time(write.now_millis()?)?;
+        KnowledgeProposalViewRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .upsert((row.tenant_id, person_id), &views, now)
+            .await?;
+    }
+    write.finish_without_record();
+    Ok(views.into_iter().map(|(id, _)| id).collect())
+}
+
+async fn matching_proposal_views<'a>(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (role, person_id, reverses_decision): (SpaceRole, Uuid, Option<Uuid>),
+    candidates: &'a HashMap<Uuid, String>,
+    children: &[(proposal::Model, Option<entry::Model>)],
+) -> Result<Vec<(Uuid, &'a str)>, PersonRequestError> {
+    let mut eligible = Vec::new();
+    let mut pairs = BTreeSet::new();
+    for (child, entry) in children {
         let Some(entry) = entry.as_ref() else {
             continue;
         };
@@ -140,19 +169,36 @@ async fn record_proposal_views(
             continue;
         };
         let seen = held_edit::seen(child, Some(caller), Some(entry));
-        if !proposal_viewable(role, person_id, &seen, entry, row.reverses_decision) {
+        if !proposal_viewable(role, person_id, &seen, entry, reverses_decision) {
             continue;
         }
-        views.push((child.id, hash.as_str()));
-        upserted.insert(child.id);
+        if seen.action != "delete"
+            && let Some(version) = seen.base_version
+        {
+            pairs.insert((seen.knowledge_id, version));
+        }
+        eligible.push((seen, entry, hash.as_str()));
     }
-    KnowledgeProposalViewRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .upsert((row.tenant_id, person_id), &views, now)
-        .await?;
-    write.finish_without_record();
-    Ok(upserted)
+    let versions = if pairs.is_empty() {
+        Vec::new()
+    } else {
+        KnowledgeVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .by_pairs(&pairs.into_iter().collect::<Vec<_>>())
+            .await?
+    };
+    let mut views = Vec::new();
+    for (seen, entry, hash) in eligible {
+        let base_version = (seen.action != "delete")
+            .then(|| find_content_version(&versions, seen.knowledge_id, seen.base_version))
+            .flatten();
+        if proposal_hash(&seen, entry, base_version)? != hash {
+            continue;
+        }
+        views.push((seen.id, hash));
+    }
+    Ok(views)
 }
 
 /// Records that a failed task's sponsor opened it. Only the first opening is stored.
