@@ -135,9 +135,7 @@ async fn approval_keeps_writer(f: &Fixture) {
         .unwrap();
     assert_eq!(current.version, Some(4));
     let provenance = current.provenance.unwrap();
-    let writer = provenance
-        .written_by
-        .expect("the approved version keeps its writer");
+    let writer = provenance.written_by.unwrap();
     assert_eq!(writer.person.id, f.person.person_id);
     assert_eq!(
         writer.agent.unwrap().id,
