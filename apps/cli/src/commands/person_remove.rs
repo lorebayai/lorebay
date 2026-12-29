@@ -469,7 +469,14 @@ fn private_requests(item: &Value, count: u64) -> String {
 fn passing_goal(item: &Value, space: &str) -> String {
     let title = output::safe(item["title"].as_str().unwrap_or_default());
     let recipient = output::safe(item["recipient"]["name"].as_str().unwrap_or_default());
-    format!("Goal {title} in {space} passes to {recipient}")
+    let username = item["recipient"]["username"]
+        .as_str()
+        .filter(|name| !name.is_empty());
+    let person = match username {
+        Some(handle) => format!("{recipient} (@{})", output::safe(handle)),
+        None => recipient,
+    };
+    format!("Goal {title} in {space} passes to {person}")
 }
 
 fn private_goals(item: &Value) -> String {

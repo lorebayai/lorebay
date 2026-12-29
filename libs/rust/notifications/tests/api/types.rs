@@ -131,6 +131,13 @@ async fn spaces_departure_transfers_notify_actor_only_for_org_departure() -> Res
             "passed_requests": [{ "to": LARK, "count": 2 }],
         }))?;
         raise(db, &directory, &req_event).await?;
+        let mut removed_event = member_event("member.removed", "RemovePerson", PAT, Some(LARK))?;
+        removed_event.recipients = vec![LARK];
+        removed_event.metadata = metadata(json!({
+            "cause": "person_removed",
+            "passed_requests": [{ "to": LARK, "count": 1 }],
+        }))?;
+        raise(db, &directory, &removed_event).await?;
         let mut role_goal = member_event("goal.owner_changed", "ChangeMember", LARK, Some(LARK))?;
         role_goal.metadata = metadata(json!({
             "cause": "role_changed",
@@ -145,10 +152,11 @@ async fn spaces_departure_transfers_notify_actor_only_for_org_departure() -> Res
             &inbox_query(LARK_ACCOUNT, TENANT, 10),
         )
         .await?;
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         let keys: Vec<_> = rows.iter().map(|row| row.type_key.as_str()).collect();
         assert!(keys.contains(&"spaces.goals_received"));
         assert!(keys.contains(&"spaces.requests_received"));
+        assert!(keys.contains(&"spaces.removed"));
         Ok(())
     })
     .await

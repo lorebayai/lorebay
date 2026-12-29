@@ -1621,23 +1621,21 @@ fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
     (record.kind == PERSON).then_some((event.refs.space_id?, record.id))
 }
 
-/// Makes a person member the moment's recipient; an org departure notifies request recipients.
+/// Makes a person member the moment's recipient; an org departure notifies goal and request recipients.
 fn member_moment(event: &mut Event, operation: WriteOperation) {
     if operation == WriteOperation::RemovePerson {
         let mut recipients = Vec::new();
-        if let Some(items) = event
-            .metadata
-            .get("passed_requests")
-            .and_then(Value::as_array)
-        {
-            for item in items {
-                if let Some(id) = item
-                    .get("to")
-                    .and_then(Value::as_str)
-                    .and_then(|text| Uuid::parse_str(text).ok())
-                    && !recipients.contains(&id)
-                {
-                    recipients.push(id);
+        for key in ["passed_requests", "passed_goals"] {
+            if let Some(items) = event.metadata.get(key).and_then(Value::as_array) {
+                for item in items {
+                    if let Some(id) = item
+                        .get("to")
+                        .and_then(Value::as_str)
+                        .and_then(|text| Uuid::parse_str(text).ok())
+                        && !recipients.contains(&id)
+                    {
+                        recipients.push(id);
+                    }
                 }
             }
         }

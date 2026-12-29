@@ -282,7 +282,7 @@ pub(crate) async fn depart_memberships(
         planned_owner_promotions(write.transaction(), tenant, &memberships, &roster, &[]).await?;
     assign_owners(write, tenant, &promotions, &roster, &people).await?;
     let departed_person = require_stored_id(person)?;
-    pass_ineligible_goals(
+    let passed_goals = pass_ineligible_goals(
         write,
         tenant,
         &spaces,
@@ -295,7 +295,13 @@ pub(crate) async fn depart_memberships(
     withdraw_host_joins(write, tenant, person, cause).await?;
     remove_departed_memberships(write.transaction(), person, &memberships).await?;
     let passed_requests = pass_departed_records(write, tenant, &spaces, person, cause).await?;
-    record_departure_events(write, tenant, cause, &memberships, &passed_requests);
+    record_departure_events(
+        write,
+        tenant,
+        cause,
+        &memberships,
+        (&passed_goals, &passed_requests),
+    );
     Ok(effects)
 }
 
@@ -304,7 +310,7 @@ fn record_departure_events(
     tenant: &str,
     cause: &str,
     memberships: &[member::Model],
-    passed_requests: &BTreeMap<(Uuid, Uuid), u64>,
+    (passed_goals, passed_requests): (&[(Uuid, Uuid, String, Uuid)], &BTreeMap<(Uuid, Uuid), u64>),
 ) {
     let kind = if cause == "person_left" {
         MEMBER_LEFT
@@ -316,6 +322,16 @@ fn record_departure_events(
             ("before_state".into(), serde_json::json!("active")),
             ("cause".into(), serde_json::json!(cause)),
         ]);
+        let goals: Vec<_> = passed_goals
+            .iter()
+            .filter(|(space, _, _, _)| *space == member.space_id)
+            .map(|(_, goal_id, key, to)| {
+                serde_json::json!({ "goal_id": goal_id, "key": key, "to": to })
+            })
+            .collect();
+        if !goals.is_empty() {
+            metadata.insert("passed_goals".into(), serde_json::Value::Array(goals));
+        }
         let passed: Vec<_> = passed_requests
             .range((member.space_id, Uuid::nil())..=(member.space_id, Uuid::max()))
             .map(|(&(_, to), &count)| serde_json::json!({ "to": to, "count": count }))

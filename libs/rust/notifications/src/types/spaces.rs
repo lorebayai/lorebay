@@ -80,7 +80,7 @@ fn build_space_type(
         ),
     };
     let extra_policies = match notice {
-        SpaceNotice::GoalsReceived => vec![activity_policy(UpdateKind::Org)],
+        SpaceNotice::GoalsReceived | SpaceNotice::Removed => vec![activity_policy(UpdateKind::Org)],
         _ => Vec::new(),
     };
     let update_kind = match notice {
@@ -175,10 +175,11 @@ impl TypeHandler for SpaceNotice {
                 && person.is_some()
                 && person == moments::actor_person(event))
             .then(BTreeSet::new),
-            Self::Archived | Self::Changed | Self::GoalsReceived | Self::RequestsReceived => None,
+            Self::Archived | Self::Changed | Self::GoalsReceived => None,
+            Self::RequestsReceived => Some(passed_request_recipients(event)),
             Self::Removed => {
                 if event.metadata.get(CAUSE).and_then(Value::as_str) == Some("person_removed") {
-                    None
+                    Some(passed_request_recipients(event))
                 } else {
                     Some(person.into_iter().collect())
                 }
@@ -349,6 +350,21 @@ fn render_removed(
         words,
         Action::button(context.home_link()),
     ))
+}
+
+fn passed_request_recipients(event: &Event) -> BTreeSet<Uuid> {
+    event
+        .metadata
+        .get(PASSED_REQUESTS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            item.get("to")
+                .and_then(Value::as_str)
+                .and_then(|text| Uuid::parse_str(text).ok())
+        })
+        .collect()
 }
 
 fn insert_departure_request_fields(
