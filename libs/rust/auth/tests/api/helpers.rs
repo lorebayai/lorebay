@@ -35,13 +35,14 @@ use lorebay_auth::{
 };
 use lorebay_config::Checks;
 use lorebay_core::{
-    Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
-    DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason, LibraryInterfaces,
-    LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, PERSONAL_SPACES_SURFACE,
-    Person, PersonalContextAccess, PersonalContextJournal, RecordRef, Refs, RequestKinds,
-    SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
-    WriteRecord, WriteScope, change_space_member_role_in, create_tenant, delete_tenant,
-    people_in_tenant, personal_context_purge_function, resolve_tenant, tenants_by_id,
+    AllowAll, Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer,
+    CliSignInEndReason, DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason,
+    LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
+    PERSONAL_SPACES_SURFACE, Person, PersonalContextAccess, PersonalContextJournal, RecordRef,
+    Refs, RequestKinds, SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug,
+    WriteOperation, WriteRecord, WriteScope, change_space_member_role_in, create_tenant,
+    delete_tenant, people_in_tenant, personal_context_purge_function, resolve_tenant,
+    tenants_by_id,
 };
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -735,6 +736,7 @@ impl AuthHarness {
         insert_config(&mut parts, &config, &SignInConfig::default())?;
         parts.insert(agent_timers());
         parts.insert(released_tokens());
+        parts.insert(Arc::new(AllowAll) as Arc<dyn CallerPolicy>);
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
@@ -1066,6 +1068,11 @@ impl AuthHarness {
         );
         parts.insert(self.state.bases.clone());
         parts.insert(self.state.library.settings().released.clone());
+        parts.insert(
+            self.parts
+                .get::<Arc<dyn CallerPolicy>>()
+                .context("missing CallerPolicy")?,
+        );
         parts.insert(accounts as Arc<dyn AccountStore>);
         parts.insert(
             self.parts

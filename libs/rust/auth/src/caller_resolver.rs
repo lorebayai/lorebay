@@ -8,7 +8,7 @@ use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentVendorMark, AllowAll, Caller, CallerError, CallerPolicy,
+    ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerPolicy,
     CallerResolver, DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
     PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
     ServerWords, SponsoredAgent, TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
@@ -67,7 +67,6 @@ pub struct SecondStepRoute;
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct VerifierParts {
-    #[builder(default = Arc::new(AllowAll))]
     pub caller_policy: Arc<dyn CallerPolicy>,
     pub released: Released,
     pub connection: DatabaseConnection,
@@ -84,7 +83,7 @@ impl VerifierParts {
             .caller_policy(
                 parts
                     .get::<Arc<dyn CallerPolicy>>()
-                    .unwrap_or_else(|| Arc::new(AllowAll)),
+                    .context("missing CallerPolicy")?,
             )
             .connection(
                 parts
