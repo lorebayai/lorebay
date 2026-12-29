@@ -250,6 +250,7 @@ export interface AppFrameProps {
     current: string;
   };
   title?: ReactNode;
+  phoneHeaderEnd?: ReactNode;
   onInboxKey?: (key: string) => boolean;
   initialPanel?: "spaces" | "search" | "shortcuts" | "namespace";
   initialSearch?: string;
@@ -513,6 +514,7 @@ export function AppFrame({
   section,
   breadcrumb,
   title,
+  phoneHeaderEnd,
   onInboxKey,
   initialPanel,
   initialSearch,
@@ -1649,6 +1651,7 @@ export function AppFrame({
                   }}
                 />
               )}
+              {phoneHeaderEnd}
               {compactAccount && accountMenu(true)}
             </>
           )

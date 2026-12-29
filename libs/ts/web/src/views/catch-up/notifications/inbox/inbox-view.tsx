@@ -204,6 +204,7 @@ function InboxFrame({
     | "onInboxKey"
     | "onInboxNavigate"
     | "phoneWorkspaceFooter"
+    | "phoneHeaderEnd"
     | "title"
   >
 >) {
@@ -1423,16 +1424,21 @@ function InboxContent(projection: InboxViewProps) {
         })
       : undefined;
   const onNextWaiting =
-    tab === "waiting" && current && nextWaitingTarget(current.id)
+    tab === "waiting" && current
       ? () => {
           next(current.id);
         }
+      : undefined;
+  const hasNextWaiting =
+    tab === "waiting" && current
+      ? Boolean(nextWaitingTarget(current.id))
       : undefined;
   const content = (current || activity) && (
     <InboxRecord
       key={paneKey}
       cardPosition={cardPosition}
       onNextWaiting={onNextWaiting}
+      hasNextWaiting={hasNextWaiting}
       phoneMoreTarget={phone ? phoneMoreEl : null}
       inSplit={!phone}
       view={{
@@ -1768,6 +1774,7 @@ function InboxContent(projection: InboxViewProps) {
     <InboxFrame
       view={view}
       title={undefined}
+      phoneHeaderEnd={phone && showControls ? controls : undefined}
       onInboxKey={onInboxKey}
       onInboxNavigate={() => {
         setOpen(false);
@@ -1869,7 +1876,7 @@ function InboxContent(projection: InboxViewProps) {
           allTab={allTab}
           tab={tab}
           title={phone ? undefined : title}
-          controls={showControls ? controls : undefined}
+          controls={!phone && showControls ? controls : undefined}
           count={
             !loading && !problem && view.count > 0 ? view.count : undefined
           }
@@ -1881,22 +1888,22 @@ function InboxContent(projection: InboxViewProps) {
         >
           {tab === "waiting" && (
             <WaitingPanel allTab={allTab}>
-              {!problem && (
-                <NewForYou
-                  view={view}
-                  display={displayChoice}
-                  readPending={busy}
-                  mark={readChange}
-                  all={allNew}
-                  onShowAll={() => {
-                    setAllNew(true);
-                  }}
-                />
-              )}
               {problem ??
                 (loading
                   ? skeleton
                   : (() => {
+                      const newForYouNode = (
+                        <NewForYou
+                          view={view}
+                          display={displayChoice}
+                          readPending={busy}
+                          mark={readChange}
+                          all={allNew}
+                          onShowAll={() => {
+                            setAllNew(true);
+                          }}
+                        />
+                      );
                       const showEmptyState =
                         !rows.length &&
                         !hasFilters &&
@@ -1935,6 +1942,7 @@ function InboxContent(projection: InboxViewProps) {
                           data-only-resolved={onlyResolved || undefined}
                         >
                           <WaitingList
+                            top={newForYouNode}
                             rows={rows}
                             resolved={resolvedToday}
                             view={listView}

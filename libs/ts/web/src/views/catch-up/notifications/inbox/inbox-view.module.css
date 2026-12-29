@@ -67,17 +67,59 @@
   text-align: start;
 }
 
+.page[data-empty] {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-block-size: calc(100% - 1px);
+}
+
+.page[data-empty] > [data-orientation="horizontal"],
+.page[data-empty] .tabPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
 .page[data-empty] .emptyCenter,
 .emptyCenter[data-only-resolved] {
+  flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
-  min-block-size: calc(100dvh - 10rem);
   align-content: center;
+  min-block-size: calc(100dvh - 12rem);
 }
 
-.emptyCenter[data-only-resolved] [data-empty-state] {
+.emptyCenter[data-only-resolved] [data-empty-state],
+.page[data-empty] .emptyCenter [data-empty-state] {
   min-block-size: 0;
+  padding-block: 0;
+}
+
+.emptyCenter img {
+  inline-size: 108px;
+  block-size: auto;
+}
+
+.emptyCenter [data-variant="seal"] a,
+.emptyCenter [data-variant="seal"] button {
+  inline-size: 200px;
+  min-block-size: 40px;
+  margin-inline: auto;
+  justify-content: center;
+}
+
+.page[data-phone] .emptyCenter [data-variant="seal"] > div:has(> a),
+.page[data-phone] .emptyCenter [data-variant="seal"] > div:has(> button) {
+  inline-size: auto;
+  margin-inline: auto;
+}
+
+.page[data-phone] .emptyCenter [data-variant="seal"] a,
+.page[data-phone] .emptyCenter [data-variant="seal"] button {
+  inline-size: 200px;
+  min-block-size: 48px;
 }
 
 .page [data-older] > div {
@@ -263,6 +305,10 @@
 
 /* A card as tall as the window would end below it; short of room, it scrolls with the page. */
 .pane > section {
+  block-size: max(
+    min(20rem, 100dvh - 2 * var(--pane-offset)),
+    100dvh - var(--pane-start, var(--pane-offset)) - var(--pane-offset)
+  );
   max-block-size: max(
     min(20rem, 100dvh - 2 * var(--pane-offset)),
     100dvh - var(--pane-start, var(--pane-offset)) - var(--pane-offset)
@@ -287,8 +333,8 @@
   gap: var(--space-xs);
   align-items: baseline;
   margin: 0;
-  padding: var(--space-xs) var(--space-sm);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-xs) 0;
+  border-block-end: 0;
   color: var(--color-on-surface);
   font: var(--type-headline-sm);
 }

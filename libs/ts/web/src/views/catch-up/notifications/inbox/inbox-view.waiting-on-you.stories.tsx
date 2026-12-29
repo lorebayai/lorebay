@@ -1,6 +1,6 @@
 import { EnlargedText, world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
@@ -915,29 +915,60 @@ export const FinishedTaskQuestionPhone: Story = {
 
 export const DismissLockedWhileUnknown: Story = {
   ...scenario("answer-unknown", false, "Dismiss locked while reply is unknown"),
-  play: async ({ canvas, canvasElement }) => {
+  args: {
+    state: "answer-unknown",
+    request: { blocking: false, taskFinished: true },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
     const pane = within(
       await canvas.findByRole("region", { name: "Selected record" }),
     );
     await expect(
-      pane.queryByRole("button", { name: "More actions" }),
+      pane.queryByRole("button", { name: "More request actions" }),
     ).toBeNull();
     await expect(
       within(canvasElement.ownerDocument.body).queryByRole("menuitem", {
         name: "Dismiss",
       }),
     ).toBeNull();
-    for (const button of pane.queryAllByRole("button")) {
-      if (button.hasAttribute("data-answer-option")) {
-        await expect(button).toBeDisabled();
-      }
+    const options = pane
+      .getAllByRole("button")
+      .filter((el) => el.hasAttribute("data-answer-option"));
+    await expect(options.length).toBeGreaterThan(0);
+    for (const button of options) {
+      await expect(button).toBeDisabled();
     }
+    await userEvent.keyboard("1");
+    await expect(pane.queryByRole("button", { name: "Undo" })).toBeNull();
+  },
+};
+
+export const DismissAvailableBeforeLock: Story = {
+  ...scenario("one-question", false, "Dismiss available on finished task"),
+  args: {
+    state: "one-question",
+    request: { blocking: false, taskFinished: true },
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const pane = within(
+      await canvas.findByRole("region", { name: "Selected record" }),
+    );
+    await userEvent.click(
+      pane.getByRole("button", { name: "More request actions" }),
+    );
+    await expect(
+      await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
+        name: "Dismiss",
+      }),
+    ).toBeVisible();
   },
 };
 
 export const NextSkipsHeldQuestion: Story = {
   ...scenario("default", false, "Next skips held questions"),
   play: async ({ canvas, userEvent }) => {
+    const selectedPane = async () =>
+      within(await canvas.findByRole("region", { name: "Selected record" }));
     const rows = () =>
       canvas
         .getAllByRole("button")
@@ -946,33 +977,101 @@ export const NextSkipsHeldQuestion: Story = {
     const first = rows()[0];
     if (!second || !first) throw new Error("Expected at least two queue rows");
     await userEvent.click(second);
-    const paneAfterB = within(
-      await canvas.findByRole("region", { name: "Selected record" }),
-    );
-    const optionB = paneAfterB
+    const paneB = await selectedPane();
+    const optionB = paneB
       .getAllByRole("button")
       .find((el) => el.hasAttribute("data-answer-option"));
     if (!optionB) throw new Error("Expected answer option on second row");
     await userEvent.click(optionB);
 
     await userEvent.click(first);
-    const paneAfterA = within(
-      await canvas.findByRole("region", { name: "Selected record" }),
-    );
-    const optionA = paneAfterA
+    const paneA = await selectedPane();
+    const optionA = paneA
       .getAllByRole("button")
       .find((el) => el.hasAttribute("data-answer-option"));
     if (!optionA) throw new Error("Expected answer option on first row");
     await userEvent.click(optionA);
 
-    await userEvent.click(paneAfterA.getByRole("button", { name: "Next" }));
-    const heading = await canvas.findByRole("heading", { level: 2 });
-    await expect(heading).not.toHaveTextContent(
-      /Send the launch email to Starter customers/i,
+    await userEvent.click(paneA.getByRole("button", { name: "Next" }));
+    const nextPane = await selectedPane();
+    const heading = await nextPane.findByRole("heading", { level: 2 });
+    await expect(heading).toHaveTextContent(/signed release form/i);
+    await waitFor(async () => {
+      await expect(heading).toHaveFocus();
+    });
+  },
+};
+
+export const NextExhaustedHidesOnDesktop: Story = {
+  ...scenario("one-question", false, "Next hidden when no waiting row remains"),
+  play: async ({ canvas, userEvent }) => {
+    const pane = within(
+      await canvas.findByRole("region", { name: "Selected record" }),
     );
-    await expect(heading).not.toHaveTextContent(
-      /Can I use the Crew Rule as written/i,
-    );
-    await expect(heading).toHaveFocus();
+    const option = pane
+      .getAllByRole("button")
+      .find((el) => el.hasAttribute("data-answer-option"));
+    if (!option) throw new Error("Expected answer option");
+    await userEvent.click(option);
+    await expect(pane.getByRole("button", { name: "Undo" })).toBeVisible();
+    await expect(pane.queryByRole("button", { name: "Next" })).toBeNull();
+  },
+};
+
+const fiveNewWork = manyNewWork.slice(0, 5);
+const threeChoiceOptions = [
+  { id: "o1", label: "Use the Rule as written", recommended: true },
+  { id: "o2", label: "Add a support example first" },
+  { id: "o3", label: "Leave it out of the FAQ" },
+];
+const tenChoiceOptions = [
+  { id: "t1", label: "Berlin, at the Oberbaum hall", recommended: true },
+  { id: "t2", label: "Copenhagen, with the design school" },
+  { id: "t3", label: "Wilhelmshaven-Rüstersiel community center" },
+  { id: "t4", label: "Amsterdam, at the partner’s office" },
+  { id: "t5", label: "Hamburg, moved to January" },
+  { id: "t6", label: "Munich, at the westside workshop" },
+  { id: "t7", label: "Rotterdam, near the central hall" },
+  { id: "t8", label: "Zurich, with the product group" },
+  { id: "t9", label: "Vienna, in the courtyard room" },
+  { id: "t10", label: "Online only, recorded for both regions" },
+];
+
+export const DrawnInbox: Story = {
+  ...scenario("default", false, "Inbox as drawn (5 new, 3 choices)"),
+  args: {
+    state: "default",
+    newWork: fiveNewWork,
+    request: {
+      options: threeChoiceOptions,
+    },
+  },
+};
+
+export const DrawnInboxPhone: Story = {
+  ...scenario("default", true, "Inbox as drawn · phone (5 new, 3 more)"),
+  args: {
+    state: "default",
+    phone: true,
+    newWork: fiveNewWork,
+    request: {
+      options: threeChoiceOptions,
+    },
+  },
+};
+
+export const DrawnLongQuestion: Story = {
+  ...scenario("default", false, "Long question as drawn (10 choices)"),
+  args: {
+    state: "default",
+    newWork: fiveNewWork,
+    request: {
+      asker: "Harbor",
+      age: "2 days",
+      minutes: 2880,
+      question:
+        "Which city should host the first customer evening, now that Hamburg can’t take us on December 12?",
+      options: tenChoiceOptions,
+    },
   },
 };

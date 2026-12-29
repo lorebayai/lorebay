@@ -370,6 +370,12 @@
 
 .nextButton {
   inline-size: 100%;
+  min-block-size: var(--space-control-lg, 40px);
+  border-radius: var(--radius-lg);
+}
+
+.nextButtonPhone {
+  inline-size: 100%;
   min-block-size: var(--answer-options-row-phone-height);
   border-radius: var(--radius-lg);
 }
@@ -379,16 +385,20 @@
   justify-items: center;
   align-content: center;
   text-align: center;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
   min-block-size: 100%;
-  padding-block: var(--space-xl);
+  padding-block: var(--space-lg);
 }
 
-.phoneAnsweredActions {
-  display: grid;
-  gap: var(--space-xs);
-  inline-size: min(22rem, 100%);
-  padding-block-start: var(--space-sm);
+.phoneAnsweredChoice {
+  margin: 0;
+  max-block-size: min(24dvh, 8rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .phoneAnsweredIcon {

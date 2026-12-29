@@ -238,6 +238,10 @@
   font: var(--type-body-md);
 }
 
+.indexEntry[data-variant="compact"][data-phone] .indexItem {
+  padding-inline: 0;
+}
+
 .compactMark {
   position: relative;
   display: inline-grid;

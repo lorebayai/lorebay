@@ -25,7 +25,6 @@ import { Tile } from "@lorebay/ui/tile";
 import { VendorMark } from "@lorebay/ui/vendor-mark";
 import {
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronUp,
   CircleCheck,
@@ -142,6 +141,7 @@ export function RequestDetail({
   readOnlyHint,
   cardPosition,
   onNextWaiting,
+  hasNextWaiting,
   phoneMoreTarget,
   inSplit = false,
 }: {
@@ -202,6 +202,7 @@ export function RequestDetail({
     onNext?: () => void;
   };
   onNextWaiting?: () => void;
+  hasNextWaiting?: boolean;
   phoneMoreTarget?: HTMLElement | null;
   /** Set when shown beside the Inbox list so the group already indicates blocking. */
   inSplit?: boolean;
@@ -356,9 +357,18 @@ export function RequestDetail({
   const isQuestionCard =
     request.kind === "Question" && !stepUp && !currentReceipt;
   const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
-  const isAnsweredHeld = Boolean(isTrueAnswer && held && onUndo);
-  const phoneAnsweredInline = isQuestionCard && phone && isAnsweredHeld;
-  const advance = onNextWaiting ?? cardPosition?.onNext;
+  const advance = onNextWaiting;
+  const nextLabel =
+    hasNextWaiting === false
+      ? phone
+        ? t("web.requests.requestDetail.backToList")
+        : undefined
+      : t(
+          phone
+            ? "web.requests.requestDetail.nextQuestion"
+            : "web.requests.requestDetail.next",
+        );
+  const showNextButton = Boolean(advance && nextLabel);
   function dismissQuestion() {
     if (actionsSuspended) return;
     onDecision("Dismissed", request.question, true);
@@ -404,11 +414,32 @@ export function RequestDetail({
       action={currentReceipt.action}
     />
   ) : outcome && held && onUndo && isTrueAnswer ? (
-    phone && request.kind === "Question" ? undefined : (
+    phone && request.kind === "Question" ? (
+      <div className={css.phoneAnsweredFoot} data-request-held="">
+        {showNextButton && (
+          <Button
+            variant="primary"
+            size="touch"
+            className={css.nextButtonPhone}
+            onClick={advance}
+          >
+            {nextLabel}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="touch"
+          className={css.phoneUndo}
+          onClick={onUndo}
+        >
+          {t("web.requests.inlineDecision.undo")}
+        </Button>
+      </div>
+    ) : (
       <div className={css.answeredStack}>
         <div className={css.answeredBand} data-request-held="">
           <span className={css.answeredCheck} aria-hidden="true">
-            <Icon icon={Check} size="sm" />
+            <Icon icon={CircleCheck} size="sm" />
           </span>
           <span className={css.answeredWords} role="status">
             <strong>{outcome.answer}</strong>
@@ -423,7 +454,7 @@ export function RequestDetail({
             {t("web.requests.inlineDecision.undo")}
           </Button>
         </div>
-        {advance && (
+        {showNextButton && (
           <Button
             variant="primary"
             size="md"
@@ -431,7 +462,7 @@ export function RequestDetail({
             className={css.nextButton}
             onClick={advance}
           >
-            {t("web.requests.requestDetail.next")}
+            {nextLabel}
           </Button>
         )}
       </div>
@@ -460,19 +491,15 @@ export function RequestDetail({
           }
         }
       />
-      {advance && (
+      {showNextButton && (
         <Button
           variant="primary"
           size={phone ? "touch" : "md"}
           leadingIcon={phone ? undefined : ArrowRight}
-          className={css.nextButton}
+          className={phone ? css.nextButtonPhone : css.nextButton}
           onClick={advance}
         >
-          {t(
-            phone
-              ? "web.requests.requestDetail.nextQuestion"
-              : "web.requests.requestDetail.next",
-          )}
+          {nextLabel}
         </Button>
       )}
     </div>
@@ -744,8 +771,7 @@ export function RequestDetail({
     ) : (
       actions
     );
-  const inlineDesktopQuestionActions =
-    isQuestionCard && !phone && !isAnsweredHeld && !outcome;
+  const inlineDesktopQuestionActions = isQuestionCard && !phone;
   const phoneDetailsTrigger = phone && isQuestionCard && !outcome && (
     <div className={css.phoneDetailsRow}>
       <Button
@@ -763,7 +789,6 @@ export function RequestDetail({
   );
   const footer =
     !inlineDesktopQuestionActions &&
-    !phoneAnsweredInline &&
     (!declining || actionOverride || currentReceipt || outcome) &&
     (error ||
       blocked ||
@@ -1011,41 +1036,56 @@ export function RequestDetail({
         </>
       )}
       {isQuestionCard && phone && isTrueAnswer && outcome && (
-        <div
-          className={css.phoneAnsweredCenter}
-          data-request-held={held && onUndo ? "" : undefined}
-        >
+        <div className={css.phoneAnsweredCenter} data-phone-answered-center="">
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
           <h2 data-pane-heading tabIndex={-1} className={css.question}>
             {t("web.requests.requestDetail.youAnswered")}
           </h2>
-          {held && onUndo && (
-            <>
-              <p className={css.phoneHeldSummary} role="status">
-                <strong>{outcome.answer}</strong>
-              </p>
-              <div className={css.phoneAnsweredActions}>
-                {advance && (
-                  <Button
-                    variant="primary"
-                    size="touch"
-                    className={css.nextButton}
-                    onClick={advance}
-                  >
-                    {t("web.requests.requestDetail.nextQuestion")}
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="touch"
-                  className={css.phoneUndo}
-                  onClick={onUndo}
-                >
-                  {t("web.requests.inlineDecision.undo")}
-                </Button>
-              </div>
-            </>
+          {outcome.answer && (
+            <p className={css.phoneAnsweredChoice} role="status">
+              {outcome.answer}
+            </p>
           )}
+          {phoneMoreTarget &&
+            createPortal(
+              <Menu presentation="sheet">
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      data-request-menu={request.id}
+                      data-phone=""
+                      icon={Ellipsis}
+                      size="sm"
+                      label={t("web.requests.requestDetail.moreActions")}
+                    />
+                  }
+                />
+                <MenuContent
+                  align="end"
+                  aria-label={t("web.requests.requestDetail.moreActions")}
+                >
+                  <MenuItem
+                    value="details"
+                    onSelect={() => {
+                      setPhoneDetailsOpen(true);
+                    }}
+                  >
+                    {t("web.requests.requestDetail.seeDetails")}
+                  </MenuItem>
+                </MenuContent>
+              </Menu>,
+              phoneMoreTarget,
+            )}
+          <PhoneSheet
+            open={phoneDetailsOpen}
+            onOpenChange={setPhoneDetailsOpen}
+          >
+            <PhoneSheetContent
+              title={t("web.requests.requestDetail.seeDetails")}
+            >
+              {secondaryDetails}
+            </PhoneSheetContent>
+          </PhoneSheet>
         </div>
       )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}

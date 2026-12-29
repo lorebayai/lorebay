@@ -580,15 +580,25 @@ function writeWords(t: Translate, intent: InboxIntent) {
 type GoalIntent = Extract<InboxIntent, { kind: "goal-preview" }>;
 type GoalConsent = { intent: GoalIntent; preview: GoalConfirmation };
 
-// The same choice on the same record, worded or picked anew.
+const competingRequestOps = new Set(["answer_request", "decline_request"]);
+
+// Competing decisions on the same request replace each other; other writes replace identical ops/payloads.
 function replaces(next: InboxIntent, earlier: InboxIntent) {
+  if (
+    next.kind !== "decision" ||
+    earlier.kind !== "decision" ||
+    next.undo ||
+    earlier.undo ||
+    next.targetId !== earlier.targetId
+  )
+    return false;
+  if (
+    competingRequestOps.has(next.operation) &&
+    competingRequestOps.has(earlier.operation)
+  )
+    return true;
   return (
-    next.kind === "decision" &&
-    earlier.kind === "decision" &&
-    !next.undo &&
-    !earlier.undo &&
     next.operation === earlier.operation &&
-    next.targetId === earlier.targetId &&
     samePayload(next.bound, earlier.bound)
   );
 }
@@ -1969,8 +1979,26 @@ export function InboxClient({
     return applied;
   }
 
+  function writeLocked(accepted: Accepted) {
+    if (heldNotes.notes[accepted.row] === "unknown") return true;
+    if (accepted.intent.kind !== "decision" || accepted.intent.undo)
+      return false;
+    if (heldEntries.has(accepted.row)) return true;
+    for (const other of acceptedWrites.current) {
+      if (
+        other !== accepted &&
+        other.pending &&
+        other.row === accepted.row &&
+        other.intent.kind === "decision" &&
+        !other.intent.undo
+      )
+        return true;
+    }
+    return false;
+  }
+
   function retryWrite(accepted: Accepted) {
-    if (sendingPreview) return;
+    if (sendingPreview || writeLocked(accepted)) return;
     setSendingPreview(true);
     void send(accepted).finally(() => {
       setSendingPreview(false);
@@ -2658,7 +2686,7 @@ export function InboxClient({
       key: accepted.key,
       action: writeWords(t, accepted.intent),
       detail: showText(t, detail),
-      disabled: sendingPreview,
+      disabled: sendingPreview || writeLocked(accepted),
       sending: accepted.pending,
       declines:
         accepted.intent.kind === "decision" &&

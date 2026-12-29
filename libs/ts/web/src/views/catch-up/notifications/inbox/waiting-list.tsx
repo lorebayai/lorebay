@@ -59,6 +59,7 @@ export function requestActor(
 }
 
 export function WaitingList({
+  top,
   rows,
   resolved,
   view,
@@ -77,6 +78,7 @@ export function WaitingList({
   pick,
   receipt,
 }: {
+  top?: ReactNode;
   rows: readonly Request[];
   resolved: readonly Activity[];
   view: InboxViewProps;
@@ -181,6 +183,7 @@ export function WaitingList({
   }
   const queue = (
     <div ref={list} className={css.queueScroll}>
+      {top}
       {rows.length > 0 && (
         <div className={css.index}>
           {[true, false].map((blocking) => {
