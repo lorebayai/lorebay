@@ -246,6 +246,7 @@ export function FocusedRequestClient({
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
+  const [errorIntent, setErrorIntent] = useState<WriteIntent["kind"]>();
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState<
     Readonly<Record<string, SettledProposal>>
@@ -256,13 +257,24 @@ export function FocusedRequestClient({
     if (tracked?.id !== model?.id) {
       setError(undefined);
       setErrorCode(undefined);
+      setErrorIntent(undefined);
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
-    } else if (model?.status !== "pending" && !failedDecline) {
-      setFailedWrite(undefined);
+    } else {
+      if (model?.status !== "pending" && !failedDecline)
+        setFailedWrite(undefined);
+      if (
+        model?.erasedKnowledge &&
+        (errorIntent === "approve_knowledge" ||
+          errorIntent === "decline_knowledge")
+      ) {
+        setError(undefined);
+        setErrorCode(undefined);
+        setErrorIntent(undefined);
+      }
     }
     setHold(clientHold(model?.hold));
     setNotMeHold(clientNotMeHold(model?.notMeHold));
@@ -369,6 +381,7 @@ export function FocusedRequestClient({
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
+    setErrorIntent(undefined);
     const send = () =>
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
@@ -402,6 +415,7 @@ export function FocusedRequestClient({
         }
         setFailedWrite(undefined);
         setErrorCode(result.code);
+        setErrorIntent(intent.kind);
         setError({
           messageKey: result.messageKey,
           detail: result.detail,
@@ -547,6 +561,7 @@ export function FocusedRequestClient({
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
+    setErrorIntent(undefined);
     const idempotencyKey = newIdempotencyKey();
     const send = () =>
       notMeRequestAction({
@@ -633,6 +648,7 @@ export function FocusedRequestClient({
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
+    setErrorIntent(undefined);
     setNotMeDialogOutcome(undefined);
     try {
       await fetchNotMePreview(space, decisionId);

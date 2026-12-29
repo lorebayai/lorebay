@@ -333,11 +333,8 @@ function removedKnowledgeFromRow(
       words && "proposals" in words
         ? words.proposals.find((entry) => entry.id === proposal.id)
         : undefined;
-    const difference =
-      item && "difference" in item && Array.isArray(item.difference)
-        ? item.difference
-        : [];
-    const rule = difference.includes("Takes off Rule") || undefined;
+    const comparison = item && "difference" in item ? item : undefined;
+    const difference = comparison?.difference ?? [];
     const body = difference
       .map((line) => markedRevision(line))
       .filter((part) => part.marked)
@@ -356,7 +353,7 @@ function removedKnowledgeFromRow(
       ...(proposal.target.key ? { key: proposal.target.key } : {}),
       title: live?.title ?? (proposal.target.title || proposal.proposed_title),
       ...(href ? { href } : {}),
-      ...(rule ? { rule } : {}),
+      ...(comparison?.removes_rule ? { rule: true } : {}),
       ...(body ? { body } : {}),
     };
   });
@@ -406,7 +403,11 @@ export function requestView(
       ? focusTarget.kind === "knowledge"
         ? routePath("knowledge", {
             ...scoped,
-            path: history ? `${focusTarget.path}/history` : focusTarget.path,
+            path: history
+              ? `${focusTarget.path}/history`
+              : row.kind === "approval" && row.target?.kind === "entry"
+                ? row.target.id
+                : focusTarget.path,
           })
         : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
       : undefined;
@@ -428,6 +429,10 @@ export function requestView(
     reader && row.asker.kind === "agent" && row.asker.name
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : undefined;
+  const approvalEntryTitle =
+    row.kind === "approval" && row.target?.kind === "entry" && row.target.path
+      ? row.target.path
+      : undefined;
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
       ? spaceOnlyTarget(
@@ -439,7 +444,7 @@ export function requestView(
       : {
           spaceId: space?.id ?? "",
           section,
-          title: shownTitle(t, row, reader) ?? "",
+          title: approvalEntryTitle ?? shownTitle(t, row, reader) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
           ...(history ? { history: true } : {}),

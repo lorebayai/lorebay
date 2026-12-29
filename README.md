@@ -57,8 +57,8 @@ Every pull request must pass these jobs, then pass them again in the merge queue
   `:lint` and `:stylelint` run in `lint-web`; `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
 - `integration` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
   with `root:integration-batch` (`cli` also runs `cargo test --package lorebay-cli --bins --locked`).
-  `integration-postgres` runs `server`, `core` and `libs` on Postgres 18 with
-  `root:integration-postgres-batch` and adds the four daemon parts in the merge queue.
+  `integration-postgres` runs `server` and `libs` on Postgres 18 with
+  `root:integration-postgres-batch` and adds the two daemon parts in the merge queue.
 - `deny` runs `moon run services/daemon:deny apps/cli:deny` with `CI` empty and
   `bash ci/check-ring-ban.sh` (no `ring` in the workspace), then
   `bash ci/check-converter-c-ban.sh` (no C/C++ builds in preview converters).

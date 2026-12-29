@@ -26,6 +26,7 @@ use crate::agents::FeedToolLimits;
 use crate::capacity::ServerLimits;
 use crate::files::BuiltFiles;
 use crate::history::BuiltHistory;
+use crate::operator::{OperatorConfig, OperatorLimits};
 use crate::{Agents, Capacity, Files, History, Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
@@ -93,6 +94,8 @@ pub struct ServerConfig {
     /// The limits of Home, Knowledge comparison and space pages.
     pub spaces: lorebay_core::SpacesConfig,
     pub timers: Timers,
+    /// Limits on operator command arguments.
+    pub operator: OperatorConfig,
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
     pub notifier: lorebay_notifications::NotifierConfig,
@@ -222,7 +225,6 @@ impl ServerConfig {
         self.spaces.check(&mut group.group("spaces"), &mut core);
         self.http.check(&mut group.group("http"));
         let agent_timers = self.check_agents_and_sign_in(group, &history, &mut core, &mut identity);
-        let feed_limits = self.agents.check_feed(&mut group.group("agents"));
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"), &name_limit);
         if self.roles.is_empty() {
@@ -240,13 +242,14 @@ impl ServerConfig {
             database,
             emails,
             files,
-            feed_limits,
+            feed_limits: self.agents.check_feed(&mut group.group("agents")),
             history,
             http,
             identity,
             jobs,
             live,
             mcp,
+            operator: self.operator.check(&mut group.group("operator")),
             server,
             storage,
         }
@@ -537,6 +540,7 @@ pub(crate) struct Built {
     jobs: JobLimits,
     live: lorebay_live::Settings,
     mcp: lorebay_mcp::Settings,
+    operator: OperatorLimits,
     server: ServerLimits,
     storage: lorebay_storage::Settings,
 }
@@ -560,6 +564,7 @@ impl Built {
         parts.insert(self.jobs);
         parts.insert(self.live);
         parts.insert(self.mcp);
+        parts.insert(self.operator);
         parts.insert(self.server);
         parts.insert(self.storage);
     }

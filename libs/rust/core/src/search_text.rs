@@ -85,7 +85,7 @@ fn is_optional_mark(character: char) -> bool {
         )
 }
 
-// Keyboards type these letters and digits in either of two forms.
+// Keyboards type these letters, digits and quotation marks in more than one form.
 fn typed_form(character: char) -> char {
     match character {
         'ı' => 'i',
@@ -101,6 +101,8 @@ fn typed_form(character: char) -> char {
         '٧' | '۷' => '7',
         '٨' | '۸' => '8',
         '٩' | '۹' => '9',
+        '\u{2018}'..='\u{201B}' | '\u{05F3}' => '\'',
+        '\u{201C}'..='\u{201F}' | '\u{05F4}' => '"',
         other => other,
     }
 }
