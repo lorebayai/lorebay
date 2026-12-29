@@ -144,26 +144,39 @@ async fn foreign_relay_space(fixture: &Fixture) {
 
 #[tokio::test]
 async fn list_relayed_decisions_conceals_shared_channel_cursor() {
-    with_sqlite(async |fixture, _| shared_relay_cursor(fixture).await).await;
-    with_postgres(shared_relay_cursor).await;
+    with_sqlite(async |fixture, _| {
+        shared_relay_cursor(fixture, shared_channel_state(fixture)).await
+    })
+    .await;
+    with_postgres(async |fixture| {
+        shared_relay_cursor(fixture, shared_channel_state(fixture)).await
+    })
+    .await;
 }
 
-async fn shared_relay_cursor(fixture: &Fixture) {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+async fn shared_relay_cursor(fixture: &Fixture, state: LibraryState) {
+    let (writer, agent) = setup(fixture).await;
+    record_two_relays(fixture, &writer, &agent).await;
+    assert_shared_relay_cursor(&state, &agent).await;
+}
 
-    let (state, agent) = setup(fixture).await;
+async fn record_two_relays(fixture: &Fixture, writer: &LibraryState, agent: &Caller) {
     for name in ["First", "Second"] {
-        let request = super::submit(&state, &fixture.person, name)
+        let request = super::submit(writer, &fixture.person, name)
             .await
             .unwrap()
             .person_request;
-        decline(&state, &agent, SPACE, &request.details.id).await;
+        decline(writer, agent, SPACE, &request.details.id).await;
     }
-    let state = shared_channel_state(fixture);
+}
+
+async fn assert_shared_relay_cursor(state: &LibraryState, agent: &Caller) {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
     let filters = WaitingRequestFilters::default();
     let page = lorebay_core::list_relayed_decisions(
-        &state,
-        &agent,
+        state,
+        agent,
         PageOptions {
             page_size: 1,
             cursor: None,
@@ -186,8 +199,8 @@ async fn shared_relay_cursor(fixture: &Fixture) {
         |key| key.len() == 65 && key.bytes().skip(1).all(|byte| byte.is_ascii_hexdigit())
     ));
     let next = lorebay_core::list_relayed_decisions(
-        &state,
-        &agent,
+        state,
+        agent,
         PageOptions {
             page_size: 1,
             cursor: Some(cursor),
@@ -200,6 +213,35 @@ async fn shared_relay_cursor(fixture: &Fixture) {
         serde_json::to_value(page.items).unwrap(),
         serde_json::to_value(next.items).unwrap()
     );
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_conceals_unattended_sign_ins() {
+    with_sqlite(async |fixture, _| unattended_relay_cursor(fixture).await).await;
+    with_postgres(unattended_relay_cursor).await;
+}
+
+async fn unattended_relay_cursor(fixture: &Fixture) {
+    let (writer, agent) = setup(fixture).await;
+    let resolver = Arc::new(TestCallerResolver::default());
+    let sign_in = Uuid::now_v7().to_string();
+    resolver.set_relay_sign_in(
+        &sign_in,
+        RelaySignIn {
+            unattended: true,
+            ..relay_sign_in(false)
+        },
+    );
+    let state = fixture.state_with(Gates {
+        caller: Some(resolver),
+        ..Gates::default()
+    });
+    record_two_relays(fixture, &writer, &agent).await;
+    let run = Caller {
+        agent_sign_in_id: Some(sign_in),
+        ..agent
+    };
+    assert_shared_relay_cursor(&state, &run).await;
 }
 
 #[tokio::test]
@@ -255,20 +297,7 @@ pub(crate) fn relay_state(fixture: &Fixture, gates: Gates) -> (LibraryState, Cal
 fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (LibraryState, Caller) {
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
-    resolver.set_relay_sign_in(
-        &id,
-        RelaySignIn {
-            posts,
-            unattended: false,
-            tool_name: "Juno".into(),
-            tool_version: None,
-            vendor: RelayVendor {
-                code: None,
-                name: "Juno".into(),
-                strength: "self_described".into(),
-            },
-        },
-    );
+    resolver.set_relay_sign_in(&id, relay_sign_in(posts));
     gates.caller = Some(resolver);
     let state = fixture.state_with(gates);
     let agent = Caller {
@@ -277,6 +306,20 @@ fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (Librar
         ..fixture.agent.clone()
     };
     (state, agent)
+}
+
+fn relay_sign_in(posts: bool) -> RelaySignIn {
+    RelaySignIn {
+        posts,
+        unattended: false,
+        tool_name: "Juno".into(),
+        tool_version: None,
+        vendor: RelayVendor {
+            code: None,
+            name: "Juno".into(),
+            strength: "self_described".into(),
+        },
+    }
 }
 
 pub(crate) async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &str) {

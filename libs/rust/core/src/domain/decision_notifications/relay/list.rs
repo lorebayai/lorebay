@@ -16,7 +16,7 @@ use super::super::super::{
     person_request_list::build_request_relay,
     request_ask::invalid,
     request_decide::{decision_outcome, relay_outcome},
-    request_reads::{conceals_request_details, waiting_notice},
+    request_reads::waiting_notice,
     space_access::check_active_person,
     waiting_requests::{WaitingRequestFilters, resolve_request_space},
 };
@@ -87,13 +87,11 @@ pub async fn list_relayed_decisions(
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
             let tx = handle.transaction();
-            let shared = caller.is_agent()
-                && conceals_request_details(state, tx, caller)
-                    .await
-                    .map_err(audience_refusal)?;
-            if shared {
-                validate_audience_filters(RequestAudience::SharedChannel, &filters)?;
-            }
+            let audience = state
+                .request_audience(tx, caller)
+                .await
+                .map_err(audience_refusal)?;
+            validate_audience_filters(audience, &filters)?;
             let space = resolve_request_space((handle, state), caller, &mut filters.space).await?;
             let owner = (
                 require_stored_id(&caller.tenant_id)?,
@@ -102,8 +100,14 @@ pub async fn list_relayed_decisions(
             let places = relay_spaces(tx, caller, owner, space.as_ref().map(from_ref)).await?;
             let places = list_spaces(tx, (state, caller), places).await?;
             let agent = agent_filter(tx, owner.1, &places, filters.agent.as_deref()).await?;
-            let scope = serde_json::to_string(&(owner, space, &agent, &filters.kind, shared))
-                .map_err(anyhow::Error::from)?;
+            let scope = serde_json::to_string(&(
+                owner,
+                space,
+                &agent,
+                &filters.kind,
+                audience == RequestAudience::SharedChannel,
+            ))
+            .map_err(anyhow::Error::from)?;
             let binding = cursor_binding(format!("relayed:{}", sha256_hex(&scope)), 1, caller);
             let cursor = decode_keyset(
                 &binding,
@@ -122,7 +126,11 @@ pub async fn list_relayed_decisions(
                 (handle, state, caller),
                 &places,
                 (owner, space, agent),
-                (options.page_size as usize, filters.kind.as_deref(), shared),
+                (
+                    options.page_size as usize,
+                    filters.kind.as_deref(),
+                    audience,
+                ),
                 (&binding, marker),
             )
             .await
@@ -202,7 +210,7 @@ async fn read_page(
     (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
     places: &HashMap<Uuid, InboxSpace>,
     (owner, space, agents): ((Uuid, Uuid), Option<Uuid>, Option<Vec<Uuid>>),
-    (limit, kind, shared): (usize, Option<&str>, bool),
+    (limit, kind, audience): (usize, Option<&str>, RequestAudience),
     (binding, mut marker): (&CursorBinding, Option<String>),
 ) -> Result<RelayedDecisionsPage, PersonRequestError> {
     let tx = handle.transaction();
@@ -218,7 +226,7 @@ async fn read_page(
         let Some(last) = rows.last() else { break };
         scan = Some((last.created_at, last.id));
         let targets = read_relay_targets(tx, access, owner, places, &mut rows).await?;
-        rows.retain(|row| matches_kind(row, &targets, kind, shared));
+        rows.retain(|row| matches_kind(row, &targets, kind, audience));
         total += rows.len() as u64;
         if let Some(key) = &marker {
             if let Some(index) = rows
@@ -236,7 +244,7 @@ async fn read_page(
         rows.truncate(remaining);
         last_visible = rows.last().map(|row| row.id).or(last_visible);
         let page =
-            project_relay_rows(tx, reader, (owner, places), (&targets, &rows), shared).await?;
+            project_relay_rows(tx, reader, (owner, places), (&targets, &rows), audience).await?;
         items.extend(page);
     }
     if marker.is_some() {
@@ -262,10 +270,10 @@ fn matches_kind(
     row: &relay::Model,
     targets: &RelayTargets,
     kind: Option<&str>,
-    shared: bool,
+    audience: RequestAudience,
 ) -> bool {
     let request = row.request_id.and_then(|id| targets.requests.get(&id));
-    (!shared || request.is_some())
+    (audience == RequestAudience::Direct || request.is_some())
         && kind.is_none_or(|kind| request.is_some_and(|request| request_wire_kind(request) == kind))
 }
 
@@ -274,12 +282,12 @@ async fn project_relay_rows(
     (settings, caller): (&LibrarySettings, &Caller),
     (owner, places): ((Uuid, Uuid), &HashMap<Uuid, InboxSpace>),
     (targets, rows): (&RelayTargets, &[relay::Model]),
-    shared: bool,
+    audience: RequestAudience,
 ) -> Result<Vec<RequestRead<RelayedDecisionItem>>, PersonRequestError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    if shared {
+    if audience == RequestAudience::SharedChannel {
         let words = waiting_words_input(settings, tx, caller, "").await?;
         return rows
             .iter()
