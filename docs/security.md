@@ -37,7 +37,7 @@ Shipped nginx uses `TLSv1.2` and `TLSv1.3`, drops mismatched SNI or `Host`
 | --- | --- | --- | --- |
 | Public | `listen_address` | Behind nginx only | Default API prefix `/api/v1`, OAuth, `/mcp`, `/previews/...`, health and proxied web pages. Returns `404` for Internal-only and preview read/grant routes. |
 | Internal | `internal_listen_address` | Never public | Browser session routes, `/v1/namespaces/{namespace}/inbox/counts`, `/v1/namespaces/{namespace}/inbox/mark-read`, `/v1/namespaces/{namespace}/changes` and `/v1/namespaces/{namespace}/spaces/{space}/changes` SSE, health and Internal `/openapi.json`. On a `work`-only process, serves health only. |
-| Render | `render_listen_address` | Renderer sidecar only | `/render-sources/{attempt_id}` and `/render-sources/stores/{store}` (required when `roles` includes `work`). For a sidecar in another container, bind `render_listen_address` to a privately reachable address (not container `127.0.0.1`) and set `previews.render_source_url`. |
+| Render | `render_listen_address` | Renderer sidecar only | `/render-sources/{attempt_id}`, plus `/render-sources/stores/{store}` when Office rendering is offered (required when `roles` includes `work`). Set `previews.renderer_url` to the sidecar's origin (otherwise `NoPreviews` is selected and no renderer kinds or store route are mounted). For a sidecar in another container, also set `previews.render_source_url` and bind `render_listen_address` to a privately reachable address (on Compose, override `LOREBAY__RENDER_LISTEN_ADDRESS`, because env vars override JSON). |
 
 - `bases.*` requires `https://` everywhere except loopback HTTP (`localhost`,
   `127.0.0.0/8`, `::1`).

@@ -1,15 +1,13 @@
 # Upgrades
 
-Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
-migrations under one lock and transaction. If the database's migration versions
-are still supported, startup applies pending migrations in place. If startup
-refuses with an incompatible-schema error, preserve the old data and move to a
-fresh empty database, empty data directory and unused storage root.
+In-place upgrades between releases are not supported in this build. Moving to a
+new release requires a fresh empty database, a **new empty data directory**, and
+an **unused storage root**. The new installation starts **without the old
+work**.
 
-## Upgrade steps (compatible schema)
+## Steps (fresh database)
 
-1. Stop all Lorebay processes and keep them stopped until the new release is
-   installed:
+1. Stop all Lorebay processes and keep them stopped:
 
    ```bash
    # Native
@@ -19,45 +17,54 @@ fresh empty database, empty data directory and unused storage root.
    docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml stop
    ```
 
-2. Back up the current database, configured storage root, key file, config and
-   users file while services remain stopped. See [Backup and restore](backup.md)
-   for what to copy. Do not restart the old services after backing up.
+2. Back up and preserve the old database, data directory, storage root, master
+   key file, host configs and users file intact (see
+   [Backup and restore](backup.md)). Do not restart the old services or delete
+   the preserved set.
 
 3. Download and verify the new release bundle and archives (`SHA256SUMS`;
    optional `gh attestation verify` requires GitHub CLI):
 
-   - **Native:** save `/etc/lorebay/lorebayd.json`, `/etc/lorebay/web.env`,
-     `/etc/nginx/lorebay-tls/`, and your supplied inputs before uninstalling
-     (`deploy/native/install.py` refuses to overwrite an installed different
-     version). Run `python3 -B deploy/native/install.py uninstall`, extract the
-     new release bundle, and install the new version using
+   - **Native:** save your supplied inputs (`--users`, certificate and key)
+     before running `python3 -B deploy/native/install.py uninstall`. Extract
+     the new release bundle and follow
      [deploy/native/README.md](../deploy/native/README.md) with the target
-     `--version` and matching release archives (`lorebayd` and `lorebay-web`).
-     Explicitly start `lorebay` and `lorebay-web` if installing manually.
+     `--version`, matching archives (`lorebayd` and `lorebay-web`), and a
+     **new empty `--data` path** (the installer refuses a nonempty directory
+     and does not overwrite another installed version).
    - **Docker Compose:** extract the new release bundle so you get its
      `deploy/docker/compose.yml` and matching `deploy/common/` nginx files.
-     Check that both `lorebayd` and `web` service entries in `compose.yml`
-     reference the target image tag, then validate and start:
+     Confirm both `lorebayd` and `web` image tags match the target release,
+     point `DATA_DIRECTORY` in `/srv/lorebay.env` at a **new empty local
+     directory** (and use an unused `storage.root` / S3 prefix or bucket), then
+     validate and start:
 
      ```bash
      docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml config --quiet
      docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml up -d --wait
      ```
 
-4. Verify both readiness and API discovery:
+4. Verify both readiness and API discovery return HTTP `200`:
 
    ```bash
-   curl https://lorebay.example.com/readyz
-   curl https://lorebay.example.com/api/v1/discovery
+   curl -i https://lorebay.example.com/readyz
+   curl -i https://lorebay.example.com/api/v1/discovery
    ```
 
    If `/readyz` returns `200` but `/api/v1/discovery` returns
-   `503 server.restored`, the database is held after matching old store marks;
-   see [Backup and restore](backup.md).
+   `503 server.restored`, the new database saw old restore marks under the same
+   storage root and entered a persistent hold (this build has no release
+   command).
 
-## Incompatible schema refusal
+5. Recreate accounts: with `users_file` set, startup recreates them and ensures
+   `server_admins` are org admins; without `users_file`, startup creates missing
+   `server_admins` accounts and prints setup links on stdout.
 
-Startup refuses before running migrations in two cases:
+## Schema checks at startup
+
+Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
+migrations under one lock and transaction and refuses before running them in
+two cases:
 
 - **Earlier schema (`MigrationRefusal::EarlierSchema`):** the database holds
   `space_migration`, `seaql_migrations`, `space_artifact`,
@@ -65,14 +72,7 @@ Startup refuses before running migrations in two cases:
 - **Newer build (`MigrationRefusal::NewerBuild`):** `lorebay_migration` lists a
   migration version unknown to this binary.
 
-In-place upgrades from an earlier incompatible schema are not supported.
-Preserve the old database, data directory, storage root and key file intact;
-start fresh with a new empty data directory and unused storage root (reusing an
-old data directory keeps its restore marks and puts the new database into a
-persistent `503 server.restored` hold with no release command), then verify
-`GET /api/v1/discovery` returns `200`. With `users_file`, startup recreates
-accounts and promotes `server_admins`; without it, startup creates missing
-`server_admins` accounts and prints setup links on stdout.
+Matching migration names do not guarantee compatibility across releases.
 
 ## Native nginx and Node.js maintenance
 

@@ -51,9 +51,11 @@ for the complete commands and ownership checks):
    `deploy/docker/example.env` to `/srv/lorebay.env` and
    `deploy/docker/lorebayd.json` to `/srv/inputs/lorebayd.json`.
    Compose disables automatic creation for all bind mounts.
-3. Set `DOMAIN=lorebay.example.com`, paths, generated `HASH_KEY` and
-   `PREVIEWS_GRANT_KEY` (`openssl rand -hex 32`), `ACTIONS_KEY`
-   (`openssl rand -base64 32`), and `server_admins` in `CONFIG_FILE`.
+3. Put `DOMAIN=lorebay.example.com`, the host paths, and generated secrets
+   (`HASH_KEY` and `PREVIEWS_GRANT_KEY` from `openssl rand -hex 32`;
+   `ACTIONS_KEY` from `openssl rand -base64 32`) in `/srv/lorebay.env` (`0600`).
+   Add only `server_admins` (using a username present in `USERS_FILE`) to
+   `CONFIG_FILE` (`0644`); keep secrets out of that JSON file.
 4. Set ownership to `65532:65532` (`0700` on `DATA_DIRECTORY`, `0400` on
    `USERS_FILE`), install the TLS certificate pair under
    `$CERTIFICATE_DIRECTORY/live`, validate with `config --quiet`, start with
@@ -74,14 +76,19 @@ architectures and a separate x86_64 web archive:
    dedicated directories.
 2. Write `lorebayd.json` (and optional dotenv file) with private listeners
    (`listen_address`, `internal_listen_address`, `render_listen_address`),
-   `web_process_url` pointing at the web process, `database_url`,
-   `data_directory`, `identity.hash_key`, `users_file` (or database accounts)
-   and `server_admins`.
-3. Start the web process from its extracted directory with `HOSTNAME`, `PORT`,
-   `WEB__BASES__WEB`, `WEB__BASES__API`, `WEB__BASES__MCP`, `WEB__API__URL`,
-   `WEB__PROXY__TRUSTED_HOPS` and `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`:
+   `bases.web` (and `bases.api`/`bases.mcp` if customized) matched to the public
+   HTTPS URLs served by nginx (default `http://127.0.0.1:8080` would advertise
+   loopback in discovery and admin setup links), `web_process_url` pointing at
+   the web process, `database_url`, `data_directory`, `identity.hash_key`,
+   `users_file` (or database accounts) and `server_admins`.
+3. From the extracted `web/` subdirectory, start the web process with
+   `HOSTNAME`, `PORT`, `WEB__BASES__WEB`, `WEB__BASES__API`,
+   `WEB__BASES__MCP` (matching `lorebayd`'s public bases), `WEB__API__URL`
+   (pointing at `lorebayd`'s Internal listener), `WEB__PROXY__TRUSTED_HOPS` and
+   `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`:
 
    ```bash
+   cd /path/to/extracted/web
    node apps/app/server.js
    ```
 
@@ -103,13 +110,13 @@ collision checks.
 - **Roles (`roles`):** default `["serve", "work"]` runs all listeners and jobs
   in one process (required for SQLite). Split roles require Postgres with both
   `jobs.leases` and `live.bus` set to `postgres`.
-- **Local SSH access:** setting `bases.web` and all three `WEB__BASES__*` keys
-  to `http://127.0.0.1:8080` (keeping `/api` and `/mcp`), restarting both
-  services, and forwarding port `8080` over SSH lets you reach the server
-  locally. nginx still listens on port `443` for the configured domain and
-  proxies to the same single-origin daemon, so restrict external port `443`
-  ingress if you need isolation. Changing origins invalidates tokens; restore
-  HTTPS and restart both services when finished.
+- **Local SSH access (native):** setting `bases.web` and all three
+  `WEB__BASES__*` keys to `http://127.0.0.1:8080` (keeping `/api` and `/mcp`),
+  restarting both services, and forwarding port `8080` over SSH lets you reach
+  a native install locally. nginx still listens on port `443` for the
+  configured domain and proxies to the same single-origin daemon, so restrict
+  external port `443` ingress if you need isolation. Changing origins
+  invalidates tokens; restore HTTPS and restart both services when finished.
 - **Non-loopback IP addresses:** `bases.*` requires `https://` everywhere
   except loopback HTTP (`localhost`, `127.0.0.0/8`, `::1`). Serving over a
   non-loopback IP needs aligned HTTPS `bases.*` and `WEB__BASES__*`, a TLS

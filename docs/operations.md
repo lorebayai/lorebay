@@ -30,8 +30,9 @@ docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml logs
 - Health routes bypass ordinary connection and request admission layers and use
   the reserved sixteenth of `capacity.connections_at_once` on Public and
   Internal listeners.
-- `readiness` probes `http://<internal_listen_address>/readyz` and waits up to
-  `capacity.advanced.readiness_timeout` (default `3s`, `500ms`–`30s`). Above
+- `readiness` probes `http://<internal_listen_address>/readyz` (substituting
+  loopback for a wildcard bind such as Compose's `0.0.0.0:8081`) and waits up
+  to `capacity.advanced.readiness_timeout` (default `3s`, `500ms`–`30s`). Above
   `4s`, raise the container health check timeout too.
 - On a held database after restore, health probes pass while application
   requests return `503 server.restored`. See [Backup and restore](backup.md).
