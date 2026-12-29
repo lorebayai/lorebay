@@ -2,7 +2,7 @@ import { isKnowledgeProposal } from "../tables/request-notice";
 import "server-only";
 
 import { agentName } from "../agent-name";
-import { requestAskerName } from "../tables/request-name";
+import { erasedKnowledgeName, requestAskerName } from "../tables/request-name";
 
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
@@ -270,6 +270,7 @@ function approvalRelay(
   if (resolution?.decision !== "approve_knowledge" || !resolution.relay)
     return undefined;
   const target = resolution.not_me;
+  const marked = proposals.find(({ id }) => id === resolution.bound.proposal);
   const matching = proposals.filter(
     (proposal) =>
       proposal.status === "approved" &&
@@ -280,8 +281,11 @@ function approvalRelay(
     channel: channelWords(t, resolution),
     sponsor: resolution.relay.sponsor.name,
     quote: resolution.relay.quote,
-    changeId: matching.length === 1 ? matching[0]?.id : undefined,
-    takenBackBy: target?.state === "voided" ? target.voided_by.name : undefined,
+    changeId:
+      marked?.id ?? (matching.length === 1 ? matching[0]?.id : undefined),
+    takenBackBy:
+      marked?.taken_back_by ??
+      (target?.state === "voided" ? target.voided_by.name : undefined),
     notMe:
       target?.state === "available" &&
       target.operation === "not_me_knowledge" &&
@@ -357,6 +361,8 @@ function mapWithdrawal(
 }
 
 function proposalTitle(t: Translate, req: SpaceRequest): string {
+  if (req.proposals.length === 0 && req.words?.erased_at)
+    return erasedKnowledgeName(t, req.words.erased_at);
   if (req.proposals.length > 1)
     return t("web.knowledge.proposedChanges", { count: req.proposals.length });
   const first = req.proposals[0];
@@ -794,6 +800,7 @@ export async function readKnowledgeReviewData({
       const summary = item.new_summary ?? undefined;
       return {
         id: item.id,
+        takenBackBy: item.taken_back_by,
         title: newName,
         entryId: item.target.id || item.target.key || item.target.path,
         kind,
@@ -877,6 +884,7 @@ export async function readKnowledgeReviewData({
             }
           : {}),
         ...(item.revised_at ? { revisedAt: item.revised_at } : {}),
+        ...(item.rationale ? { rationale: item.rationale } : {}),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
         ...(item.rule_change
           ? stepUpReleased && req.short_link
@@ -911,7 +919,11 @@ export async function readKnowledgeReviewData({
       harness: harnessOf(req),
       sponsor: req.requested_by,
       ...(person ? { person } : {}),
-      rationale: first?.rationale ?? "",
+      rationale: req.proposals.every(
+        (item) => item.rationale === first?.rationale,
+      )
+        ? (first?.rationale ?? "")
+        : "",
       group: readerGroup(req, viewerPersonId),
       ...(mine ? { mine } : {}),
       ...(req.proposals.some((item) => rights(item).leftToAdmin)
@@ -923,6 +935,9 @@ export async function readKnowledgeReviewData({
         ? { adminDecides: true }
         : {}),
       changes,
+      ...(req.proposals.length === 0 && req.words?.erased_at
+        ? { erasedAt: req.words.erased_at }
+        : {}),
       approvalRelay: approvalRelay(t, req),
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),

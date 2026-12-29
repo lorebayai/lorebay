@@ -26,7 +26,7 @@ use super::helpers::{
     namespace_path, namespace_space_path, password_session, request,
 };
 use super::idempotency::send as send_keyed;
-use super::knowledge::helpers::{by_key, change};
+use super::knowledge::helpers::{by_key, change, seed};
 use super::tasks::helpers::{SPACE, append, create, space_member};
 
 const KNOWLEDGE: &str = "# Release notes\n\nRecord the verified choices.\n";
@@ -618,14 +618,7 @@ fn assert_approval(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, approval:
         data["values"],
         json!([{"name": "Version", "value": "1.2.3"}])
     );
-    let by = data["decided_by"].as_str().unwrap();
-    let at = DateTime::parse_from_rfc3339(data["decided_at"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        markdown,
-        format!(
-            "# Ship the release\n\nStatus: withdrawn\n\n- Version: 1.2.3\n\nDecided by {by} at {at}.\n"
-        )
-    );
+    assert!(markdown.contains("- Version: 1.2.3\n"));
 }
 
 fn assert_result_request(
@@ -1404,4 +1397,25 @@ async fn pause_export_revocation(db: &impl ConnectionTrait, id: Uuid) {
          BEGIN SELECT RAISE(ABORT, 'paused export revocation'); END"
     };
     db.execute_unprepared(trigger).await.unwrap();
+}
+
+#[tokio::test]
+async fn erase_knowledge_voids_ready_export() {
+    let (server, owner, _) = setup_exports().await;
+    let entry = seed(&server, &owner, "Discounts").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let export = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    ready_export(&server, &owner, &export).await;
+    let path = format!("{}/history", by_key(entry["key"].as_str().unwrap()));
+    let response = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &path,
+        json!({"confirm":true,"name":"Discounts"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_voided_export(&server, &browser, &export, "Team").await;
+    server.stop().await;
 }

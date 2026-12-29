@@ -237,7 +237,7 @@ pub(crate) async fn pass_ineligible_requests(
     let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
     clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
-        pending_rosters(write.transaction(), tenant, spaces, person).await?;
+        pending_rosters(write, tenant, spaces, person).await?;
     // Holds end before the handoffs below, whose task reconciles would settle a sibling still
     // read there.
     take_back_lost_holds(write, &mut pending, person, (&rosters, &rule_requests)).await?;
@@ -591,7 +591,7 @@ fn planned_pass(
     {
         return None;
     }
-    if row.kind == "goal_proposal" {
+    if row.kind == "goal_proposal" || row.kind == "goal_change" {
         return Some(goal_recipient.or_else(|| {
             row.space_id
                 .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
@@ -887,7 +887,7 @@ async fn take_back_lost_holds(
 }
 
 async fn pending_rosters(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     tenant: &str,
     spaces: &[Uuid],
     person: Uuid,
@@ -897,6 +897,7 @@ async fn pending_rosters(
     SpaceRosters,
     HashSet<Uuid>,
 )> {
+    let transaction = write.transaction();
     let members = MemberRepository::builder().connection(transaction).build();
     let (pending, waiting) = departing_requests(transaction, spaces, person).await?;
     if pending.is_empty() {
@@ -928,6 +929,9 @@ async fn pending_rosters(
         .build()
         .lock_by_ids(&goals)
         .await?;
+    if !write.time_is_fixed() {
+        super::goals::hold_after_close(write, &goals).await?;
+    }
     let mut tasks: Vec<_> = pending.iter().filter_map(|row| row.from_task_id).collect();
     tasks.sort();
     tasks.dedup();
@@ -1075,7 +1079,11 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement" | "goal_proposal" | "approval" | "question"
+                            "achievement"
+                                | "goal_proposal"
+                                | "goal_change"
+                                | "approval"
+                                | "question"
                         ) || request.reverses_decision.is_some()
                             || member.account_id != request.requested_by)))
         })
@@ -1087,7 +1095,7 @@ async fn proposal_goal_owners(
 ) -> Result<HashMap<Uuid, Uuid>, DbErr> {
     let ids: Vec<_> = pending
         .iter()
-        .filter(|r| r.kind == "goal_proposal")
+        .filter(|r| matches!(r.kind.as_str(), "goal_proposal" | "goal_change"))
         .filter_map(|r| r.goal_id)
         .collect();
     Ok(GoalRepository::builder()

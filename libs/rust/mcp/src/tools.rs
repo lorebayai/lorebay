@@ -1,14 +1,15 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
-    ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
-    SpaceRoleCaps, TaskError, TaskGroups, TaskPluginOfferHint, TaskRead, TaskState, TaskTarget,
-    TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint,
-    cancel_task, change_task, claim_task, create_task, decline_task, decode_task_id,
-    encode_task_id, finish_task_transition, goals_to_file_under, list_arrivals_with_news,
-    list_directory_people, list_space_members, list_spaces_filtered, list_task_groups, plan_task,
-    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
-    read_task_outline_text, read_task_verdict, read_verified_item, resolve_result_passages,
-    resolve_verified_item_id, return_task, review_task, take_over_task, verify_task,
+    ListedDirectoryPerson, NewTask, NotMeTaskInput, Page, PersonGrants, ReturnTaskInput, SpaceNews,
+    SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskPluginOfferHint, TaskRead, TaskState,
+    TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task,
+    add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    decode_task_id, encode_task_id, finish_task_transition, goals_to_file_under,
+    list_arrivals_with_news, list_directory_people, list_space_members, list_spaces_filtered,
+    list_task_groups, not_me_task, plan_task, read_checkpoint, read_review_outcome, read_space,
+    read_task_by_id, read_task_history, read_task_outline_text, read_task_take_back,
+    read_task_verdict, read_verified_item, resolve_result_passages, resolve_verified_item_id,
+    return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -18,7 +19,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::arguments::Arguments;
-use super::catalog::{ToolName, WORK_FILE_NOTE};
+use super::catalog::{OwnedCallTarget, ToolName, WORK_FILE_NOTE};
 use super::error::ToolError;
 use super::idempotency::{
     Written, find_repeat, first_id, record_id, recorded, recorded_ids, write_once,
@@ -38,7 +39,7 @@ pub(super) async fn call(
     state: &LibraryState,
     (streams, offer_hint): (&FileStreams, Option<&TaskPluginOfferHint>),
     caller: &Caller,
-    name: ToolName,
+    (name, delivery_target): (ToolName, &mut Option<OwnedCallTarget>),
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
     // Boxed, or every arm's future would sit in this function's stack frame.
@@ -49,6 +50,7 @@ pub(super) async fn call(
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
         ToolName::BindGoal => Box::pin(goals::bind(state, caller, &arguments)).await,
+        ToolName::GetGoalHistory => Box::pin(goals::history(state, caller, &arguments)).await,
         ToolName::GetGoalBearings => Box::pin(goals::bearings(state, caller, &arguments)).await,
         ToolName::GetGoalDeadEnds => Box::pin(goals::dead_ends(state, caller, &arguments)).await,
         ToolName::GetGoalDoneCondition => {
@@ -66,6 +68,9 @@ pub(super) async fn call(
         ToolName::RevisePlan => Box::pin(goals::revise_plan(state, caller, &arguments)).await,
         ToolName::ApproveGoal => Box::pin(goals::approve(state, caller, &arguments)).await,
         ToolName::DeclineGoal => Box::pin(goals::decline(state, caller, &arguments)).await,
+        ToolName::ProposeGoalChange => {
+            Box::pin(goals::propose_change(state, caller, &arguments)).await
+        }
         ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
         ToolName::NotYetGoal => Box::pin(goals::not_yet(state, caller, &arguments)).await,
@@ -119,9 +124,13 @@ pub(super) async fn call(
         ToolName::NotMeKnowledge => {
             return Box::pin(knowledge::take_back(state, caller, &arguments)).await;
         }
+        ToolName::UpToDateKnowledge => {
+            return Box::pin(knowledge::mark_up_to_date(state, caller, &arguments)).await;
+        }
         ToolName::DeclineKnowledge => {
             return Box::pin(knowledge::decline(state, caller, &arguments)).await;
         }
+        ToolName::NotMeTask => Box::pin(take_back_task(state, caller, &arguments)).await,
         ToolName::NotMeRequest => {
             return Box::pin(knowledge::not_me(state, caller, &arguments)).await;
         }
@@ -132,7 +141,13 @@ pub(super) async fn call(
             return Box::pin(knowledge::withdraw(state, caller, &arguments)).await;
         }
         ToolName::GetPersonRequest => {
-            return Box::pin(knowledge::person_request(state, caller, &arguments)).await;
+            return Box::pin(knowledge::person_request(
+                state,
+                caller,
+                &arguments,
+                delivery_target,
+            ))
+            .await;
         }
         ToolName::GetPersonalContext => {
             return Box::pin(personal_context::get(state, caller, &arguments)).await;
@@ -243,10 +258,16 @@ async fn spaces(
     )?;
     if let Some(items) = page["items"].as_array_mut() {
         for item in items {
-            item["caller_person_id"] = json!(caller.person_id());
+            describe_caller(item, caller);
         }
     }
     Ok(page)
+}
+
+fn describe_caller(space: &mut Value, caller: &Caller) {
+    space["caller_person_id"] = json!(caller.person_id());
+    // An agent reads `agent_role` as its own role; the space's setting stays in `settings`.
+    space["agent_role"] = space["role"].clone();
 }
 
 async fn members(
@@ -272,7 +293,7 @@ async fn space(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let mut result = value(read_space(state, caller, &arguments.space_id()?).await?)?;
-    result["caller_person_id"] = json!(caller.person_id());
+    describe_caller(&mut result, caller);
     Ok(result)
 }
 
@@ -426,11 +447,11 @@ async fn finish(
     caller: &Caller,
     (arguments, offer_hint): (&Arguments, Option<&TaskPluginOfferHint>),
 ) -> Result<CallToolResult, ToolError> {
+    let task_id = arguments.task_id()?;
     let mut input = arguments.finish_task()?;
     input.validate()?;
     let call = (arguments, WriteOperation::FinishTask);
     resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
-    let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, WriteOperation::FinishTask, target(&task_id));
     let (read, changed) = match write_once(state, call, async |write| {
         let (read, changed) = Box::pin(finish_task_transition(
@@ -496,7 +517,7 @@ async fn task(
         read_task_by_id(
             state,
             caller,
-            &arguments.string("task_id")?,
+            &arguments.task_id()?,
             arguments.include(caller)?,
         )
         .await?,
@@ -701,6 +722,34 @@ async fn verdict(
         body["say"] = serde_json::json!(say);
     }
     Ok(body)
+}
+
+async fn take_back_task(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let task_id = arguments.string("task_id")?;
+    let input = NotMeTaskInput::builder()
+        .decision(arguments.string("decision")?)
+        .quote(arguments.optional_string("quote"))
+        .confirm(arguments.optional_bool("confirm")?)
+        .preview(arguments.optional_string_list("preview")?)
+        .build();
+    let call = arguments.write_call(caller, WriteOperation::NotMeTask, target(&task_id));
+    let outcome = match write_once(state, call, async |write| {
+        let outcome = not_me_task(write, caller, target(&task_id), input).await?;
+        let id = record_id(&outcome.decision)?;
+        Ok::<_, ToolError>((outcome, recorded(id)))
+    })
+    .await?
+    {
+        Written::First(outcome) => outcome,
+        Written::Repeated(recorded) => {
+            read_task_take_back(state, caller, &task_id, first_id(&recorded)?).await?
+        }
+    };
+    value(outcome)
 }
 
 fn target(task_id: &str) -> TaskTarget<'_> {

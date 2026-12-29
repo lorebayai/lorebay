@@ -1,6 +1,7 @@
 import { useTranslations } from "#translator";
 import { useState, type ComponentProps } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
+import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
 import {
   AtWorkNow,
   type AtWorkNowProps,
@@ -17,12 +18,11 @@ import {
   type LatestResultsProps,
 } from "@lorebay/ui/latest-results";
 import { LiveNow, type LiveNowProps } from "@lorebay/ui/live-now";
-import { Meter, MeterTrack, MeterIndicator } from "@lorebay/ui/meter";
 import { personInitials } from "@lorebay/ui/person-initials";
 import { Pinned, type PinnedProps } from "@lorebay/ui/pinned";
 import {
   ReturnedAndFailed,
-  type ReturnedAndFailedProps,
+  type ReturnedAndFailedGoalProps,
 } from "@lorebay/ui/returned-and-failed";
 import {
   SinceYouLooked,
@@ -176,7 +176,7 @@ export type OverviewBody =
   | {
       type: "returned";
       data: Pick<
-        ReturnedAndFailedProps,
+        ReturnedAndFailedGoalProps,
         "records" | "seeAll" | "order" | "defaultOrder" | "onOrderChange"
       >;
     }
@@ -249,11 +249,7 @@ export type OverviewBody =
     }
   | {
       type: "spend";
-      space: string;
-      amount?: number;
-      max: number;
-      usedLabel: string;
-      capLabel: string;
+      data: Pick<AgentSpendProps, "records" | "days" | "seeAll">;
     };
 export type OverviewWidget = {
   title: string;
@@ -660,7 +656,18 @@ export function scopeOverviewWidget(
             }
           : undefined;
       case "spend":
-        return isReleased("figures", released) ? body : undefined;
+        return isReleased("figures", released)
+          ? {
+              ...body,
+              data: {
+                ...body.data,
+                records: body.data.records.filter(
+                  (row) => row.spaceId === spaceId,
+                ),
+                seeAll: seeAll(body.data.seeAll, "goals"),
+              },
+            }
+          : undefined;
       case "knowledge":
         return isReleased("space_pages", released) ? body : undefined;
     }
@@ -1205,36 +1212,16 @@ export function OverviewWidgetBody({
         <p>{t("web.spaceOverview.overview.noDeadlines")}</p>
       );
     case "spend":
-      return data.amount === undefined ? (
-        <p>{t("web.spaceOverview.overview.noSpend")}</p>
-      ) : (
-        <div className={css.figure}>
-          <p>
-            {t.rich("web.spaceOverview.overview.spendReported", {
-              amount: data.usedLabel,
-              space: data.space,
-              strong: (chunks) => <strong>{chunks}</strong>,
-              bdi: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-          </p>
-          <Meter
-            value={data.amount}
-            max={data.max}
-            aria-label={t("web.spaceOverview.overview.spendMeterLabel", {
-              amount: data.amount,
-              max: data.max,
-            })}
-          >
-            <MeterTrack>
-              <MeterIndicator />
-            </MeterTrack>
-          </Meter>
-          <p>
-            {t("web.spaceOverview.overview.spendAgainst", {
-              cap: data.capLabel,
-            })}
-          </p>
-        </div>
+      return (
+        <AgentSpend
+          {...data.data}
+          size={phone ? "phone" : "M"}
+          showLastReported
+          headingLevel={2}
+          onNavigateAgent={(href, event) => {
+            followRouteLink(event, href, navigation.onNavigate);
+          }}
+        />
       );
   }
 }
@@ -1374,6 +1361,32 @@ export function OverviewWidgetFrame({
         state={pending}
         menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}
+      />
+    );
+  if (data.type === "spend")
+    return (
+      <AgentSpend
+        {...frame}
+        {...data.data}
+        records={
+          preview
+            ? data.data.records.map((record) => ({
+                ...record,
+                agentHref: undefined,
+              }))
+            : data.data.records
+        }
+        state={pending}
+        showLastReported
+        menu={preview ? { disabled: true } : menu}
+        seeAll={preview ? undefined : data.data.seeAll}
+        onNavigateAgent={
+          preview
+            ? undefined
+            : (href, event) => {
+                followRouteLink(event, href, navigation.onNavigate);
+              }
+        }
       />
     );
   // The timeline keeps its date axis behind a loading or failed state, so the plain frame draws those.

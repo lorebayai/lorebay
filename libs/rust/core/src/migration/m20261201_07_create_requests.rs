@@ -8,12 +8,13 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const RELAY_OPERATIONS: [&str; 12] = [
+const RELAY_OPERATIONS: [&str; 13] = [
     "answer_request",
     "approve_request",
     "decline_request",
     "decline_knowledge",
     "approve_knowledge",
+    "up_to_date_knowledge",
     "accept_task",
     "return_task",
     "decline_task",
@@ -54,7 +55,7 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(person_request()).await?;
-        manager.create_table(request_hold()).await?;
+        create_request_children(manager).await?;
         create_attachment_spans(manager).await?;
         create_hold_indexes(manager).await?;
         manager.create_table(knowledge_proposal()).await?;
@@ -73,17 +74,7 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
-        manager.create_table(knowledge_version()).await?;
-        manager
-            .create_index(index(
-                "space_knowledge_version_tenant_id_path_key_idx",
-                SpaceKnowledgeVersion::Table,
-                [
-                    SpaceKnowledgeVersion::TenantId,
-                    SpaceKnowledgeVersion::PathKey,
-                ],
-            ))
-            .await?;
+        create_knowledge_versions(manager).await?;
         manager.create_table(arrival_counter()).await?;
         manager.create_table(arrival()).await?;
         manager.create_table(arrival_ack()).await?;
@@ -178,7 +169,7 @@ fn reversal() -> Cond {
         .add(Expr::col(SpacePersonRequest::ReversesDecision).is_null())
         .add(
             Cond::all()
-                .add(Expr::col(SpacePersonRequest::Kind).eq("knowledge"))
+                .add(Expr::col(SpacePersonRequest::Kind).is_in(["knowledge", "goal_change"]))
                 .add(Expr::col(SpacePersonRequest::RequesterAgentId).is_null())
                 .add(Expr::col(SpacePersonRequest::FromTaskId).is_null()),
         )
@@ -1299,21 +1290,9 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "approval",
                 "result",
                 "goal_proposal",
+                "goal_change",
                 "achievement",
             ]),
-        ))
-        .check((
-            "space_person_request_achievement_check",
-            Cond::any()
-                .add(
-                    Expr::col(SpacePersonRequest::Kind).is_not_in(["achievement", "goal_proposal"]),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::GoalId).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::Blocking).eq(false)),
-                ),
         ))
         .check((
             "space_person_request_host_target_kind_check",
@@ -1341,6 +1320,7 @@ fn request_checks(table: &mut TableCreateStatement) {
                         .add(Expr::col(SpacePersonRequest::Blocking).eq(false)),
                 ),
         ));
+    goal_request_check(table);
 }
 
 fn request_text_columns(table: &mut TableCreateStatement) {
@@ -1954,6 +1934,7 @@ fn request_relay_foreign_keys(table: &mut TableCreateStatement) {
 }
 
 async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceRequestRelay as Relay;
     manager.create_table(request_relay()).await?;
     manager
         .create_index(index(
@@ -1962,7 +1943,39 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
             [SpaceRequestRelay::RequestId],
         ))
         .await?;
-    Ok(())
+    manager
+        .create_index(index(
+            "space_request_relay_tenant_request_void_idx",
+            Relay::Table,
+            [Relay::TenantId, Relay::RequestId, Relay::VoidedAt],
+        ))
+        .await
+}
+
+async fn create_knowledge_versions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceKnowledgeVersion as V;
+    manager.create_table(knowledge_version()).await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_id_path_key_idx",
+            V::Table,
+            [V::TenantId, V::PathKey],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_entry_time_idx",
+            V::Table,
+            [V::TenantId, V::KnowledgeId, V::CreatedAt, V::Version],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_entry_version_idx",
+            V::Table,
+            [V::TenantId, V::KnowledgeId, V::Version],
+        ))
+        .await
 }
 
 fn request_relay_checks(table: &mut TableCreateStatement) {
@@ -2035,7 +2048,12 @@ fn request_relay_target_checks(table: &mut TableCreateStatement) {
         "space_request_relay_request_id_check",
         Cond::any()
             .add(Expr::col(R::RequestId).is_not_null())
-            .add(Expr::col(R::Operation).is_in(["accept_task", "return_task", "decline_task"])),
+            .add(Expr::col(R::Operation).is_in([
+                "accept_task",
+                "return_task",
+                "decline_task",
+                "up_to_date_knowledge",
+            ])),
     ));
 }
 
@@ -2051,6 +2069,7 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .col(text(S::Decision))
         .col(uuid_null(S::ProposalId))
         .col(text_null(S::ProposalHash))
+        .col(big_integer_null(S::GoalVersion))
         .col(timestamp_with_time_zone(S::ExpiresAt))
         .col(timestamp_with_time_zone_null(S::SpentAt))
         .col(timestamp_with_time_zone(S::CreatedAt))
@@ -2121,13 +2140,22 @@ fn step_up_target_check() -> Cond {
             Cond::all()
                 .add(Expr::col(S::Decision).eq("approve"))
                 .add(Expr::col(S::ProposalId).is_not_null())
-                .add(Expr::col(S::ProposalHash).is_not_null()),
+                .add(Expr::col(S::ProposalHash).is_not_null())
+                .add(Expr::col(S::GoalVersion).is_null()),
         )
         .add(
             Cond::all()
                 .add(Expr::col(S::Decision).eq("confirm"))
                 .add(Expr::col(S::ProposalId).is_null())
-                .add(Expr::col(S::ProposalHash).is_null()),
+                .add(Expr::col(S::ProposalHash).is_null())
+                .add(Expr::col(S::GoalVersion).is_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(S::Decision).eq("approve"))
+                .add(Expr::col(S::ProposalId).is_null())
+                .add(Expr::col(S::ProposalHash).is_null())
+                .add(Expr::col(S::GoalVersion).gte(1)),
         )
 }
 
@@ -2228,4 +2256,78 @@ fn request_reason_checks(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(Expr::col(SpacePersonRequest::ReasonCode).is_null()),
         ));
+}
+
+fn goal_proposal_version() -> TableCreateStatement {
+    use SpaceGoalProposalVersion as V;
+    Table::create()
+        .table(V::Table)
+        .col(uuid(V::RequestId))
+        .col(big_integer(V::Version))
+        .col(uuid(V::TenantId))
+        .col(big_integer(V::BaseTermsVersion))
+        .col(json_binary_null(V::Draft))
+        .col(text_null(V::DropReason))
+        .col(text(V::Rationale))
+        .col(uuid(V::AuthorPersonId))
+        .col(uuid_null(V::AuthorAgentId))
+        .col(timestamp_with_time_zone(V::WrittenAt))
+        .primary_key(Index::create().col(V::RequestId).col(V::Version))
+        .check((
+            "space_goal_proposal_version_draft_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(V::Draft).is_not_null())
+                        .add(Expr::col(V::DropReason).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(V::Draft).is_null())
+                        .add(Expr::col(V::DropReason).is_not_null()),
+                ),
+        ))
+        .check((
+            "space_goal_proposal_version_version_check",
+            Expr::col(V::Version).gte(1),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_proposal_version_tenant_id_request_id_fkey",
+            V::Table,
+            (V::TenantId, V::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_proposal_version_tenant_id_author_person_id_fkey",
+            V::Table,
+            (V::TenantId, V::AuthorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
+}
+
+async fn create_request_children(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(request_hold()).await?;
+    manager.create_table(goal_proposal_version()).await?;
+    Ok(())
+}
+
+fn goal_request_check(table: &mut TableCreateStatement) {
+    table.check((
+        "space_person_request_achievement_check",
+        Cond::any()
+            .add(Expr::col(SpacePersonRequest::Kind).is_not_in([
+                "achievement",
+                "goal_proposal",
+                "goal_change",
+            ]))
+            .add(
+                Cond::all()
+                    .add(Expr::col(SpacePersonRequest::GoalId).is_not_null())
+                    .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
+                    .add(Expr::col(SpacePersonRequest::Blocking).eq(false)),
+            ),
+    ));
 }

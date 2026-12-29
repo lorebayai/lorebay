@@ -95,10 +95,13 @@ export type Request = {
   age: string;
   minutes: number;
   question: string;
+  /** Set when `question` is Lorebay's headline, not the asker's words, so nothing quotes it. */
+  composed?: boolean;
   target: Target;
   blocking?: boolean;
   /** Set when the question's source task has finished. */
   taskFinished?: boolean;
+  takenBackDecisions?: readonly { id: string; words: string }[];
   meanwhile?: string;
   options?: readonly Option[];
   optionOnly?: boolean;

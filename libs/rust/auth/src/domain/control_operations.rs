@@ -5,15 +5,15 @@ use anyhow::Context;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ControlOperation,
-    ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer, Verdict, Write,
-    WriteOperation, agent_departure_approval_values, lock_agent_control_departure,
-    qualified_agent_name,
+    AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
+    ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
+    ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer,
+    Verdict, Write, WriteOperation, agent_departure_approval_values, change_holds,
+    lock_agent_control_departure, qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -220,6 +220,38 @@ impl ControlOperation for AgentOperation {
         .boxed()
     }
 
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        viewer: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let target = self.target(write.transaction(), Some(viewer), request);
+            let Some(entry) = target.await? else {
+                return Ok(None);
+            };
+            let action = format!("Disconnect {}", entry.title);
+            let mut lines = vec![
+                ApprovalValue::builder()
+                    .name("Target")
+                    .value(entry.title)
+                    .build(),
+            ];
+            if matches!(self.kind, ControlKind::Agent) {
+                let departure = self
+                    .departure(write, viewer, stored::<StoredTarget>(request)?.id)
+                    .await?;
+                let effects = agent_departure_approval_values(write, viewer, &departure).await;
+                lines.extend(effects.map_err(membership_error)?);
+            }
+            Ok(Some(
+                ChangeReading::builder().action(action).lines(lines).build(),
+            ))
+        }
+        .boxed()
+    }
+
     fn lock<'a>(
         &'a self,
         write: &'a Write<'_>,
@@ -227,7 +259,7 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             let actor = (
                 require_stored_id(caller.account_id.as_deref().ok_or_else(not_found)?)?,
                 require_stored_id(&caller.person_id)?,
@@ -267,7 +299,7 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Option<PersonRequestEntry>, PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             let (kind, title) = match self.kind {
                 ControlKind::Agent => {
                     let Some(agent) = read_agent(tx, request.tenant_id, target.id).await? else {
@@ -315,16 +347,14 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             match self.kind {
                 ControlKind::Agent => {
                     let Some(agent) = read_agent(tx, request.tenant_id, target.id).await? else {
                         return Ok(gone());
                     };
                     if agent.disconnected_at.is_some() {
-                        return Ok(Verdict::AlreadyHolds(
-                            "The agent is already disconnected.".into(),
-                        ));
+                        return Ok(Verdict::AlreadyHolds(change_holds("agent", "", "", "")));
                     }
                     match refuse_deleted_account(tx, target.account_id).await {
                         Ok(()) => {}
@@ -341,9 +371,7 @@ impl ControlOperation for AgentOperation {
                         return Ok(gone());
                     }
                     if row.ended_at.is_some() {
-                        return Ok(Verdict::AlreadyHolds(
-                            "The sign-in is already disconnected.".into(),
-                        ));
+                        return Ok(Verdict::AlreadyHolds(change_holds("sign-in", "", "", "")));
                     }
                     let rows = AgentSignInRepository::builder()
                         .connection(tx)
@@ -382,7 +410,7 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             let rows = AgentSignInRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -533,7 +561,9 @@ async fn read_sign_in(
         .filter(|row| row.tenant_id == tenant))
 }
 
-fn stored(request: &ControlRequest) -> Result<StoredTarget, PersonRequestError> {
+pub(super) fn stored<T: DeserializeOwned>(
+    request: &ControlRequest,
+) -> Result<T, PersonRequestError> {
     serde_json::from_value(request.arguments.clone().unwrap_or_default())
         .map_err(|error| anyhow::Error::from(error).into())
 }
@@ -572,7 +602,7 @@ fn named_error(error: NamedAgentError) -> PersonRequestError {
     }
 }
 
-fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
+pub(super) fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
     PersonRequestError::Validation {
         field: "arguments",
         detail: agent_only(error.to_string()),

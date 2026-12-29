@@ -17,6 +17,7 @@ use super::agent_names::{
     stored_agent_names,
 };
 use super::agent_only;
+use super::change_reading::{ChangeReading, change_holds};
 use super::control_operations::{
     ControlOperation, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk, Verdict, current_space,
     lock_request_and_space, parse, row_space,
@@ -198,6 +199,7 @@ pub(super) fn pending_leave_words(
         values,
         meanwhile: row.meanwhile.clone(),
         leave_handoffs: leave_handoffs(row),
+        server_worded: true,
     }))
 }
 
@@ -791,6 +793,15 @@ impl ControlOperation for MemberChange {
         .boxed()
     }
 
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        member_reading(*self, write, approver, row).boxed()
+    }
+
     fn lock<'a>(
         &'a self,
         write: &'a Write<'_>,
@@ -853,7 +864,12 @@ impl ControlOperation for MemberChange {
                 let tenant = row.tenant_id.to_string();
                 let person = read_person(transaction, &tenant, stored.person).await?;
                 if person.removed_at.is_some() {
-                    return Ok(Verdict::Refused(SpaceMemberError::UserNotFound.into()));
+                    let name = MessageValue::Text(person.name);
+                    let words = message!(messages, "work-end-person-left", name = name);
+                    return Ok(Verdict::Gone {
+                        cause: "request.no_longer_needed",
+                        words: crate::StoredReason::coded("work_end.person_left", words),
+                    });
                 }
             }
             let held = match stored.agent {
@@ -884,9 +900,9 @@ impl ControlOperation for MemberChange {
             let name = member_name(transaction, row, None).await?;
             let space = current_space(transaction, space).await?.0.name;
             let holds = match self {
-                Self::Add => format!("{name} is already a member of {space}."),
-                Self::Change => format!("{name} is already {} of {space}.", a_role(stored.role()?)),
-                Self::Remove => format!("{name} is no longer a member of {space}."),
+                Self::Add => change_holds("member", &name, &space, ""),
+                Self::Change => change_holds("role", &name, &space, stored.role()?.label()),
+                Self::Remove => change_holds("not-member", &name, &space, ""),
             };
             Ok(Verdict::AlreadyHolds(holds))
         }
@@ -906,6 +922,49 @@ impl ControlOperation for MemberChange {
             Self::Remove => approve_removal(write, approver, row).boxed(),
         }
     }
+}
+
+impl MemberChange {
+    fn title(self, (name, space): (&str, &str), role: Option<SpaceRole>) -> String {
+        let role = role.map(a_role).unwrap_or_default();
+        match self {
+            Self::Add => format!("Add {name} to {space} as {role}"),
+            Self::Change => format!("Make {name} {role} of {space}"),
+            Self::Remove => format!("Remove {name} from {space}"),
+        }
+    }
+}
+
+/// Names whom the change is about as they are now; a stored name may since be another's.
+async fn member_reading(
+    change: MemberChange,
+    write: &Write<'_>,
+    approver: &Caller,
+    row: &ControlRequest,
+) -> Result<Option<ChangeReading>, PersonRequestError> {
+    let stored = stored_row(row)?;
+    let space = row_space(row)?;
+    let transaction = write.transaction();
+    let space_name = current_space(transaction, space).await?.0.name;
+    let person = read_person(transaction, &approver.tenant_id, stored.person).await?;
+    let (name, line) = match stored.agent {
+        Some(agent) => {
+            let Some(member) = read_agent(transaction, space, (person.id, agent)).await? else {
+                return Ok(None);
+            };
+            let agent = member.agent_name.as_deref().unwrap_or_default();
+            let name = qualified_agent_name(agent, Some(&person.name));
+            (name.clone(), value("Agent", name))
+        }
+        None => (person.name.clone(), value("Person", person_label(&person))),
+    };
+    let action = change.title((&name, &space_name), stored.role);
+    Ok(Some(
+        ChangeReading::builder()
+            .action(action)
+            .lines(vec![line])
+            .build(),
+    ))
 }
 
 async fn approve_addition(
@@ -1091,7 +1150,7 @@ fn addition_words(
     role: SpaceRole,
 ) -> (String, Vec<ApprovalValue>) {
     let (name, space) = (&person.name, ask.space_name);
-    let prompt = format!("Add {name} to {space} as {}", a_role(role));
+    let prompt = MemberChange::Add.title((name, space), Some(role));
     let values = vec![
         value("Person", person_label(person)),
         value("Role", role.label()),
@@ -1137,7 +1196,7 @@ async fn role_change_words(
             (person.name.clone(), label, effects)
         }
     };
-    let prompt = format!("Make {name} {} of {}", a_role(role), ask.space_name);
+    let prompt = MemberChange::Change.title((&name, ask.space_name), Some(role));
     let mut values = vec![label, value("New role", role.label())];
     values.extend(effects);
     Ok((prompt, values))
@@ -1171,7 +1230,7 @@ async fn removal_words(
     let membership = (AgentMembershipEffect::Remove, lead);
     let preview = removal_preview(write, ask.approver, &member, names, membership).await?;
     let values = departure_values(person, preview);
-    let prompt = format!("Remove {} from {}", person.name, ask.space_name);
+    let prompt = MemberChange::Remove.title((&person.name, ask.space_name), None);
     Ok((prompt, values))
 }
 
@@ -1279,17 +1338,18 @@ async fn lock_member_with(
     }
     // An addition ends no one's work.
     if !matches!(change, MemberChange::Add) {
-        lock_member_work(transaction, observed, (&stored, change)).await?;
+        lock_member_work(write, observed, (&stored, change)).await?;
     }
     lock_request_and_space(write, space, observed.id).await?;
     Ok(())
 }
 
 async fn lock_member_work(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     observed: &ControlRequest,
     (stored, change): (&StoredMember, MemberChange),
 ) -> Result<(), PersonRequestError> {
+    let transaction = write.transaction();
     let spaces = [row_space(observed)?];
     let removes = matches!(change, MemberChange::Remove);
     let ends_agents = removes || stored.role == Some(SpaceRole::Viewer);
@@ -1322,7 +1382,7 @@ async fn lock_member_work(
         }
     };
     let person = (stored.person, &[observed.id][..], owned.as_slice());
-    lock_sponsor_work(transaction, (&spaces, &agents), &ended, person, |_, _| true).await?;
+    lock_sponsor_work(write, (&spaces, &agents), &ended, person, |_, _| true).await?;
     Ok(())
 }
 

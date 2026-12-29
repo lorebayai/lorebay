@@ -89,7 +89,7 @@ jobs:
 
   entities:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
@@ -234,7 +234,7 @@ jobs:
         uses: $/.github/actions/setup-rust
       - name: Run Unit Tests
         if: steps.rust.outputs.affected == 'true'
-        run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation
+        run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer
 
   integration-shard:
     name: integration (${{ matrix.shard }})

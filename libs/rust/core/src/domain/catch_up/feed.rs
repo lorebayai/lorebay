@@ -156,6 +156,8 @@ pub struct FeedAnchor {
     pub key: Option<String>,
     pub title: String,
     pub state: Option<String>,
+    /// `changes_requested` or `declined` when a done task's result was sent back.
+    pub review: Option<String>,
     pub short_link: Option<String>,
 }
 

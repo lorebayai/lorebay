@@ -68,6 +68,8 @@ pub enum SpaceAccessError {
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
+    KnowledgeEraseRoleRequired { space: String },
+    #[error("{}", self.message().english())]
     LayoutRoleRequired { space: String },
     /// An agent's person may not make this member change; `role` is the lowest that may.
     #[error("{}", self.message().english())]
@@ -118,6 +120,7 @@ impl SpaceAccessError {
             | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
+            | Self::KnowledgeEraseRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
             Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
@@ -162,6 +165,7 @@ impl SpaceAccessError {
                 "core-access-role-not-allowed-comment-removal",
                 space = text(space)
             ),
+            Self::KnowledgeEraseRoleRequired { space } => knowledge_erase_role_required(space),
             Self::LayoutRoleRequired { space } => message!(
                 messages,
                 "core-access-role-not-allowed-layout",
@@ -385,6 +389,14 @@ fn goal_role_required(space: Value) -> Message {
         messages,
         "core-access-role-not-allowed-goal-role",
         space = space
+    )
+}
+
+fn knowledge_erase_role_required(space: &str) -> Message {
+    message!(
+        messages,
+        "knowledge-erase-role-required",
+        space = Value::Text(space.to_owned())
     )
 }
 
@@ -970,7 +982,8 @@ pub(super) async fn refuse_membership(
             .map(|person| person.name)
             .unwrap_or_default();
             let space = departure_space_name(transaction, member).await?;
-            removed_member_error(member, agent, space, sponsor)
+            let names = (agent, space, sponsor);
+            removed_member_error(transaction, caller, member, names).await
         }
         "declined" => SpaceAccessError::AgentDeclined {
             agent,

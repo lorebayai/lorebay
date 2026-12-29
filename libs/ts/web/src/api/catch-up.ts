@@ -102,6 +102,7 @@ const feedCard = z.object({
     key: z.string().nullable(),
     title: z.string(),
     state: z.string().nullable(),
+    review: z.string().nullish(),
     short_link: z.string().nullable(),
   }),
   newest_at: z.string(),

@@ -7,6 +7,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   Activity,
+  Coins,
   Folder,
   Hand,
   History,
@@ -28,6 +29,7 @@ import { HoldMove } from "../layouts/moved-address";
 import {
   allowedRouteHref,
   followRouteLink,
+  routeIsVisible,
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import {
@@ -124,11 +126,11 @@ function waitingBody(
     ),
     blockingCount: rows.filter(({ request }) => request.blocking).length,
     oldestWait: oldest?.request.age,
-    others: rows.map(({ request, waitsOnId, href }) => ({
+    others: rows.map(({ request, waitsOnId, href, targetInRow }) => ({
       id: request.id,
       preview: false,
       agent: request.askerLabel ?? request.asker,
-      q: request.question,
+      q: targetInRow ? request.target.title : request.question,
       who: request.assignedTo || nobody,
       whoId: waitsOnId,
       age: request.age,
@@ -361,6 +363,23 @@ export function OverviewClient(props: OverviewClientProps) {
 
   const goals = answers.goals ?? [];
   const returned = answers.returned ?? [];
+  const spend = answers.spend ?? { days: [], records: [] };
+  const canManageAgents = Boolean(navigation.permissions?.has("manage_agents"));
+  const canOpenAgents = routeIsVisible(navigation, "agent");
+  const spendRecords = spend.records.map((record) => {
+    const id = record.agentId;
+    const agentHref =
+      canOpenAgents && id && (record.sponsorId === viewer.id || canManageAgents)
+        ? allowedRouteHref(
+            webBase,
+            navigation,
+            routePath("agent", { name: id }),
+            "agent",
+            { spaceId: space.id, params: { name: id } },
+          )
+        : undefined;
+    return { ...record, agentHref };
+  });
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const only = own.length === 1 ? own[0] : undefined;
@@ -448,6 +467,19 @@ export function OverviewClient(props: OverviewClientProps) {
         },
       },
       empty: !returned.length,
+    }),
+    spend: widget(["spend"], {
+      title: t("web.spaceOverview.client.agentSpend"),
+      icon: Coins,
+      content: {
+        type: "spend",
+        data: {
+          days: spend.days,
+          records: spendRecords,
+          seeAll: { href: routePath("goals", params) },
+        },
+      },
+      empty: !spendRecords.length,
     }),
     changes: widget(["seen"], {
       title: t("web.spaceOverview.client.sinceYouLooked"),

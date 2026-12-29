@@ -23,7 +23,9 @@ use super::personal_context::{
     PersonalContextDelivery, PersonalContextError, read_personal_context_for_delivery,
 };
 use super::request_arrivals::{record_session_start_floor, record_session_start_floor_in};
-use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership};
+use super::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership,
+};
 use super::space_news::{SpaceNews, start_space_news};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
@@ -335,6 +337,9 @@ pub async fn deliver_session(
             run_delivery_write(state, &selected_caller, keys, plan).await?
         }
     };
+    if let Some(ref delivered) = delivery {
+        record_delivered_rules(state, &selected_caller, delivered).await;
+    }
     if request.news
         && let Some(SessionDelivery::Start(start)) = &mut delivery
     {
@@ -342,6 +347,21 @@ pub async fn deliver_session(
         Box::pin(add_space_news(state, &selected_caller, start)).await;
     }
     Ok(delivery)
+}
+
+async fn record_delivered_rules(state: &LibraryState, caller: &Caller, delivery: &SessionDelivery) {
+    let (space_id, rules) = match delivery {
+        SessionDelivery::Start(start) => (&start.space_id, start.rules.as_slice()),
+        SessionDelivery::Context(part5) => (&part5.space.id, part5.rules.as_slice()),
+    };
+    let Some(space_uuid) = stored_id(space_id) else {
+        return;
+    };
+    let ids: Vec<Uuid> = rules
+        .iter()
+        .filter_map(|rule| stored_id(&rule.id))
+        .collect();
+    super::record_knowledge_reads(state, caller, space_uuid, &ids).await;
 }
 
 /// Adds others' work to a committed start, ahead of the space's own part.
@@ -518,23 +538,16 @@ async fn read_delivery_snapshot(
                 Err(TenantError::NotFound) => return Err(DeliveryError::NotFound),
                 Err(error) => return Err(error.into()),
             }
-            if let Some(error) = crate::archived_agent_refusal(tx, caller, target).await? {
-                return Err(DeliveryError::Caller(error));
-            }
             let Some((space_uuid, inferred)) =
                 resolve_snapshot_space(state, handle, caller, target).await?
             else {
                 return Ok(None);
             };
             let space_id_str = space_uuid.to_string();
-            let authorized = check_space_unlocked(
-                OperationAccess::Read(handle),
-                caller,
-                &space_id_str,
-                READ_ROLES,
-            )
-            .await
-            .map_err(map_space_access_error)?;
+            let Some(authorized) = delivery_space(handle, caller, target, &space_id_str).await?
+            else {
+                return Ok(None);
+            };
             allow_session_start_space(state, tx, caller, &space_id_str).await?;
             let Some(snapshot_admission) =
                 snapshot_missing_delivery(tx, (ids, tagged_key), space_uuid).await?
@@ -556,6 +569,38 @@ async fn read_delivery_snapshot(
             })))
         })
         .await
+}
+
+async fn delivery_space(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    space: &str,
+) -> Result<Option<AuthorizedSpace>, DeliveryError> {
+    match check_space_unlocked(OperationAccess::Read(handle), caller, space, READ_ROLES).await {
+        Ok(authorized) => Ok(Some(authorized)),
+        Err(error) => {
+            if matches!(
+                error,
+                SpaceAccessError::Archived { .. }
+                    | SpaceAccessError::AgentDisconnected { .. }
+                    | SpaceAccessError::AgentDeclined { .. }
+                    | SpaceAccessError::AgentJoinWaiting { .. }
+                    | SpaceAccessError::AgentJoinWithdrawn { .. }
+                    | SpaceAccessError::SponsorRemoved(_)
+                    | SpaceAccessError::NotFound
+            ) && super::reads_archive_target(handle, caller, target).await?
+            {
+                return Ok(None);
+            }
+            if let Some(refusal) =
+                crate::archived_agent_refusal(handle.transaction(), caller, target).await?
+            {
+                return Err(DeliveryError::Caller(refusal));
+            }
+            Err(map_space_access_error(error))
+        }
+    }
 }
 
 async fn snapshot_missing_delivery(

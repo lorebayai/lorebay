@@ -9,7 +9,7 @@ use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
     ApiTime, HttpLimits, IdempotencyError, IdempotencyKey, ProblemResponse, malformed,
-    payload_too_large, server_internal, validation_failed,
+    payload_too_large, present, server_internal, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemDocument};
@@ -25,9 +25,9 @@ use crate::domain::people_admin::{
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERS_FILE, TENANT_PERSONAL_NAMESPACE, api_time,
-    confirm_removal_message, field_problem, internal, invalid_field, name_or_role_message,
-    not_found, org_role_field_message, person_only, person_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERS_FILE, TENANT_PERSONAL_NAMESPACE, agent_only,
+    api_time, confirm_removal_message, field_problem, internal, invalid_field,
+    name_or_role_message, not_found, org_role_field_message, person_only, person_problem,
     personal_namespace_role_message, read_json, refused, tenant_problem,
 };
 use crate::{AuthState, OrgPersonError, OrgRole, messages};
@@ -75,10 +75,11 @@ pub(crate) struct PersonResponse {
     ),
     responses(
         (status = 200, body = ChangePersonResponse),
+        (status = 202, description = "An agent asks its person to approve; nothing changes yet"),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "A refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -95,17 +96,40 @@ pub(crate) async fn change(
     key: Option<IdempotencyKey>,
     path: Result<Path<PersonPath>, PathRejection>,
     request: Request,
-) -> Result<(StatusCode, Json<ChangePersonResponse>), ProblemResponse> {
+) -> Result<Response, ProblemResponse> {
     let Path(path) = path.map_err(|_| not_found())?;
     let namespace = read_namespace(&state.library, &caller.library_caller(), &path.namespace)
         .await
         .map_err(tenant_problem)?;
-    let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
     let object: Map<String, Value> = read_json(request, &state)
         .await
         .map_err(AuthProblem::into_problem)?;
     let body = validate_patch_body(object, namespace.kind)?;
+    if caller.library_caller().is_agent() {
+        let mut arguments = Map::new();
+        arguments.insert("person".into(), json!(person_id));
+        if let Some(name) = body.name {
+            arguments.insert("name".into(), json!(name));
+        }
+        if let Some(role) = body.role {
+            arguments.insert("role".into(), json!(role));
+        }
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            (
+                "PATCH",
+                None,
+                key,
+                "/v1/namespaces/{namespace}/people/{person}",
+            ),
+            vec![person_id],
+            ("change_person", Value::Object(arguments)),
+        )
+        .await;
+    }
+    let caller = caller.person().map_err(|_| person_only())?;
     let target = PeopleTarget::builder()
         .namespace(namespace)
         .person_id(person_id)
@@ -123,14 +147,16 @@ pub(crate) async fn change(
                 .person(person)
                 .build(),
         ),
-    ))
+    )
+        .into_response())
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemovePersonRequest {
-    #[serde(default)]
-    confirm: bool,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    confirm: Option<bool>,
     #[serde(default)]
     added_at: Option<ApiTime>,
 }
@@ -154,15 +180,16 @@ pub(crate) struct RemovePersonRequest {
                 ("Lorebay-Person-Id" = String, description = "The removed person's ID"),
             ),
         ),
+        (status = 202, description = "An agent asks its person to approve; nothing changes yet"),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.owner_required; person.membership_changed; person.users_file; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed includes a preview when confirmation is missing, or names Idempotency-Key when required; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed includes a preview when a person omits confirmation, or names Idempotency-Key when required; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -179,18 +206,41 @@ pub(crate) async fn remove(
     let namespace = read_namespace(&state.library, &caller.library_caller(), &path.namespace)
         .await
         .map_err(tenant_problem)?;
-    let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
     let namespace_id = namespace.id.clone();
     let person_id_str = person_id.to_string();
     let body = read_remove_person_request(request, &state).await?;
+    if caller.library_caller().is_agent() {
+        if body.confirm.is_some() {
+            return Err(validation_failed(vec![invalid_field(
+                "confirm",
+                "unknown",
+                agent_only("An agent asks its person to approve; leave out confirm."),
+            )])
+            .into());
+        }
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            (
+                "DELETE",
+                None,
+                key,
+                "/v1/namespaces/{namespace}/people/{person}",
+            ),
+            vec![person_id],
+            ("remove_person", json!({"person":person_id})),
+        )
+        .await;
+    }
+    let caller = caller.person().map_err(|_| person_only())?;
     let target = PeopleTarget::builder()
         .namespace(namespace)
         .person_id(person_id)
         .key(key)
         .build();
     let input = RemovePersonInput::builder()
-        .confirm(body.confirm)
+        .confirm(body.confirm.unwrap_or_default())
         .added_at(body.added_at.map(|time| time.0.timestamp_millis()))
         .build();
     match people_admin::remove_person(&state, caller, target, input).await {
@@ -273,44 +323,8 @@ fn confirmation_response(preview: PersonRemovalPreview) -> Response {
         .into_response()
 }
 
-fn access_preview(preview: &PersonRemovalPreview) -> PreviewItem {
-    let PersonRemovalPreview {
-        person,
-        org,
-        leaving,
-        ..
-    } = preview;
-    let name = &person.name;
-    let text = |value: &String| MessageValue::Text(value.clone());
-    let line = if person.removed_at.is_some() && person.left {
-        message!(
-            messages,
-            "person-remove-preview-already-left",
-            name = text(name),
-            org = text(org)
-        )
-    } else if person.removed_at.is_some() {
-        message!(
-            messages,
-            "person-remove-preview-already-removed",
-            name = text(name),
-            org = text(org)
-        )
-    } else if *leaving {
-        message!(messages, "person-remove-preview-self", org = text(org))
-    } else {
-        message!(
-            messages,
-            "person-remove-preview-other",
-            name = text(name),
-            org = text(org)
-        )
-    };
-    PreviewItem::Line(line)
-}
-
 fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
-    let mut items = vec![access_preview(&preview)];
+    let mut items = vec![PreviewItem::Line(preview.access_line())];
     let PersonRemovalPreview {
         departure,
         cli_sign_ins,

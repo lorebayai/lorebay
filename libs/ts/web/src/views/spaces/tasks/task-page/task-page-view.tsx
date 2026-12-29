@@ -57,7 +57,7 @@ import {
   currentAction,
   decisionReceipt,
   DeliveredActs,
-  NoReviewerCard,
+  NoReviewerNotice,
   readOnlyRequest,
   WaitingDock,
   ReviewDock,
@@ -418,7 +418,7 @@ function TaskPage({
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
   const phoneFacts = phone && (
     <div className={css.phoneFacts}>
-      <NoReviewerCard view={view} />
+      <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       {!resultPage && <Facts view={view} />}
@@ -775,7 +775,7 @@ function TaskPage({
         <TaskBody view={view} compact />
         {!view.historyRequest && (
           <>
-            <NoReviewerCard view={view} />
+            <NoReviewerNotice view={view} />
             <DeliveredActs view={view} />
             <AcceptanceAuthorityNotice view={view} />
             {!resultPage && <Facts view={view} />}

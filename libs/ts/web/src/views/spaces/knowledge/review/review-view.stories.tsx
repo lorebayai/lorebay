@@ -317,6 +317,24 @@ export const ReviewMixedPhone: Story = {
   ...story("review-mixed", true),
   name: "Review · partly stale, one declined on a phone",
 };
+export const ReviewTakenBack: Story = {
+  ...story("review-taken-back"),
+  name: "Review · one approval taken back",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    await expect(page.getByText(/Taken back by/)).toBeVisible();
+    await expect(page.getByText(/2 approved.*1 taken back/)).toBeVisible();
+  },
+};
+export const ReviewTakenBackPhone: Story = {
+  ...story("review-taken-back", true),
+  name: "Review · one approval taken back on a phone",
+  async play({ canvasElement }) {
+    await expect(
+      inPage(canvasElement).getByText(/Taken back by/),
+    ).toBeVisible();
+  },
+};
 export const ReviewEmpty: Story = {
   ...story("review-empty"),
   name: "Review · nothing waiting",
@@ -406,4 +424,13 @@ export const ProposalErasedPhone: Story = {
 export const EndOfBatchPhoneSummary: Story = {
   ...story("review-end", true),
   name: "End Of Batch Phone",
+};
+
+export const RequestErased: Story = {
+  ...story("request-erased"),
+  name: "Erased request",
+};
+export const RequestErasedPhone: Story = {
+  ...story("request-erased", true),
+  name: "Erased request on a phone",
 };

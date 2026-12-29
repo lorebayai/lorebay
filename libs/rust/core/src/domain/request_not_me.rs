@@ -6,9 +6,11 @@ use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
 use serde::Serialize;
+use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_requests::unknown_request;
@@ -21,7 +23,7 @@ use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, re
 use super::short_links::request_short_link;
 use super::task_leases::{DueVoids, reconcile_request_at, reopened_wait_start};
 use super::task_offers::taker;
-use super::{PersonRequestError, PersonRequestPerson, RequestHold};
+use super::{PersonRequestError, PersonRequestPerson, PersonRequestTarget, RequestHold};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
@@ -31,24 +33,38 @@ use crate::entity::{
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository,
-    TaskResultRepository, TenantRepository,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, MemberRepository, PersonRepository,
+    PersonRequestRepository, RequestHoldRepository, RequestRelayRepository, ResolvedPick,
+    TaskRepository, TaskResultRepository, TaskVerdictRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
-use crate::{LibrarySettings, RelaySignIn, WriteOperation};
+use crate::{CallTarget, LibrarySettings, RelaySignIn, TargetKind, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
-    Knowledge { entry_id: Uuid, version: i64 },
-    Request { request_id: Uuid, decision_id: Uuid },
+    Knowledge {
+        entry_id: Uuid,
+        version: i64,
+    },
+    KnowledgeMark {
+        mark_id: Uuid,
+    },
+    Request {
+        request_id: Uuid,
+        decision_id: Uuid,
+    },
+    /// The task's internal row UUID and the verdict UUID returned in review history.
+    Task {
+        task_id: Uuid,
+        decision_id: Uuid,
+    },
 }
 
 #[derive(Clone, Debug)]
 pub enum NotMeRead {
     Hidden,
     NotFound,
-    State(NotMe),
+    State(Box<NotMe>),
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -64,7 +80,11 @@ pub struct NotMe {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<Box<NotMeEntry>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<Box<NotMeTask>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voided_by: Option<PersonRequestPerson>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,6 +103,13 @@ pub struct NotMeEntry {
     pub id: String,
     pub key: String,
     pub short_link: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NotMeTask {
+    pub task_id: String,
+    pub key: String,
 }
 
 const APPROVE_KNOWLEDGE: &str = "approve_knowledge";
@@ -185,29 +212,36 @@ async fn askers<'a>(
         .build()
         .latest_for_tasks(&task_ids)
         .await?;
-    let repo = MemberRepository::builder().connection(c).build();
-    let members = repo.agents_in_spaces(&spaces).await?;
-    let sponsors: BTreeSet<_> = members.iter().map(|row| row.account_id).collect();
-    let sponsors: Vec<_> = sponsors.into_iter().collect();
-    // A Viewer sponsor caps each of their agents at Viewer.
-    let viewers: HashSet<_> = repo
-        .active_sponsors_in_spaces(&spaces, &sponsors)
-        .await?
-        .into_iter()
-        .filter(|row| row.role == "viewer")
-        .map(|row| (row.space_id, row.account_id))
-        .collect();
-    let agents = members
-        .into_iter()
-        .filter(|row| row.state == "active" && row.role != "viewer")
-        .filter(|row| !viewers.contains(&(row.space_id, row.account_id)))
-        .filter_map(|row| Some((row.space_id, row.agent_id?)))
-        .collect();
+    let agents = working_agents(c, &spaces).await?;
     Ok(Askers {
         tasks: tasks.into_iter().map(|task| (task.id, task)).collect(),
         results,
         agents,
     })
+}
+
+pub(super) async fn working_agents(
+    c: &impl ConnectionTrait,
+    spaces: &[Uuid],
+) -> Result<HashSet<(Uuid, Uuid)>, DbErr> {
+    let repo = MemberRepository::builder().connection(c).build();
+    let members = repo.agents_in_spaces(spaces).await?;
+    let sponsors: BTreeSet<_> = members.iter().map(|row| row.account_id).collect();
+    let sponsors: Vec<_> = sponsors.into_iter().collect();
+    // A Viewer sponsor caps each of their agents at Viewer.
+    let viewers: HashSet<_> = repo
+        .active_sponsors_in_spaces(spaces, &sponsors)
+        .await?
+        .into_iter()
+        .filter(|row| row.role == "viewer")
+        .map(|row| (row.space_id, row.account_id))
+        .collect();
+    Ok(members
+        .into_iter()
+        .filter(|row| row.state == "active" && row.role != "viewer")
+        .filter(|row| !viewers.contains(&(row.space_id, row.account_id)))
+        .filter_map(|row| Some((row.space_id, row.agent_id?)))
+        .collect())
 }
 
 struct NotMeReadContext {
@@ -219,6 +253,7 @@ struct NotMeReadContext {
     entries: HashMap<Uuid, entry::Model>,
     versions: HashSet<(Uuid, i64)>,
     knowledge_relays: HashMap<(Uuid, i64), relay::Model>,
+    mark_relays: HashMap<Uuid, (relay::Model, Uuid)>,
     requests: HashMap<Uuid, request::Model>,
     relays: HashMap<(Uuid, Uuid), relay::Model>,
     decisions: HashSet<(Uuid, Uuid)>,
@@ -239,38 +274,213 @@ pub async fn read_not_me_states(
     if targets.is_empty() {
         return Ok(out);
     }
-    let Some(context) = not_me_read_context(c, tenant_id, reader, targets).await? else {
+    let Some(reader) = not_me_reader(c, tenant_id, reader).await? else {
         return Ok(out);
     };
-    for target in targets {
-        out.insert(*target, context.read(*target, settings)?);
+    out.extend(task_not_me_states(c, tenant_id, &reader, targets).await?);
+    if targets
+        .iter()
+        .any(|target| !matches!(target, DecisionTarget::Task { .. }))
+    {
+        let context = not_me_read_context(c, tenant_id, reader, targets).await?;
+        for target in targets
+            .iter()
+            .filter(|target| !matches!(target, DecisionTarget::Task { .. }))
+        {
+            out.insert(*target, context.read(*target, settings)?);
+        }
     }
     Ok(out)
+}
+
+async fn task_not_me_states(
+    c: &impl ConnectionTrait,
+    tenant: Uuid,
+    reader: &space_person::Model,
+    targets: &[DecisionTarget],
+) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
+    let pairs: BTreeSet<_> = targets
+        .iter()
+        .filter_map(|target| match *target {
+            DecisionTarget::Task {
+                task_id,
+                decision_id,
+            } => Some((task_id, decision_id)),
+            _ => None,
+        })
+        .collect();
+    if pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let task_ids: Vec<_> = pairs
+        .iter()
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let decision_ids: Vec<_> = pairs
+        .iter()
+        .map(|(_, id)| *id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let tasks = readable_verdict_tasks(c, tenant, reader.id, &task_ids).await?;
+    let linked_tasks = verdict_task_ids(c, tenant, &decision_ids).await?;
+    let relays = standalone_verdict_relays(c, tenant, &decision_ids).await?;
+    Ok(pairs
+        .into_iter()
+        .filter_map(|(task_id, decision_id)| {
+            let task = tasks
+                .get(&task_id)
+                .filter(|_| linked_tasks.get(&decision_id) == Some(&task_id))?;
+            let relay = relays
+                .get(&decision_id)
+                .filter(|row| row.space_id == task.space_id)?;
+            let state = if relay.person_id == reader.id {
+                NotMeRead::State(Box::new(task_not_me_state(task, relay, reader)))
+            } else {
+                NotMeRead::Hidden
+            };
+            Some((
+                DecisionTarget::Task {
+                    task_id,
+                    decision_id,
+                },
+                state,
+            ))
+        })
+        .collect())
+}
+
+async fn standalone_verdict_relays(
+    c: &impl ConnectionTrait,
+    tenant: Uuid,
+    decision_ids: &[Uuid],
+) -> Result<HashMap<Uuid, relay::Model>, DbErr> {
+    Ok(RequestRelayRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(tenant, decision_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant && row.request_id.is_none())
+        .map(|row| (row.id, row))
+        .collect())
+}
+
+async fn readable_verdict_tasks(
+    c: &impl ConnectionTrait,
+    tenant: Uuid,
+    reader: Uuid,
+    task_ids: &[Uuid],
+) -> Result<HashMap<Uuid, space_task::Model>, PersonRequestError> {
+    let tasks = TaskRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(task_ids)
+        .await?;
+    let spaces: Vec<_> = tasks
+        .iter()
+        .filter(|row| row.tenant_id == tenant)
+        .map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let allowed = not_me_read_spaces(c, tenant, reader, &spaces).await?;
+    Ok(tasks
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant && allowed.contains(&row.space_id))
+        .map(|row| (row.id, row))
+        .collect())
+}
+
+async fn verdict_task_ids(
+    c: &impl ConnectionTrait,
+    tenant: Uuid,
+    decision_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Uuid>, DbErr> {
+    let verdicts = TaskVerdictRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(decision_ids)
+        .await?;
+    let results: Vec<_> = verdicts
+        .iter()
+        .filter(|row| row.tenant_id == tenant)
+        .map(|row| row.task_result_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let tasks: HashMap<_, _> = TaskResultRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(&results)
+        .await?
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant)
+        .map(|row| (row.id, row.task_id))
+        .collect();
+    Ok(verdicts
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant)
+        .filter_map(|row| Some((row.id, *tasks.get(&row.task_result_id)?)))
+        .collect())
+}
+
+fn task_not_me_state(
+    task: &space_task::Model,
+    relay: &relay::Model,
+    reader: &space_person::Model,
+) -> NotMe {
+    NotMe {
+        state: if relay.voided_at.is_some() {
+            "voided"
+        } else {
+            "available"
+        }
+        .into(),
+        operation: "not_me_task".into(),
+        request: None,
+        decision: Some(relay.id.to_string()),
+        mode: Some("preview".into()),
+        entry: None,
+        task: Some(Box::new(
+            NotMeTask::builder()
+                .task_id(encode_task_id(task.random_id))
+                .key(format_key(KeyKind::Task, task.number))
+                .build(),
+        )),
+        version: None,
+        mark: None,
+        voided_by: relay.voided_by.map(|id| PersonRequestPerson {
+            id: id.to_string(),
+            name: reader.name.clone(),
+            former: false,
+        }),
+        hold: None,
+    }
 }
 
 async fn not_me_read_context(
     c: &impl ConnectionTrait,
     tenant: Uuid,
-    reader: Uuid,
+    reader: space_person::Model,
     targets: &[DecisionTarget],
-) -> Result<Option<NotMeReadContext>, PersonRequestError> {
-    let Some(reader) = not_me_reader(c, tenant, reader).await? else {
-        return Ok(None);
-    };
+) -> Result<NotMeReadContext, PersonRequestError> {
     let pairs = request_pairs(targets);
     let knowledge_pairs = knowledge_pairs(targets);
+    let mark_relays = load_mark_relays(c, tenant, targets).await?;
     let knowledge_relays = RequestRelayRepository::builder()
         .connection(c)
         .build()
         .by_knowledge_pairs(&knowledge_pairs)
         .await?;
-    let ids: Vec<_> = pairs
-        .iter()
-        .map(|(id, _)| *id)
-        .chain(knowledge_relays.iter().filter_map(|row| row.request_id))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let ids = unique_uuids(
+        pairs
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(knowledge_relays.iter().filter_map(|row| row.request_id)),
+    );
     let (requests, decisions) = not_me_requests(c, tenant, reader.id, &ids).await?;
     let relays: HashMap<_, _> = RequestRelayRepository::builder()
         .connection(c)
@@ -280,13 +490,13 @@ async fn not_me_read_context(
         .into_iter()
         .filter_map(|relay| Some(((relay.request_id?, relay.id), relay)))
         .collect();
-    let entry_ids: Vec<_> = knowledge_pairs
-        .iter()
-        .map(|(id, _)| *id)
-        .chain(relays.values().filter_map(|row| row.knowledge_id))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let entry_ids = unique_uuids(
+        knowledge_pairs
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(relays.values().filter_map(|row| row.knowledge_id))
+            .chain(mark_relays.values().map(|(_, entry_id)| *entry_id)),
+    );
     let entries = not_me_entries(c, tenant, reader.id, &entry_ids).await?;
     let versions = existing_versions(c, &knowledge_pairs).await?;
     let knowledge_relays = knowledge_relays
@@ -296,18 +506,19 @@ async fn not_me_read_context(
     let askers = askers(c, requests.values()).await?;
     let now = super::live_database_now(c).await?;
     let holds = not_me_holds(c, &ids, now).await?;
-    Ok(Some(NotMeReadContext {
+    Ok(NotMeReadContext {
         askers,
         holds,
         now,
         entries,
         versions,
         knowledge_relays,
+        mark_relays,
         reader,
         requests,
         relays,
         decisions,
-    }))
+    })
 }
 
 async fn existing_versions(
@@ -409,46 +620,75 @@ async fn not_me_read_spaces(
 }
 
 impl NotMeReadContext {
-    fn read(
+    fn read_mark(&self, mark_id: Uuid, settings: &LibrarySettings) -> NotMeRead {
+        let Some((relay, entry_id)) = self.mark_relays.get(&mark_id) else {
+            return NotMeRead::NotFound;
+        };
+        let Some(entry) = self.entries.get(entry_id) else {
+            return NotMeRead::NotFound;
+        };
+        if relay.person_id != self.reader.id {
+            return NotMeRead::Hidden;
+        }
+        NotMeRead::State(Box::new(not_me_mark_state(
+            relay,
+            entry,
+            (&self.reader, settings),
+        )))
+    }
+
+    fn resolve_target(
         &self,
         target: DecisionTarget,
-        settings: &LibrarySettings,
-    ) -> Result<NotMeRead, PersonRequestError> {
-        let (relay, request) = match target {
+    ) -> Result<(&relay::Model, &request::Model), NotMeRead> {
+        match target {
             DecisionTarget::Request {
                 request_id,
                 decision_id,
             } => {
-                let Some(request) = self.requests.get(&request_id) else {
-                    return Ok(NotMeRead::NotFound);
-                };
+                let request = self.requests.get(&request_id).ok_or(NotMeRead::NotFound)?;
                 let Some(relay) = self.relays.get(&(request_id, decision_id)) else {
-                    return Ok(
-                        if request.decision_id == Some(decision_id)
-                            || self.decisions.contains(&(request_id, decision_id))
-                        {
-                            NotMeRead::Hidden
-                        } else {
-                            NotMeRead::NotFound
-                        },
-                    );
+                    let in_decisions = self.decisions.contains(&(request_id, decision_id));
+                    return Err(missing_relay_error(request, decision_id, in_decisions));
                 };
-                (relay, request)
+                Ok((relay, request))
             }
             DecisionTarget::Knowledge { entry_id, version } => {
                 if !self.entries.contains_key(&entry_id)
                     || !self.versions.contains(&(entry_id, version))
                 {
-                    return Ok(NotMeRead::NotFound);
+                    return Err(NotMeRead::NotFound);
                 }
-                let Some(relay) = self.knowledge_relays.get(&(entry_id, version)) else {
-                    return Ok(NotMeRead::Hidden);
-                };
-                let Some(request) = relay.request_id.and_then(|id| self.requests.get(&id)) else {
-                    return Ok(NotMeRead::NotFound);
-                };
-                (relay, request)
+                let relay = self
+                    .knowledge_relays
+                    .get(&(entry_id, version))
+                    .ok_or(NotMeRead::Hidden)?;
+                let request = relay
+                    .request_id
+                    .and_then(|id| self.requests.get(&id))
+                    .ok_or(NotMeRead::NotFound)?;
+                Ok((relay, request))
             }
+            DecisionTarget::KnowledgeMark { .. } | DecisionTarget::Task { .. } => {
+                Err(NotMeRead::NotFound)
+            }
+        }
+    }
+
+    fn read(
+        &self,
+        target: DecisionTarget,
+        settings: &LibrarySettings,
+    ) -> Result<NotMeRead, PersonRequestError> {
+        if let DecisionTarget::KnowledgeMark { mark_id } = target {
+            return Ok(self.read_mark(mark_id, settings));
+        }
+        if matches!(target, DecisionTarget::Task { .. }) {
+            return Ok(NotMeRead::NotFound);
+        }
+        let (relay, request) = match self.resolve_target(target) {
+            Ok(pair) => pair,
+            Err(early) => return Ok(early),
         };
         if relay.person_id != self.reader.id
             || (relay.operation != APPROVE_KNOWLEDGE
@@ -464,7 +704,7 @@ impl NotMeReadContext {
         if let Some(pick) = self.holds.get(&relay.id) {
             self.read_hold(&mut state, pick);
         }
-        Ok(NotMeRead::State(state))
+        Ok(NotMeRead::State(Box::new(state)))
     }
 
     /// A counting hold reads `held`; one past its deadline has voided the decision.
@@ -515,7 +755,9 @@ fn not_me_state(
         decision: None,
         mode: None,
         entry: None,
+        task: None,
         version: None,
+        mark: None,
         voided_by: relay.voided_by.map(|id| PersonRequestPerson {
             id: id.to_string(),
             name: reader.name.clone(),
@@ -542,6 +784,97 @@ fn not_me_state(
     Ok(state)
 }
 
+async fn load_mark_relays(
+    c: &impl ConnectionTrait,
+    tenant: Uuid,
+    targets: &[DecisionTarget],
+) -> Result<HashMap<Uuid, (relay::Model, Uuid)>, PersonRequestError> {
+    let mark_ids: Vec<Uuid> = targets
+        .iter()
+        .filter_map(|target| match target {
+            DecisionTarget::KnowledgeMark { mark_id } => Some(*mark_id),
+            _ => None,
+        })
+        .collect();
+    if mark_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mark_rows = KnowledgeMarkRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(tenant, &mark_ids)
+        .await?;
+    let relays: HashMap<Uuid, relay::Model> = RequestRelayRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(tenant, &mark_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant && row.operation == "up_to_date_knowledge")
+        .map(|row| (row.id, row))
+        .collect();
+    Ok(mark_rows
+        .into_iter()
+        .filter_map(|mark| Some((mark.id, (relays.get(&mark.id)?.clone(), mark.knowledge_id))))
+        .collect())
+}
+
+fn unique_uuids(ids: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
+    ids.into_iter()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub(super) fn not_me_mark_entry(
+    mark_id: Uuid,
+    entry: &entry::Model,
+    settings: &LibrarySettings,
+) -> NotMe {
+    NotMe {
+        state: "available".into(),
+        operation: "not_me_knowledge".into(),
+        request: None,
+        decision: None,
+        mode: None,
+        entry: Some(Box::new(not_me_entry(entry, settings))),
+        task: None,
+        version: None,
+        mark: Some(mark_id.to_string()),
+        voided_by: None,
+        hold: None,
+    }
+}
+
+pub(super) fn not_me_mark_state(
+    relay: &relay::Model,
+    entry: &entry::Model,
+    (reader, settings): (&space_person::Model, &LibrarySettings),
+) -> NotMe {
+    NotMe {
+        state: if relay.voided_at.is_some() {
+            "voided"
+        } else {
+            "available"
+        }
+        .into(),
+        operation: "not_me_knowledge".into(),
+        request: None,
+        decision: None,
+        mode: None,
+        entry: Some(Box::new(not_me_entry(entry, settings))),
+        task: None,
+        version: None,
+        mark: Some(relay.id.to_string()),
+        voided_by: relay.voided_by.map(|id| PersonRequestPerson {
+            id: id.to_string(),
+            name: reader.name.clone(),
+            former: false,
+        }),
+        hold: None,
+    }
+}
+
 fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry {
     NotMeEntry {
         id: entry.id.to_string(),
@@ -562,6 +895,7 @@ fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry 
 
 fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
     if request.kind == "goal_proposal"
+        || (request.kind == "goal_change" && operation == "approve_goal")
         || request.take_option_id.is_some()
         || matches!(
             operation,
@@ -637,8 +971,6 @@ pub async fn not_me_request(
     target: super::PersonRequestTarget<'_>,
     input: NotMeRequestInput,
 ) -> Result<super::DecidedRequest, PersonRequestError> {
-    use super::PersonRequestTarget;
-    use crate::{CallTarget, TargetKind, WriteOperation};
     let call = match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
@@ -650,14 +982,7 @@ pub async fn not_me_request(
     let decision = input
         .decision
         .as_deref()
-        .map(|value| {
-            Uuid::parse_str(value).map_err(|_| {
-                super::request_ask::invalid(
-                    "decision",
-                    message!(messages, "core-validation-failed-decision-id"),
-                )
-            })
-        })
+        .map(parse_decision_id)
         .transpose()?;
     let observed = not_me_parent(write, caller, target).await?;
     let relay = match decision {
@@ -669,6 +994,14 @@ pub async fn not_me_request(
         && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
     {
         return Box::pin(super::goals::not_me_goal_proposal(
+            write,
+            caller,
+            (&observed, &relay, step, input),
+        ))
+        .await;
+    }
+    if observed.kind == "goal_change" && relay.operation == "approve_goal" {
+        return Box::pin(super::goals::not_me_goal_change(
             write,
             caller,
             (&observed, &relay, step, input),
@@ -900,7 +1233,10 @@ async fn taken_back_receipt(
         "request-already-decided-taken-back",
         person = Value::Text(person.name),
         request = named_request(row, "the"),
-        noun = Value::Message(decision_noun(&row.kind, Some(&relay.operation))),
+        noun = Value::Message(decision_noun(
+            (&row.kind, row.reverses_decision),
+            Some(&relay.operation)
+        )),
         time = Value::Time {
             at: hold.deadline_at.to_utc(),
             zone: None,
@@ -951,7 +1287,14 @@ async fn not_me_decision(
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
-    let parent = if row.kind == "achievement" {
+    let parent = if row.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            row,
+            relay.person_id,
+        ))
+        .await?
+    } else if row.kind == "achievement" {
         Box::pin(super::goals::reopen_achievement(
             write,
             row,
@@ -962,6 +1305,7 @@ async fn not_me_decision(
         reopen_request(write, row, relay.person_id, at).await?
     };
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
+    super::goals::record_reopened_stale(write, &parent, require_stored_id(caller.person_id())?)?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
@@ -1129,7 +1473,7 @@ pub(super) fn preview_matches(
 }
 
 pub(super) async fn finish_preview_not_me(
-    write: &mut crate::Write<'_>,
+    write: &crate::Write<'_>,
     caller: &crate::Caller,
     (request, relay, sign_in): (&request::Model, &relay::Model, Option<RelaySignIn>),
     input: NotMeRequestInput,
@@ -1144,26 +1488,21 @@ pub(super) async fn finish_preview_not_me(
         preview.push(id_line);
         None
     } else {
-        let mut alt = preview.clone();
-        alt.push(id_line);
-        Some(alt)
+        let mut alternate = preview.clone();
+        alternate.push(id_line);
+        Some(alternate)
     };
-    let noun = decision_noun(&request.kind, Some(&relay.operation));
-    let Some(sent) = input
-        .preview
-        .as_deref()
-        .filter(|_| input.confirm == Some(true))
-    else {
-        return Err(PersonRequestError::ConfirmRequired { noun, preview });
-    };
-    let offered = write.handle().catalogs().offered();
-    if !preview_matches(offered, &preview, sent)
-        && !with_id
-            .as_deref()
-            .is_some_and(|alt| preview_matches(offered, alt, sent))
-    {
-        return Err(PersonRequestError::PreviewChanged { noun, preview });
-    }
+    let noun = decision_noun(
+        (&request.kind, request.reverses_decision),
+        Some(&relay.operation),
+    );
+    confirm_void_preview(
+        write,
+        (input.confirm, input.preview),
+        noun,
+        preview,
+        with_id,
+    )?;
     let words = relay_words(
         write,
         caller,
@@ -1174,6 +1513,36 @@ pub(super) async fn finish_preview_not_me(
     Ok(words.map_or_else(Vec::new, |words| words.removed))
 }
 
+pub(super) fn confirm_void_preview(
+    write: &crate::Write<'_>,
+    (confirm, sent): (Option<bool>, Option<Vec<String>>),
+    noun: Message,
+    preview: Vec<Message>,
+    alternate: Option<Vec<Message>>,
+) -> Result<(), PersonRequestError> {
+    let Some(sent) = sent.filter(|_| confirm == Some(true)) else {
+        return Err(PersonRequestError::ConfirmRequired { noun, preview });
+    };
+    let offered = write.handle().catalogs().offered();
+    if !preview_matches(offered, &preview, &sent)
+        && !alternate
+            .as_deref()
+            .is_some_and(|alt| preview_matches(offered, alt, &sent))
+    {
+        return Err(PersonRequestError::PreviewChanged { noun, preview });
+    }
+    Ok(())
+}
+
+pub(super) fn parse_decision_id(value: &str) -> Result<Uuid, PersonRequestError> {
+    Uuid::parse_str(value).map_err(|_| {
+        super::request_ask::invalid(
+            "decision",
+            message!(messages, "core-validation-failed-decision-id"),
+        )
+    })
+}
+
 /// Voids a relay and records it, once its request waits again.
 pub(super) async fn record_void(
     write: &mut crate::Write<'_>,
@@ -1181,14 +1550,33 @@ pub(super) async fn record_void(
     (before, parent): (&request::Model, &request::Model),
     (relay, at): (relay::Model, i64),
 ) -> Result<(), PersonRequestError> {
-    let decision = relay.id;
-    let relay_agent = relay.agent_id;
+    let relayed = (relay.id, relay.agent_id);
     let actor = require_stored_id(caller.person_id())?;
+    void_relay(write, relay, actor, at).await?;
+    record_request_void(write, caller, (before, parent), relayed, (actor, at))
+}
+
+pub(super) async fn void_relay(
+    write: &crate::Write<'_>,
+    relay: relay::Model,
+    actor: Uuid,
+    at: i64,
+) -> Result<(), PersonRequestError> {
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
         .void(relay, actor, at)
         .await?;
+    Ok(())
+}
+
+pub(super) fn record_request_void(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    (before, parent): (&request::Model, &request::Model),
+    (decision, relay_agent): (Uuid, Uuid),
+    (actor, at): (Uuid, i64),
+) -> Result<(), PersonRequestError> {
     write.record_kind_metadata(
         WriteOperation::NotMeRequest,
         crate::REQUEST_DECISION_VOIDED,
@@ -1257,7 +1645,7 @@ pub(super) async fn settle_void(
     let knowledge = relay.operation == "decline_knowledge";
     // Reopening clears the decision time used to detect a gap between blockers.
     let wait_started_at = Box::pin(reopened_wait_start(write, row)).await?;
-    let parent = reopen_for_void(write, &before, &relay, (knowledge, at)).await?;
+    let parent = reopen_held_request(write, (&before, &relay), (holder, at)).await?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1269,6 +1657,7 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
+    super::goals::record_reopened_stale(write, &parent, holder)?;
     queue_taken_back(
         write,
         &parent,
@@ -1285,13 +1674,12 @@ pub(super) async fn settle_void(
     Ok(())
 }
 
-async fn reopen_for_void(
+async fn reopen_held_request(
     write: &mut crate::Write<'_>,
-    before: &request::Model,
-    relay: &relay::Model,
-    (knowledge, at): (bool, i64),
+    (before, relay): (&request::Model, &relay::Model),
+    (holder, at): (Uuid, i64),
 ) -> Result<request::Model, PersonRequestError> {
-    if knowledge {
+    if relay.operation == "decline_knowledge" {
         let (proposal, entry) = declined_child(write, relay).await?;
         reopen_decline(
             write,
@@ -1299,6 +1687,13 @@ async fn reopen_for_void(
             relay.person_id,
             at,
         )
+        .await
+    } else if before.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            before.clone(),
+            holder,
+        ))
         .await
     } else if before.kind == "achievement" {
         Box::pin(super::goals::reopen_achievement(
@@ -1352,7 +1747,11 @@ pub(super) async fn not_me_result(
         super::key::ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    Ok(super::DecidedRequest { request, removed })
+    Ok(super::DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id: None,
+    })
 }
 
 pub(super) async fn locked_relay(
@@ -1375,9 +1774,13 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> Message {
+pub(super) fn decision_noun(
+    (kind, reverses): (&str, Option<Uuid>),
+    operation: Option<&str>,
+) -> Message {
     let operation = match operation {
         Some("decline_request") if kind == "question" => "dismiss_question",
+        Some("decline_goal") if reverses.is_some() => "dismiss_goal",
         other => other.unwrap_or_default(),
     };
     message!(
@@ -1479,16 +1882,22 @@ async fn own_decision_refusal(
                 matches_id && child.decided_by == person
             });
     Ok(own.then(|| {
-        let noun = decision_noun(&observed.kind, observed.resolution_decision.as_deref());
-        super::request_ask::invalid(
-            "decision",
-            message!(
-                messages,
-                "core-validation-failed-own-decision",
-                noun = Value::Message(noun)
-            ),
-        )
+        own_decision(decision_noun(
+            (&observed.kind, observed.reverses_decision),
+            observed.resolution_decision.as_deref(),
+        ))
     }))
+}
+
+pub(super) fn own_decision(noun: Message) -> PersonRequestError {
+    super::request_ask::invalid(
+        "decision",
+        message!(
+            messages,
+            "core-validation-failed-own-decision",
+            noun = Value::Message(noun)
+        ),
+    )
 }
 
 async fn not_me_parent(
@@ -1785,13 +2194,32 @@ async fn restore_create(
     Ok(())
 }
 
+fn missing_relay_error(
+    request: &request::Model,
+    decision_id: Uuid,
+    in_decisions: bool,
+) -> NotMeRead {
+    if request.decision_id == Some(decision_id) || in_decisions {
+        NotMeRead::Hidden
+    } else {
+        NotMeRead::NotFound
+    }
+}
+
 pub(super) async fn not_me_space(
     write: &crate::Write<'_>,
     caller: &crate::Caller,
     space: &str,
 ) -> Result<super::space_access::AuthorizedSpace, PersonRequestError> {
-    use super::space_access::{WRITE_ROLES, check_space_membership};
-    let space = check_space_membership(write.access(), caller, space, WRITE_ROLES, false).await?;
+    use super::space_access::{WRITE_ROLES, check_space_membership, tenant_space};
+    let (space_row, _) = tenant_space(write.transaction(), caller, space).await?;
+    let id = space_row.id.to_string();
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_space(&id)
+        .await?;
+    let space = check_space_membership(write.access(), caller, &id, WRITE_ROLES, false).await?;
     crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
     Ok(space)
 }
@@ -1831,7 +2259,9 @@ fn request_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, Uuid)> {
                 request_id,
                 decision_id,
             } => Some((request_id, decision_id)),
-            DecisionTarget::Knowledge { .. } => None,
+            DecisionTarget::Knowledge { .. }
+            | DecisionTarget::KnowledgeMark { .. }
+            | DecisionTarget::Task { .. } => None,
         })
         .collect::<HashSet<_>>()
         .into_iter()
@@ -1843,7 +2273,9 @@ fn knowledge_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, i64)> {
         .iter()
         .filter_map(|target| match target {
             DecisionTarget::Knowledge { entry_id, version } => Some((*entry_id, *version)),
-            DecisionTarget::Request { .. } => None,
+            DecisionTarget::Request { .. }
+            | DecisionTarget::KnowledgeMark { .. }
+            | DecisionTarget::Task { .. } => None,
         })
         .collect::<HashSet<_>>()
         .into_iter()

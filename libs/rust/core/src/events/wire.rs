@@ -127,6 +127,16 @@ pub const GOAL_SET: EventKind = EventKind {
     name: "goal.set",
     version: 1,
 };
+/// An agent proposed a change to a goal.
+pub const GOAL_CHANGE_PROPOSED: EventKind = EventKind {
+    name: "goal_change.proposed",
+    version: 1,
+};
+/// The owner declined or dismissed a proposed change.
+pub const GOAL_CHANGE_DECLINED: EventKind = EventKind {
+    name: "goal_change.declined",
+    version: 1,
+};
 /// An agent proposed a new goal for its owner.
 pub const GOAL_PROPOSED: EventKind = EventKind {
     name: "goal.proposed",
@@ -303,6 +313,11 @@ pub const KNOWLEDGE_EDITED: EventKind = EventKind {
     name: "knowledge.edited",
     version: 1,
 };
+/// `EraseKnowledge`; metadata contains only the erased entry’s short-link token.
+pub const KNOWLEDGE_ERASED: EventKind = EventKind {
+    name: "knowledge.erased",
+    version: 1,
+};
 /// A new version left an open proposal that no longer applies.
 pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
@@ -393,6 +408,12 @@ pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
     version: 1,
 };
+/// A relayed verdict that resolved no Result request was taken back.
+pub const TASK_VERDICT_VOIDED: EventKind = EventKind {
+    name: "task.verdict_voided",
+    version: 1,
+};
+
 /// A decision recorded in a person's name was taken back.
 pub const REQUEST_DECISION_VOIDED: EventKind = EventKind {
     name: "request.decision_voided",
@@ -575,6 +596,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
     GOAL_PROPOSED,
+    GOAL_CHANGE_PROPOSED,
+    GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
     GOAL_OWNER_CHANGED,
@@ -609,6 +632,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_APPROVED,
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
+    KNOWLEDGE_ERASED,
     KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
@@ -655,6 +679,7 @@ const CORE_KINDS: &[EventKind] = &[
     TASK_CLAIMED,
     TASK_PLANNED,
     TASK_RETURNED,
+    TASK_VERDICT_VOIDED,
     TASK_REVIEW_ASKED,
     TASK_STARTED,
     TENANT_CHANGED,
@@ -688,6 +713,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
+        WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -702,6 +728,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ApproveGoal => "ApproveGoal",
         WriteOperation::DeclineGoal => "DeclineGoal",
         WriteOperation::ProposeGoal => "ProposeGoal",
+        WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -791,6 +818,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DisconnectAgent => "DisconnectAgent",
         WriteOperation::DisconnectSignIn => "DisconnectSignIn",
         WriteOperation::EditComment => "EditComment",
+        WriteOperation::EraseKnowledge => "EraseKnowledge",
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
@@ -822,6 +850,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DismissKnowledge => "DismissKnowledge",
         WriteOperation::NotMeKnowledge => "NotMeKnowledge",
         WriteOperation::NotMeRequest => "NotMeRequest",
+        WriteOperation::NotMeTask => "NotMeTask",
         WriteOperation::RemoveAgent => "RemoveAgent",
         WriteOperation::RemoveMember => "RemoveMember",
         WriteOperation::RemovePerson => "RemovePerson",
@@ -857,6 +886,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::RecordKnowledgeReads => None,
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
@@ -866,6 +896,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
+        WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
@@ -947,6 +978,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DisconnectAgent => None,
         WriteOperation::DisconnectSignIn => None,
         WriteOperation::EditComment => Some(COMMENT_EDITED),
+        WriteOperation::EraseKnowledge => Some(KNOWLEDGE_ERASED),
         WriteOperation::RemoveComment => Some(COMMENT_REMOVED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
@@ -983,6 +1015,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DismissKnowledge => Some(KNOWLEDGE_DISMISSED),
         WriteOperation::NotMeKnowledge => Some(KNOWLEDGE_TAKEN_BACK),
         WriteOperation::NotMeRequest => Some(REQUEST_DECISION_VOIDED),
+        WriteOperation::NotMeTask => Some(TASK_VERDICT_VOIDED),
         WriteOperation::RemoveAgent => Some(AGENT_REMOVED),
         WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
         WriteOperation::RemovePerson => Some(PERSON_REMOVED),
@@ -1127,6 +1160,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ProposeGoal
+        | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -1218,6 +1252,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::EditComment
+        | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::EndAbandonedStores
         | WriteOperation::AddExportContents
@@ -1244,6 +1279,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -1254,6 +1290,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DismissKnowledge
         | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
+        | WriteOperation::NotMeTask
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
@@ -1765,6 +1802,7 @@ fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             | TASK_RETURNED
             | KNOWLEDGE_APPROVED
             | KNOWLEDGE_DECLINED
+            | KNOWLEDGE_MARKED_UP_TO_DATE
     ) && let Some(person) = event.metadata.get("recorded_for").and_then(Value::as_str)
     {
         let person = Uuid::parse_str(person)?;

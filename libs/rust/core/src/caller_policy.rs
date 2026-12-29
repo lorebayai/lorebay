@@ -77,7 +77,7 @@ pub trait CallerPolicy: Send + Sync {
     }
 
     /// Whether this removal, leaving included, needs a fresh sign-in; default none.
-    /// Asked on the removal's transaction after `allow_person_removal` and before the sign-in check;
+    /// Asked on the removal's transaction after its write allowance and before the sign-in check;
     /// rows the server locks before the sign-in may be locked here. Writes nothing and makes no outside call.
     fn removal_needs_fresh_sign_in<'a>(
         &'a self,
@@ -272,6 +272,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
             | WriteOperation::CreateStepUp
+            | WriteOperation::RecordKnowledgeReads
             | WriteOperation::RecordStepUpOpener
             | WriteOperation::BindAgentSession
             | WriteOperation::AddRun
@@ -287,13 +288,13 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkUnusedAgentSignIn
             | WriteOperation::OkAgent
             | WriteOperation::RemoveAgent
+            | WriteOperation::UpToDateKnowledge
             | WriteOperation::ArchiveSpace
             | WriteOperation::ChangeSpaceHold
             | WriteOperation::RestoreSpace
             | WriteOperation::ReviewDateKnowledge
             | WriteOperation::RotateJoinCode
             | WriteOperation::RuleKnowledge
-            | WriteOperation::UpToDateKnowledge
             | WriteOperation::WithdrawPersonRequest
             | WriteOperation::AddCheckpoint
             | WriteOperation::AddMember
@@ -329,6 +330,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ApproveGoal
             | WriteOperation::DeclineGoal
             | WriteOperation::ProposeGoal
+            | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
@@ -351,6 +353,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::RestoreSpaceLayout
             | WriteOperation::HideSetupCard
             | WriteOperation::DismissSetupCard
+            | WriteOperation::EraseKnowledge
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment
@@ -408,6 +411,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DismissKnowledge
             | WriteOperation::NotMeKnowledge
             | WriteOperation::NotMeRequest
+            | WriteOperation::NotMeTask
             | WriteOperation::RemoveMember
             | WriteOperation::RemovePerson
             | WriteOperation::AcceptTask

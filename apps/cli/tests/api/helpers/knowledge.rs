@@ -1,6 +1,4 @@
 use crate::helpers::done_body;
-use std::fs;
-use std::path::Path;
 use std::process::{Output, Stdio};
 
 use serde_json::{Value, json};
@@ -8,8 +6,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use super::{
-    SECOND_USERNAME, Server, WAIT, assert_success, body, create, knowledge_key, list_items,
-    next_command, output_args, run_list_hint,
+    Server, WAIT, assert_success, body, create, knowledge_key, list_items, next_command,
+    output_args, run_list_hint,
 };
 
 pub async fn knowledge_context() -> (Server, String) {
@@ -59,6 +57,7 @@ pub fn without_health_fields(mut value: Value) -> Value {
         object.remove("review_date");
         object.remove("can_mark");
         object.remove("linked_from");
+        object.remove("agent_reads");
     }
     value
 }
@@ -159,138 +158,6 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str, identit
     }
 }
 
-pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: &Value) {
-    assert_success(
-        &server
-            .run(&[
-                "member",
-                "change",
-                SECOND_USERNAME,
-                "--space",
-                space,
-                "--role",
-                "viewer",
-                "--yes",
-            ])
-            .await,
-    );
-    let shown = server
-        .run_as(
-            SECOND_USERNAME,
-            &[
-                "knowledge",
-                "show",
-                &knowledge_key(1),
-                "--space",
-                space,
-                "--json",
-            ],
-        )
-        .await;
-    assert_success(&shown);
-    assert_eq!(&without_health_fields(body(&shown).clone()), entry);
-    let full = format!("team/{space}#{}", entry["key"].as_str().unwrap());
-    let output = server.run(&["knowledge", "show", &full, "--json"]).await;
-    assert_success(&output);
-    assert_eq!(&without_health_fields(body(&output).clone()), entry);
-    assert_eq!(
-        without_health_fields(
-            show_entry(
-                server,
-                space,
-                &format!("#{}", entry["key"].as_str().unwrap())
-            )
-            .await
-        ),
-        *entry
-    );
-}
-
-pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Path) {
-    for bytes in [vec![b'x'; 50_000], vec![b'x'; 50_000 + 1], Vec::new()] {
-        fs::write(path, &bytes).unwrap();
-        let output = server
-            .run(&[
-                "knowledge",
-                "write",
-                "limit.md",
-                "--space",
-                space,
-                "--summary",
-                "Limit",
-                "--content-file",
-                path.to_str().unwrap(),
-                "--json",
-            ])
-            .await;
-        if bytes.len() == 50_000 {
-            assert_success(&output);
-            assert_eq!(
-                show_entry(server, space, &knowledge_key(2)).await["content"]
-                    .as_str()
-                    .unwrap()
-                    .as_bytes(),
-                bytes
-            );
-            let shown = server
-                .run(&["knowledge", "show", &knowledge_key(2), "--space", space])
-                .await;
-            assert_success(&shown);
-            assert!(shown.stderr.is_empty());
-            let text = String::from_utf8(shown.stdout).unwrap();
-            assert!(text.contains(&format!("Content: {}\n", "x".repeat(bytes.len()))));
-        } else {
-            assert_knowledge_error(&output, "json", "validation.failed");
-        }
-    }
-}
-
-pub async fn assert_other_content_sources(server: &Server, space: &str) {
-    let created = content_input(
-        server,
-        &[
-            "knowledge",
-            "write",
-            "stdin.md",
-            "--space",
-            space,
-            "--summary",
-            "Input",
-            "--content-file",
-            "-",
-            "--json",
-        ],
-        b"stdin\r\n\tcontent\n",
-    )
-    .await;
-    assert_success(&created);
-    assert_eq!(
-        show_entry(server, space, &knowledge_key(2)).await["content"],
-        "stdin\r\n\tcontent\n"
-    );
-    let path = server.directory.path().join("changed.md");
-    fs::write(&path, b"File change\r\n").unwrap();
-    assert_success(
-        &server
-            .run(&[
-                "knowledge",
-                "edit",
-                &knowledge_key(1),
-                "--space",
-                space,
-                "--content-file",
-                path.to_str().unwrap(),
-                "--version",
-                "2",
-            ])
-            .await,
-    );
-    assert_eq!(
-        show_entry(server, space, &knowledge_key(1)).await["content"],
-        "File change\r\n"
-    );
-}
-
 pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &Value) {
     let key = entry["key"].as_str().unwrap();
     let deleted = server
@@ -364,14 +231,6 @@ pub async fn rollback_second_version(server: &Server, space: &str) {
             .unwrap()
             .contains("Content: # Second\n\ttext\n")
     );
-}
-
-pub async fn assert_single_knowledge_entry(server: &Server, space: &str) {
-    let list = server
-        .run(&["knowledge", "list", "--space", space, "--json"])
-        .await;
-    assert_success(&list);
-    assert_eq!(list_items(&list).len(), 1);
 }
 
 pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {

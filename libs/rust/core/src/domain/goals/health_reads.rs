@@ -58,7 +58,6 @@ pub(super) async fn load(
     if goals.is_empty() {
         return Ok(HashMap::new());
     }
-    let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
     let terms = GoalTermsRepository::builder()
         .connection(tx)
         .build()
@@ -69,6 +68,16 @@ pub(super) async fn load(
                 .collect::<Vec<_>>(),
         )
         .await?;
+    load_with_terms((tx, state, caller), goals, inputs, &terms).await
+}
+
+pub(super) async fn load_with_terms(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
+    goals: &[space_goal::Model],
+    inputs: &RuleInputs,
+    terms: &[space_goal_terms::Model],
+) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
+    let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
     let periods = GoalPeriodRepository::builder()
         .connection(tx)
         .build()

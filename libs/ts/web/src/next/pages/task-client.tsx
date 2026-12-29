@@ -68,7 +68,7 @@ import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
-import { useTaskUploads } from "./use-task-uploads";
+import { listedUpload, useTaskUploads } from "./use-task-uploads";
 import { usePhone } from "./use-phone";
 import { useReadOnReturn } from "./use-read-on-return";
 import { taskOfferFact } from "./task-offer";
@@ -517,8 +517,7 @@ export function TaskClient({
     retireUploads(new Set(fileData.files.map(({ id }) => id)));
   }, [fileData, retireUploads, uploads.rows]);
   const uploadRows = uploads.rows.filter(
-    (row) =>
-      !(row.phase === "sent" && row.fileId && visibleFileIds.has(row.fileId)),
+    (row) => !listedUpload(row, visibleFileIds),
   );
   const adding =
     isCurrentVersion && (canAdd || uploadRows.length > 0)
@@ -748,6 +747,7 @@ export function TaskClient({
       ) {
         setTakenBackDecision(activeVerdictNotMe.decisionId);
         setNotMePreview(undefined);
+        onSelectChoice("current");
         refresh();
       }
     } catch {

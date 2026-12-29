@@ -10,6 +10,7 @@ use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream};
 use lorebay_types::{TextHiddenKind, TextHiddenRun, character_hidden_runs};
 use typed_builder::TypedBuilder;
 
+use super::line_moves::LineMoves;
 use super::{
     Gap, PdfPage, TEXT_UNREADABLE, Verdict, has_non_whitespace, has_text_bytes, strip_hidden,
 };
@@ -602,7 +603,11 @@ fn read_operations(
     let mut font: Option<&Font<'_>> = None;
     let mut invisible = false;
     let mut stack = Vec::new();
+    let mut lines = LineMoves::default();
     for op in ops {
+        if lines.starts_line(op) {
+            reader.move_line();
+        }
         let hidden = invisible.then_some(TextHiddenKind::HiddenStyle);
         match (op.operator.as_str(), op.operands.as_slice()) {
             ("q", _) => stack.push((invisible, font)),
@@ -632,6 +637,7 @@ struct Reader {
     scratch: String,
     array_spaces: Vec<(usize, usize)>,
     array_end: bool,
+    line_moved: bool,
 }
 
 impl Reader {
@@ -647,6 +653,7 @@ impl Reader {
             scratch: String::new(),
             array_spaces: Vec::new(),
             array_end: false,
+            line_moved: false,
         }
     }
 
@@ -665,6 +672,10 @@ impl Reader {
                 .push((self.raw.len(), self.page.text.len()));
             self.separator(' ', hidden)?;
             self.array_end = false;
+        }
+        // Only the shown text takes the line end; the raw secret scan keeps the pieces joined.
+        if mem::take(&mut self.line_moved) && !self.page.text.ends_with('\n') {
+            self.page.text.push('\n');
         }
         let start = self.page.text.len();
         font.decode(
@@ -704,6 +715,10 @@ impl Reader {
         }
         self.array_end = true;
         Some(())
+    }
+
+    fn move_line(&mut self) {
+        self.line_moved = true;
     }
 
     /// A move may leave the word, so the array's space stays in both secret scans.

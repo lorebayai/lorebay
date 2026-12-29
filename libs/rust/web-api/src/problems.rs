@@ -34,6 +34,12 @@ pub(crate) const FIGURES_SUBJECT_NOT_OFFERED: ErrorCode = ErrorCode {
     title: "Not offered",
     exit_code: 2,
 };
+pub(crate) const KNOWLEDGE_CONFIRM_MISMATCH: ErrorCode = ErrorCode {
+    code: "knowledge.confirm_mismatch",
+    status: 422,
+    title: "Name does not match",
+    exit_code: 2,
+};
 pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,
@@ -234,6 +240,16 @@ pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
 pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>);
 
 impl ApiProblem {
+    pub(crate) fn hide_not_found(self) -> Self {
+        let Self(response, stale_plan, departure) = self;
+        let problem = response.into_problem();
+        if problem.code.status == 404 {
+            Self::not_found()
+        } else {
+            Self(problem.into(), stale_plan, departure)
+        }
+    }
+
     pub(crate) fn is_stale_plan(&self) -> bool {
         self.1
     }
@@ -725,10 +741,18 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Access(error) => error.into(),
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::Input(error) => error.into(),
+            KnowledgeError::ConfirmMismatch => {
+                Self::new(KNOWLEDGE_CONFIRM_MISMATCH, error.message())
+            }
+            KnowledgeError::EraseConfirm(ref preview) => confirm_member_change(
+                error.message(),
+                preview.words().into_iter().map(PreviewItem::Line).collect(),
+            ),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),
             KnowledgeError::InvalidHealthFolder => Self::invalid("folder", "invalid", detail),
+            KnowledgeError::InvalidInput { field, code, .. } => Self::invalid(field, code, detail),
             KnowledgeError::InvalidMarkBatch { .. }
             | KnowledgeError::InvalidMarkVersionConflict => {
                 Self::invalid("entries", "invalid", detail)
@@ -742,6 +766,7 @@ impl From<KnowledgeError> for ApiProblem {
             } => proposal_conflict(detail, request_key, request_id),
             KnowledgeError::NotFound => Self::not_found(),
             KnowledgeError::OwnVersionMark => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
+            KnowledgeError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, detail),
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, detail)
             }
@@ -929,6 +954,10 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
         PersonRequestError::InvalidHash => ("hash", "invalid"),
         PersonRequestError::InvalidDuplicateOf => ("duplicate_of", "invalid"),
         PersonRequestError::TooManyCharacters { field, .. } => (*field, "too_long"),
+        PersonRequestError::Validation {
+            field: "Idempotency-Key",
+            ..
+        } => ("Idempotency-Key", "required"),
         PersonRequestError::Validation { field, .. } => (*field, "invalid"),
         PersonRequestError::AmbiguousKey => ("request", "ambiguous"),
         PersonRequestError::InvalidProposal => ("proposal", "invalid"),

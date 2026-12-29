@@ -75,6 +75,7 @@ pub(crate) use knowledge::{
     PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_mark::KnowledgeMarkRepository;
+pub(crate) use knowledge_read::{KnowledgeReadRepository, ReadKey};
 pub(crate) use knowledge_version::{
     KnowledgeVersionMark, KnowledgeVersionRepository, KnowledgeVersionRow,
 };
@@ -134,6 +135,7 @@ mod knowledge;
 mod knowledge_mark;
 mod knowledge_proposal;
 mod knowledge_proposal_revision;
+mod knowledge_read;
 pub(crate) use knowledge_proposal::{
     KnowledgeProposalRepository, OpenProposalMeta, ProposalRequester,
 };
@@ -149,7 +151,7 @@ mod search_name;
 pub(crate) use search_name::{
     KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, current_name,
 };
-use search_name::{NameKind, SearchNameRepository};
+pub(crate) use search_name::{NameKind, SearchNameRepository};
 mod short_link;
 mod space;
 mod space_agent_delivery;
@@ -357,7 +359,9 @@ pub(crate) use goal_round_decision::GoalRoundDecisionRepository;
 pub(crate) use goal_round_found::GoalRoundFoundRepository;
 pub(crate) use goal_spend_report::GoalSpendReportRepository;
 
+mod goal_proposal_version;
 mod goal_terms;
+pub(crate) use goal_proposal_version::GoalProposalVersionRepository;
 pub(crate) use goal_terms::GoalTermsRepository;
 
 mod goal_term_check;

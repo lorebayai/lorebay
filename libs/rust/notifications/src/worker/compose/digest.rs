@@ -81,7 +81,7 @@ impl DeliveryWorker {
             && contributions
                 .goals
                 .iter()
-                .all(|space| space.goals.is_empty());
+                .all(|space| space.goals.is_empty() && space.outside.is_none());
         // News the reader has, or can't have, is never followed by mail that says nothing is new.
         if quiet && (setting.skip_quiet || left_out) {
             return Err(Resolution::Skipped(Reason::QuietDay));
@@ -548,8 +548,21 @@ impl Digest {
             .first()
             .map(|request| &request.text)
             .or_else(|| updates.lines.first().map(|line| &line.text))
-            .or_else(|| goals().next());
-        let changed = updates.total.saturating_add(goals().count() as u64);
+            .or_else(|| goals().next())
+            .or_else(|| {
+                contributions
+                    .goals
+                    .iter()
+                    .find_map(|space| space.outside.as_ref())
+            });
+        let outside = contributions
+            .goals
+            .iter()
+            .filter(|space| space.outside.is_some())
+            .count();
+        let changed = updates
+            .total
+            .saturating_add((goals().count() + outside) as u64);
         let text = RenderedText {
             subject: self.subject(requests.len(), changed),
             preheader: Some(first.map_or_else(
@@ -682,7 +695,7 @@ fn digest_sections(
     let spaces = contributions
         .goals
         .iter()
-        .filter(|space| !space.goals.is_empty())
+        .filter(|space| !space.goals.is_empty() || space.outside.is_some())
         .map(|space| {
             let name = MessageValue::Text(space.name.clone());
             DigestSection {
@@ -691,7 +704,13 @@ fn digest_sections(
                     "notifications-digest-space-heading",
                     space = name
                 )),
-                rows: space.goals.iter().map(contribution_row).collect(),
+                rows: space
+                    .goals
+                    .iter()
+                    .chain(space.more.iter())
+                    .chain(space.outside.iter())
+                    .map(contribution_row)
+                    .collect(),
             }
         });
     requests
@@ -851,7 +870,7 @@ fn digest_proposal(proposal: Option<&ProposalFacts>, limit: usize) -> Option<Pro
         ProposalFacts::Declined { why } => {
             email_quote(why, limit).map(|why| ProposalFacts::Declined { why })
         }
-        approved @ ProposalFacts::Approved { .. } => Some(approved.clone()),
+        facts @ (ProposalFacts::Approved { .. } | ProposalFacts::TakenBack) => Some(facts.clone()),
     }
 }
 

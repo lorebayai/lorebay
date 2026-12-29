@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::slice::from_ref;
 
 use lorebay_messages::{Value, message};
 use lorebay_types::Secret;
@@ -9,6 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::PersonRequestError;
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::{people_names, person_by_username};
@@ -27,8 +29,7 @@ use crate::entity::{
 use crate::events::REQUEST_CREATED;
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRequestRepository, SpaceRepository, TaskResultRepository,
-    TaskVerdictRepository,
+    MemberRepository, PersonRequestRepository, TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallTarget, Caller, EventKind, LibrarySettings, LibraryState, RequestWordClass,
@@ -83,6 +84,14 @@ impl TryFrom<&str> for TaskReviewState {
     }
 }
 
+/// Whether a result's reviewer sent it back instead of accepting it.
+pub(super) fn is_sent_back(review_state: &str) -> bool {
+    matches!(
+        TaskReviewState::try_from(review_state),
+        Ok(TaskReviewState::ChangesRequested | TaskReviewState::Declined)
+    )
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReviewerRef {
     Id(String),
@@ -108,6 +117,8 @@ pub struct ReviewTaskInput {
 #[builder(field_defaults(setter(into)))]
 pub struct ReviewTaskResult {
     pub task_id: Secret<String>,
+    /// The namespace person the result is for.
+    pub person_id: String,
     pub key: String,
     pub short_link: Option<String>,
     pub title: String,
@@ -172,7 +183,7 @@ pub async fn review_task(
     let (outcome, reviewer_note) = ask_task_review(
         write,
         caller,
-        (&task, input.reviewer.as_ref()),
+        (&task, input.reviewer.as_ref(), None),
         WriteOperation::ReviewTask,
         now,
     )
@@ -222,23 +233,9 @@ pub async fn read_review_outcome(
                         Some((request, request_id, None)),
                     ));
                 }
-                let (person, space) = review_reason_context(
-                    handle.transaction(),
-                    &caller.tenant_id,
-                    task.person_id,
-                    task.space_id,
-                )
-                .await?;
-                Ok(review_task_result(
-                    settings,
-                    &task,
-                    (
-                        "No reviewer yet".into(),
-                        Some(no_reviewer_yet_reason(&person, &space)),
-                    ),
-                    None,
-                    None,
-                ))
+                delivered_review_result(handle.transaction(), caller, &task, settings, None)
+                    .await
+                    .map(|(result, _)| result)
             },
         )
         .await
@@ -296,18 +293,43 @@ pub(super) async fn prelock_review_space(
     Ok(())
 }
 
+pub(super) async fn returned_by(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+) -> Result<Option<Uuid>, TaskError> {
+    if task.result_version <= 1 {
+        return Ok(None);
+    }
+    let previous = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_task_version(task.id, task.result_version - 1)
+        .await?;
+    let Some(previous) =
+        previous.filter(|row| row.review_state == TaskReviewState::ChangesRequested.as_str())
+    else {
+        return Ok(None);
+    };
+    Ok(TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build()
+        .latest_for_result(previous.id)
+        .await?
+        .map(|verdict| verdict.decided_by))
+}
+
 pub(super) async fn ask_task_review(
     write: &mut Write<'_>,
     caller: &Caller,
-    (task, reviewer): (&space_task::Model, Option<&ReviewerRef>),
+    (task, reviewer, returner): (&space_task::Model, Option<&ReviewerRef>, Option<Uuid>),
     operation: WriteOperation,
     now: i64,
 ) -> Result<(ReviewAskOutcome, Option<String>), TaskError> {
-    let (chosen, swapped) =
-        resolve_review_target(write.transaction(), caller, task, reviewer).await?;
-    let reviewer_note = match swapped {
-        Some(named) => {
-            Some(review_swap_words(write.transaction(), &caller.tenant_id, named, chosen).await?)
+    let (chosen, note) =
+        resolve_review_target(write.transaction(), caller, task, (reviewer, returner)).await?;
+    let reviewer_note = match note {
+        Some(note) => {
+            Some(review_routing_words(write.transaction(), &caller.tenant_id, note, chosen).await?)
         }
         None => None,
     };
@@ -338,13 +360,7 @@ pub(super) async fn ask_task_review(
         &caller.tenant_id,
         (refs, metadata),
     );
-    let shared = answers_shared_channel(write, caller)
-        .await
-        .map_err(|error| match error {
-            PersonRequestError::Caller(error) => TaskError::Caller(error),
-            PersonRequestError::Database(error) => TaskError::Database(error),
-            other => TaskError::Internal(other.into()),
-        })?;
+    let shared = review_answers_shared_channel(write, caller).await?;
     let (say, address) = if shared {
         (None, None)
     } else {
@@ -369,7 +385,6 @@ pub(super) struct TaskReviewContext<'a> {
     pub latest_verdict: Option<&'a space_task_verdict::Model>,
     pub last_accepted_version: Option<i64>,
     pub used_by: Option<&'a str>,
-    pub space_name: Option<&'a str>,
     pub settings: &'a LibrarySettings,
 }
 
@@ -469,10 +484,9 @@ fn apply_unreviewed_review(
     grouped: bool,
 ) -> Result<(), DbErr> {
     let no_reviewer_yet = context.result_row.is_some_and(|row| row.no_reviewer_yet);
-    let (last_accepted, used_by, space_name, settings) = (
+    let (last_accepted, used_by, settings) = (
         context.last_accepted_version,
         context.used_by,
-        context.space_name,
         context.settings,
     );
     if let Some(request) = open_result {
@@ -488,10 +502,8 @@ fn apply_unreviewed_review(
             request, names, settings,
         )?);
     } else if no_reviewer_yet {
-        let space = space_name
-            .ok_or_else(|| DbErr::Type("Missing space name for No reviewer yet".into()))?;
-        task.review_words = Some(append_used_by("No reviewer yet".to_owned(), used_by));
-        task.review_reason = Some(no_reviewer_yet_reason(&task.person, space));
+        task.review_words = Some(delivered_review_words(&task.person, used_by));
+        task.review_reason = Some(no_reviewer_yet_reason());
         task.review_request = None;
     } else if let Some(planner) = task
         .planner_agent_name
@@ -505,10 +517,7 @@ fn apply_unreviewed_review(
         task.review_reason = None;
         task.review_request = None;
     } else {
-        task.review_words = Some(append_used_by(
-            format!("Delivered to {}", task.person),
-            used_by,
-        ));
+        task.review_words = Some(delivered_review_words(&task.person, used_by));
         task.review_reason = None;
         task.review_request = None;
     }
@@ -519,6 +528,36 @@ pub(super) fn direct_delivery_say(key: &str, person: &str) -> String {
     format!(
         "{key} is delivered to {person}; no one outside {person}'s party will review it. Name a reviewer to ask for review."
     )
+}
+
+pub(super) fn delivered_review_words(person: &str, used_by: Option<&str>) -> String {
+    append_used_by(format!("Delivered to {person}"), used_by)
+}
+
+pub(super) async fn no_reviewer_say(
+    write: &Write<'_>,
+    caller: &Caller,
+    key: &str,
+    person: &str,
+) -> Result<Option<String>, TaskError> {
+    if review_answers_shared_channel(write, caller).await? {
+        return Ok(None);
+    }
+    let reason = no_reviewer_yet_reason();
+    Ok(Some(format!("{key} is delivered to {person}. {reason}.")))
+}
+
+async fn review_answers_shared_channel(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<bool, TaskError> {
+    answers_shared_channel(write, caller)
+        .await
+        .map_err(|error| match error {
+            PersonRequestError::Caller(error) => TaskError::Caller(error),
+            PersonRequestError::Database(error) => TaskError::Database(error),
+            other => TaskError::Internal(other.into()),
+        })
 }
 
 async fn ensure_no_open_result(
@@ -593,42 +632,65 @@ async fn ensure_result_unreviewed(
     .await?)
 }
 
+enum ReviewerNote {
+    Returned(Uuid),
+    Swapped(Uuid),
+}
+
 async fn resolve_review_target(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-    reviewer: Option<&ReviewerRef>,
-) -> Result<(Option<Uuid>, Option<Uuid>), TaskError> {
+    (reviewer, returner): (Option<&ReviewerRef>, Option<Uuid>),
+) -> Result<(Option<Uuid>, Option<ReviewerNote>), TaskError> {
     let members = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_space(&caller.tenant_id, &task.space_id.to_string())
         .await?;
-    let Some(reviewer) = reviewer else {
-        return Ok((
-            rotate_outside_lead(transaction, &caller.tenant_id, task).await?,
-            None,
-        ));
+    let named = if let Some(reviewer) = reviewer {
+        Some(
+            find_reviewer_member(transaction, &caller.tenant_id, &members, reviewer)
+                .await?
+                .filter(|member| member.role != "viewer")
+                .ok_or_else(invalid_reviewer)?,
+        )
+    } else {
+        None
     };
-    let member = find_reviewer_member(transaction, &caller.tenant_id, &members, reviewer).await?;
-    let Some(member) = member.filter(|member| member.role != "viewer") else {
-        return Err(invalid_reviewer());
-    };
-    if matches!(member.role.as_str(), "owner" | "admin") || member.account_id != task.person_id {
+    if let Some(returner) = returner.filter(|id| {
+        members
+            .iter()
+            .any(|member| member.account_id == *id && may_review(member, task.person_id))
+    }) {
+        let note = named
+            .filter(|member| member.account_id != returner)
+            .map(|member| ReviewerNote::Returned(member.account_id));
+        return Ok((Some(returner), note));
+    }
+    if let Some(member) = named.filter(|member| may_review(member, task.person_id)) {
         return Ok((Some(member.account_id), None));
     }
     Ok((
         rotate_outside_lead(transaction, &caller.tenant_id, task).await?,
-        Some(member.account_id),
+        named.map(|member| ReviewerNote::Swapped(member.account_id)),
     ))
 }
 
-async fn review_swap_words(
+fn may_review(member: &member::Model, person: Uuid) -> bool {
+    member.role != "viewer"
+        && (matches!(member.role.as_str(), "owner" | "admin") || member.account_id != person)
+}
+
+async fn review_routing_words(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    named: Uuid,
+    note: ReviewerNote,
     chosen: Option<Uuid>,
 ) -> Result<String, TaskError> {
+    let named = match note {
+        ReviewerNote::Returned(named) | ReviewerNote::Swapped(named) => named,
+    };
     let ids = [Some(named), chosen]
         .into_iter()
         .flatten()
@@ -643,14 +705,20 @@ async fn review_swap_words(
             .ok_or_else(|| anyhow::anyhow!("Missing reviewer name"))
     };
     let named = name(named)?;
-    let words = match chosen {
-        Some(chosen) => message!(
+    let words = match (note, chosen) {
+        (ReviewerNote::Returned(_), Some(chosen)) => message!(
+            messages,
+            "task-reviewer-returned",
+            named = named,
+            reviewer = name(chosen)?
+        ),
+        (ReviewerNote::Swapped(_), Some(chosen)) => message!(
             messages,
             "task-reviewer-swapped",
             named = named,
             reviewer = name(chosen)?
         ),
-        None => message!(messages, "task-reviewer-swapped-none", named = named),
+        (_, None) => message!(messages, "task-reviewer-swapped-none", named = named),
     };
     Ok(words.english())
 }
@@ -836,23 +904,11 @@ async fn build_review_result(
             Ok(result)
         }
         ReviewAskOutcome::NoReviewerYet => {
-            let (person, space) = review_reason_context(
-                write.transaction(),
-                &caller.tenant_id,
-                task.person_id,
-                task.space_id,
-            )
-            .await?;
-            Ok(review_task_result(
-                settings,
-                task,
-                (
-                    "No reviewer yet".into(),
-                    Some(no_reviewer_yet_reason(&person, &space)),
-                ),
-                reviewer_note,
-                None,
-            ))
+            let (mut result, person) =
+                delivered_review_result(write.transaction(), caller, task, settings, reviewer_note)
+                    .await?;
+            result.say = no_reviewer_say(write, caller, &result.key, &person).await?;
+            Ok(result)
         }
     }
 }
@@ -870,6 +926,7 @@ fn review_task_result(
     };
     ReviewTaskResult::builder()
         .task_id(Secret::from(encode_task_id(task.random_id)))
+        .person_id(task.person_id.to_string())
         .key(format_key(KeyKind::Task, task.number))
         .short_link(super::short_links::short_link(
             settings,
@@ -889,23 +946,41 @@ fn review_task_result(
         .build()
 }
 
-async fn review_reason_context(
+async fn delivered_review_result(
     transaction: &DatabaseTransaction,
-    tenant: &str,
-    person_id: Uuid,
-    space_id: Uuid,
-) -> Result<(String, String), TaskError> {
-    let person = people_names(transaction, tenant, &[person_id.to_string()])
+    caller: &Caller,
+    task: &space_task::Model,
+    settings: &LibrarySettings,
+    reviewer_note: Option<String>,
+) -> Result<(ReviewTaskResult, String), TaskError> {
+    let person_id = task.person_id.to_string();
+    let person = people_names(transaction, &caller.tenant_id, from_ref(&person_id))
         .await?
-        .remove(&person_id.to_string())
+        .remove(&person_id)
         .ok_or_else(|| anyhow::anyhow!("Missing task person name"))?;
-    let space = SpaceRepository::builder()
+    let result_row = TaskResultRepository::builder()
         .connection(transaction)
         .build()
-        .live_by_id(&space_id.to_string())
+        .by_task_version(task.id, task.result_version)
         .await?
-        .ok_or(TaskError::NotFound)?;
-    Ok((person, space.name))
+        .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
+    let used_by = if let Some(id) = result_row.used_by_agent_id {
+        let agents = agent_names_for_caller(transaction, &[task.space_id], caller).await?;
+        Some(agent_name(&agents, id)?)
+    } else {
+        None
+    };
+    let result = review_task_result(
+        settings,
+        task,
+        (
+            delivered_review_words(&person, used_by.as_deref()),
+            Some(no_reviewer_yet_reason()),
+        ),
+        reviewer_note,
+        None,
+    );
+    Ok((result, person))
 }
 
 async fn open_review_words(
@@ -928,8 +1003,8 @@ async fn open_review_words(
     ))
 }
 
-fn no_reviewer_yet_reason(person: &str, space: &str) -> String {
-    format!("No reviewer besides {person} · ask an owner or admin of {space}")
+fn no_reviewer_yet_reason() -> String {
+    message!(messages, "task-review-unassigned").english()
 }
 
 fn invalid_reviewer() -> TaskError {

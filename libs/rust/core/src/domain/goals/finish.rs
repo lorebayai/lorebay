@@ -1,3 +1,4 @@
+use crate::domain::space_access::AuthorizedSpace;
 use crate::repository::unique_uuids;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
@@ -51,19 +52,11 @@ pub(super) enum Ending {
 }
 
 impl Ending {
-    const fn state(&self) -> &'static str {
+    pub(super) const fn state(&self) -> &'static str {
         match self {
             Self::Achieved => "achieved",
             Self::Dropped(_) => "dropped",
             Self::ReturnedToProposed => "proposed",
-        }
-    }
-
-    const fn operation(&self) -> WriteOperation {
-        match self {
-            Self::Achieved => WriteOperation::ConfirmGoal,
-            Self::Dropped(_) => WriteOperation::DropGoal,
-            Self::ReturnedToProposed => WriteOperation::NotMeRequest,
         }
     }
 
@@ -102,6 +95,7 @@ pub async fn drop_goal(
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
     if !input.confirm {
+        super::change_proposal::lock_requests(write, row.id, None).await?;
         let pursuer = pursuer_name(write, caller, row.id).await?;
         let open = preview_open_with_descendants(write.transaction(), row.id).await?;
         return Err(GoalError::DropPreview {
@@ -190,20 +184,27 @@ pub(super) async fn end_goal(
     (ending, open): (Ending, Vec<space_task::Model>),
 ) -> Result<space_goal::Model, GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
-    let now = health::now(write)?;
+    let now = super::periods::close_time(write, row, health::now(write)?).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {
         let metadata = match ending {
             Ending::Dropped(_) => [("recipients".into(), json!([row.owner_person_id]))].into(),
             Ending::Achieved | Ending::ReturnedToProposed => BTreeMap::new(),
         };
-        write.record_metadata(
-            ending.operation(),
+        write.record_kind_metadata(
+            write.current_operation().ok_or(GoalError::NotFound)?,
+            match ending {
+                Ending::Dropped(_) => crate::GOAL_DROPPED,
+                _ => crate::GOAL_ACHIEVED,
+            },
             &caller.tenant_id,
-            vec![object_refs("goal", row.id, Some(row.space_id))],
-            metadata,
+            (
+                vec![object_refs("goal", row.id, Some(row.space_id))],
+                metadata,
+            ),
         );
     }
+    super::change_proposal::stale_changes(write, caller, &updated, None).await?;
     let reason = ending_reason(write, caller, row, &ending).await?;
     if let Some((_, pursuit)) = &pursuer {
         let groups = BTreeMap::from([(&reason, vec![pursuit])]);
@@ -222,7 +223,13 @@ async fn update_ended_goal(
     ending: &Ending,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<space_goal::Model, GoalError> {
-    let period_due = super::periods::end(write, row, ending, now).await?;
+    let period_due = super::periods::end(
+        write,
+        row,
+        (ending, require_stored_id(caller.person_id())?),
+        now,
+    )
+    .await?;
     let mut active = confirmation::ConfirmationColumns::default().apply(row).1;
     active.state = Set(ending.state().into());
     active.finished_at =
@@ -477,6 +484,20 @@ pub async fn reopen_goal(
     let (authorized, row) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::ReopenGoal).await?;
     require_state(write, &row).await?;
+    reopen_locked(write, caller, (&authorized, row)).await
+}
+
+pub(super) async fn reopen_locked(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (authorized, row): (&AuthorizedSpace, space_goal::Model),
+) -> Result<GoalWrite, GoalError> {
+    TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_open_under_goal(row.id)
+        .await?;
+    super::change_proposal::lock_requests(write, row.id, None).await?;
     let mut draft = draft(write, &row).await?;
     next_version(write, caller, &row, &mut draft).await?;
     let now = health::now(write)?;
@@ -485,7 +506,7 @@ pub async fn reopen_goal(
     facts.active_since = now.fixed_offset();
     facts.terms_version = draft.terms.version;
     facts.revision = row.revision + 1;
-    let actor = (caller, &authorized);
+    let actor = (caller, authorized);
     let synced = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
     super::periods::open(write, &facts, &draft.terms).await?;
     let (facts, mut active) = synced.columns.unwrap_or_default().apply(&facts);
@@ -507,20 +528,24 @@ pub async fn reopen_goal(
         .update(active)
         .await?;
     notify_reopened(write, caller, &updated, now).await?;
-    write.record_metadata(
-        WriteOperation::ReopenGoal,
+    super::change_proposal::stale_changes(write, caller, &updated, None).await?;
+    write.record_kind_metadata(
+        write.current_operation().ok_or(GoalError::NotFound)?,
+        crate::GOAL_REOPENED,
         &caller.tenant_id,
-        vec![object_refs("goal", row.id, Some(row.space_id))],
-        [
-            ("version".into(), json!(updated.terms_version)),
-            ("recipients".into(), json!([row.owner_person_id])),
-        ]
-        .into(),
+        (
+            vec![object_refs("goal", row.id, Some(row.space_id))],
+            [
+                ("version".into(), json!(updated.terms_version)),
+                ("recipients".into(), json!([row.owner_person_id])),
+            ]
+            .into(),
+        ),
     );
     render(
         (write.transaction(), write.state(), caller),
         updated,
-        &authorized,
+        authorized,
         None,
     )
     .await

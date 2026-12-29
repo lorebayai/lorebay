@@ -51,6 +51,7 @@ pub(crate) enum ToolName {
     GetGoalBearings,
     GetGoalDeadEnds,
     GetGoalDoneCondition,
+    GetGoalHistory,
     GetKnowledge,
     GetLink,
     GetPersonRequest,
@@ -72,9 +73,11 @@ pub(crate) enum ToolName {
     ListTasks,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OfferTask,
     ProposeGoal,
+    ProposeGoalChange,
     ProposeKnowledge,
     ProposePersonalContext,
     PursueGoal,
@@ -85,6 +88,7 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    UpToDateKnowledge,
     UploadAgentFile,
     VerifyTask,
     WithdrawRequest,
@@ -105,6 +109,7 @@ impl ToolName {
             Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
+            Self::UpToDateKnowledge => "up_to_date_knowledge",
             Self::AnswerRequest => "answer_request",
             Self::DeclineRequest => "decline_request",
             Self::AskApproval => "ask_approval",
@@ -115,11 +120,13 @@ impl ToolName {
             Self::ApproveGoal => "approve_goal",
             Self::DeclineGoal => "decline_goal",
             Self::ProposeGoal => "propose_goal",
+            Self::ProposeGoalChange => "propose_goal_change",
             Self::ConfirmGoal => "confirm_goal",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
             Self::OfferTask => "offer_task",
             Self::FinishTask => "finish_task",
@@ -129,6 +136,7 @@ impl ToolName {
             Self::GetGoalBearings => "get_goal_bearings",
             Self::GetGoalDeadEnds => "get_goal_dead_ends",
             Self::GetGoalDoneCondition => "get_goal_done_condition",
+            Self::GetGoalHistory => "get_goal_history",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
             Self::GetLink => "get_link",
@@ -206,10 +214,12 @@ pub(crate) fn tool_target(
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
         | ToolName::GetGoalDeadEnds
+        | ToolName::GetGoalHistory
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
         | ToolName::NotYetGoal
+        | ToolName::ProposeGoalChange
         | ToolName::PursueGoal
         | ToolName::ReleaseGoal
         | ToolName::RevisePlan => {
@@ -220,6 +230,7 @@ pub(crate) fn tool_target(
         }
         ToolName::ApproveKnowledge
         | ToolName::NotMeKnowledge
+        | ToolName::UpToDateKnowledge
         | ToolName::DeclineKnowledge
         | ToolName::AskApproval
         | ToolName::AskQuestion
@@ -249,6 +260,7 @@ pub(crate) fn tool_target(
         | ToolName::GetTask
         | ToolName::GetTaskHistory
         | ToolName::GetTaskOutline
+        | ToolName::NotMeTask
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
@@ -334,6 +346,7 @@ fn space_operation(name: ToolName) -> Option<CallOperation> {
         ToolName::ApproveKnowledge => CallOperation::Write(WriteOperation::ApprovePersonRequest),
         ToolName::DeclineKnowledge => CallOperation::Write(WriteOperation::RejectPersonRequest),
         ToolName::NotMeKnowledge => CallOperation::Write(WriteOperation::NotMeKnowledge),
+        ToolName::UpToDateKnowledge => CallOperation::Write(WriteOperation::UpToDateKnowledge),
         ToolName::GetKnowledge => CallOperation::Read("get_knowledge"),
         _ => return None,
     })
@@ -363,7 +376,9 @@ fn space_object(
         ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
             object("proposal_id", TargetKind::KnowledgeProposal)
         }
-        ToolName::NotMeKnowledge => object("entry_id", TargetKind::KnowledgeEntry),
+        ToolName::NotMeKnowledge | ToolName::UpToDateKnowledge => {
+            object("entry_id", TargetKind::KnowledgeEntry)
+        }
         _ => None,
     })
 }
@@ -426,6 +441,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         review_task(),
         accept_task(texts),
         return_task(texts),
+        not_me_task(texts),
         decline_task(texts),
         upload_agent_file(&settings.core.files),
         link_file(settings.core.files.link_people),
@@ -440,10 +456,11 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::propose_knowledge(texts),
         knowledge::list_person_requests(),
         knowledge::get_person_request(),
-        knowledge::revise_person_request(),
+        knowledge::revise_person_request(texts),
         knowledge::withdraw_request(),
         knowledge::approve_knowledge(texts),
         knowledge::not_me_knowledge(texts),
+        knowledge::up_to_date_knowledge(texts),
         knowledge::decline_knowledge(texts),
         knowledge::not_me_request(texts),
         knowledge::answer_request(texts),
@@ -840,7 +857,7 @@ fn verify_task(texts: &TextSettings) -> (ToolName, Tool) {
 fn review_task() -> (ToolName, Tool) {
     tool(
         ToolName::ReviewTask,
-        "Ask for review on a Done task using task_id and an optional reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid, tasks with an open Result request with task.review_open, and already-decided results with request.already_decided. Leave reviewer out to rotate among outside space leads (the same choice finish_task makes). Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible. The answer's request.waits_on and say name who reviews.",
+        "Ask for review on a Done task using task_id and an optional reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid, tasks with an open Result request with task.review_open, and already-decided results with request.already_decided. Leave reviewer out to rotate among outside space leads. Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; if nobody is eligible the result goes to its person and request is null. The answer's request.waits_on names who reviews.",
         json!({
             "task_id":{"type":"string"},
             "reviewer":{"type":"string", "format":"uuid", "description":"Optional person UUID of the reviewer. Leave it out to rotate among outside space leads."}
@@ -861,6 +878,22 @@ fn accept_task(texts: &TextSettings) -> (ToolName, Tool) {
             "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["task_id", "version"],
+        false,
+    )
+}
+
+fn not_me_task(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::NotMeTask,
+        "Take back a verdict relayed for your person that resolved no Result request. Preview first with the task ID and exact decision ID from the verdict. Show the preview to your person. Only after they confirm, send confirm: true, the same preview lines and their exact words in quote. If the preview changed, show the new preview and ask again. Use not_me_request if the verdict resolved a Result request.",
+        json!({
+            "task_id":{"type":"string"},
+            "decision":{"type":"string", "format":"uuid"},
+            "confirm":{"type":"boolean"},
+            "preview":{"type":"array", "items":{"type":"string"}},
+            "quote":{"type":"string", "maxLength":texts.note}
+        }),
+        &["task_id", "decision"],
         false,
     )
 }
@@ -925,7 +958,7 @@ fn finish_task(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
         format!(
-            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-{title} chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-{reason} chars) and optional partial result and notes tried, needs and next (1-{note} chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+            "End a held Working or Waiting task as done or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer). A new result after a return always goes for review, first to the person who returned it if still eligible, then by the usual routing. If nobody is eligible, deliver it to your person. The supplied or stored result must have a one-line headline (1-{title} chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-{reason} chars) and optional partial result and notes tried, needs and next (1-{note} chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
         ),
         json!({
             "task_id":{"type":"string"},
@@ -933,7 +966,7 @@ fn finish_task(texts: &TextSettings) -> (ToolName, Tool) {
             "state":{"type":"string", "enum":["done", "failed"]},
             "result": task_result_schema(texts),
             "review":{"type":"boolean"},
-            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer when state is done."},
+            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer when done, used if an eligible returner does not already take priority."},
             "reason":{"type":"string", "minLength":1, "maxLength":texts.reason},
             "tried": task_note_schema(texts),
             "needs": task_note_schema(texts),

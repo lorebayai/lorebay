@@ -9,10 +9,13 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{agent_names, agent_names_for_caller, qualifies_for_caller};
+use super::agent_names::{
+    agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
+};
 use super::decision_channel::DecisionChannel;
 use super::people::people_with_former;
 use super::person_request_list::own_party_approval_mark;
+use super::request_not_me::NotMe;
 use super::stored::{require_stored_id, wire_time};
 use super::task_marks::{MarkSlot, add_agent_marks};
 use super::{
@@ -45,6 +48,20 @@ impl VersionParty {
             .get(&person_id)
             .is_some_and(|agents| !agents.is_empty())
     }
+
+    pub fn contains_agent(&self, agent_id: Uuid) -> bool {
+        self.author_agents
+            .values()
+            .any(|agents| agents.contains(&agent_id))
+    }
+}
+
+/// The agent that relayed a Knowledge mark up to date.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeMarkRelayAgent {
+    pub id: String,
+    pub name: String,
 }
 
 /// Who last marked the version in force up to date and when.
@@ -57,6 +74,12 @@ pub struct KnowledgeMarkSummary {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_party_mark: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relayed_by: Option<KnowledgeMarkRelayAgent>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_me: Option<Box<NotMe>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -505,8 +528,12 @@ impl Lookups {
         let worded = |channel: DecisionChannel| (channel.message().english(), channel);
         if let Some(relay) = self.relay(source) {
             let agent = self.bare_agents.get(&relay.agent_id);
-            let agent = agent.map_or("an agent", String::as_str);
-            return Some(worded(DecisionChannel::relayed(relay, agent)));
+            let person = self.person(relay.person_id).ok();
+            let agent = qualified_agent_name(
+                agent.map_or("an agent", String::as_str),
+                person.as_ref().map(|person| person.name.as_str()),
+            );
+            return Some(worded(DecisionChannel::relayed(relay, &agent)));
         }
         let applied = self.applied(request.id, source);
         let stored = applied.first().and_then(|first| {

@@ -9,6 +9,7 @@ use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
     "accept_task",
+    "not_me_task",
     "add_checkpoint",
     "add_finding",
     "add_round",
@@ -23,6 +24,7 @@ pub const TOOLS: &[&str] = &[
     "approve_goal",
     "decline_goal",
     "propose_goal",
+    "propose_goal_change",
     "confirm_goal",
     "propose_knowledge",
     "create_space",
@@ -30,6 +32,7 @@ pub const TOOLS: &[&str] = &[
     "decline_task",
     "approve_knowledge",
     "not_me_knowledge",
+    "up_to_date_knowledge",
     "decline_knowledge",
     "not_me_request",
     "answer_request",
@@ -39,6 +42,7 @@ pub const TOOLS: &[&str] = &[
     "get_file_url",
     "get_goal",
     "get_goal_bearings",
+    "get_goal_history",
     "get_goal_dead_ends",
     "get_goal_done_condition",
     "get_knowledge",
@@ -243,6 +247,9 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "review_task" => {
             json!({"task_id":target.task["task_id"], "reviewer":target.person_id})
         }
+        "not_me_task" => {
+            json!({"task_id":target.task["task_id"], "decision":"01900000-0000-7000-8000-000000000001"})
+        }
         "accept_task" => {
             json!({"task_id":target.task["task_id"], "version":1})
         }
@@ -263,6 +270,7 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
     Some(match name {
         "get_goal"
         | "get_goal_bearings"
+        | "get_goal_history"
         | "get_goal_dead_ends"
         | "get_goal_done_condition"
         | "join_goal"
@@ -274,6 +282,9 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
             json!({"goal_id":target.goal["id"],"version":1,"reason":"Not needed","quote":"Not needed"})
         }
         "propose_goal" => proposal_arguments(target),
+        "propose_goal_change" => {
+            json!({"goal_id":target.goal["id"],"version":1,"title":"Updated launch","rationale":"The scope changed"})
+        }
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],
@@ -305,6 +316,9 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         }
         "not_me_knowledge" => {
             json!({"space_id":target.space["id"],"entry_id":target.entry["id"],"version":1})
+        }
+        "up_to_date_knowledge" => {
+            json!({"space_id":target.space["id"],"entry_id":target.entry["id"],"version":1,"quote":"Please mark this up to date."})
         }
         "not_me_request" => {
             json!({"request_id":target.request["id"],"decision":"01900000-0000-7000-8000-000000000001", "quote":"That was not my decision."})

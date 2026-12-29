@@ -53,6 +53,21 @@ import type {
 } from "./inbox-data";
 
 const minute = 60_000;
+
+function projectTakenBackDecisions(
+  t: Translate,
+  decisions: InboxRequest["taken_back_decisions"],
+) {
+  return decisions?.map(({ id, outcome, voided_by }) => ({
+    id,
+    words: t("web.catchUp.inbox.earlierDecision", {
+      outcome: `\u2068${outcome}\u2069`,
+      takenBack: t("web.catchUp.inbox.takenBackBy", {
+        name: `\u2068${voided_by.name}\u2069`,
+      }),
+    }),
+  }));
+}
 const verbs = {
   answer_request: "Answered",
   approve_request: "Approved",
@@ -257,6 +272,14 @@ function isAgentJoin(row: InboxRequest) {
   );
 }
 
+// An entry's own name says little without its folder, so its proposal is named as its page is.
+function proposedEntryName(t: Translate, row: InboxRequest, reader?: string) {
+  const path = row.kind === "proposal" ? row.target?.path : undefined;
+  return path
+    ? knowledgeProposalName(t, { ...row, target: { path } }, reader)
+    : undefined;
+}
+
 function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   if (row.target) return row.target.title;
   if (isAgentJoin(row)) return agentJoinName(t, row, reader);
@@ -358,7 +381,7 @@ export function requestView(
       decide: "Goal decision",
     } as const
   )[row.verb];
-  const question =
+  const asked =
     "question" in words
       ? words.question
       : "action" in words
@@ -369,7 +392,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(t, row, reader) ?? "");
+              : undefined;
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;
@@ -434,11 +457,17 @@ export function requestView(
     assignedTo: row.waits_on?.name ?? "",
     age: formats(locale).age(minutes),
     minutes,
-    question,
+    question:
+      asked ??
+      proposedEntryName(t, row, reader) ??
+      shownTitle(t, row, reader) ??
+      "",
+    composed: asked === undefined || undefined,
     target,
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,
     taskFinished: row.task?.state === "done" || undefined,
+    takenBackDecisions: projectTakenBackDecisions(t, row.taken_back_decisions),
     meanwhile: words.meanwhile,
     options: "options" in words ? words.options : undefined,
     optionOnly:
@@ -520,7 +549,7 @@ export function resolutionOutcome(
       reason: outcome,
       showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
-  const batch = knowledgeBatchOutcome(t, row, decision);
+  const batch = knowledgeBatchOutcome(t, row, resolution);
   if (batch)
     return {
       verb: "Resolved",
@@ -646,6 +675,7 @@ export function requestRowActivity(
   reader?: string,
 ): Activity {
   const item = requestActivity(request, outcome);
+  item.object = proposedEntryName(t, row, reader) ?? item.object;
   const asker =
     row.asker.kind === "agent" && row.asker.name
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)
@@ -679,7 +709,9 @@ export function requestRowActivity(
     attribution &&
     relayProvenance(item.receipt.channel, attribution);
   const taken =
-    target?.state === "voided" && !row.resolution.outcome_names_take_back
+    target?.state === "voided" &&
+    !row.resolution.outcome_names_take_back &&
+    !outcome?.closingKnowledgeDecision
       ? t("web.catchUp.inbox.takenBackBy", {
           name: `\u2068${target.voided_by.name}\u2069`,
         })
@@ -764,6 +796,8 @@ export function updateActivity(
   return {
     ...baseActivity,
     text: show?.text ?? baseActivity.text,
+    approvedText:
+      target?.state === "available" ? detail?.approvedText : undefined,
     href:
       link(detail?.destination, ["task", "file", "knowledge", "request"]) ??
       link(show?.short_link, [

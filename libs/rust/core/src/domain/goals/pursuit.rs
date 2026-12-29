@@ -78,7 +78,7 @@ pub(super) struct Pursuit {
     pub(super) row: space_goal_pursuit::Model,
     pub(super) agent: GoalAgent,
     bare_name: String,
-    addressed_name: String,
+    pub(super) addressed_name: String,
     sponsor: String,
     sponsor_former: bool,
 }
@@ -531,6 +531,7 @@ pub(super) async fn lock_and_authorize_goal(
         .await?
         .ok_or(GoalError::NotFound)?;
     require_agent(caller, operation, &row)?;
+    super::periods::hold_after_close(write, &[row.id]).await?;
     if !WRITE_ROLES.contains(&authorized.role) {
         let refusal = local_viewer_refusal(write.transaction(), caller, &authorized.space)
             .await?

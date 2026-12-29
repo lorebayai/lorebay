@@ -437,7 +437,7 @@ export async function readRuleStepUp(
         id: item.id,
         title: review.title || requestAsTitle(item),
         hash: item.hash,
-        rationale: review.rationale ?? item.rationale,
+        rationale: review.rationale,
         outdated:
           review.out_of_date || item.outdated === true || Boolean(review.unfit),
         isReversal,

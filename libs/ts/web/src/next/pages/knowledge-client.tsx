@@ -385,12 +385,12 @@ function KnowledgeAddress({
   const [editor, setEditor] = useState<EditorSession>();
   // "away": the draft closed for another address. "back": it closed for this one, which may still be empty.
   const [leaving, setLeaving] = useState<"away" | "back">();
-  const { replaced, shown, gone, routeKey } = resolveKeptKnowledge(
+  const { replaced, kept, shown, gone, routeKey } = resolveKeptKnowledge(
     held,
     resolved,
     editor !== undefined || leaving === "away",
   );
-  if (!replaced && resolved && resolved !== held) setHeld(resolved);
+  if (!kept && resolved && resolved !== held) setHeld(resolved);
   if (!shown || !routeKey) notFound();
 
   return (
@@ -2144,8 +2144,22 @@ function KnowledgeWorkspace({
           : p,
       ),
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
-    ].map((p) => withTakenBack(p, takenBack, viewer.name));
-  }, [review, revisedProposals, settledProposals, takenBack, viewer.name]);
+    ].map((p) => {
+      const changes = p.changes.map((change) =>
+        localDecisions[change.id]
+          ? { ...change, takenBackBy: undefined }
+          : change,
+      );
+      return withTakenBack({ ...p, changes }, takenBack, viewer.name);
+    });
+  }, [
+    review,
+    revisedProposals,
+    settledProposals,
+    takenBack,
+    viewer.name,
+    localDecisions,
+  ]);
 
   // Sticky: typing the text back must not drop the page.
   const keepDraft = editor !== undefined && (kept || unsaved || replaced);

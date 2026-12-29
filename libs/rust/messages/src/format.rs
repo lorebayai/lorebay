@@ -26,8 +26,14 @@ pub enum TimeStyle {
     Date,
     /// `Dec 4, 9:02 AM UTC`
     DateClock,
+    /// `Dec 4, 10:02 AM GMT+1`
+    DateOffset,
+    /// `Dec 4 10:02 AM GMT+1`
+    DayOffset,
     /// `10:02 AM Berlin time on December 4, 2026`
     LongDateClock,
+    /// `10:02 AM GMT+1`
+    Offset,
     /// `Dec 4`
     ShortDate,
     /// `2026-12-04T09:02:00.000Z`; in other languages a UTC date and time.
@@ -216,9 +222,18 @@ fn time(
     match style {
         TimeStyle::Clock => clock(&local, locale),
         TimeStyle::Date => date(&local, DatePart::Medium, locale),
-        TimeStyle::DateClock => {
-            let day = Value::Text(date(&local, DatePart::MonthDay, locale)?);
-            let clock = Value::Text(clock(&local, locale)?);
+        TimeStyle::DateClock | TimeStyle::DateOffset | TimeStyle::DayOffset => {
+            let date = date(&local, DatePart::MonthDay, locale)?;
+            let clock = if style == TimeStyle::DateClock {
+                clock(&local, locale)?
+            } else {
+                offset_clock(&local, locale)?
+            };
+            if style == TimeStyle::DayOffset {
+                return Some(format!("{date} {clock}"));
+            }
+            let day = Value::Text(date);
+            let clock = Value::Text(clock);
             message!(messages, "formats-date-clock", date = day, clock = clock).render(&locale)
         }
         TimeStyle::LongDateClock | TimeStyle::Stamp => {
@@ -226,6 +241,7 @@ fn time(
             let clock = Value::Text(clock(&local, locale)?);
             message!(messages, "formats-clock-on-date", clock = clock, date = day).render(&locale)
         }
+        TimeStyle::Offset => offset_clock(&local, locale),
         TimeStyle::ShortDate => date(&local, DatePart::MonthDay, locale),
         TimeStyle::Time => clock_words(&local, locale),
         TimeStyle::Weekday => date(&local, DatePart::Weekday, locale),
@@ -287,6 +303,40 @@ pub fn english_clock(at: impl Timelike) -> String {
     let (is_pm, hour) = at.hour12();
     let period = if is_pm { "PM" } else { "AM" };
     format!("{hour}:{:02} {period}", at.minute())
+}
+
+/// Words an agent's time in English using an offset style.
+pub fn agent_time(at: DateTime<Utc>, zone: &TimeZone, style: TimeStyle) -> String {
+    let utc_shape = match style {
+        TimeStyle::DateOffset => "%b %-d, %-I:%M %p UTC",
+        TimeStyle::DayOffset => "%b %-d %-I:%M %p UTC",
+        _ => "%-I:%M %p UTC",
+    };
+    time(at, Some(zone), style, Locale::ENGLISH).unwrap_or_else(|| at.format(utc_shape).to_string())
+}
+
+fn offset_clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {
+    let time = Value::Text(clock_words(local, locale)?);
+    let zone = Value::Text(offset_label(local));
+    message!(messages, "formats-zoned-time", time = time, zone = zone).render(&locale)
+}
+
+fn offset_label(local: &ZonedDateTime) -> String {
+    let seconds = local.offset().seconds();
+    if seconds == 0 {
+        return match local.time_zone().iana_name() {
+            None | Some("UTC" | "Etc/UTC") => "UTC".to_owned(),
+            _ => "GMT".to_owned(),
+        };
+    }
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let hours = seconds.abs() / 3600;
+    let minutes = seconds.abs() / 60 % 60;
+    if minutes == 0 {
+        format!("GMT{sign}{hours}")
+    } else {
+        format!("GMT{sign}{hours}:{minutes:02}")
+    }
 }
 
 fn clock_words(local: &ZonedDateTime, locale: Locale) -> Option<String> {

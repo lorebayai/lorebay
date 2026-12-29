@@ -18,7 +18,7 @@ use crate::events::{
     Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED, KNOWLEDGE_EDITED,
     KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED, KNOWLEDGE_TAKEN_BACK, Position,
     REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED,
-    backfill_position, outline_event_id, read_events,
+    TASK_VERDICT_VOIDED, backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
@@ -320,6 +320,7 @@ pub(super) fn is_unrebuildable_base(event: &Event) -> bool {
     event.kind == FILE_VERSION_DELETED.name
         || event.operation == "DeleteTask"
         || event.kind == REQUEST_DECISION_VOIDED.name
+        || event.kind == TASK_VERDICT_VOIDED.name
         || (event.kind == FILE_LINKED.name
             && event
                 .metadata
@@ -353,9 +354,11 @@ pub(super) fn has_knowledge_conflict(
         && rows.iter().any(|row| {
             row.kind == "knowledge"
                 && events.iter().any(|event| {
-                    event.kind == KNOWLEDGE_TAKEN_BACK.name
+                    (event.kind == KNOWLEDGE_TAKEN_BACK.name
+                        && event.metadata.get("mark_id").is_none())
                         || extra.is_some_and(|e| event.kind == e)
-                        || request_id(event) != Some(row.id)
+                        || (event.kind != KNOWLEDGE_TAKEN_BACK.name
+                            && request_id(event) != Some(row.id))
                 })
         })
 }

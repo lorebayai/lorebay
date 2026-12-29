@@ -14,10 +14,13 @@ use super::key::{KeyKind, format_key};
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
 use super::knowledge_links::{LinkContext, count_entry_broken_links, read_entry_backlinks};
-use super::knowledge_marks::{can_mark_entry, load_mark_summaries, overdue_review_date};
-use super::knowledge_provenance::{
-    ProvenanceSource, read_audience, read_provenance, version_parties,
+use super::knowledge_marks::{
+    can_mark_entry, group_marks_by_entry, load_mark_summaries, overdue_review_date,
 };
+use super::knowledge_provenance::{
+    ProvenanceSource, VersionParty, read_audience, read_provenance, version_parties,
+};
+use super::knowledge_reads::{AgentReadsSummary, load_agent_reads};
 use super::knowledge_rebase::{
     EntrySnapshot, check_edit_version, rebase_open_proposals, stale_open_proposals,
 };
@@ -33,7 +36,10 @@ use super::{
     SubmittedPersonRequest, VersionedKnowledgeTarget,
 };
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
+use crate::entity::{
+    space, space_knowledge as entry, space_knowledge_mark as mark,
+    space_knowledge_version as version,
+};
 use crate::messages;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
@@ -110,6 +116,10 @@ pub struct KnowledgeEntry {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can_mark: Option<bool>,
+    /// Agent reads over the configured window, populated only when a person reads the version in force.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_reads: Option<AgentReadsSummary>,
 }
 
 #[derive(Clone, Debug)]
@@ -311,7 +321,14 @@ pub async fn read_knowledge_entry_by_id(
     caller: &Caller,
     entry_id: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    read_by_id_mode(state, caller, entry_id, true).await
+    read_by_id_mode(state, caller, entry_id, EntryReadMode::Enriched).await
+}
+
+#[derive(Clone, Copy)]
+enum EntryReadMode {
+    Enriched,
+    Plain,
+    PlainWithReviewDate,
 }
 
 /// Reads an entry by its ID without person-only health enrichment, matching write responses on replay.
@@ -320,14 +337,23 @@ pub async fn read_knowledge_entry_plain_by_id(
     caller: &Caller,
     entry_id: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    read_by_id_mode(state, caller, entry_id, false).await
+    read_by_id_mode(state, caller, entry_id, EntryReadMode::Plain).await
+}
+
+/// Reads an entry by its ID with its current stored review date for review-date write replay.
+pub async fn read_knowledge_entry_review_date_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    read_by_id_mode(state, caller, entry_id, EntryReadMode::PlainWithReviewDate).await
 }
 
 async fn read_by_id_mode(
     state: &LibraryState,
     caller: &Caller,
     entry_id: &str,
-    enrich: bool,
+    mode: EntryReadMode,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
         .run_read(
@@ -339,17 +365,24 @@ async fn read_by_id_mode(
                     .check_live_tenant(&caller.tenant_id)
                     .await
                     .map_err(SpaceAccessError::from)?;
-                let space = KnowledgeRepository::builder()
+                let repository = KnowledgeRepository::builder()
                     .connection(handle.transaction())
-                    .build()
-                    .space_of(&caller.tenant_id, entry_id, caller.is_agent())
-                    .await?
-                    .ok_or(KnowledgeError::NotFound)?;
+                    .build();
+                let space = if caller.is_agent() {
+                    repository
+                        .space_of_published(&caller.tenant_id, entry_id)
+                        .await?
+                } else {
+                    repository
+                        .space_of(&caller.tenant_id, entry_id, false)
+                        .await?
+                }
+                .ok_or(KnowledgeError::NotFound)?;
                 let target = KnowledgeTarget {
                     path: None,
                     key: Some(entry_id.to_owned()),
                 };
-                entry_in_space_mode((state, caller), handle, &space.to_string(), &target, enrich)
+                entry_in_space_mode((state, caller), handle, &space.to_string(), &target, mode)
                     .await
                     .map_err(unknown_entry)
             },
@@ -610,78 +643,26 @@ pub(super) async fn named_entries_bulk(
         .build()
         .open_entry_counts(space_id, None, now)
         .await?;
-    let removal_versions = load_removal_versions(tx, &items).await?;
-    let (sources, slots) = collect_bulk_sources(&items, &removal_versions);
+    let sources: Vec<ProvenanceSource> = items
+        .iter()
+        .map(|(_, version)| ProvenanceSource::from(version))
+        .collect();
     let provenances =
         read_provenance((state, handle), caller, (space_id, audience), &sources).await?;
     items
         .into_iter()
-        .zip(slots)
-        .map(|((entry, version), (own_idx, rem_idx))| {
-            let provenance = provenances.get(own_idx).cloned();
-            let removal_prov = rem_idx.and_then(|i| provenances.get(i));
+        .enumerate()
+        .map(|(index, (entry, version))| {
+            let provenance = provenances.get(index).cloned();
             assemble_named_entry(
                 state,
                 &space,
                 &open_counts,
                 (entry, version),
-                (provenance, removal_prov),
+                (provenance.clone(), provenance.as_ref()),
             )
         })
         .collect()
-}
-
-async fn load_removal_versions(
-    tx: &DatabaseTransaction,
-    items: &[(entry::Model, version::Model)],
-) -> Result<HashMap<(Uuid, i64), version::Model>, KnowledgeError> {
-    let pairs: Vec<(Uuid, i64)> = items
-        .iter()
-        .filter(|(entry, version)| {
-            entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
-        })
-        .filter_map(|(entry, _)| Some((entry.id, entry.latest_version?)))
-        .collect();
-    if pairs.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let tenant_id = items[0].0.tenant_id;
-    let rows = KnowledgeVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .by_exact_pairs(tenant_id, &pairs)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ((row.knowledge_id, row.version), row))
-        .collect())
-}
-
-fn collect_bulk_sources(
-    items: &[(entry::Model, version::Model)],
-    removals: &HashMap<(Uuid, i64), version::Model>,
-) -> (Vec<ProvenanceSource>, Vec<(usize, Option<usize>)>) {
-    let mut sources = Vec::with_capacity(items.len());
-    let mut slots = Vec::with_capacity(items.len());
-    for (entry, version) in items {
-        let own_idx = sources.len();
-        sources.push(ProvenanceSource::from(version));
-        let rem_idx = if entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
-        {
-            entry
-                .latest_version
-                .and_then(|ver| removals.get(&(entry.id, ver)))
-                .map(|rem| {
-                    let idx = sources.len();
-                    sources.push(ProvenanceSource::from(rem));
-                    idx
-                })
-        } else {
-            None
-        };
-        slots.push((own_idx, rem_idx));
-    }
-    (sources, slots)
 }
 
 fn assemble_named_entry(
@@ -738,6 +719,7 @@ fn assemble_named_entry(
         flags: None,
         review_date: None,
         can_mark: None,
+        agent_reads: None,
     })
 }
 
@@ -802,7 +784,16 @@ pub(super) async fn named_entry(
         flags: None,
         review_date: None,
         can_mark: None,
+        agent_reads: None,
     })
+}
+
+pub(super) fn redact_removed_for_agent(caller: &Caller, entry: &mut KnowledgeEntry) {
+    if entry.state == KnowledgeEntryState::Removed && caller.is_agent() {
+        entry.summary = None;
+        entry.content = None;
+        entry.provenance = None;
+    }
 }
 
 fn rule_notice_for(
@@ -1194,7 +1185,7 @@ async fn delete_direct_entry(
         write,
         caller,
         WriteOperation::DeleteKnowledgeEntry,
-        &entry,
+        (&entry, super::knowledge_rebase::ProposalEnd::Stale),
         None,
     )
     .await?;
@@ -1293,6 +1284,7 @@ async fn apply_direct_change(
 /// Whether the write still has to lock the tasks of the batches a held Not me would reopen.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum BatchTasks {
+    Erase,
     Held,
     Lock,
 }
@@ -1379,6 +1371,21 @@ pub(super) async fn knowledge_write_space_with_lock<T>(
     lock: SpaceWriteLock,
     read: impl AsyncFnOnce(&DatabaseTransaction, &str, SpaceRole) -> Result<T, KnowledgeError>,
 ) -> Result<(String, SpaceRole, T), KnowledgeError> {
+    let (space, id, role) = lock_knowledge_space(write, caller, space, lock).await?;
+    if role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    let target = read(write.transaction(), &id, role).await?;
+    crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
+    Ok((id, role, target))
+}
+
+pub(super) async fn lock_knowledge_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    lock: SpaceWriteLock,
+) -> Result<(space::Model, String, SpaceRole), KnowledgeError> {
     write.check_tenant(&caller.tenant_id)?;
     let transaction = write.transaction();
     TenantRepository::builder()
@@ -1407,11 +1414,51 @@ pub(super) async fn knowledge_write_space_with_lock<T>(
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     caller.person()?;
+    Ok((space, id, role))
+}
+
+/// Like `knowledge_write_space_with_lock`, but also permits an agent and resolves its sponsor's real role under lock.
+pub(super) async fn knowledge_mark_write_space<T>(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    read: impl AsyncFnOnce(&DatabaseTransaction, &str, SpaceRole) -> Result<T, KnowledgeError>,
+) -> Result<(String, SpaceRole, T), KnowledgeError> {
+    write.check_tenant(&caller.tenant_id)?;
+    let transaction = write.transaction();
+    TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_person_change(&caller.tenant_id)
+        .await?
+        .ok_or(super::TenantError::NotFound)
+        .map_err(SpaceAccessError::from)?;
+    super::tenants::refuse_erased_tenant(transaction, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
+    let id = space.id.to_string();
+    let members = MemberRepository::builder().connection(transaction).build();
+    members.share_space(&id).await?;
+    let access_role = super::space_access::role_in_space(write.handle(), caller, &id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    if access_role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    // Agent access caps at Contributor; read the sponsor's actual role for own-party mark checks.
+    let role = if caller.is_agent() {
+        crate::read_role(transaction, caller.person_id(), &id)
+            .await?
+            .ok_or(SpaceAccessError::PermissionRequired)?
+    } else {
+        access_role
+    };
     if role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
     let target = read(transaction, &id, role).await?;
-    crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
+    crate::open_space(write, space.id, crate::SpaceEntry::Target(access_role)).await?;
     Ok((id, role, target))
 }
 
@@ -1434,7 +1481,15 @@ pub(super) async fn lock_swept_entry(
         .connection(transaction)
         .build();
     let mut batches = holds.held_void_parent_ids_for_entry(found.id).await?;
-    if matches!(tasks, BatchTasks::Lock) {
+    let pending = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_parent_ids_for_entry(found.id)
+        .await?;
+    if matches!(tasks, BatchTasks::Erase) {
+        batches.extend(&pending);
+    }
+    if matches!(tasks, BatchTasks::Lock | BatchTasks::Erase) {
         let reopening: BTreeSet<_> = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
@@ -1449,17 +1504,18 @@ pub(super) async fn lock_swept_entry(
             .lock_ids(&reopening.into_iter().collect::<Vec<_>>())
             .await?;
     }
-    batches.extend(
-        KnowledgeProposalRepository::builder()
-            .connection(transaction)
-            .build()
-            .pending_parent_ids_for_entry(found.id)
-            .await?,
-    );
+    batches.extend(pending);
     let mut settled = holds.held_void_entries(&batches).await?;
     if !settled.is_empty() {
         settled.insert(found.id);
         entries.lock_ids(&settled).await?;
+    }
+    if matches!(tasks, BatchTasks::Erase) {
+        return entries
+            .target(space, target, true)
+            .await?
+            .filter(|entry| entry.latest_version.is_some())
+            .ok_or(KnowledgeError::NotFound);
     }
     locked_entry(transaction, space, target).await
 }
@@ -1498,7 +1554,14 @@ async fn entry_in_space(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    entry_in_space_mode((state, caller), handle, space, target, true).await
+    entry_in_space_mode(
+        (state, caller),
+        handle,
+        space,
+        target,
+        EntryReadMode::Enriched,
+    )
+    .await
 }
 
 async fn entry_in_space_mode(
@@ -1506,23 +1569,23 @@ async fn entry_in_space_mode(
     handle: OperationHandle<'_>,
     space: &str,
     target: &KnowledgeTarget,
-    enrich: bool,
+    mode: EntryReadMode,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     let repository = KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build();
-    let entry = readable_entry(
+    let entry = find_readable_entry(
         &repository,
         &caller.tenant_id,
         &space.space.id.to_string(),
         target,
-        caller,
+        |entry| entry.latest_version.is_some() || entry_visible_to(entry, caller),
     )
     .await?
     .ok_or(KnowledgeError::NotFound)?;
-    let entry = readable_entries(state, handle.transaction(), Some(caller), vec![entry])
+    let entry = policy_readable_entries(state, handle.transaction(), Some(caller), vec![entry])
         .await?
         .into_iter()
         .next()
@@ -1536,14 +1599,21 @@ async fn entry_in_space_mode(
     let entry_snapshot = entry.clone();
     let version_snapshot = version.clone();
     let mut named = named_entry((state, caller), handle, entry, version).await?;
-    if enrich && is_live {
-        enrich_live_entry(
-            (state, caller),
-            (handle, role),
-            (&entry_snapshot, &version_snapshot),
-            &mut named,
-        )
-        .await?;
+    redact_removed_for_agent(caller, &mut named);
+    match mode {
+        EntryReadMode::Enriched if is_live => {
+            Box::pin(enrich_live_entry(
+                (state, caller),
+                (handle, role),
+                (&entry_snapshot, &version_snapshot),
+                &mut named,
+            ))
+            .await?;
+        }
+        EntryReadMode::PlainWithReviewDate if is_live => {
+            named.review_date = entry_snapshot.review_date.map(|date| date.to_string());
+        }
+        EntryReadMode::Enriched | EntryReadMode::Plain | EntryReadMode::PlainWithReviewDate => {}
     }
     Ok(with_moved_notice(named, target))
 }
@@ -1580,6 +1650,7 @@ async fn proposed_entry(
         flags: None,
         review_date: None,
         can_mark: None,
+        agent_reads: None,
     })
 }
 
@@ -1603,40 +1674,78 @@ async fn enrich_live_entry(
         .unwrap_or_default();
     let pair = (entry.id, version.version);
     let parties = HashMap::from([(pair, party.clone())]);
-    let summaries = load_mark_summaries(tx, entry.tenant_id, &marks, &parties).await?;
+    let marks_by_entry = group_marks_by_entry(&marks);
+    let entry_marks = marks_by_entry.get(&entry.id).map_or(&[][..], Vec::as_slice);
+    let summaries = Box::pin(load_mark_summaries(
+        tx,
+        ((entry.tenant_id, entry.space_id), caller, state.settings()),
+        &marks_by_entry,
+        &parties,
+    ))
+    .await?;
     if let Some(provenance) = named.provenance.as_mut() {
         provenance.marked_up_to_date = summaries.get(&pair).cloned();
     }
     if !caller.is_agent() {
-        let now = live_database_now(tx).await?;
-        let open_proposals = KnowledgeProposalRepository::builder()
-            .connection(tx)
-            .build()
-            .open_entry_counts(entry.space_id, Some(entry.id), now)
-            .await?
-            .get(&entry.id)
-            .copied()
-            .unwrap_or(0);
-        let context = LinkContext {
-            tenant_id: entry.tenant_id,
-            space_id: entry.space_id,
-            web_base: Url::parse(&state.settings().web_base).ok(),
-        };
-        let body = version.content.as_deref().unwrap_or_default();
-        named.linked_from =
-            Some(read_entry_backlinks((state, tx, caller), &context, entry.id).await?);
-        let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
-        let review_date_passed = overdue_review_date(entry, version, &marks, now.date_naive());
-        named.flags = Some(derive_entry_flags(FlagInputs {
-            open_proposals,
-            broken_links,
-            review_date_passed,
-            ..FlagInputs::default()
-        }));
-        named.review_date = entry.review_date.map(|date| date.to_string());
-        let person_id = Uuid::parse_str(&caller.person_id).ok();
-        named.can_mark = Some(can_mark_entry(role, person_id, &party));
+        Box::pin(enrich_person_health(
+            (state, caller),
+            (tx, role),
+            (entry, version, entry_marks, &party),
+            named,
+        ))
+        .await?;
     }
+    Ok(())
+}
+
+async fn enrich_person_health(
+    (state, caller): (&LibraryState, &Caller),
+    (tx, role): (&DatabaseTransaction, SpaceRole),
+    (entry, version, entry_marks, party): (
+        &entry::Model,
+        &version::Model,
+        &[&mark::Model],
+        &VersionParty,
+    ),
+    named: &mut KnowledgeEntry,
+) -> Result<(), KnowledgeError> {
+    let now = live_database_now(tx).await?;
+    let open_proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .open_entry_counts(entry.space_id, Some(entry.id), now)
+        .await?
+        .get(&entry.id)
+        .copied()
+        .unwrap_or(0);
+    let context = LinkContext {
+        tenant_id: entry.tenant_id,
+        space_id: entry.space_id,
+        web_base: Url::parse(&state.settings().web_base).ok(),
+    };
+    let body = version.content.as_deref().unwrap_or_default();
+    named.linked_from = Some(read_entry_backlinks((state, tx, caller), &context, entry.id).await?);
+    let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
+    let review_date_passed = overdue_review_date(entry, version, entry_marks, now.date_naive());
+    named.flags = Some(derive_entry_flags(FlagInputs {
+        open_proposals,
+        broken_links,
+        review_date_passed,
+        ..FlagInputs::default()
+    }));
+    named.review_date = entry.review_date.map(|date| date.to_string());
+    let person_id = Uuid::parse_str(&caller.person_id).ok();
+    named.can_mark = Some(can_mark_entry(role, person_id, party));
+    let days = state.settings().core.knowledge_agent_reads_days.get();
+    let reads = load_agent_reads(tx, (entry.tenant_id, days), &[entry.id], now.date_naive())
+        .await?
+        .remove(&entry.id)
+        .unwrap_or(AgentReadsSummary {
+            reads: 0,
+            tasks: 0,
+            days,
+        });
+    named.agent_reads = Some(reads);
     Ok(())
 }
 
@@ -1784,6 +1893,15 @@ pub(super) async fn readable_entries(
     mut entries: Vec<entry::Model>,
 ) -> anyhow::Result<Vec<entry::Model>> {
     entries.retain(|entry| caller.is_none_or(|caller| entry_visible_to(entry, caller)));
+    policy_readable_entries(state, tx, caller, entries).await
+}
+
+pub(super) async fn policy_readable_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    mut entries: Vec<entry::Model>,
+) -> anyhow::Result<Vec<entry::Model>> {
     let records = entries
         .iter()
         .map(|entry| ReadRecord {
@@ -1819,8 +1937,21 @@ pub(super) async fn readable_entry<C: sea_orm::ConnectionTrait>(
     target: &KnowledgeTarget,
     caller: &Caller,
 ) -> Result<Option<entry::Model>, KnowledgeError> {
+    find_readable_entry(repository, tenant_id, space_id, target, |entry| {
+        entry_visible_to(entry, caller)
+    })
+    .await
+}
+
+async fn find_readable_entry<C: sea_orm::ConnectionTrait>(
+    repository: &KnowledgeRepository<'_, C>,
+    tenant_id: &str,
+    space_id: &str,
+    target: &KnowledgeTarget,
+    visible: impl Fn(&entry::Model) -> bool,
+) -> Result<Option<entry::Model>, KnowledgeError> {
     if let Some(entry) = repository.target(space_id, target, false).await? {
-        if entry_visible_to(&entry, caller) {
+        if visible(&entry) {
             return Ok(Some(entry));
         }
         if entry.latest_version.is_some() {
@@ -1833,7 +1964,7 @@ pub(super) async fn readable_entry<C: sea_orm::ConnectionTrait>(
     Ok(repository
         .left_path(tenant_id, space_id, path)
         .await?
-        .filter(|entry| entry_visible_to(entry, caller)))
+        .filter(visible))
 }
 
 pub(super) fn clean_new_entry(

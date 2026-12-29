@@ -79,6 +79,7 @@ import {
   textChange,
 } from "./marked-difference";
 import { proposalReadKey } from "../read-first-keys";
+import { useNotMeMessages } from "../take-back-dialog";
 import type { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./review-evidence.module.css";
@@ -966,6 +967,7 @@ export function KnowledgeProposal({
   const { change, proposed_by: proposer, before } = proposal;
   const { entry } = change;
   const readKey = proposalReadKey(proposal);
+  const notMeWords = useNotMeMessages();
   const byHand = proposal.mine === "person";
   const open = proposal.state === "open";
   const outdated = proposal.out_of_date || proposal.unfit;
@@ -1041,17 +1043,24 @@ export function KnowledgeProposal({
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
-  const state = proposal.state !== "open" && (
+  const takenBack = proposal.takenBackBy
+    ? notMeWords.takenBackBy(proposal.takenBackBy)
+    : undefined;
+  const state = (takenBack || proposal.state !== "open") && (
     <span className={css.sectionMeta}>
       <DotValues
         leads
-        values={[
-          t("web.requestReview.evidence.proposalState", {
-            state: proposal.state,
-          }),
-          proposal.decidedBy,
-          proposal.rejectReason,
-        ]}
+        values={
+          takenBack
+            ? [takenBack]
+            : [
+                t("web.requestReview.evidence.proposalState", {
+                  state: proposal.state,
+                }),
+                proposal.decidedBy,
+                proposal.rejectReason,
+              ]
+        }
       />
     </span>
   );
@@ -1380,6 +1389,7 @@ export function KnowledgeProposal({
   if (around?.named)
     return (
       <div ref={root} className={css.proposal}>
+        {takenBack && <p className={css.muted}>{takenBack}</p>}
         {evidence}
       </div>
     );

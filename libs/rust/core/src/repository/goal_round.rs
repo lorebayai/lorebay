@@ -1,3 +1,4 @@
+use sea_orm::QueryTrait;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
@@ -45,6 +46,24 @@ impl<C: ConnectionTrait> GoalRoundRepository<'_, C> {
             .filter(Column::PursuitId.eq(pursuit))
             .order_by_desc(Column::Number)
             .one(self.connection)
+            .await
+    }
+}
+
+impl<C: ConnectionTrait> GoalRoundRepository<'_, C> {
+    pub async fn history_between(
+        &self,
+        (tenant, goal): (Uuid, Uuid),
+        (after, through): (Option<DateTimeWithTimeZone>, Option<DateTimeWithTimeZone>),
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal))
+            .apply_if(after, |q, at| q.filter(Column::CreatedAt.gt(at)))
+            .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
             .await
     }
 }

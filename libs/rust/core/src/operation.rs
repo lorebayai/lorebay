@@ -5,7 +5,7 @@ use std::mem::{replace, take};
 use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result as InterfaceResult};
@@ -13,11 +13,12 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
+use jiff::tz::TimeZone;
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, ResponseDeadline, RouteCall, TransactionHit,
 };
-use lorebay_messages::{AccountLanguage, Catalogs, Locale};
+use lorebay_messages::{AccountLanguage, Catalogs, Locale, TimeStyle, Value};
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -44,6 +45,7 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
     ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
+    reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -89,6 +91,15 @@ pub struct PersonalContextVendor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     pub name: String,
+}
+
+/// A sponsored agent that has not been disconnected.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SponsoredAgent {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Trusted vendor mark, weakest live sign-in strength and person of an agent.
@@ -361,6 +372,17 @@ pub trait CallerResolver: Send + Sync {
         _sponsor_person_id: Uuid,
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, InterfaceResult<Vec<(Uuid, String)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Lists the sponsor's non-disconnected agents in this tenant, A-Z by name key then ID.
+    /// When `sponsor.0` is given, only agents bound to that account are returned.
+    fn sponsored_agents<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsor: (Option<Uuid>, Uuid),
+    ) -> BoxFuture<'a, InterfaceResult<Vec<SponsoredAgent>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
@@ -790,6 +812,36 @@ impl LibraryState {
             .remove(&person))
     }
 
+    pub(crate) async fn reader_zone(
+        &self,
+        tx: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<TimeZone> {
+        let tenant = require_stored_id(&caller.tenant_id)?;
+        let person = require_stored_id(caller.person_id())?;
+        let name = self.person_time_zone(tx, tenant, person).await?;
+        Ok(TimeZone::get(name.as_deref().unwrap_or("UTC")).unwrap_or(TimeZone::UTC))
+    }
+
+    pub(crate) async fn reader_time(
+        &self,
+        tx: &DatabaseTransaction,
+        caller: &Caller,
+        at: DateTime<Utc>,
+        style: TimeStyle,
+    ) -> InterfaceResult<Value> {
+        let (zone, style) = if caller.is_agent() {
+            let style = match style {
+                TimeStyle::DateClock => TimeStyle::DateOffset,
+                _ => TimeStyle::Offset,
+            };
+            (Some(self.reader_zone(tx, caller).await?), style)
+        } else {
+            (None, style)
+        };
+        Ok(Value::Time { at, zone, style })
+    }
+
     pub fn live_bus(&self) -> Option<&Arc<dyn crate::LiveBus>> {
         self.live_bus.as_ref()
     }
@@ -882,6 +934,17 @@ impl LibraryState {
     ) -> InterfaceResult<Vec<(Uuid, String)>> {
         self.caller
             .connected_agents_for_sponsor(transaction, tenant_id, sponsor_person_id, now)
+            .await
+    }
+
+    pub(crate) async fn sponsored_agents(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor: (Option<Uuid>, Uuid),
+    ) -> InterfaceResult<Vec<SponsoredAgent>> {
+        self.caller
+            .sponsored_agents(transaction, tenant_id, sponsor)
             .await
     }
 
@@ -1404,10 +1467,20 @@ impl LibraryState {
                     new_agent: false,
                     host_kind: None,
                 };
-                self.allow_call(handle.transaction(), &call)
-                    .await?
-                    .map_err(ReadFailure::Caller)?;
-                read(handle, prepared).await.map_err(ReadFailure::Operation)
+                let archive_read = operation == CallOperation::Read("get_request")
+                    && caller.is_agent()
+                    && reads_archive_target(handle, caller, target).await?;
+                let allowed = if archive_read {
+                    self.allow_caller_policy(handle.transaction(), &call)
+                        .await?
+                } else {
+                    self.allow_call(handle.transaction(), &call).await?
+                };
+                allowed.map_err(ReadFailure::Caller)?;
+                read(handle, prepared)
+                    .await
+                    .map(|value| (value, archive_read))
+                    .map_err(ReadFailure::Operation)
             })
             .await;
         if self.departures == Departures::Deliver
@@ -1415,7 +1488,7 @@ impl LibraryState {
             && !no_space_exempt(operation)
             && matches!(
                 &result,
-                Ok(_)
+                Ok((_, false))
                     | Err(ReadFailure::Operation(_))
                     | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
             )
@@ -1424,7 +1497,7 @@ impl LibraryState {
             return Err(notice.into_refusal().into());
         }
         match result {
-            Ok(value) => Ok(value),
+            Ok((value, _)) => Ok(value),
             Err(ReadFailure::Operation(error)) => Err(error),
             Err(ReadFailure::Caller(error)) => Err(error.into()),
             Err(ReadFailure::Internal(error)) => Err(error.into()),
@@ -1741,6 +1814,7 @@ pub struct MembershipPage<'a> {
 }
 
 pub struct Write<'a> {
+    pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
     rate_limit_savepoint: Option<DatabaseTransaction>,
     deferred_agent_write_limit: Option<CallerError>,
@@ -1768,6 +1842,7 @@ pub struct Write<'a> {
     /// The space a held request may pass in, with what it carries.
     held_request: Option<(Uuid, HeldRequest)>,
     task_time: OnceLock<i64>,
+    time_lower_bound: AtomicI64,
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
@@ -1807,6 +1882,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
             .zip(task.holding_session_key.clone())
     {
         return ArrivalRoute::Session(sign_in, session);
+    }
+    // A take-back concerns the delivered result, even when the next attempt is unheld.
+    if item.kind == "not_me" && item.request_id.is_none() {
+        return ArrivalRoute::Agent;
     }
     if task.holder.is_none() && matches!(task.state.as_str(), "planned" | "working" | "waiting") {
         return ArrivalRoute::Task;
@@ -1922,10 +2001,16 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
+    /// Lets a read run the previews a write runs; nothing is recorded or committed.
+    pub(crate) fn preview(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
+        Self::new(state, transaction)
+    }
+
     fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
         Self {
             state,
             transaction,
+            keyed_write: None,
             operations: 0,
             created_spaces: HashSet::new(),
             opened_spaces: Mutex::new(BTreeSet::new()),
@@ -1942,6 +2027,7 @@ impl<'a> Write<'a> {
             stale_plan: AtomicBool::new(false),
             held_request: None,
             task_time: OnceLock::new(),
+            time_lower_bound: AtomicI64::new(i64::MIN),
             pick_clock: OnceCell::new(),
             first_authorized_caller: None,
             records: Vec::new(),
@@ -1968,8 +2054,19 @@ impl<'a> Write<'a> {
     }
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         let now = self.state.now_millis()?;
-        Ok(*self.task_time.get_or_init(|| now))
+        Ok(*self
+            .task_time
+            .get_or_init(|| now.max(self.time_lower_bound.load(Ordering::Relaxed))))
     }
+    pub(crate) fn hold_time_after(&self, end: i64) {
+        self.time_lower_bound
+            .fetch_max(end.saturating_add(1), Ordering::Relaxed);
+    }
+
+    pub(crate) fn time_is_fixed(&self) -> bool {
+        self.task_time.get().is_some()
+    }
+
     pub(crate) async fn pick_clock(&self) -> InterfaceResult<(DateTime<Utc>, i64)> {
         self.pick_clock
             .get_or_try_init(async || {
@@ -2466,6 +2563,11 @@ impl<'a> Write<'a> {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
         }
         Ok(allowed)
+    }
+
+    /// The key claimed for this write, if its caller supplied one.
+    pub fn keyed_write(&self) -> Option<&KeyedWrite> {
+        self.keyed_write.as_ref()
     }
 
     /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
@@ -3408,6 +3510,10 @@ impl<'a> Write<'a> {
             .context("personal context erasure journal is not configured")
     }
 
+    pub(crate) fn erasure_entry_id(&self) -> Option<Uuid> {
+        self.erasure_records.first().map(|record| record.entry_id)
+    }
+
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
         self.erasure_records.push(record);
     }
@@ -3623,6 +3729,7 @@ pub enum WriteOperation {
     DropGoal,
     EditComment,
     EndAbandonedStores,
+    EraseKnowledge,
     FinishTask,
     HideHomeSuggestion,
     HideSetupCard,
@@ -3639,12 +3746,15 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OkAgent,
     PassPersonRequest,
     ProposeGoal,
+    ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
+    RecordKnowledgeReads,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
     RecordStepUpOpener,

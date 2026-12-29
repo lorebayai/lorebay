@@ -9,7 +9,7 @@ use lorebay_storage::{
 use sea_orm::sea_query::{DeleteStatement, Expr, ExprTrait, Order, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, Iterable,
-    PrimaryKeyToColumn, QueryFilter,
+    PrimaryKeyToColumn, QueryFilter, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +24,8 @@ use crate::entity::{
     space_goal_period as goal_period, space_goal_plan as plan, space_goal_plan_drop as plan_drop,
     space_goal_plan_item as plan_item, space_goal_plan_item_check as plan_item_check,
     space_goal_plan_milestone as plan_milestone,
-    space_goal_plan_milestone_check as plan_milestone_check, space_goal_pursuit as pursuit,
+    space_goal_plan_milestone_check as plan_milestone_check,
+    space_goal_proposal_version as goal_proposal_version, space_goal_pursuit as pursuit,
     space_goal_round as round, space_goal_round_decision as round_decision,
     space_goal_round_found as round_found, space_goal_spend_report as spend_report,
     space_goal_term_check as term_check, space_goal_terms as terms,
@@ -32,17 +33,17 @@ use crate::entity::{
     space_goal_verifier as verifier, space_hold as hold, space_knowledge as knowledge,
     space_knowledge_mark as knowledge_mark, space_knowledge_mark_outcome as knowledge_mark_outcome,
     space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
-    space_knowledge_version as knowledge_version, space_person_request as request,
-    space_personal_context as context, space_personal_context_proposal as context_proposal,
-    space_request_assignment as assignment, space_request_attachment_span as span,
-    space_request_hold as request_hold, space_request_opener as request_opener,
-    space_request_relay as relay, space_request_rotation as rotation,
-    space_search_name as search_name, space_slug as slug, space_step_up as step_up,
-    space_task as task, space_task_blocker as blocker, space_task_knowledge as task_knowledge,
-    space_task_result as result, space_task_result_decision as decision,
-    space_task_result_deliverable as deliverable, space_task_result_open_note as note,
-    space_task_verdict as verdict, space_task_verified_item as item,
-    space_task_verified_outcome as outcome,
+    space_knowledge_read as knowledge_read, space_knowledge_version as knowledge_version,
+    space_person_request as request, space_personal_context as context,
+    space_personal_context_proposal as context_proposal, space_request_assignment as assignment,
+    space_request_attachment_span as span, space_request_hold as request_hold,
+    space_request_opener as request_opener, space_request_relay as relay,
+    space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
+    space_step_up as step_up, space_task as task, space_task_blocker as blocker,
+    space_task_knowledge as task_knowledge, space_task_result as result,
+    space_task_result_decision as decision, space_task_result_deliverable as deliverable,
+    space_task_result_open_note as note, space_task_verdict as verdict,
+    space_task_verified_item as item, space_task_verified_outcome as outcome,
 };
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceRepository,
@@ -520,6 +521,19 @@ fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
 
 // A proposal leaves no earlier than its kept revisions, so none of its text outlives it.
 async fn clear_proposals(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
+    let versions = delete_batch(
+        goal_proposal_version::Entity,
+        goal_proposal_version::Column::RequestId.in_subquery(ids(
+            request::Entity,
+            request::Column::Id,
+            request::Column::SpaceId.eq(id),
+        )),
+        limit,
+    );
+    let removed = tx.execute(&versions).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
     let scope = proposal::Column::SpaceId.eq(id);
     let revisions = delete_batch(
         proposal_revision::Entity,
@@ -570,6 +584,25 @@ async fn clear_knowledge_versions(
     let removed = tx.execute(&marks).await?.rows_affected();
     if removed != 0 {
         return Ok(removed);
+    }
+    if let Some(tenant_id) = space::Entity::find_by_id(id)
+        .select_only()
+        .column(space::Column::TenantId)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+    {
+        let reads = delete_batch(
+            knowledge_read::Entity,
+            knowledge_read::Column::TenantId
+                .eq(tenant_id)
+                .and(knowledge_read::Column::SpaceId.eq(id)),
+            limit,
+        );
+        let removed = tx.execute(&reads).await?.rows_affected();
+        if removed != 0 {
+            return Ok(removed);
+        }
     }
     let versions = delete_batch(
         knowledge_version::Entity,

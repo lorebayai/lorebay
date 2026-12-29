@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::mem::take;
 
+use jiff::tz::TimeZone;
 use lorebay_messages::message;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -93,7 +94,8 @@ pub async fn read_task_outline_text(
                     chapter: None,
                     task: &task,
                 };
-                serve_outline_text(&full_read, &query).await
+                let zone = state.reader_zone(handle.transaction(), caller).await?;
+                serve_outline_text(&full_read, &query, &zone).await
             },
         )
         .await
@@ -142,7 +144,7 @@ struct LoadedOutline {
     checkpoints: HashMap<Uuid, Checkpoint>,
     child_checkpoints: HashMap<Uuid, Vec<(String, i64)>>,
     slugs: (String, String),
-    /// Every agent as `<person>'s <agent>`, so readers' texts differ only in their own marks.
+    /// The same names for every reader, before marking their own agent.
     agent_names: HashMap<Uuid, String>,
 }
 
@@ -195,14 +197,16 @@ async fn load_outline(read: &OutlineRead<'_>) -> Result<LoadedOutline, TaskError
 async fn serve_outline_text(
     read: &OutlineRead<'_>,
     query: &TextQuery,
+    zone: &TimeZone,
 ) -> Result<TaskOutlineText, TaskError> {
+    let zone_name = zone.iana_name().unwrap_or("UTC");
     let (rebuilt, rev) = match query.revision.as_deref() {
         Some(token) => {
-            let changes = open_and_read_changes(read, token).await?;
+            let changes = open_and_read_changes((read, zone_name), token).await?;
             let r = changes.revision.clone();
             (Some(changes), r)
         }
-        None => (None, issue_revision(read).await?),
+        None => (None, issue_revision((read, zone_name)).await?),
     };
     let mut loaded = load_outline(read).await?;
     let mut task_state = loaded.header.summary.state;
@@ -214,14 +218,11 @@ async fn serve_outline_text(
     {
         return Err(invalid("chapter"));
     }
-    let viewer_id = read
-        .caller
-        .is_agent()
-        .then(|| read.caller.agent_id().map(|id| id.to_string()))
-        .flatten();
+    let viewer_id = read.caller.agent_id().map(|id| id.to_string());
     let agents = AgentForms {
         names: &loaded.agent_names,
         viewer: viewer_id.as_deref(),
+        zone,
     };
     let task_line = format_task_line(&loaded.header.summary, task_state, agents);
     let task_id = encode_task_id(read.task.random_id);
@@ -264,7 +265,7 @@ fn build_started_text(
         .chapters
         .iter()
         .all(|ch| ch.heading.state == TaskOutlineChapterState::Closed)
-        .then(|| format_end_line(&loaded.header.summary, read.task))
+        .then(|| format_end_line(&loaded.header.summary, read.task, agents))
         .flatten();
     let rendered = render_chapters(read, query, loaded, agents);
     let mut chapters: Vec<TaskOutlineTextChapter> = rendered

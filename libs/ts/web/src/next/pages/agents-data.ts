@@ -1,4 +1,5 @@
 import type { Formats } from "@lorebay/ui/format";
+import { resolveHarness } from "@lorebay/ui/harness-logo";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import { z } from "zod";
@@ -22,6 +23,7 @@ import {
 } from "../../api/agents";
 import type { Person } from "../../api/people";
 import { requestDetail } from "../../api/requests";
+import { oauthToolLabel } from "../../shell/oauth-tool-words";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { spaceOnlyTarget } from "../../views/spaces/requests/request";
 import type { PluginTool } from "../../views/agents/join-prompt/join-view";
@@ -183,10 +185,11 @@ function sentenceAge(
   return t("web.agents.myAgents.ageAgo", { age: age.label });
 }
 
-function harnessFor(item: ListedAgent): string {
-  const software = item.sign_ins[0]?.tool.software_id?.trim();
-  if (software) return software;
-  return item.vendor.code?.trim() || item.vendor.name;
+export function harnessFor(item: ListedAgent): string {
+  const signIn = item.sign_ins[0];
+  return signIn
+    ? harnessForSignIn(signIn)
+    : item.vendor.code?.trim() || item.vendor.name;
 }
 
 function statusDisplay(
@@ -886,7 +889,8 @@ export function agentRow(
       : undefined,
     signsIn: item.sign_ins.map((signIn) => ({
       id: signIn.id,
-      tool: signIn.tool.name,
+      tool: oauthToolLabel(signIn.tool, t),
+      reportedName: signIn.tool.reported_name,
       used:
         t && format
           ? signIn.last_used_at
@@ -1116,17 +1120,10 @@ function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
   return base === "codex" ? "codex" : "claude-code";
 }
 
-function harnessForSignIn(
-  signIn: AgentSignIn,
-  fallback: string | undefined,
-): string {
-  return (
-    signIn.tool.software_id?.trim() ||
-    signIn.vendor.code?.trim() ||
-    signIn.vendor.name.trim() ||
-    fallback ||
-    ""
-  );
+function harnessForSignIn({ tool, vendor }: AgentSignIn): string {
+  if (tool.reported_name) return "";
+  const software = resolveHarness(tool.software_id ?? undefined);
+  return software.mark ? software.name : vendor.code?.trim() || tool.name;
 }
 
 /** Builds a base `AgentViewRecord` and sponsor flag from a `GET /v1/namespaces/{ns}/agents/{agent}` payload. */
@@ -1218,8 +1215,9 @@ export function agentDetail(
     const sharedList = format.list(sharedWith, "and");
     return {
       id: signIn.id,
-      name: signIn.tool.name,
-      harness: harnessForSignIn(signIn, identity.harness),
+      name: oauthToolLabel(signIn.tool, t),
+      reportedName: signIn.tool.reported_name,
+      harness: harnessForSignIn(signIn),
       summary: used,
       detail: posts,
       personalContext: signIn.receives_personal_context,
@@ -1255,7 +1253,8 @@ export function agentDetail(
       : "";
     return {
       id: signIn.id,
-      name: signIn.tool.name,
+      name: oauthToolLabel(signIn.tool, t),
+      reportedName: signIn.tool.reported_name,
       detail: t("web.agents.myAgents.signInHistoryDetail", {
         actor: actor?.reasonCode ?? "unknown",
         name: actor?.name ? `\u2068${actor.name}\u2069` : "",

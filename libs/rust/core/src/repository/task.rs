@@ -589,6 +589,36 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn canceled_for_ending(
+        &self,
+        (goal, parents): (Option<Uuid>, &[Uuid]),
+        ended: DateTimeWithTimeZone,
+    ) -> Result<Vec<Model>, DbErr> {
+        let unique = super::unique_uuids(parents);
+        let mut scopes = unique
+            .chunks(RESULT_BATCH)
+            .map(|chunk| Condition::all().add(Column::ParentId.is_in(chunk.iter().copied())))
+            .collect::<Vec<_>>();
+        if let Some(goal) = goal {
+            scopes.push(Condition::all().add(Column::GoalId.eq(goal)));
+        }
+        let mut rows = Vec::new();
+        for scope in scopes {
+            rows.extend(
+                Entity::find()
+                    .filter(scope)
+                    .filter(Column::State.eq("canceled"))
+                    .filter(Column::EndedAt.eq(ended))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        rows.sort_unstable_by_key(|row| row.id);
+        rows.dedup_by_key(|row| row.id);
+        rows.sort_unstable_by_key(|row| row.number);
+        Ok(rows)
+    }
+
     pub async fn open_under_goal(&self, goal_id: Uuid) -> Result<Vec<Model>, DbErr> {
         self.open_under_goal_with(goal_id, None).await
     }
