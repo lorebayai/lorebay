@@ -41,7 +41,7 @@ EXTRA_NOTES = {
     ("lorebay", "person", "add"): "Conflict: `--id` cannot be combined with `--username`.",
     ("lorebay", "request", "approve"): "Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content-file`, and `--body-file` cannot be combined.",
     ("lorebay", "request", "change"): "Conflict: `--content` cannot be combined with `--content-file`.",
-    ("lorebay", "request", "list"): "Conditional requirement: `--status` and `--keyword` require `--space`.",
+    ("lorebay", "request", "list"): "Conditional requirements: `--status` and `--keyword` require `--space`; `--agent` requires `--relayed`. Conflict: `--relayed` cannot be combined with `--status` or `--keyword`.",
     ("lorebay", "request", "revise"): "Conflict: `--content` cannot be combined with `--content-file`.",
     ("lorebay", "server", "setup-link"): "Requirements: requires `<PERSON>` or `--id`.",
     ("lorebay", "space", "leave"): "Repeatability: `--goal <GOAL=PERSON>` may be repeated.",

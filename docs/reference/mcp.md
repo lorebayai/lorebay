@@ -966,15 +966,18 @@ List people in this namespace with display names, usernames, org roles, join and
 
 **Annotations:** Read
 
-List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page.
+List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page. Use view relayed to read decisions recorded in your person's name, newest first. For relayed, omit space_id to read across admitted spaces. Narrow by kind or by the relaying agent's UUID in agent.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `agent` | `string (uuid)` | No | Relaying agent filter for view relayed. |
 | `cursor` | `string` | No | Opaque next_cursor from the preceding page. |
 | `keyword` | `string` | No | min len 1, max len 200. |
+| `kind` | `string` | No | Values: `achievement`, `blocked_goal`, `proposal`, `question`, `approval`, `result`. |
 | `limit` | `integer` | No | Default: `25`. min 1, max 100. |
 | `space_id` | `string` | No | Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting). |
 | `status` | `string` | No | Values: `pending`, `resolved`. |
+| `view` | `string` | No | Values: `all`, `relayed`. |
 
 ## `list_spaces`
 

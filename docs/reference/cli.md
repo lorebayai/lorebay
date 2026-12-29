@@ -1478,17 +1478,19 @@ Usage: `lorebay request delete [OPTIONS] --version <VERSION> <ENTRY>`
 
 ### `lorebay request list`
 
-List one page of what waits on you, or of one space's requests
+List what waits on you, a space's requests, or decisions agents recorded in your name
 
 Usage: `lorebay request list [OPTIONS]`
 
-Conditional requirement: `--status` and `--keyword` require `--space`.
+Conditional requirements: `--status` and `--keyword` require `--space`; `--agent` requires `--relayed`. Conflict: `--relayed` cannot be combined with `--status` or `--keyword`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `--space <SPACE>` | No | List this space's requests instead |
 | `--status <STATUS>` | No | Filter a space's requests by status [possible values: pending, resolved] |
 | `--keyword <KEYWORD>` | No | Find a space's requests of any kind by their own words (question, approval, result, checks or proposal; not task/goal titles or join requests) |
+| `--relayed` | No | List decisions agents recorded in your name |
+| `--agent <AGENT>` | No | Filter by relaying agent name or ID |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
 
 ### `lorebay request not-me`
@@ -2137,6 +2139,39 @@ Check the configured server's HTTP readiness without starting it
 Usage: `lorebayd readiness [OPTIONS]`
 
 Takes no command-specific flags or arguments.
+
+### `lorebayd account`
+
+Operator commands for one account
+
+#### `lorebayd account export`
+
+Write one account's allowlisted records to a new owner-only JSON file
+
+Usage: `lorebayd account export [OPTIONS] --to <TO> --by <BY> --reason <REASON> --proof <PROOFS> <ACCOUNT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ACCOUNT>` | Yes | Account UUID or verified email address |
+| `--to <TO>` | Yes | New file path to create with owner-only permissions (0600 on Unix) |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the export is being run; never include an address or anyone's content |
+| `--proof <PROOFS>` | Yes | Give twice: one known before the request and learned without the mailbox or account; the sign-in mailbox counts once at most and an export requires it; no address or content |
+
+### `lorebayd act`
+
+Inspect recorded operator acts
+
+#### `lorebayd act list`
+
+Print every recorded operator act in ID order
+
+Usage: `lorebayd act list [OPTIONS] --by <BY> --reason <REASON>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--by <BY>` | Yes | Operator name; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the list is being read; never include an address or anyone's content |
 
 ### `lorebayd allowlist`
 
