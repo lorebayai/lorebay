@@ -183,10 +183,18 @@ async fn read_all_parts(
 #[tokio::test]
 async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
     databases(async |f| {
-        let t = team(f).await;
+        let mut t = team(f).await;
+        let mut texts = t.state.settings().core.texts.clone();
+        texts.title = 1_000;
+        t.state = f.state_with(Gates {
+            texts: Some(texts),
+            clock: Some(t.clock.clone()),
+            ..Gates::default()
+        });
         start(f, &t, vec![pass_fail("Ready")]).await;
+        let headline = format!("Keep the whole decision {}", "\u{754c}".repeat(300));
         let choice = "\u{754c}".repeat(10_000);
-        let mut round = round_input("Keep the whole decision");
+        let mut round = round_input(&headline);
         round.decisions = vec![DecisionInput::builder().choice(choice.clone()).build()];
         send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
         let bearings = get_goal_bearings(&t.state, &t.quill, at("G-1"))
@@ -202,14 +210,26 @@ async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
             .await
             .unwrap();
         assert!(first.parts > 1 && first.text.contains("ask for round 1, part 2"));
-        send_round(&t.state, &t.quill, "G-1", round_input("Later"))
+        for n in 2..=5 {
+            send_round(
+                &t.state,
+                &t.quill,
+                "G-1",
+                round_input(&format!("Later {n}")),
+            )
             .await
             .unwrap();
+        }
         let combined = read_all_parts(&t, &t.ana, selector, &first).await;
+        assert!(combined.contains(&headline));
         assert_eq!(
             combined.chars().filter(|c| *c == '\u{754c}').count(),
-            choice.chars().count()
+            300 + choice.chars().count()
         );
+        let whole = outline(&t.state, &t.ana, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert!(!whole.text.contains(&headline));
     })
     .await;
 }
