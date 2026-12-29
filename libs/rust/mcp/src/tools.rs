@@ -1026,7 +1026,7 @@ async fn run_suggestion_tool(
                 .await?
             }
         };
-        let id = record_id(&updated.id)?;
+        let id = record_id(suggestion_id)?;
         Ok::<_, ToolError>((updated, recorded(id)))
     })
     .await?;

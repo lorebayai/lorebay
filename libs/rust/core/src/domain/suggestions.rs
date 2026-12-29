@@ -15,6 +15,7 @@ use super::agent_waiting::{generic_suggestion_notice, waiting_words_input};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
+use super::request_reads::RequestRead;
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::spaces::space_address;
@@ -278,7 +279,7 @@ pub async fn withdraw_suggestion(
     write: &mut Write<'_>,
     caller: &Caller,
     target: SuggestionTarget<'_>,
-) -> Result<Suggestion, SuggestionError> {
+) -> Result<RequestRead<Suggestion>, SuggestionError> {
     require_suggestions_surface(write.state())?;
     write
         .begin_operation(caller, WriteOperation::WithdrawSuggestion, target.into())
@@ -309,7 +310,7 @@ pub async fn withdraw_suggestion(
             Some(updated.space_id),
         )],
     );
-    hydrate_one(write.state(), write.transaction(), caller, &task, updated).await
+    present_suggestion(write.state(), write.transaction(), caller, &task, updated).await
 }
 
 pub async fn address_suggestion(
@@ -317,7 +318,7 @@ pub async fn address_suggestion(
     caller: &Caller,
     target: SuggestionTarget<'_>,
     input: AddressSuggestionInput,
-) -> Result<Suggestion, SuggestionError> {
+) -> Result<RequestRead<Suggestion>, SuggestionError> {
     require_suggestions_surface(write.state())?;
     write
         .begin_operation(caller, WriteOperation::AddressSuggestion, target.into())
@@ -346,7 +347,7 @@ pub async fn address_suggestion(
             Some(updated.space_id),
         )],
     );
-    hydrate_one(write.state(), write.transaction(), caller, &task, updated).await
+    present_suggestion(write.state(), write.transaction(), caller, &task, updated).await
 }
 
 pub async fn decline_suggestion(
@@ -354,7 +355,7 @@ pub async fn decline_suggestion(
     caller: &Caller,
     target: SuggestionTarget<'_>,
     input: DeclineSuggestionInput,
-) -> Result<Suggestion, SuggestionError> {
+) -> Result<RequestRead<Suggestion>, SuggestionError> {
     require_suggestions_surface(write.state())?;
     write
         .begin_operation(caller, WriteOperation::DeclineSuggestion, target.into())
@@ -385,8 +386,10 @@ pub async fn decline_suggestion(
         )],
     );
     let mut declined =
-        hydrate_one(write.state(), write.transaction(), caller, &task, updated).await?;
-    declined.removed = removed;
+        present_suggestion(write.state(), write.transaction(), caller, &task, updated).await?;
+    if let RequestRead::Full(item) = &mut declined {
+        item.removed = removed;
+    }
     Ok(declined)
 }
 
@@ -394,7 +397,7 @@ pub async fn read_suggestion(
     state: &LibraryState,
     caller: &Caller,
     target: SuggestionTarget<'_>,
-) -> Result<Suggestion, SuggestionError> {
+) -> Result<RequestRead<Suggestion>, SuggestionError> {
     require_suggestions_surface(state)?;
     state
         .run_read(caller, "get_task", target.into(), async |handle| {
@@ -406,7 +409,23 @@ pub async fn read_suggestion(
                 .by_id(&row.task_id.to_string())
                 .await?
                 .ok_or(SuggestionError::NotFound)?;
-            hydrate_one(state, handle.transaction(), caller, &task, row).await
+            present_suggestion(state, handle.transaction(), caller, &task, row).await
+        })
+        .await
+}
+
+/// Resolves the space and suggestion UUIDs for an authorized reader without exposing words.
+pub async fn resolve_suggestion_ids(
+    state: &LibraryState,
+    caller: &Caller,
+    target: SuggestionTarget<'_>,
+) -> Result<(String, String), SuggestionError> {
+    require_suggestions_surface(state)?;
+    state
+        .run_read(caller, "get_task", target.into(), async |handle| {
+            let (row, _) =
+                load_suggestion_for_caller(OperationAccess::Read(handle), caller, target).await?;
+            Ok((row.space_id.to_string(), row.id.to_string()))
         })
         .await
 }
@@ -668,26 +687,15 @@ pub(super) async fn next_unanswered_suggestion(
     else {
         return Ok(None);
     };
-    if state.request_audience(tx, caller).await.map_err(|error| {
-        error
-            .downcast::<CallerError>()
-            .map_or_else(TaskError::Internal, TaskError::Caller)
-    })? == RequestAudience::SharedChannel
-    {
-        let space = SpaceSlugRepository::builder()
-            .connection(tx)
-            .build()
-            .current(&task.space_id.to_string())
-            .await?
-            .ok_or(TaskError::Access(TaskAccessError::NotFound))?;
-        let words = waiting_words_input(state.settings(), tx, caller, "")
-            .await
-            .map_err(anyhow::Error::from)?;
-        let address = format!(
-            "{}/tasks/{}",
-            space_address(&words.host, &words.namespace, &space.slug),
-            format_key(KeyKind::Task, task.number)
-        );
+    if is_shared_channel(state, tx, caller).await? {
+        let address = shared_task_suggestion_address(
+            state,
+            tx,
+            caller,
+            task.space_id,
+            &format_key(KeyKind::Task, task.number),
+        )
+        .await?;
         return Ok(Some(generic_suggestion_notice(&address, true)));
     }
     let author_id = row.author_person_id.to_string();
@@ -705,6 +713,80 @@ pub(super) async fn next_unanswered_suggestion(
             author = Value::Text(author)
         )
         .english(),
+    ))
+}
+
+pub(super) async fn is_shared_channel(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<bool, TaskError> {
+    Ok(state.request_audience(tx, caller).await.map_err(|error| {
+        error
+            .downcast::<CallerError>()
+            .map_or_else(TaskError::Internal, TaskError::Caller)
+    })? == RequestAudience::SharedChannel)
+}
+
+pub(super) async fn task_suggestion_address_for_slug(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space_slug: &str,
+    task_key: &str,
+) -> Result<String, TaskError> {
+    let words = waiting_words_input(state.settings(), tx, caller, "")
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(format!(
+        "{}/tasks/{task_key}",
+        space_address(&words.host, &words.namespace, space_slug),
+    ))
+}
+
+async fn shared_task_suggestion_address(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: Uuid,
+    task_key: &str,
+) -> Result<String, TaskError> {
+    let space = SpaceSlugRepository::builder()
+        .connection(tx)
+        .build()
+        .current(&space_id.to_string())
+        .await?
+        .ok_or(TaskError::Access(TaskAccessError::NotFound))?;
+    task_suggestion_address_for_slug(state, tx, caller, &space.slug, task_key).await
+}
+
+async fn present_suggestion(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    task: &space_task::Model,
+    row: suggestion::Model,
+) -> Result<RequestRead<Suggestion>, SuggestionError> {
+    if is_shared_channel(state, tx, caller).await? {
+        let waiting = matches!(task.state.as_str(), "working" | "waiting")
+            && row.withdrawn_at.is_none()
+            && row.addressed_at.is_none()
+            && row.declined_at.is_none();
+        let address = shared_task_suggestion_address(
+            state,
+            tx,
+            caller,
+            task.space_id,
+            &format_key(KeyKind::Task, task.number),
+        )
+        .await?;
+        return Ok(RequestRead::Waiting {
+            say: generic_suggestion_notice(&address, waiting),
+            address,
+        });
+    }
+    Ok(RequestRead::Full(
+        hydrate_one(state, tx, caller, task, row).await?,
     ))
 }
 

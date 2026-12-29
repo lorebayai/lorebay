@@ -926,7 +926,9 @@ async fn assert_withdraw_before_and_after_pickup(
             withdraw_suggestion(write, &f.person, suggestion_target(&s1.id)).await
         })
         .await
-        .unwrap();
+        .unwrap()
+        .expect_full()
+        .clone();
     assert_eq!(withdrawn.receipts[1].kind, "withdrawn");
     assert!(withdrawn.waiting.is_none());
 
@@ -935,7 +937,9 @@ async fn assert_withdraw_before_and_after_pickup(
             withdraw_suggestion(write, personal_agent, suggestion_target(&s2.id)).await
         })
         .await
-        .unwrap();
+        .unwrap()
+        .expect_full()
+        .clone();
     assert_eq!(relayed_withdrawn.receipts[1].kind, "withdrawn");
 
     let delivered = deliver_ordinary_arrivals(state, personal_agent)
@@ -1059,7 +1063,9 @@ async fn assert_decline_validation_and_success(f: &Fixture, state: &LibraryState
             .await
         })
         .await
-        .unwrap();
+        .unwrap()
+        .expect_full()
+        .clone();
     assert_eq!(declined.receipts.last().unwrap().kind, "declined");
     assert_eq!(
         declined.receipts.last().unwrap().reason.as_deref(),
@@ -1108,7 +1114,9 @@ async fn assert_address_by_decision_and_next_clear(
             .await
         })
         .await
-        .unwrap();
+        .unwrap()
+        .expect_full()
+        .clone();
     let addressed_receipt = addressed.receipts.last().unwrap();
     assert_eq!(addressed_receipt.kind, "addressed");
     let by = addressed_receipt.by.as_ref().unwrap();
@@ -1352,11 +1360,11 @@ async fn assert_personal_pickup_and_shared_waiting_wording(
     )
     .await;
 
-    state
+    let declined = state
         .run_write(async |write| {
             decline_suggestion(
                 write,
-                personal_agent,
+                shared_agent,
                 suggestion_target(&sent.id),
                 DeclineSuggestionInput::builder()
                     .reason("Already handled")
@@ -1366,6 +1374,17 @@ async fn assert_personal_pickup_and_shared_waiting_wording(
         })
         .await
         .unwrap();
+    let declined_json = serde_json::to_value(&declined).unwrap();
+    assert!(
+        declined_json["say"]
+            .as_str()
+            .is_some_and(|say| say.starts_with("A suggestion has ended · open in Lorebay: ")),
+        "{declined_json}"
+    );
+    assert!(
+        !declined_json.to_string().contains("Keep the private hint"),
+        "{declined_json}"
+    );
     assert_shared_suggestion_say(
         state,
         shared_agent,

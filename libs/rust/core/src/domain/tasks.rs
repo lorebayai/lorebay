@@ -18,7 +18,6 @@ use uuid::Uuid;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -85,7 +84,7 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, PersonRequestStatus, RequestAudience, RequestRead, ServerWordsInput,
+    OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput,
     TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 
@@ -2842,21 +2841,16 @@ async fn complete_read(
             _ => None,
         });
     }
-    if !read.suggestions.is_empty()
-        && state.request_audience(tx, caller).await.map_err(|error| {
-            error
-                .downcast::<CallerError>()
-                .map_or_else(TaskError::Internal, TaskError::Caller)
-        })? == RequestAudience::SharedChannel
+    if !read.suggestions.is_empty() && super::suggestions::is_shared_channel(state, tx, caller).await?
     {
-        let words = waiting_words_input(state.settings(), tx, caller, "")
-            .await
-            .map_err(anyhow::Error::from)?;
-        let address = format!(
-            "{}/tasks/{}",
-            super::space_address(&words.host, &words.namespace, &read.space.slug),
-            read.task.key
-        );
+        let address = super::suggestions::task_suggestion_address_for_slug(
+            state,
+            tx,
+            caller,
+            &read.space.slug,
+            &read.task.key,
+        )
+        .await?;
         let task_open = matches!(read.task.state, TaskState::Working | TaskState::Waiting);
         for suggestion in &mut read.suggestions {
             let waiting = task_open
