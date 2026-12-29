@@ -300,8 +300,8 @@ export function FileClient({
   }).toString();
   const [missing, setMissing] = useState<{ value: string; pair: boolean }>();
   const detail = useFreshRead(
-    active ? url.href : undefined,
-    `${String(readAt)}:${String(readRevision)}`,
+    active ? JSON.stringify([url.href, readRevision]) : undefined,
+    readAt,
     (signal) => readFileDetail(url, signal),
   );
   const missingPair =
@@ -396,6 +396,7 @@ export function FileClient({
       comparison={detail.comparison}
       restorable={detail.restorable}
       offline={offline}
+      reread={retry}
       missing={
         missing ?? (asked ? { value: asked, pair: !!missingPair } : undefined)
       }
@@ -425,6 +426,7 @@ function FileDetailView({
   comparison,
   restorable,
   offline,
+  reread,
 }: {
   scene: FileScene;
   webBase: string;
@@ -441,6 +443,7 @@ function FileDetailView({
   comparison?: FileComparison;
   restorable: boolean;
   offline: boolean;
+  reread: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -489,9 +492,10 @@ function FileDetailView({
 
   const [dialog, setDialog] = useState<FileDialog>();
   const dialogId = useRef<string | undefined>(undefined);
-  function changeDialog(next?: FileDialog) {
+  function changeDialog(next?: FileDialog, invalidate?: boolean) {
     dialogId.current = next?.offerId;
     setDialog(next);
+    if (invalidate) reread();
   }
   useEffect(
     () => () => {

@@ -17,6 +17,7 @@ import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { splitDifference } from "@lorebay/ui/diff-view";
 import {
   ConfirmDialogPresence,
   type ConfirmationPresence,
@@ -81,6 +82,7 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -109,7 +111,6 @@ import {
   DeletedFileComparison,
   FileComparisonContent,
   FileComparisonControls,
-  hasRenderedComparison,
 } from "./file-comparison";
 
 import { fileRoutes, fileSource, tombstoneText } from "./file-record";
@@ -152,7 +153,7 @@ export interface FileViewProps extends SceneNavigation {
   receipt?: string;
   onNavigate?: (href: string) => void;
   onAddress: (address: FileAddress, source?: "keyboard") => void;
-  onDialog: (dialog?: FileDialog) => void;
+  onDialog: (dialog?: FileDialog, reread?: boolean) => void;
   onRetry: () => void;
   onBack: () => void;
   onDownload?: (file: FileViewRecord, copy: FileCopy) => void;
@@ -319,7 +320,7 @@ function Confirmation({
   file: FileViewRecord;
   copy: FileCopy;
   phone: boolean;
-  onClose: () => void;
+  onClose: (reread?: boolean) => void;
   onSubmit: (words: string) => void;
   onRestore: () => FileActionResult | Promise<FileActionResult>;
   onNavigate?: (href: string) => void;
@@ -357,6 +358,9 @@ function Confirmation({
 
   if (dialog.kind === "chapter" || dialog.kind === "correct") {
     const correcting = dialog.kind === "correct";
+    const close = () => {
+      onClose();
+    };
     return (
       <Modal
         phone={phone}
@@ -366,7 +370,7 @@ function Confirmation({
             ? t("web.files.fileView.correctTitle")
             : t("web.files.fileView.chapterTitle")
         }
-        onClose={onClose}
+        onClose={close}
         action={
           dialog.kind === "chapter" && file.task && taskHref ? (
             <Button
@@ -388,7 +392,7 @@ function Confirmation({
             </Button>
           ) : correcting ? (
             <>
-              <Button size={size} onClick={onClose}>
+              <Button size={size} onClick={close}>
                 {t("web.files.fileView.cancel")}
               </Button>
               <Button
@@ -402,7 +406,7 @@ function Confirmation({
               </Button>
             </>
           ) : (
-            <Button size={size} onClick={onClose}>
+            <Button size={size} onClick={close}>
               {t("web.files.fileView.done")}
             </Button>
           )
@@ -595,7 +599,10 @@ function Confirmation({
       onOpenChange={(open, details) => {
         if (open) return;
         if (restoring && details.returnValue === "confirm") details.cancel();
-        else onClose();
+        else
+          onClose(
+            restoring && (outcome?.kind === "failed" || outcome?.blocked),
+          );
       }}
     >
       {restoring ? (
@@ -841,6 +848,15 @@ function FileRecordView({
     file?.versions.filter(({ deleted, tombstone }) => !deleted && !tombstone) ??
     [];
   const comparison = previews && address.compare ? file?.comparison : undefined;
+  const difference = comparison?.difference;
+  const texts = useMemo(
+    () => (difference == null ? undefined : splitDifference(difference)),
+    [difference],
+  );
+  const renderedComparison =
+    texts?.changed === true &&
+    file?.kindCode === "markdown" &&
+    comparison?.sides.every(({ hiddenRuns }) => !hiddenRuns) === true;
   const first =
     previews && address.compare
       ? versions.find(({ number }) => number === address.compare?.[0])
@@ -1677,7 +1693,8 @@ function FileRecordView({
     preview = (
       <FileComparisonContent
         file={{ ...file, comparison }}
-        source={source}
+        texts={texts}
+        rendered={renderedComparison && !source}
         dir={textDir}
       />
     );
@@ -2130,7 +2147,7 @@ function FileRecordView({
         <FileComparisonControls
           versions={versions}
           pair={address.compare}
-          markdown={hasRenderedComparison(file)}
+          markdown={renderedComparison}
           source={source}
           phone={phone}
           onPair={(compare) => {
@@ -2348,8 +2365,8 @@ function FileRecordView({
                 copy={copy}
                 presence={presence}
                 phone={phone}
-                onClose={() => {
-                  onDialog();
+                onClose={(reread) => {
+                  onDialog(undefined, reread);
                 }}
                 onSubmit={(words) => {
                   if (

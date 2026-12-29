@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import {
   DiffView,
   PlainTextDiff,
-  splitDifference,
+  type splitDifference,
 } from "@lorebay/ui/diff-view";
 import { ErrorState } from "@lorebay/ui/error-state";
 import { Notice } from "@lorebay/ui/notice";
@@ -60,16 +60,6 @@ export function DeletedFileComparison({
         </Button>
       }
     />
-  );
-}
-
-export function hasRenderedComparison(file: FileViewRecord) {
-  const comparison = file.comparison;
-  return (
-    file.kindCode === "markdown" &&
-    !!comparison?.difference &&
-    /^[+-] /mu.test(comparison.difference) &&
-    !comparison.sides.some(({ hiddenRuns }) => hiddenRuns)
   );
 }
 
@@ -153,20 +143,20 @@ export function FileComparisonControls({
 
 export function FileComparisonContent({
   file,
-  source,
+  texts,
+  rendered,
   dir,
 }: {
   file: FileViewRecord & {
     comparison: NonNullable<FileViewRecord["comparison"]>;
   };
-  source: boolean;
+  texts?: ReturnType<typeof splitDifference>;
+  rendered: boolean;
   dir: "ltr" | "auto";
 }) {
   const t = useTranslations();
-  const { difference, unavailable, largest, sides } = file.comparison;
-  const texts = difference === null ? undefined : splitDifference(difference);
+  const { unavailable, largest, sides } = file.comparison;
   const identical = texts && !texts.changed;
-  const literal = source || !hasRenderedComparison(file);
   return (
     <div className={css.comparison}>
       {sides.map(({ number, hiddenRuns }) =>
@@ -209,7 +199,7 @@ export function FileComparisonContent({
       ) : (
         <>
           {identical && <p>{t("web.files.fileView.compareIdentical")}</p>}
-          {literal ? (
+          {!rendered ? (
             <div className={css.compareSource}>
               {(["before", "after"] as const).map((side) => (
                 <section
