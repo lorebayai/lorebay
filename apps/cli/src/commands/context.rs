@@ -150,10 +150,9 @@ async fn delete(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let space = Space::required(store, space, CONTEXT_GROUP).await?;
-    let cached = ensure_cached_space(&space).await?;
     let http = Http::new()?;
-    let id = cached.space_id.to_string();
-    let space = super::knowledge_health::space_by_ids(&http, &space, &id).await?;
+    let (space, _) = super::pin_target(&http, &space, None).await?;
+    let cached = ensure_cached_space(&space).await?;
     let path = space.path(&[CONTEXT_PATH])?;
     let index = private_index(PrivateContextOp::Delete, &cached, revision, None);
     let preview = preview_delete(&http, &space, &path, (revision, &index)).await?;
