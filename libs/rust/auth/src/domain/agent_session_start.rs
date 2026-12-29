@@ -7,6 +7,7 @@ use lorebay_core::{
     deliver_session, person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
     read_agent_waiting, resolve_space, session_namespace,
 };
+use lorebay_messages::message;
 use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -18,13 +19,14 @@ use super::agents::is_unattended_run;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
     JoinOrgInput, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space,
-    carried_agents, departure_error, disconnected_refusal, identity, join_and_start, join_space,
-    selected_agent,
+    carried_agents, departure_error, disconnected_refusal, identity, join_and_start, join_notice,
+    join_space, selected_agent,
 };
 use super::personal_context::is_personal_tool;
 use super::stored::require_stored_id;
 use crate::AuthState;
 use crate::entity::agent_sign_in;
+use crate::messages;
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
@@ -202,7 +204,7 @@ async fn start_session(
     .await?;
     transaction.commit().await?;
     if carried.is_empty() {
-        return zero_start_response(state, caller, &connection).await;
+        return Ok(zero_start_response(&connection));
     }
     let agents = carried.into_iter().map(|row| identity(&row)).collect();
     selection_start_response(state, caller, agents).await
@@ -221,7 +223,7 @@ pub async fn check_session_start(
         CheckAgent::Selection(agents) => {
             return selection_start_response(state, caller, agents).await;
         }
-        CheckAgent::Zero => return zero_start_response(state, caller, &connection).await,
+        CheckAgent::Zero => return Ok(zero_start_response(&connection)),
     };
     connection.agent = Some(selected.clone());
     let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
@@ -420,6 +422,7 @@ async fn named_start(
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &caller, &agent.id).await?;
     let has_active_memberships = admissions.iter().any(|row| row.state == "active");
+    let lost_space = lost_space(&admissions, departure.is_some());
     let bound = match space {
         None if is_unattended_run(row) => Some(run_space(row, &admissions)?),
         _ => None,
@@ -451,7 +454,7 @@ async fn named_start(
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     if without_active_memberships {
         let parts = (&agent, &sponsor, &namespace, &binding);
-        return no_space_start_response(state, &caller, parts, generic, departure).await;
+        return no_space_start_response(state, &caller, parts, (generic, lost_space)).await;
     }
     if spaces.items.len() == 1
         && spaces.next_cursor.is_none()
@@ -490,22 +493,12 @@ async fn no_space_start_response(
     state: &AuthState,
     caller: &Caller,
     (agent, sponsor, namespace, binding): (&AgentIdentity, &Person, &SessionNamespace, &Value),
-    generic: bool,
-    departure: Option<&ConsumedDeparture>,
+    (generic, lost_space): (bool, bool),
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
     let floor = waiting.arrival_floor_seq;
     lorebay_core::record_session_start_floor(&state.library, caller, floor, &[]).await?;
-    let mut words = lorebay_core::agent_space_words(&state.library, caller).await?;
-    // Offering a new space after a restore would invite a second one beside the restored one.
-    if departure.is_some_and(|departure| departure.archive_restored) {
-        words.sponsor_can_create_spaces = false;
-    }
-    let next_step = state
-        .library
-        .settings()
-        .server_words
-        .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words);
+    let next_step = no_space_next_step(state, caller, lost_space).await?;
     Ok(json!({
         "agent": agent,
         "namespace": namespace,
@@ -514,6 +507,26 @@ async fn no_space_start_response(
         "waiting_count": waiting.elsewhere,
         "next_step": next_step,
     }))
+}
+
+fn lost_space(admissions: &[AgentAdmission], has_departure: bool) -> bool {
+    has_departure || admissions.iter().any(|row| row.state == "removed")
+}
+
+async fn no_space_next_step(
+    state: &AuthState,
+    caller: &Caller,
+    lost_space: bool,
+) -> Result<String, NamedAgentError> {
+    if lost_space {
+        return Ok(message!(messages, "session-start-lost-space").english());
+    }
+    let words = lorebay_core::agent_space_words(&state.library, caller).await?;
+    Ok(state
+        .library
+        .settings()
+        .server_words
+        .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words))
 }
 
 async fn deliver_direct_start(
@@ -811,21 +824,11 @@ async fn read_sponsor(state: &AuthState, caller: &Caller) -> Result<Person, Name
     Ok(sponsor)
 }
 
-async fn zero_start_response(
-    state: &AuthState,
-    caller: &Caller,
-    connection: &AgentCaller,
-) -> Result<Value, NamedAgentError> {
-    let words = lorebay_core::agent_space_words(&state.library, caller).await?;
-    let next_step = state
-        .library
-        .settings()
-        .server_words
-        .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words);
-    Ok(json!({
+fn zero_start_response(connection: &AgentCaller) -> Value {
+    json!({
         "connection": connection.agent_sign_in_id,
-        "next_step": next_step,
-    }))
+        "next_step": message!(messages, "session-start-join-first-space").english(),
+    })
 }
 
 async fn selection_start_response(
@@ -886,20 +889,16 @@ async fn attach_org_space_state(
     answer: &mut NamedJoin,
 ) -> Result<(), NamedAgentError> {
     let spaces = read_agent_session_start_spaces(&state.library, caller, page(state)).await?;
+    let agent = caller.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
+    let admissions = lorebay_core::read_agent_admissions(&state.library, caller, &agent.id).await?;
     if spaces.items.is_empty() {
-        let words = lorebay_core::agent_space_words(&state.library, caller).await?;
-        answer.next_step = Some(
-            state
-                .library
-                .settings()
-                .server_words
-                .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words),
-        );
+        let departure = lorebay_core::read_departure_notice(&state.library, caller).await?;
+        let lost_space = lost_space(&admissions, departure.is_some());
+        answer.next_step = Some(no_space_next_step(state, caller, lost_space).await?);
+        answer.notice = join_notice(answer, departure);
     } else {
-        let agent = caller.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
         answer.pending = Some(
-            lorebay_core::read_agent_admissions(&state.library, caller, &agent.id)
-                .await?
+            admissions
                 .into_iter()
                 .filter(|row| row.state == "pending")
                 .collect(),

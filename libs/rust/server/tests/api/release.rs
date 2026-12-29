@@ -84,7 +84,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "web_uploads",
 ];
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments file_search personal_spaces";
-const REMOVED_FROM_ORG: &str = "was removed from Our organization";
+const REMOVED_FROM_ORG: &str = "was removed from the organization";
 
 #[tokio::test]
 async fn unreleased_surface_answers_not_released() {
