@@ -223,6 +223,27 @@ function TaskPage({
   const { phone, scene, setTight } = view;
   const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
+  const restoreVersionFocus = useRef(false);
+  const versionPage = view.versionPage;
+  const retryVersion = () => {
+    restoreVersionFocus.current = true;
+    versionPage?.onRetry();
+  };
+  useLayoutEffect(() => {
+    if (
+      !restoreVersionFocus.current ||
+      versionPage?.loading !== undefined ||
+      (versionPage?.unavailable && !versionPage.error)
+    )
+      return;
+    restoreVersionFocus.current = false;
+    const root = page.current;
+    const target =
+      root?.querySelector<HTMLElement>(
+        "[data-result-version]:not([disabled])",
+      ) ?? root?.querySelector<HTMLElement>("[data-task-status]");
+    target?.focus({ preventScroll: true });
+  }, [versionPage?.loading, versionPage?.unavailable, versionPage?.error]);
   const foot = useRef<HTMLDivElement>(null);
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
@@ -362,7 +383,6 @@ function TaskPage({
       />
     );
   }
-  const versionPage = view.versionPage;
   if (versionPage?.unavailable && versionPage.error) {
     return (
       <article
@@ -373,13 +393,17 @@ function TaskPage({
         data-page-column={view.layout === "page" ? "wide" : undefined}
       >
         <PhoneHeaderRow view={view} />
-        <Header view={view} level={view.layout === "page" ? 1 : 2} />
+        <Header
+          view={view}
+          level={view.layout === "page" ? 1 : 2}
+          onRetryVersion={retryVersion}
+        />
         {phone && (
           <Button
             className={css.versionRetry}
             variant="primary"
             size="touch"
-            onClick={versionPage.onRetry}
+            onClick={retryVersion}
           >
             {t("web.tasks.retry")}
           </Button>
