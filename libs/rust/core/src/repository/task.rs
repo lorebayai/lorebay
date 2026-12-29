@@ -982,13 +982,30 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             let group = GroupQuery { after, ..group };
             return self.list_special_group(query, group).await;
         }
-        let query = match group.group {
-            TaskGroup::Planned => planned_order(query, after.map(|p| (p.agent, p.number))),
-            TaskGroup::Working => newest_first(
-                query,
-                Column::LastActivityAt,
-                after.and_then(|p| p.time.map(|time| (time, p.number))),
-            )?,
+        let query = self.plain_group_query(query, &group, exact_key, after)?;
+        Ok(query
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .map(|task| GroupTask {
+                task,
+                flag: 0,
+                time: None,
+            })
+            .collect())
+    }
+
+    fn plain_group_query(
+        &self,
+        query: Select<Entity>,
+        group: &GroupQuery<'_>,
+        exact_key: Option<i64>,
+        after: Option<&GroupPosition>,
+    ) -> Result<Select<Entity>, DbErr> {
+        let by_time = after.and_then(|p| p.time.map(|time| (time, p.number)));
+        match group.group {
+            TaskGroup::Planned => Ok(planned_order(query, after.map(|p| (p.agent, p.number)))),
+            TaskGroup::Working => newest_first(query, Column::LastActivityAt, by_time),
             _ => {
                 let query = if group.group == TaskGroup::Done {
                     let recent = Column::StateChangedAt.gte(stored_time(group.done_after)?);
@@ -1000,23 +1017,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 } else {
                     query
                 };
-                newest_first(
-                    query,
-                    Column::StateChangedAt,
-                    after.and_then(|p| p.time.map(|time| (time, p.number))),
-                )?
+                newest_first(query, Column::StateChangedAt, by_time)
             }
-        };
-        Ok(query
-            .all(self.connection)
-            .await?
-            .into_iter()
-            .map(|task| GroupTask {
-                task,
-                flag: 0,
-                time: None,
-            })
-            .collect())
+        }
     }
 
     fn web_base_query(

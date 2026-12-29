@@ -355,6 +355,19 @@ async fn web_task_list_prefers_readers_own_request_behind_older_one() {
     world.stop().await;
 }
 
+async fn seed_hidden_tasks(world: &World, secret: &str, agent: &str) {
+    let work = |title: &str| json!({"title": title});
+    new_task(world.public, secret, agent, work("Hidden work")).await;
+    let fail = new_task(world.public, secret, agent, work("Hidden fail")).await;
+    let failed = json!({"state": "failed", "reason": "Hidden"});
+    finish_task(world.public, secret, agent, &fail, failed).await;
+    let wait = new_task(world.public, secret, agent, work("Hidden wait")).await;
+    let ids = world.member_ids(secret).await;
+    let ask_body =
+        json!({"to": ids["alice"], "question": "Hidden?", "task_id": wait, "wait": true});
+    ask(world.public, secret, agent, ask_body).await;
+}
+
 #[tokio::test]
 async fn web_task_list_hides_unreadable_space_from_counts_and_rows() {
     let world = World::start().await;
@@ -362,43 +375,7 @@ async fn web_task_list_hides_unreadable_space_from_counts_and_rows() {
         .create_space("Open", &[("bob", "contributor")], "Harbor")
         .await;
     let (secret, secret_agent) = world.create_space("Secret", &[], "Scout").await;
-    new_task(
-        world.public,
-        &secret,
-        &secret_agent,
-        json!({"title": "Hidden work"}),
-    )
-    .await;
-    let fail = new_task(
-        world.public,
-        &secret,
-        &secret_agent,
-        json!({"title": "Hidden fail"}),
-    )
-    .await;
-    finish_task(
-        world.public,
-        &secret,
-        &secret_agent,
-        &fail,
-        json!({"state": "failed", "reason": "Hidden"}),
-    )
-    .await;
-    let wait = new_task(
-        world.public,
-        &secret,
-        &secret_agent,
-        json!({"title": "Hidden wait"}),
-    )
-    .await;
-    let ids = world.member_ids(&secret).await;
-    ask(
-        world.public,
-        &secret,
-        &secret_agent,
-        json!({"to": ids["alice"], "question": "Hidden?", "task_id": wait, "wait": true}),
-    )
-    .await;
+    seed_hidden_tasks(&world, &secret, &secret_agent).await;
 
     let secret_path = format!("{SPACES}/{secret}/tasks");
     let denied = json_call(
