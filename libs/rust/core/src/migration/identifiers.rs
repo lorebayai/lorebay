@@ -14,6 +14,7 @@ pub(super) enum Export {
     RevokedByTombstoneId,
     RunningScope,
     Size,
+    SpaceDeleted,
     SpaceId,
     StartedAt,
     StartedBy,
