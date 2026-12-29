@@ -15,7 +15,7 @@ use super::tasks::{TaskError, current_result_versions};
 use crate::entity::{space_member_suggestion_anchor as anchor, space_task, space_task_result};
 use crate::messages;
 use crate::repository::{
-    AgentFileRepository, CheckpointRepository, PersonRequestRepository,
+    AgentFileRepository, AgentFileVersionRepository, CheckpointRepository, PersonRequestRepository,
     TaskResultDecisionRepository, TaskResultRepository, TaskVerifiedItemRepository,
 };
 
@@ -29,6 +29,17 @@ pub(super) struct AnchorRecord {
     pub revision: i64,
     pub label: String,
     pub current: bool,
+    #[builder(default = None)]
+    pub live_revisions: Option<HashSet<i64>>,
+}
+
+impl AnchorRecord {
+    fn has_revision(&self, revision: i64) -> bool {
+        match &self.live_revisions {
+            Some(live) => live.contains(&revision),
+            None => revision >= 1 && revision <= self.revision,
+        }
+    }
 }
 
 pub(super) async fn anchor_records(
@@ -65,6 +76,7 @@ pub(super) async fn anchor_records_for_tasks(
                     revision: task.result_version.max(1),
                     label: key,
                     current: true,
+                    live_revisions: None,
                 }],
             )
         })
@@ -96,6 +108,7 @@ pub(super) async fn anchor_records_for_tasks(
             revision: 1,
             label: key,
             current: true,
+            live_revisions: None,
         });
     }
     add_result_records(tx, tasks, &task_ids, &mut records).await?;
@@ -117,6 +130,22 @@ async fn add_file_records(
         return Ok(());
     }
     let visibility = FileVisibility::load_for_search(tx, &files).await?;
+    let uploaded_ids: Vec<Uuid> = files
+        .iter()
+        .filter(|file| {
+            file.task_id.is_some() && file.link_address.is_none() && visibility.visible(file)
+        })
+        .map(|file| file.id)
+        .collect();
+    let mut live_revisions = if uploaded_ids.is_empty() {
+        HashMap::new()
+    } else {
+        AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .live_numbers_for_files(tenant_id, &uploaded_ids)
+            .await?
+    };
     for file in files {
         let Some(task_id) = file.task_id else {
             continue;
@@ -128,6 +157,10 @@ async fn add_file_records(
             .version(file.id)
             .and_then(|version| version.version_number)
             .unwrap_or(1);
+        let live_revisions = file
+            .link_address
+            .is_none()
+            .then(|| live_revisions.remove(&file.id).unwrap_or_default());
         let key = format_key(KeyKind::File, file.number);
         records.entry(task_id).or_default().push(AnchorRecord {
             id: file.id,
@@ -137,6 +170,7 @@ async fn add_file_records(
             revision,
             label: key,
             current: true,
+            live_revisions,
         });
     }
     Ok(())
@@ -215,6 +249,7 @@ async fn add_result_section_records(
             revision: 1,
             label: decision_label(row.number, version),
             current,
+            live_revisions: None,
         });
     }
     let verified = TaskVerifiedItemRepository::builder()
@@ -236,6 +271,7 @@ async fn add_result_section_records(
             revision: 1,
             label: key,
             current,
+            live_revisions: None,
         });
     }
     Ok(())
@@ -257,7 +293,7 @@ pub(super) fn selected_anchors(
                 .cloned()
                 .ok_or_else(invalid_anchor)?;
             let revision = input.revision.unwrap_or(record.revision);
-            if revision < 1 || revision > record.revision {
+            if !record.has_revision(revision) {
                 return Err(invalid_anchor());
             }
             record.revision = revision;
@@ -284,10 +320,11 @@ pub(super) fn visible_anchors<'a>(
             let current = record
                 .filter(|record| record.current)
                 .map(|record| record.revision);
+            let available = record.is_some_and(|record| record.has_revision(anchor.revision));
             let key = record.and_then(|record| record.key.clone());
             let label =
                 record.map_or_else(|| anchor.key_kind.clone(), |record| record.label.clone());
-            let words = match current {
+            let words = match current.filter(|_| available) {
                 Some(revision) if revision > anchor.revision => message!(
                     messages,
                     "core-suggestion-anchor-behind",
@@ -357,6 +394,7 @@ async fn add_checkpoint_records(
             revision: 1,
             label: checkpoint_label(row.chapter),
             current: true,
+            live_revisions: None,
         });
     }
     Ok(())

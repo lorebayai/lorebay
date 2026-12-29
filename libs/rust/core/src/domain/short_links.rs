@@ -751,7 +751,9 @@ pub async fn resolve_short_link(
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
             Ok(request_link_json(web, token, link))
         }
-        Some(item @ FoundLink::Suggestion { tenant_id, .. }) if tenant_id == &caller.tenant_id => {
+        Some(item @ FoundLink::Suggestion { tenant_id, .. })
+            if expected_kind == "n" && tenant_id == &caller.tenant_id =>
+        {
             read_item_link(state, caller, item, token, version).await
         }
         Some(item @ FoundLink::Task { tenant_id, .. })
