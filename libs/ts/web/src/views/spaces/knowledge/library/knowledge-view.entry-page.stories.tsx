@@ -1,5 +1,11 @@
 import { Button } from "@lorebay/ui/button";
+import { world } from "@lorebay/ui/story-data";
 import { useState } from "react";
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { knowledgeSample } from "../../../../sample/knowledge";
+import { requiredFixture } from "../../../../sample/required-fixture";
+import { KnowledgeView } from "./knowledge-view";
+import type { Entry } from "./model";
 import { sampleRouteAddress } from "../../../../sample/sample-destination";
 import {
   SpaceStoryDestination,
@@ -200,4 +206,152 @@ export const StockEntryAliasAtRoot: Story = {
       canvas.queryByRole("button", { name: "Open copied entry address" }),
     ).not.toBeInTheDocument();
   },
+};
+
+const baseSample = knowledgeSample("reference");
+const baseEntry = requiredFixture(
+  baseSample.root.folders
+    .flatMap((folder) => folder.entries)
+    .find((entry) => entry.id === "annual-billing"),
+  "Annual billing entry",
+);
+const relayedAgent = requiredFixture(world.agents[0], "A sample agent");
+const leadPerson = requiredFixture(world.people[0], "A sample person");
+
+function entryFlagStory(
+  entryOverride: Partial<Entry>,
+  opts: {
+    phone?: boolean;
+    role?: "owner" | "admin" | "contributor" | "viewer";
+    provenanceOpen?: boolean;
+  } = {},
+): Story {
+  const entry: Entry = { ...baseEntry, ...entryOverride };
+  const root = {
+    ...baseSample.root,
+    entries: [entry],
+    folders: [],
+  };
+  return {
+    globals: opts.phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+    render: () => (
+      <KnowledgeView
+        navigation={sampleNavigation(sharedFrame, undefined, opts.role !== "viewer")}
+        namespace={world.org.slug}
+        spaceId="crew"
+        spaceSlug="crew"
+        spaceName="Crew launch"
+        root={root}
+        location={{ path: [], entryId: entry.id }}
+        query=""
+        search={{ state: "ready", page: 1, hits: [] }}
+        phone={Boolean(opts.phone)}
+        spacePageLayout
+        canReview={opts.role !== "viewer"}
+        canEdit={opts.role !== "viewer"}
+        canFix={opts.role !== "viewer"}
+        role={opts.role ?? "owner"}
+        liveEntry
+        provenanceOpen={opts.provenanceOpen}
+        onMarkUpToDate={() => undefined}
+        onReviewDate={() => undefined}
+        onNotMeMark={() => undefined}
+        onLocation={() => undefined}
+        onQuery={() => undefined}
+        onAction={() => undefined}
+        onReview={() => undefined}
+        onHealth={() => undefined}
+        onFix={() => undefined}
+      />
+    ),
+  };
+}
+
+export const EntryTwoFlags: Story = {
+  ...entryFlagStory({
+    reviewBy: "2026-12-01",
+    canMark: true,
+    agentReads: { reads: 41, tasks: 6, days: 14 },
+    flags: [
+      { flag: "broken_link", count: 2, label: "2 broken links" },
+      { flag: "review_date_passed", label: "Review date passed · Dec 1" },
+    ],
+  }),
+  name: "Entry with two flags",
+};
+
+export const EntryTwoFlagsPhone: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-01",
+      canMark: true,
+      agentReads: { reads: 41, tasks: 6, days: 14 },
+      flags: [
+        { flag: "broken_link", count: 2, label: "2 broken links" },
+        { flag: "review_date_passed", label: "Review date passed · Dec 1" },
+      ],
+    },
+    { phone: true },
+  ),
+  name: "Entry with two flags on a phone",
+};
+
+export const EntryOwnPartyContributor: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-01",
+      canMark: false,
+      flags: [
+        { flag: "review_date_passed", label: "Review date passed · Dec 1" },
+      ],
+    },
+    { role: "contributor" },
+  ),
+  name: "Overdue review date · own-party Contributor",
+};
+
+export const EntryReviewDateDetails: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-15",
+      canMark: true,
+      agentReads: { reads: 18, tasks: 3, days: 14 },
+      markedUpToDateBy: {
+        name: leadPerson.name,
+        date: "Dec 1",
+        note: `Relayed by ${relayedAgent.name}`,
+      },
+    },
+    { role: "owner", provenanceOpen: true },
+  ),
+  name: "Review date in Details",
+};
+
+export const EntryRelayedMarkNotMe: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-15",
+      canMark: true,
+      markedUpToDateBy: {
+        name: leadPerson.name,
+        date: "Dec 1",
+        note: `Relayed by ${relayedAgent.name}`,
+      },
+      markedUpToDate: {
+        by: leadPerson.name,
+        date: "Dec 1",
+        relayedBy: { name: relayedAgent.name },
+        notMe: {
+          state: "available",
+          operation: "not_me_knowledge",
+          entry: { id: baseEntry.id, key: "K-24" },
+          mark: "mark-token-1",
+        },
+      },
+    },
+    { role: "owner" },
+  ),
+  name: "Relayed mark · Not me",
 };

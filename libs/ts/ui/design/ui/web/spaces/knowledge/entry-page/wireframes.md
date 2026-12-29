@@ -4,13 +4,20 @@ The Entry page screen's text wireframes, one state per heading. [Knowledge scree
 
 ## Entry page
 
-Under the summary, the Byline shows the approver, or the writer of a version written directly. Provenance names who wrote the version and for whom, and who approved it and how, and says when someone approved their own proposal or their own agent's work. A way of approving that isn't known is left out.
+Under the summary, the Byline shows the approver, or the writer of a version written directly, plus aggregate agent reads when returned. Details holds the review date (with set/clear for Owners and Admins), who wrote the version and for whom, who approved it and how, and who marked it up to date (including `relayed by` and `Not me` for the recorded person). A way of approving that isn't known is left out.
+
+Returned flags appear on one line under the Byline with the most severe reason in words and additional flags behind `+N more`. Overdue review dates draw neutral gray and show `Mark up to date` only while the flag asks for it and `can_mark` is true; otherwise `Mark up to date` sits in `⋯`. An own-party Contributor sees why they may not mark it up to date without a dead button. A relayed mark offers a quiet one-line notice with `Not me` for the recorded person.
 
 Stories in Storybook
 
 - Entry page
 - Entry page on a phone
 - Entry provenance
+- Entry with two flags
+- Entry with two flags on a phone
+- Overdue review date · own-party Contributor
+- Review date in Details
+- Relayed mark · Not me
 - Attached file
 - Pin a Knowledge entry
 - Pin a Knowledge entry on a phone
