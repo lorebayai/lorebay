@@ -21,3 +21,5 @@ work-end-claim-lapsed = [qaa] { $agent } recorded nothing for { $count } { $unit
 work-end-stopped = [qaa] stopped by { $name }
 work-end-task-canceled = [qaa] not needed: { $task } was canceled
 work-end-wont-do = [qaa] { $agent } won't do this
+
+core-feed-former-member = [qaa] { $name } · former member
