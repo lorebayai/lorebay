@@ -7,7 +7,7 @@ use crate::output::{self, Field};
 
 use super::goals::attributed_text;
 use super::tasks::multiline_indent;
-use super::{display_value, person_name};
+use super::{display_time, display_value, is_agent_clocks, person_name};
 
 /// What a request asks, in its asker's words; a Knowledge request says it in its proposals.
 pub(super) fn words_fields(request: &Value) -> Vec<Field> {
@@ -163,11 +163,12 @@ fn question_fields(words: &Value) -> Vec<Field> {
     fields.extend(text_field("Meanwhile", &words["meanwhile"]));
     let fallback = &words["if_no_answer"];
     if let Some(text) = fallback["text"].as_str() {
-        let line = format!(
-            "{} · by {}",
-            multiline_indent(text),
-            output::safe(&display_value(&fallback["by"]))
-        );
+        let by = if is_agent_clocks() {
+            display_time(&fallback["by"])
+        } else {
+            display_value(&fallback["by"])
+        };
+        let line = format!("{} · by {}", multiline_indent(text), output::safe(&by));
         fields.push(Field::Multiline("If no answer", line));
     }
     fields

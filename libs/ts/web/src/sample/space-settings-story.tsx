@@ -100,13 +100,7 @@ import {
 } from "./personal-space-route";
 import { restoredSpace } from "./story-session";
 
-const tools = [
-  "Claude Code",
-  "Claude",
-  "Codex",
-  "Cursor",
-  "Other compatible tool",
-];
+const tools = ["Claude Code", "Claude", "Codex", "Cursor", "Another tool"];
 const healthDefaults = [
   {
     id: "spend-margin",

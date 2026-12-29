@@ -538,6 +538,13 @@ export function resolutionOutcome(
   row: InboxRequest,
   reader: string | undefined,
 ): Outcome | undefined {
+  if (row.state === "withdrawn") {
+    const answer =
+      row.reason ??
+      row.cause?.replaceAll("_", " ") ??
+      t("web.catchUp.inbox.askerWithdrew");
+    return { verb: "Withdrawn", answer, channel: "" };
+  }
   const resolution = row.resolution;
   if (!resolution) return;
   const { decision, by, outcome } = resolution;
@@ -692,6 +699,24 @@ export function requestRowActivity(
               count: openCount,
             })
           : request.question,
+    };
+  }
+  if (row.state === "withdrawn") {
+    const at = row.decided_at ?? row.asked_at;
+    const text = outcome?.answer || outcome?.message || "";
+    return {
+      ...item,
+      waiting: undefined,
+      actor: undefined,
+      actorIsYou: undefined,
+      noteKind: undefined,
+      note: text,
+      minutes: (now - Date.parse(at)) / minute,
+      receipt: {
+        verb: "Withdrawn",
+        text,
+        channel: "",
+      },
     };
   }
   if (!row.resolution || !item.receipt) {
