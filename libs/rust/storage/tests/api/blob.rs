@@ -10,7 +10,8 @@ use bytes::Bytes;
 use futures_util::{StreamExt, stream};
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    BlobStore, Config, PART_LEN, Part, StorageError, Upload, default_blob_store, write,
+    BlobStore, Config, PART_LEN, Part, RestoreMarks, Root, StorageError, Upload,
+    default_blob_store, write,
 };
 use tempfile::tempdir;
 use tokio::time::timeout;
@@ -25,6 +26,23 @@ const CHUNK_LEN: usize = 1024 * 1024;
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const OPERATOR_MODE: u32 = 0o750;
+
+#[tokio::test]
+async fn restore_object_count_excludes_marks_and_local_staging() {
+    let (directory, store) = local_store("lorebay").await;
+    fs::write(directory.path().join("lorebay/.writes/pending"), b"staged").unwrap();
+    store
+        .create("lorebay/marks/00000000000000000001", Bytes::new())
+        .await
+        .unwrap();
+    store
+        .create("lorebay/complete", Bytes::from_static(b"saved"))
+        .await
+        .unwrap();
+
+    let marks = RestoreMarks::new(store, Root::new("lorebay").unwrap(), TIMEOUT);
+    assert_eq!(marks.newer_objects(None).await.unwrap(), 1);
+}
 
 #[tokio::test]
 async fn second_create_returns_already_exists() {

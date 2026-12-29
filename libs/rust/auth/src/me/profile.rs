@@ -27,15 +27,15 @@ use crate::domain::email_change::{EmailChangeInput, request_email_change};
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::profile::{
     ProfileChange, ProfileError, ProfileSnapshot, change_profile_keyed, read_profile,
-    validate_name, validate_time_zone,
+    validate_name_form, validate_time_zone,
 };
 use crate::inbound::usernames::suggest_username;
 use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{
     AuthProblem, PROFILE_USERNAME_FIXED, TENANT_SLUG_LIMIT, field_problem, idempotency_problem,
-    internal_problem, name_length_message, not_found_problem, read_json, string_field_message,
-    time_zone_message,
+    internal_problem, name_too_long_message, not_found_problem, person_name_message, read_json,
+    string_field_message, time_zone_message,
 };
 use crate::sign_up_policy::address::normalized_address;
 
@@ -341,7 +341,7 @@ fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, ParseChangeE
         })?;
     let name = request.name.as_deref();
     if let Some(name) = name {
-        validate_name(name).map_err(|_| ParseChangeError::Other(invalid_name()))?;
+        validate_name_form(name).map_err(|_| ParseChangeError::Other(invalid_name()))?;
     }
     let username = request
         .username
@@ -367,7 +367,7 @@ fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, ParseChangeE
 }
 
 fn invalid_name() -> AuthProblem {
-    field_problem("name", "invalid", name_length_message()).into()
+    field_problem("name", "invalid", person_name_message()).into()
 }
 
 fn invalid_time_zone() -> AuthProblem {
@@ -438,6 +438,9 @@ pub(crate) fn profile_problem(
         ProfileError::NotFound => not_found_problem().into(),
         ProfileError::InvalidTimeZone => invalid_time_zone(),
         ProfileError::Person(PersonError::InvalidName) => invalid_name(),
+        ProfileError::Person(PersonError::NameTooLong(over)) => {
+            field_problem("name", "invalid", name_too_long_message(over)).into()
+        }
         ProfileError::Tenant(TenantError::SlugTaken { suggestion }) => {
             let host = &state.bases.web[Position::BeforeHost..Position::AfterPort];
             AuthProblem::slug_taken(

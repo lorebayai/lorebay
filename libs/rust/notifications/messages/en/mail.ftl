@@ -147,6 +147,8 @@ notifications-space-removed = You were removed from { $space }
 notifications-space-removed-by = You were removed from { $space } by { $actor }
 notifications-space-viewer = You were made a Viewer of { $space }
 notifications-space-viewer-by = You were made a Viewer of { $space } by { $actor }
+notifications-space-owner = You were made an Owner of { $space }
+notifications-space-owner-by = You were made an Owner of { $space } by { $actor }
 notifications-space-joined-by-reach = { $actor } joined { $space } as an Owner through reach into every space
 notifications-goal-passed-left = { $person } left { $space }: { $goal } passed to you
 notifications-goal-passed-org-left = { $person } left { $org }: { $goal } in { $space } passed to you
@@ -555,6 +557,7 @@ notifications-relayed-agent = { $agent } ({ $vendor })
 notifications-relayed-target = { $place } · { $target }
 notifications-relayed-decision =
     { $agent } recorded your { $operation ->
+        [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
         [dismiss_question] dismissal
@@ -581,6 +584,7 @@ notifications-relayed-place = { $place }
 
 notifications-relay-entry-decision =
     Your { $operation ->
+        [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
         [dismiss_question] dismissal

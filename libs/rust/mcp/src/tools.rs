@@ -74,6 +74,8 @@ pub(super) async fn call(
         }
         ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
+        ToolName::AnswerGoal => Box::pin(goals::answer(state, caller, &arguments)).await,
+        ToolName::BlockGoal => Box::pin(goals::block(state, caller, &arguments)).await,
         ToolName::NotYetGoal => Box::pin(goals::not_yet(state, caller, &arguments)).await,
         ToolName::ListSpaces => Box::pin(spaces(state, caller, &arguments)).await,
         ToolName::GetSpace => Box::pin(space(state, caller, &arguments)).await,

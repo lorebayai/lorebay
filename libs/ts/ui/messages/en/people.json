@@ -56,6 +56,9 @@
     "seeAll": "See all {total, number}",
     "inbox": "{count, plural, =0 {Inbox} one {# request in your Inbox} other {# requests in your Inbox}}"
   },
+  "spaceMemberRow": {
+    "you": "You"
+  },
   "memberRow": {
     "you": "· you",
     "joined": "Joined",

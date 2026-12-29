@@ -744,7 +744,7 @@ export const MembersWithoutAgentTiles: Story = {
   args: { state: "no-agent-tiles" },
   play: async ({ canvas }) => {
     const list = within(await canvas.findByRole("list", { name: "Members" }));
-    await expect(list.getByText("+2", { exact: true })).toBeVisible();
-    await expect(list.getAllByText("+1", { exact: true })).toHaveLength(3);
+    await expect(list.getByText("2 agents", { exact: true })).toBeVisible();
+    await expect(list.getAllByText("1 agent", { exact: true })).toHaveLength(3);
   },
 };

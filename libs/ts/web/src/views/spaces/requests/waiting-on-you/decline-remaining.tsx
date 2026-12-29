@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@lorebay/ui/dialog";
+import { Notice } from "@lorebay/ui/notice";
 import { useState } from "react";
 import type { KnowledgeReview } from "../../../../api/decision-review";
 import { useKeptDraft } from "../../../../shell/kept-draft";
@@ -43,6 +44,7 @@ export function DeclineRemaining({
   const [chosen, setChosen] = useState<string[]>([]);
   const [draft, setDraft] = useKeptDraft(keptAs, "remaining", emptyReason);
   const [sending, setSending] = useState(false);
+  const [recorded, setRecorded] = useState(0);
   const choices = proposals.flatMap((proposal) => {
     const { id, state, change } = proposal;
     if (
@@ -74,10 +76,15 @@ export function DeclineRemaining({
   async function decline(reason: string) {
     if (!sameChoices || sending || hasRevised) return;
     setSending(true);
+    let done = 0;
     try {
       for (const { send } of choices) {
         const result = send(reason, { reasonText: reason });
-        if (result && !(await result)) return;
+        if (result && !(await result)) {
+          setRecorded(done);
+          return;
+        }
+        done += 1;
       }
       setDraft(emptyReason);
     } finally {
@@ -86,69 +93,85 @@ export function DeclineRemaining({
     }
   }
 
-  if (proposals.length < 2 || (!choices.length && !sending)) return null;
+  // A later refusal must not read as if nothing was declined.
+  const declined = recorded > 0 &&
+    proposals.some(({ id, state }) => state === "open" && !settled[id]) && (
+      <Notice role="status" className={css.declinedCount}>
+        {t("web.requests.knowledgeReview.declinedBeforeRefusal", {
+          count: recorded,
+        })}
+      </Notice>
+    );
+  if (proposals.length < 2) return null;
+  if (!choices.length && !sending) return declined;
   const title = t("web.requests.knowledgeReview.declineRemaining", {
     count: chosen.length,
   });
   return (
-    <Dialog
-      presentation={phone ? "sheet" : "dialog"}
-      open={chosen.length > 0 && (sameChoices || sending)}
-      onOpenChange={(open, details) => {
-        if (sending) details.cancel();
-        else
-          setChosen(open && !hasRevised ? choices.map(({ key }) => key) : []);
-      }}
-    >
-      <DialogTrigger
-        render={
-          <Button
-            variant="secondary"
-            disabled={!choices.length || hasRevised}
-          />
-        }
+    <>
+      {declined}
+      <Dialog
+        presentation={phone ? "sheet" : "dialog"}
+        open={chosen.length > 0 && (sameChoices || sending)}
+        onOpenChange={(open, details) => {
+          if (sending) details.cancel();
+          else {
+            if (open) setRecorded(0);
+            setChosen(open && !hasRevised ? choices.map(({ key }) => key) : []);
+          }
+        }}
       >
-        {t("web.requests.decisionView.declineEllipsis")}
-      </DialogTrigger>
-      <DialogBackdrop />
-      <DialogContent layout="form">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          {revisedEntry && (
-            <RevisedNotice
-              proposer={revisedEntry.proposal.proposed_by}
-              revised={revisedEntry.revision}
-              onShow={() => {
-                setChosen([]);
-                revisedEntry.revision.show();
+        <DialogTrigger
+          render={
+            <Button
+              variant="secondary"
+              disabled={!choices.length || hasRevised}
+              focusableWhenDisabled
+            />
+          }
+        >
+          {t("web.requests.decisionView.declineEllipsis")}
+        </DialogTrigger>
+        <DialogBackdrop />
+        <DialogContent layout="form">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            {revisedEntry && (
+              <RevisedNotice
+                proposer={revisedEntry.proposal.proposed_by}
+                revised={revisedEntry.revision}
+                onShow={() => {
+                  setChosen([]);
+                  revisedEntry.revision.show();
+                }}
+              />
+            )}
+            <ReasonForm
+              form={{
+                label: t("web.requests.reasonForm.reason"),
+                variant: "optional",
+                options: [],
+                submit: title,
+              }}
+              phone={phone}
+              stacked
+              confirmation={{ tone: "danger", blockedLabel: title }}
+              actionClassName={css.fullWidthDecision}
+              disabled={sending || !sameChoices}
+              readOnly={hasRevised}
+              draft={{ value: draft, onValueChange: setDraft, focus: true }}
+              send={(reason) => {
+                void decline(reason);
+              }}
+              cancel={() => {
+                if (!sending) setChosen([]);
               }}
             />
-          )}
-          <ReasonForm
-            form={{
-              label: t("web.requests.reasonForm.reason"),
-              variant: "optional",
-              options: [],
-              submit: title,
-            }}
-            phone={phone}
-            stacked
-            confirmation={{ tone: "danger", blockedLabel: title }}
-            actionClassName={css.fullWidthDecision}
-            disabled={sending || !sameChoices}
-            readOnly={hasRevised}
-            draft={{ value: draft, onValueChange: setDraft, focus: true }}
-            send={(reason) => {
-              void decline(reason);
-            }}
-            cancel={() => {
-              if (!sending) setChosen([]);
-            }}
-          />
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

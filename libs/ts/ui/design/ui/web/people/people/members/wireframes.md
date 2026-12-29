@@ -5,8 +5,9 @@ The Members screen's states and their Storybook stories. [People screens](../ove
 ## Members
 
 Rowanfield's Members page, seen by its admin Jordan Ellis. Each row gives
-the person's face, name and role, and, on a computer, up to three tiles of
-the agents they sponsor, with the count of any more. Alex Novak is Admin
+the person's face, name and role, and up to three tiles of the sponsored
+agents the reader may see, with the count of any more. A robot tile and
+an agent count stand in for identities the reader cannot see. Alex Novak is Admin
 and Elena Ortiz is Member. The opened record gives the join date and
 sponsored agents. Role changes and removal start in that record on a
 computer. Former members' records show when they left or were removed.

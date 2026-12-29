@@ -1194,7 +1194,7 @@ async fn poll_office_extract_once(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -1437,6 +1437,7 @@ async fn persist_completed_file(
             .map(i64::try_from)
             .transpose()
             .map_err(|_| StorageError::Corrupt)?);
+        row.text_visibility_verified = Set(extracted.visibility_verified.then_some(true));
     }
     row.version_number = Set(Some(number));
     row.state = Set(Some(state.as_str().to_owned()));
@@ -2780,7 +2781,7 @@ async fn read_report_store(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -2821,7 +2822,7 @@ async fn read_store(
             store_target(at.as_ref(), store),
             async |handle| {
                 checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     at.as_ref(),
                     store,
@@ -2924,7 +2925,7 @@ async fn check_goal_store(
     let handle = access.handle();
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(handle.transaction(), &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((None, parent, row))
@@ -2971,7 +2972,7 @@ async fn check_task_store(
     let completing = matches!(check, StoreCheck::Complete);
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(tx, &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((task, parent, row))

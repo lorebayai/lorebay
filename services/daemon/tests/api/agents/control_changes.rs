@@ -1,3 +1,4 @@
+use crate::requests::person_requests::arrivals::connect_shared_agent;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -314,5 +315,52 @@ async fn agent_changes_refuse_confirm_sent_by_agent() {
         )
         .await;
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_control_repeats_keep_notice_through_web_api_and_auth() {
+    let (server, person, _, target) = setup().await;
+    let id = named_agent_id(&server, &target).await;
+    let sign_ins = list_page(
+        &server,
+        &person,
+        &namespace_path(&format!("/agents/{id}/sign-ins")),
+        &[],
+    )
+    .await;
+    let sign_in = sign_ins["items"][0]["id"].as_str().unwrap();
+    add_carried_agent(&server, &person, &target, "Other worker").await;
+    let shared = connect_shared_agent(&server, &person).await;
+    for (method, path) in [
+        (
+            Method::DELETE,
+            format!("{}/agents/{id}", namespace_space_path("team")),
+        ),
+        (
+            Method::POST,
+            namespace_path(&format!("/sign-ins/{sign_in}/disconnect")),
+        ),
+    ] {
+        let key = Uuid::now_v7().to_string();
+        waiting(send(&server, &shared, (method.clone(), &path, &key), json!({})).await).await;
+        let repeated =
+            waiting(send(&server, &shared, (method, &path, &key), json!({})).await).await;
+        assert_eq!(repeated.as_object().unwrap().len(), 3, "{repeated}");
+        assert_eq!(repeated["outcome"], "waiting");
+        assert!(
+            repeated["say"]
+                .as_str()
+                .unwrap()
+                .starts_with("A request is waiting · open in Lorebay: "),
+            "{repeated}"
+        );
+    }
+    let input = json!({"space_id":server.space_id(),"operation":"rotate_join_code","idempotency_key":Uuid::now_v7()});
+    call(&server, &shared, "ask_approval", input.clone()).await;
+    let mut repeated = call(&server, &shared, "ask_approval", input).await;
+    repeated.as_object_mut().unwrap().remove("next_calls");
+    assert_eq!(repeated.as_object().unwrap().len(), 3, "{repeated}");
+    assert_eq!(repeated["outcome"], "waiting");
     server.stop().await;
 }

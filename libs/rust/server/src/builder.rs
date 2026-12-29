@@ -33,7 +33,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
-    DatabaseRateLimitStore, HttpSettings, MemoryRateLimitStore, RateLimitStore,
+    DatabaseRateLimitStore, HttpSettings, MemoryRateLimitStore, ProblemSettings, RateLimitStore,
     default_rate_limit_store,
 };
 use lorebay_jobs::{
@@ -42,16 +42,17 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
-use lorebay_messages::{Catalogs, HostCatalogs};
+use lorebay_messages::{Catalogs, HostCatalogs, Value, message};
 use lorebay_notifications::{
     EmailClass, EmailSettings, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
 };
-use lorebay_problem::ErrorCode;
+use lorebay_problem::{ErrorCode, ExitCodes};
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
     BlobStore, DeletionLate, ErasureRegistry, KeyProvider, PurgeFunction, Root, ScopeKeys,
-    StorageError, default_blob_store, default_key_provider, purge_functions, reapply_journal,
+    Settings as StorageSettings, StorageError, check_restore, default_blob_store,
+    default_key_provider, purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, SystemClock};
@@ -73,6 +74,7 @@ use crate::capacity::ServerLimits;
 use crate::confirm_link::ServerConfirmLinkReader;
 use crate::consumers::{NotificationHandlerVersion, notification_consumers, oss_consumers};
 use crate::data_directory::create_data_directory;
+use crate::history::RestoreMarkEvery;
 use crate::jobs::{notification_jobs, oss_jobs};
 use crate::library::{library_settings, library_state};
 use crate::listeners::BoundAddresses;
@@ -84,14 +86,15 @@ use crate::refusals::{
     check_server_jobs, check_widget_kinds,
 };
 use crate::release_gates::released;
+use crate::restore::{self, RestoreBlock};
 use crate::router::Routers;
-use crate::server_admins;
 use crate::{
     AllowlistAction, AppState, HostExtension, HostRoute, MigrationRefusal, OrgDirectory,
     OssMigrator, ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs,
     default_org_directory,
 };
 use crate::{discovery, server_setting};
+use crate::{messages, server_admins};
 
 /// Where every host builds its server.
 pub struct Server;
@@ -226,12 +229,17 @@ impl ServerBuilder {
 
     /// Creates the data directory, opens stores, re-applies the erasure journal and
     /// returns the Public router; starts no jobs and leaves the database open.
+    /// A restored database returns the held router before account setup.
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
         self.build_settings()?;
         let bases = self.validate_static()?;
-        let (routers, ready, _, _) = Box::pin(self.assemble(bases)).await?;
+        let (routers, ready, database, _, blocked) = Box::pin(self.assemble(bases)).await?;
+        if matches!(blocked, Some(RestoreBlock::Waiting(_))) {
+            database.close().await.context("could not close database")?;
+            return Err(restore::retry_error());
+        }
         ready.store(true, Ordering::Release);
         Ok(routers.public)
     }
@@ -475,6 +483,9 @@ impl ServerBuilder {
                 rotate_signing_key(database, keys.as_ref(), &identity, clock.as_ref()).await?;
                 Ok("Replaced the signing key. Running servers sign with the new key in about a minute. Tokens the old key signed work until they expire.".to_owned())
             }
+            ServerCommand::Restore { action } => {
+                restore::command(&self.config, &self.parts, database, action).await
+            }
             ServerCommand::Serve => Err(anyhow!("unexpected serve command")),
         }
     }
@@ -520,7 +531,7 @@ impl ServerBuilder {
         if shutdown_ready(shutdown.as_mut()).await {
             return Ok(());
         }
-        let (routers, ready, database, hub_stop) = Box::pin(self.assemble(bases)).await?;
+        let (routers, ready, database, hub_stop, blocked) = Box::pin(self.assemble(bases)).await?;
         let result = async {
             if shutdown_ready(shutdown.as_mut()).await {
                 return Ok(());
@@ -530,21 +541,26 @@ impl ServerBuilder {
                 .get::<ServerLimits>()
                 .context("missing ServerLimits")?;
             let http = self.http_settings()?;
-            let settings = RunnerSettings::builder()
-                .database(self.parts.get::<Database>().context("missing Database")?)
-                .leases(job_leases(
-                    &self.config,
-                    &self.parts.get::<JobLimits>().context("missing JobLimits")?,
-                )?)
-                .limits(self.parts.get::<JobLimits>().context("missing JobLimits")?)
-                .roles(self.config.roles)
-                .parts(Arc::new(self.parts))
-                .build();
-            let jobs = JobRunner::start(settings, self.jobs).await?;
+            let jobs = if blocked.is_none() {
+                let limits = self.parts.get::<JobLimits>().context("missing JobLimits")?;
+                let settings = RunnerSettings::builder()
+                    .database(self.parts.get::<Database>().context("missing Database")?)
+                    .leases(job_leases(&self.config, &limits)?)
+                    .limits(limits)
+                    .roles(self.config.roles)
+                    .parts(Arc::new(self.parts))
+                    .build();
+                Some(JobRunner::start(settings, self.jobs).await?)
+            } else {
+                None
+            };
             if shutdown_ready(shutdown.as_mut()).await {
                 stop_jobs(jobs, server.shutdown_time).await;
                 return Ok(());
             }
+            let is_ready = !matches!(blocked, Some(RestoreBlock::Waiting(_)));
+            ready.store(is_ready, Ordering::Release);
+            let shutdown = restore::shutdown(shutdown, blocked);
             serve_until_shutdown(
                 (listeners, addresses),
                 routers,
@@ -611,6 +627,7 @@ impl ServerBuilder {
         Arc<AtomicBool>,
         DatabaseConnection,
         CancellationToken,
+        Option<RestoreBlock>,
     )> {
         self.build_initial_jobs()?;
         let (released, surfaces) = released(&self.config, self.surfaces);
@@ -632,18 +649,7 @@ impl ServerBuilder {
         }
         self.log_numbers_set();
         self.load_bot_check()?;
-        self.load_notifier()?;
-        let unsubscribe_keys = match UnsubscribeKeys::from_config(&self.config.notifications) {
-            Ok(keys) => keys,
-            Err(error) => {
-                tracing::error!(
-                    %error,
-                    "could not load notification unsubscribe keys; category unsubscribes are disabled"
-                );
-                None
-            }
-        };
-        self.parts.insert(unsubscribe_keys);
+        self.load_email()?;
         self.parts
             .insert(PreviewGrantKeys::from_config(&self.config.previews)?);
         self.parts
@@ -662,14 +668,42 @@ impl ServerBuilder {
         self.load_discovery(&surfaces)?;
         let (state, database, hub_stop) = self.open_parts(options, root).await?;
         let ready = Arc::new(AtomicBool::new(false));
-        let routers = Routers::new(
-            state,
-            take(&mut self.routes),
-            ready.clone(),
-            (&self.config.http, &self.http_settings()?),
-            &self.config.roles,
-        );
-        Ok((routers, ready, database, hub_stop))
+        let blocked = state.as_ref().err().copied();
+        let routers = match state {
+            Ok(state) => Routers::new(
+                state,
+                take(&mut self.routes),
+                ready.clone(),
+                (&self.config.http, &self.http_settings()?),
+                &self.config.roles,
+            ),
+            Err(blocked) => self.restore_routers(ready.clone(), blocked)?,
+        };
+        Ok((routers, ready, database, hub_stop, blocked))
+    }
+
+    fn restore_routers(&self, ready: Arc<AtomicBool>, blocked: RestoreBlock) -> Result<Routers> {
+        let storage = self
+            .parts
+            .get::<StorageSettings>()
+            .context("missing storage Settings")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        let problems = ProblemSettings::builder()
+            .host(self.mcp_server_name.clone())
+            .catalogs(catalogs)
+            .exit_codes(ExitCodes::Include)
+            .accept_language_entries(self.config.http.accept_language_entries())
+            .limits(self.http_settings()?.limits)
+            .build();
+        Ok(restore::routers(
+            ready,
+            blocked,
+            storage.retry_outage,
+            problems,
+        ))
     }
 
     fn http_settings(&self) -> Result<HttpSettings> {
@@ -723,13 +757,24 @@ impl ServerBuilder {
         Ok(())
     }
 
-    fn load_notifier(&mut self) -> Result<()> {
+    fn load_email(&mut self) -> Result<()> {
         let emails = self
             .parts
             .get::<EmailSettings>()
             .context("missing EmailSettings")?;
         self.parts
             .insert(default_notifier(&self.config.notifier, &emails));
+        let unsubscribe_keys = match UnsubscribeKeys::from_config(&self.config.notifications) {
+            Ok(keys) => keys,
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "could not load notification unsubscribe keys; category unsubscribes are disabled"
+                );
+                None
+            }
+        };
+        self.parts.insert(unsubscribe_keys);
         Ok(())
     }
 
@@ -877,13 +922,10 @@ impl ServerBuilder {
         Ok(())
     }
 
-    async fn open_live(
+    async fn prepare_live(
         &mut self,
         database: &Database,
-        blobs: &Arc<dyn BlobStore>,
-        root: &Root,
-        hub_stop: &CancellationToken,
-    ) -> Result<ErasureRegistry> {
+    ) -> Result<(Arc<dyn LiveBus>, lorebay_live::Settings)> {
         self.parts
             .get::<Arc<ServerConfirmLinkReader>>()
             .context("missing confirm link reader")?
@@ -929,23 +971,18 @@ impl ServerBuilder {
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
         self.jobs.extend(consumer_jobs);
         self.register_erasure()?;
-        let erasure = self
-            .parts
-            .get::<ErasureRegistry>()
-            .context("missing ErasureRegistry")?;
-        self.build_jobs(blobs, &erasure, root.clone())?;
-        let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
-        let revisions = Arc::new(database.clone());
-        self.parts
-            .insert(Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, live).await?);
-        Ok(erasure)
+        Ok((bus, live))
     }
 
     async fn open_parts(
         &mut self,
         options: DatabaseOptions,
         root: Root,
-    ) -> Result<(AppState, DatabaseConnection, CancellationToken)> {
+    ) -> Result<(
+        Result<AppState, RestoreBlock>,
+        DatabaseConnection,
+        CancellationToken,
+    )> {
         let storage = self
             .parts
             .get::<lorebay_storage::Settings>()
@@ -982,8 +1019,16 @@ impl ServerBuilder {
         blobs: &Arc<dyn BlobStore>,
         root: Root,
         hub_stop: &CancellationToken,
-    ) -> Result<AppState> {
-        let erasure = self.open_live(database, blobs, &root, hub_stop).await?;
+    ) -> Result<Result<AppState, RestoreBlock>> {
+        let (bus, live) = self.prepare_live(database).await?;
+        if let Some(blocked) = self.open_storage(database, blobs, root.clone()).await? {
+            return Ok(Err(blocked));
+        }
+        let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
+        let revisions = Arc::new(database.clone());
+        self.parts
+            .insert(Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, live).await?);
+
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         insert_rate_limit_store(&mut self.parts, database)?;
@@ -1011,18 +1056,10 @@ impl ServerBuilder {
                 .await?;
         }
         self.insert_file_streams(database, blobs.clone(), root)?;
-        self.initialize_state(database, blobs, &erasure).await
+        Ok(Ok(self.initialize_state(database).await?))
     }
 
-    async fn initialize_state(
-        &mut self,
-        database: &Database,
-        blobs: &Arc<dyn BlobStore>,
-        erasure: &ErasureRegistry,
-    ) -> Result<AppState> {
-        reapply_journal(database, blobs.as_ref(), erasure)
-            .await
-            .context("could not re-apply the erasure journal")?;
+    async fn initialize_state(&mut self, database: &Database) -> Result<AppState> {
         server_setting::initialize(database, &self.parts).await?;
         register_log_positions(&self.parts, database).await?;
         let clock = self
@@ -1113,32 +1150,62 @@ impl ServerBuilder {
         check_server_jobs(&self.jobs)
     }
 
-    fn build_jobs(
+    async fn open_storage(
         &mut self,
+        database: &Database,
         blobs: &Arc<dyn BlobStore>,
-        erasure: &ErasureRegistry,
         root: Root,
-    ) -> Result<()> {
+    ) -> Result<Option<RestoreBlock>> {
+        let erasure = self
+            .parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?;
+        reapply_journal(database, blobs.as_ref(), &erasure)
+            .await
+            .context("could not re-apply the erasure journal")?;
+        let storage = self
+            .parts
+            .get::<StorageSettings>()
+            .context("missing storage Settings")?;
+        let marks = restore::marks(&self.config.storage, blobs.clone(), root.clone(), &storage);
+        let latest = match &marks {
+            Some(marks) => match marks.latest().await {
+                Ok(latest) => latest,
+                Err(error) => {
+                    tracing::error!(%error, "startup paused because restore marks could not be listed");
+                    return Ok(Some(RestoreBlock::Waiting(storage.retry_outage)));
+                }
+            },
+            None => None,
+        };
+        if let Some(id) = check_restore(database, latest, None).await? {
+            tracing::warn!(hold_id = %id, "database is held after a restore");
+            return Ok(Some(RestoreBlock::Held));
+        }
         let clock = self
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
-        let storage = self
-            .parts
-            .get::<lorebay_storage::Settings>()
-            .context("missing storage Settings")?;
         let late = self
             .parts
             .get::<DeletionLate>()
             .context("missing DeletionLate")?;
         self.jobs.extend(lorebay_storage::jobs(
             blobs.clone(),
-            erasure.clone(),
+            erasure,
             root,
-            clock,
+            clock.clone(),
             (&storage, late),
         ));
-        check_server_jobs(&self.jobs)
+        if let Some(marks) = marks {
+            let interval = self
+                .parts
+                .get::<RestoreMarkEvery>()
+                .context("missing restore mark interval")?;
+            self.jobs.push(marks.job(clock, interval.0));
+        }
+        check_server_jobs(&self.jobs)?;
+        Ok(None)
     }
 
     /// Waits for the library, which the digest reads its requests from.
@@ -1381,35 +1448,21 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
         .build()
 }
 
-/// Names who adds a departed person back: the Server admins, or the org's where none is listed.
+/// Uses the server role when the server provisions admins from a users file.
 fn default_server_words(config: &ServerConfig) -> ServerWords {
-    if config.server_admins.is_empty() {
-        return ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, |input| {
-            let (org, person) = (&input.tenant, &input.sponsor);
-            Some(format!("an admin of {org} can add {person} back."))
-        });
-    }
-    // Only a users file's admins are named; elsewhere Core's words say "a Server admin".
-    if config.users_file.is_none() {
+    if config.users_file.is_none() || config.server_admins.is_empty() {
         return ServerWords::default();
     }
-    let names: Vec<_> = config
-        .server_admins
-        .iter()
-        .map(|admin| admin.name.as_str())
-        .collect();
-    let names = or_list(&names);
-    ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, move |input| {
-        let person = &input.sponsor;
-        Some(format!("a Server admin, {names}, can add {person} back."))
+    ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, |input| {
+        Some(
+            message!(
+                messages,
+                "server-departed-sponsor-bring-back",
+                sponsor = Value::Text(input.sponsor.clone()),
+            )
+            .english(),
+        )
     })
-}
-
-fn or_list(names: &[&str]) -> String {
-    match names {
-        [init @ .., last] if !init.is_empty() => format!("{} or {last}", init.join(", ")),
-        _ => names.concat(),
-    }
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
@@ -1433,9 +1486,9 @@ async fn serve_until_shutdown(
     (listeners, addresses): (ServerListeners, BoundAddresses),
     routers: Routers,
     ready: Arc<AtomicBool>,
-    jobs: RunningJobs,
+    jobs: Option<RunningJobs>,
     shutdown: (
-        impl Future<Output = ()> + Send,
+        impl Future<Output = Result<()>> + Send,
         CancellationToken,
         ServerLimits,
         HttpSettings,
@@ -1446,18 +1499,19 @@ async fn serve_until_shutdown(
     addresses.log();
     let server = listeners.serve(routers, stopped, http);
     tokio::pin!(server);
-    ready.store(true, Ordering::Release);
-    tracing::info!("ready");
-    tokio::select! {
+    if ready.load(Ordering::Acquire) {
+        tracing::info!("ready");
+    }
+    let shutdown_outcome = tokio::select! {
         biased;
-        () = shutdown => {},
+        outcome = shutdown => outcome,
         result = &mut server => {
             ready.store(false, Ordering::Release);
             hub_stop.cancel();
             stop_jobs(jobs, limits.shutdown_time).await;
             return result;
         },
-    }
+    };
     ready.store(false, Ordering::Release);
     tracing::info!("shutdown begun; readiness disabled");
     let deadline = Instant::now() + limits.shutdown_time;
@@ -1476,14 +1530,14 @@ async fn serve_until_shutdown(
     // Keep a listener failure even if jobs run past the shared deadline.
     let (drained, stopped) = tokio::join!(
         timeout_at(deadline, drain_server),
-        timeout_at(deadline, jobs.stop()),
+        timeout_at(deadline, finish_jobs(jobs)),
     );
     if drained.is_err() || stopped.is_err() {
         tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
     }
     drained.unwrap_or(Ok(()))?;
     tracing::info!("stopped");
-    Ok(())
+    shutdown_outcome
 }
 
 async fn shutdown_ready(shutdown: Pin<&mut (impl Future<Output = ()> + Send)>) -> bool {
@@ -1494,8 +1548,14 @@ async fn shutdown_ready(shutdown: Pin<&mut (impl Future<Output = ()> + Send)>) -
     }
 }
 
-async fn stop_jobs(jobs: RunningJobs, limit: Duration) {
-    if timeout(limit, jobs.stop()).await.is_err() {
+async fn finish_jobs(jobs: Option<RunningJobs>) {
+    if let Some(jobs) = jobs {
+        jobs.stop().await;
+    }
+}
+
+async fn stop_jobs(jobs: Option<RunningJobs>, limit: Duration) {
+    if timeout(limit, finish_jobs(jobs)).await.is_err() {
         tracing::warn!("shutdown deadline reached; stopping remaining jobs");
     }
 }

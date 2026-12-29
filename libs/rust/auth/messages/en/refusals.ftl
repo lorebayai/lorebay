@@ -46,7 +46,7 @@ auth-validation-failed-agent-name-hidden = An agent's name can't hold hidden cha
 auth-validation-failed-agent-name-id-shape = An agent's name can't look like an ID. Choose another name.
 auth-validation-failed-agent-name-reserved = An agent can't be named Lorebay or after a person. Choose a name that says what this agent is for.
 auth-validation-failed-agent-name-reserved-tool = An agent can't be named Lorebay or after a person. Choose another name, such as "{ $tool }".
-auth-validation-failed-agent-name-too-long = Agent name must be at most { $max } characters.
+auth-validation-failed-agent-name-too-long = Agent name has { $actual } characters; the limit is { $max }.
 auth-validation-failed-agent-reference-nul = Agent reference must not contain NUL bytes.
 auth-validation-failed-appearance-motion = Send device or less.
 auth-validation-failed-appearance-text = Send standard or larger.
@@ -68,7 +68,7 @@ auth-validation-failed-idempotency-key = Send an Idempotency-Key to do this.
 auth-validation-failed-idempotency-key-header = Idempotency-Key header is required.
 auth-validation-failed-idempotency-item = Send each sign-in attempt on its own, without an Idempotency-Item.
 auth-validation-failed-login-required = Give a username or email.
-auth-validation-failed-name-length = A name has 1 to { $max } characters.
+auth-validation-failed-name-length = A name has { $actual } characters; the limit is { $max }.
 auth-validation-failed-namespace-required = Choose a namespace.
 auth-validation-failed-namespace-unexpected = A CLI step takes no namespace.
 auth-validation-failed-one-value = Send one `{ $field }` value.
@@ -85,7 +85,7 @@ auth-validation-failed-prompt-kind-nul = Prompt kind must not contain NUL bytes.
 auth-validation-failed-prompt-name-invalid = Send a valid agent name.
 auth-validation-failed-prompt-name-nul = Name must not contain NUL bytes.
 auth-validation-failed-prompt-name-required = Give the agent's new name.
-auth-validation-failed-prompt-name-too-long = An agent's name must be at most { $max } characters.
+auth-validation-failed-prompt-name-too-long = An agent's name has { $actual } characters; the limit is { $max }.
 auth-validation-failed-prompt-task-nul = Task must not contain NUL bytes.
 auth-validation-failed-prompt-task-required = Give the failed task's key or ID.
 auth-validation-failed-provider = Send a listed sign-in provider.
@@ -166,3 +166,10 @@ auth-validation-failed-step-up-target = Send a request, or a goal with its space
 sign-in-email-unconfirmed = Confirm your email first.
 
 step-change-email = Confirm changing your email address from the Lorebay CLI on { $device }? Code { $code }
+session-start-lost-space = To work in another space, ask your person for its join prompt.
+session-start-join-first-space = This tool is connected, so ask your person for a space's join prompt and use it to join.
+departed-sponsor-no-access =
+    { $left ->
+        [yes] { $sponsor } left the organization, so { $agent } can't work there now.
+       *[no] { $sponsor } was removed from the organization, so { $agent } can't work there now.
+    }
