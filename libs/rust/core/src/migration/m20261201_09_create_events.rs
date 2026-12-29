@@ -34,6 +34,13 @@ impl MigrationTrait for Migration {
                 .col(Event::OccurredAt)
                 .to_owned(),
             Index::create()
+                .name("event_tenant_id_kind_occurred_at_idx")
+                .table(Event::Table)
+                .col(Event::TenantId)
+                .col(Event::Kind)
+                .col(Event::OccurredAt)
+                .to_owned(),
+            Index::create()
                 .name("moment_fact_tenant_id_idx")
                 .table(MomentFact::Table)
                 .col(MomentFact::TenantId)

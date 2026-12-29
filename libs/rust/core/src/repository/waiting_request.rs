@@ -4,10 +4,12 @@ use std::time::Duration;
 use chrono::serde::ts_milliseconds;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::extension::postgres::PgExpr;
+use sea_orm::sea_query::extension::sqlite::SqliteExpr;
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, NullOrdering, Order, Query, SimpleExpr};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait, Select,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -561,25 +563,24 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         let (Some(tenant), Some(person)) = (stored_id(self.tenant), stored_id(self.person)) else {
             return Ok(Vec::new());
         };
+        let metadata = Expr::col((event::Entity, event::Column::Metadata));
+        let waits_on_before = if self.connection.get_database_backend() == DbBackend::Postgres {
+            PgExpr::cast_json_field(metadata, "waits_on_before")
+        } else {
+            SqliteExpr::cast_json_field(metadata, "waits_on_before")
+        };
         let rows = event::Entity::find()
             .filter(event::Column::TenantId.eq(tenant))
             .filter(event::Column::Kind.eq(REQUEST_WITHDRAWN.name))
             .filter(event::Column::OccurredAt.gte(since))
+            .filter(waits_on_before.eq(person.to_string()))
             .select_only()
             .column(event::Column::Refs)
-            .column(event::Column::Metadata)
-            .into_tuple::<(Value, Value)>()
+            .into_tuple::<Value>()
             .all(self.connection)
             .await?;
         let mut ids = Vec::new();
-        for (refs, metadata) in rows {
-            let waited = metadata
-                .get("waits_on_before")
-                .and_then(Value::as_str)
-                .and_then(|value| Uuid::parse_str(value).ok());
-            if waited != Some(person) {
-                continue;
-            }
+        for refs in rows {
             let Some(record) = refs.get("record") else {
                 continue;
             };
