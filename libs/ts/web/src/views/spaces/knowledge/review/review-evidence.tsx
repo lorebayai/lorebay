@@ -207,6 +207,14 @@ export function ChangeEvidence({
     };
   }, [change.stale, id, layout, onViewed, revision]);
 
+  if (change.erasure) {
+    return (
+      <p className={css.outcome}>
+        {t("web.knowledgeReview.focusedReview.erasedNote")}
+      </p>
+    );
+  }
+
   const rule = isRuleChange(change, context);
   const isNew = change.kind === "new";
   const isNewRule = isNew && rule;

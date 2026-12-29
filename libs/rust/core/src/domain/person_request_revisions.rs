@@ -141,6 +141,12 @@ async fn revision_page(
     (request, proposal): (&PersonRequest, &space_knowledge_proposal::Model),
     options: &PageOptions,
 ) -> Result<Page<RequestRevision>, PersonRequestError> {
+    if proposal.erased_at.is_some() {
+        return Ok(Page {
+            items: Vec::new(),
+            next_cursor: None,
+        });
+    }
     let binding = revisions_binding(caller, request, proposal);
     let before = cursor_revision(options, &binding, proposal.id)?;
     let mut rows = Vec::from_iter(before.is_none().then(|| revision_of(proposal)));

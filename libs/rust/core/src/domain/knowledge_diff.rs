@@ -42,6 +42,9 @@ pub(super) fn proposal_difference(
     entry: &entry::Model,
     (versions, limits): (&[version::Model], SpaceLimits),
 ) -> Vec<String> {
+    if child.erased_at.is_some() {
+        return Vec::new();
+    }
     let (mut rows, body_diff) = build_difference(child, entry, versions);
     if let Some((old, new, rule_change)) = body_diff {
         rows.push(diff_body_measured(old, new, rule_change, limits).0);

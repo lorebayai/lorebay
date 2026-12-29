@@ -16,6 +16,7 @@ const verb = z.enum(["answer", "approve", "review", "decide"]);
 const named = z.object({ id, name: z.string() });
 const former = z.boolean().optional();
 const member = named.extend({ former });
+export const knowledgeErasure = z.object({ by: member.optional(), at: time });
 const space = z.object({ id, slug: z.string().min(1), name: z.string() });
 const keyed = z.object({ id, key: z.string() });
 const ref = keyed.extend({ key: z.string().nullable() });
@@ -561,6 +562,7 @@ const requestStepUp = z.object({
 });
 
 const requestKnowledgeProposal = z.object({
+  erased: knowledgeErasure.optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),
   action: z.enum(["create", "change", "delete"]),

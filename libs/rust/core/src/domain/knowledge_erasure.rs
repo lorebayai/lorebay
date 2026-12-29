@@ -258,7 +258,7 @@ impl KnowledgeErasure {
     }
 }
 
-fn replayed_request(
+pub(super) fn replayed_request(
     parent: request::Model,
     siblings: &[proposal::Model],
 ) -> Option<request::ActiveModel> {
@@ -299,14 +299,23 @@ fn replayed_request(
 
 /// Registers source-row cleanup replayed before serving a restored database.
 pub fn knowledge_erasure_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
-    vec![Arc::new(KnowledgeErasureReplay)]
+    vec![
+        Arc::new(KnowledgeErasureReplay::Entry),
+        Arc::new(KnowledgeErasureReplay::Proposal),
+    ]
 }
 
-struct KnowledgeErasureReplay;
+enum KnowledgeErasureReplay {
+    Entry,
+    Proposal,
+}
 
 impl PurgeFunction for KnowledgeErasureReplay {
     fn name(&self) -> &'static str {
-        PART
+        match self {
+            Self::Entry => PART,
+            Self::Proposal => super::knowledge_proposal_erase::PART,
+        }
     }
     fn scope_kind(&self) -> ScopeKind {
         ScopeKind::Record
@@ -342,6 +351,12 @@ impl PurgeFunction for KnowledgeErasureReplay {
         part: &'a Value,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         async move {
+            if matches!(self, Self::Proposal) {
+                let rows: super::knowledge_proposal_erase::ProposalTextErasure =
+                    serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+                rows.apply(tx).await?;
+                return Ok(());
+            }
             let rows: KnowledgeErasure =
                 serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
             rows.settle_requests(tx)

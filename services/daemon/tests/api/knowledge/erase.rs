@@ -230,3 +230,44 @@ async fn assert_missing(server: &Server, owner: &Value, path: &str) {
     )
     .await;
 }
+
+#[tokio::test]
+async fn erase_proposal_route_keeps_decision_and_returns_erasure() {
+    let (server, owner) = setup().await;
+    let pending = proposals::submit(&server, &owner, proposals::creation("Private draft")).await;
+    let request_id = pending["id"].as_str().unwrap();
+    proposals::reject(&server, &owner, request_id).await;
+    let child = &pending["proposals"][0];
+    let path = format!(
+        "{}/knowledge/proposals/{}/text",
+        namespace_space_path("team"),
+        child["id"].as_str().unwrap()
+    );
+    let response = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &path,
+        confirmed(child["proposed_title"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        response.text().await.unwrap()
+    );
+    let read = proposals::read(&server, &owner, request_id).await;
+    assert_eq!(read["proposals"][0]["status"], "rejected");
+    assert!(read["proposals"][0]["erased"]["at"].is_string());
+    let agent = authorize_for(&server, &owner, "Quill").await;
+    let mcp = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":request_id}),
+    )
+    .await;
+    assert!(mcp["say"].as_str().unwrap().contains("Change erased by"));
+    server.stop().await;
+}

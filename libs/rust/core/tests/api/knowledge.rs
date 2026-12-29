@@ -28,6 +28,7 @@ use super::helpers::{
 use super::person_requests::writes::{member, person};
 
 mod erase;
+pub(crate) mod erase_proposal;
 mod rules_limit;
 mod search;
 
@@ -54,11 +55,7 @@ async fn assert_proposal_erasure(fixture: &Fixture) {
     let stored = add_test_comment(fixture, first).await;
     let kept = add_test_comment(fixture, sibling).await;
     let expected = prepare_add(fixture, first).await;
-    let scope = Scope {
-        kind: ScopeKind::Record,
-        id: expected.record_id,
-    };
-    erase_comment_scope(fixture, &scope, expected.space_id, ErasureCause::Erasure).await;
+    erase_proposal::erase_declined(fixture, &ids[0]).await;
     assert_erased_proposal(fixture, first, expected, stored.id).await;
     let sibling_page = list_comments(&fixture.state, &fixture.person, sibling, page())
         .await

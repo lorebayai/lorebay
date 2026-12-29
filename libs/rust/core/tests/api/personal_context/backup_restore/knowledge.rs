@@ -4,9 +4,9 @@ use lorebay_core::{
     ActorChannel, Caller, DeclineReason, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
     KnowledgeMarkTarget, KnowledgeTarget, LibraryState, NewKnowledgeEntry, PersonRequest,
     PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, SubmittedPersonRequest, VersionedKnowledgeTarget, approve_person_request,
-    erase_knowledge, mark_knowledge_up_to_date, not_me_request, read_person_request,
-    reject_person_request, submit_person_requests,
+    PersonRequestTarget, SpaceRole, SubmittedPersonRequest, VersionedKnowledgeTarget,
+    approve_person_request, erase_knowledge, mark_knowledge_up_to_date, not_me_request,
+    read_person_request, reject_person_request, submit_person_requests,
 };
 
 use chrono::{Duration, Utc};
@@ -18,7 +18,9 @@ use uuid::Uuid;
 use super::Snaps;
 use crate::helpers::{Fixture, SPACE, with_postgres, with_sqlite};
 use crate::knowledge::create;
+use crate::knowledge::erase_proposal::erase_text;
 use crate::person_requests::relays::{decline, relay_state};
+use crate::person_requests::writes::{member, person};
 
 #[tokio::test]
 async fn erase_knowledge_keeps_duplicate_decision_after_clearing_relay_references() {
@@ -365,7 +367,8 @@ async fn erase_entry(fix: &Fixture, id: String) {
                 &fix.person,
                 SPACE,
                 EraseKnowledgeInput {
-                    target: KnowledgeTarget::from_reference(id).unwrap(),
+                    target: Some(KnowledgeTarget::from_reference(id).unwrap()),
+                    proposal: None,
                     confirm: true,
                     name: Some("Guide".into()),
                 },
@@ -374,4 +377,72 @@ async fn erase_entry(fix: &Fixture, id: String) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn backup_restore_keeps_proposal_text_erased_when_eraser_is_absent() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    for decided in [false, true] {
+        with_sqlite(async |f, _| restore_proposal_text(f, decided).await).await;
+    }
+}
+
+async fn restore_proposal_text(f: &Fixture, decided: bool) {
+    f.space().await;
+    let (_, mut snaps) = Snaps::setup(f);
+    let pending = submit(
+        f,
+        vec![PersonRequestContent::Create {
+            entry: NewKnowledgeEntry::new(
+                "Private/path".into(),
+                Some("Private title".into()),
+                "Secret summary".into(),
+                "Secret content".into(),
+            )
+            .unwrap(),
+            rationale: Some("Private rationale".into()),
+        }],
+    )
+    .await;
+    let request = &pending.person_request.details.id;
+    if decided {
+        decline(&f.state, &f.person, SPACE, request).await;
+    }
+    let (restored, state) = snaps.take(&f.database).await;
+    if !decided {
+        decline(&f.state, &f.person, SPACE, request).await;
+    }
+    let owner = person(f, "dana").await.unwrap();
+    member(f, "dana", SpaceRole::Owner).await.unwrap();
+    let child = &pending.person_request.details.proposals[0];
+    erase_text(&f.state, &owner, (&child.id, "Private title"))
+        .await
+        .unwrap();
+    assert_eq!(snaps.replay(&restored).await, 1);
+    let after = read_person_request(&state, &f.person, SPACE, request)
+        .await
+        .unwrap();
+    let child = &after.details.proposals[0];
+    assert_eq!(
+        child.status,
+        if decided {
+            PersonRequestStatus::Rejected
+        } else {
+            PersonRequestStatus::Withdrawn
+        }
+    );
+    let erased = child.erased.as_ref().unwrap();
+    assert!(erased.by.is_none());
+    assert!(erased.words().english().starts_with("Change erased ·"));
+    for word in [
+        "Private/path",
+        "Private title",
+        "Secret summary",
+        "Secret content",
+        "Private rationale",
+    ] {
+        assert!(!serde_json::to_string(&after).unwrap().contains(word));
+    }
 }

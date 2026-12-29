@@ -3,9 +3,10 @@ use std::io::{self, IsTerminal, Write};
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::addressing::Space;
 use crate::args::OutputMode;
 use crate::constants::{
-    CLI_CANCELLED, KNOWLEDGE_CONFIRM_MISMATCH, KNOWLEDGE_GROUP, VALIDATION_FAILED,
+    CLI_CANCELLED, CLI_USAGE, KNOWLEDGE_CONFIRM_MISMATCH, KNOWLEDGE_GROUP, VALIDATION_FAILED,
 };
 use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
@@ -14,18 +15,27 @@ use crate::output::Outcome;
 
 pub(super) async fn erase(
     store: &Store,
-    (supplied, entry): (Option<String>, String),
+    (supplied, entry, proposal): (Option<String>, Option<String>, Option<String>),
     name: Option<String>,
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    let (space, entry, _) =
-        super::knowledge::entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
-    let path = space.knowledge_path(&entry, Some("history"))?;
+    let (space, path, entry) = erase_path(store, supplied.as_deref(), entry, proposal).await?;
     let http = Http::new()?;
     let name = if store.agent.is_some() {
         match name {
             Some(name) => name,
-            None => super::knowledge::read(&space, &entry, None).await?.body["name"]
+            None => super::knowledge::read(
+                &space,
+                entry.as_deref().ok_or_else(|| {
+                    Failure::local(
+                        CLI_USAGE,
+                        "Give --name with --proposal when asking for an Approval.",
+                    )
+                })?,
+                None,
+            )
+            .await?
+            .body["name"]
                 .as_str()
                 .ok_or_else(invalid_response)?
                 .to_owned(),
@@ -103,4 +113,23 @@ fn needs_confirmation() -> Failure {
         CLI_CANCELLED,
         "This needs confirming. Run it again with --name <name> --yes.",
     )
+}
+
+async fn erase_path(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: Option<String>,
+    proposal: Option<String>,
+) -> Result<(Space, String, Option<String>)> {
+    if let Some(proposal) = proposal {
+        let (space, id, _) = super::knowledge_proposals::named(store, supplied, &proposal).await?;
+        let path = space.path(&[KNOWLEDGE_GROUP, "proposals", &id, "text"])?;
+        return Ok((space, path, None));
+    }
+    let entry =
+        entry.ok_or_else(|| Failure::local(CLI_USAGE, "Name an entry or give --proposal."))?;
+    let (space, entry, _) =
+        super::knowledge::entry_named(store, supplied, &entry, KNOWLEDGE_GROUP).await?;
+    let path = space.knowledge_path(&entry, Some("history"))?;
+    Ok((space, path, Some(entry)))
 }

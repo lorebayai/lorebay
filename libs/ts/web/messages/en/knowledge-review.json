@@ -52,6 +52,7 @@
     "adminDecidesRule": "An owner or admin decides this Rule change.",
     "viewerCanRead": "Viewers can read this proposal.",
     "erasedTitle": "Change erased by <person>{name}</person> · <when>{date}</when>",
+    "erasedTitleUnknown": "Change erased · <when>{date}</when>",
     "erasedNote": "The proposal’s text, rationale and difference were erased.",
     "reversalBlocked": "The entry changed since, so this can’t be undone here. Edit the entry, or dismiss this.",
     "currentText": "Current text",
