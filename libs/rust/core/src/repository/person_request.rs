@@ -11,7 +11,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
+    Iterable, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -222,6 +222,28 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn block_history_through(
+        &self,
+        (tenant, goal): (Uuid, Uuid),
+        through: Option<DateTimeWithTimeZone>,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Kind.eq("blocked_goal"))
+            .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)));
+        let status = self.status(&query, now).await?;
+        query
+            .select_only()
+            .columns(Column::iter().filter(|c| !matches!(c, Column::Status)))
+            .expr_as(status, Column::Status)
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
             .all(self.connection)
             .await
     }

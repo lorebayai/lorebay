@@ -164,6 +164,12 @@ goal-history-no-round = No round yet
 goal-history-round = Round { $number } · { $headline }
 goal-history-plan = Plan rev { $number } · { $reason } · { $diff }
 goal-history-plan-change = Plan changed: { $diff }
+goal-history-blocked = [qaa] Blocked{ $named ->
+    [yes] { " on " }{ $person }
+   *[no] { "" }
+}: { $needs }
+goal-history-unblocked = [qaa] Block answered by { $actor }: { $answer }
+goal-history-block-withdrawn = [qaa] Block withdrawn: { $reason }
 goal-history-check = C-{ $number } { $before ->
     [claimed_pass] claimed pass
     [failed] failed

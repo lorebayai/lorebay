@@ -55,6 +55,16 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
         assert!(arrivals(f, &f.agent).await.iter().any(|(kind, words)| {
             kind == "goal_answered" && words.contains("Use the team vault")
         }));
+        let history = super::history::history(&f.state, &f.person, Some(1)).await;
+        let events = &history.items[0].events;
+        let id = request.request.id;
+        let events: Vec<_> = events.iter().filter(|e| e.id == id).collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, "blocked");
+        assert_eq!(events[1].kind, "unblocked");
+        assert!(events[0].words.contains(&request.waits_on.name));
+        assert!(events[0].words.contains("Vendor login"));
+        assert!(events[1].words.contains("Use the team vault"));
     })
     .await;
 }

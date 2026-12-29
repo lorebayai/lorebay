@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
@@ -13,12 +13,13 @@ use super::{GoalChapterEvent, Names, api_time};
 use crate::entity::{
     space_goal, space_goal_finding, space_goal_period, space_goal_plan, space_goal_plan_item,
     space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
-    space_goal_update,
+    space_goal_update, space_person_request,
 };
 use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository, GoalPlanRepository,
     GoalPursuitRepository, GoalRoundRepository, GoalSpendReportRepository, GoalUpdateRepository,
+    PersonRequestRepository,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -33,6 +34,7 @@ pub(super) struct Records {
     spend: Vec<space_goal_spend_report::Model>,
     pub(super) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
+    blocks: Vec<space_person_request::Model>,
 }
 
 impl Records {
@@ -40,6 +42,7 @@ impl Records {
         tx: &DatabaseTransaction,
         (goal, terms): (&space_goal::Model, Vec<space_goal_terms::Model>),
         chapters: &[Chapter],
+        now: DateTime<Utc>,
     ) -> Result<Self, GoalError> {
         let through = chapters.first().and_then(|c| c.end);
         let after = chapters.last().and_then(|c| c.after);
@@ -68,23 +71,18 @@ impl Records {
             .build()
             .history_through((goal.tenant_id, goal.id), through)
             .await?;
-        let updates = GoalUpdateRepository::builder()
-            .connection(tx)
-            .build()
-            .for_periods(
-                (goal.tenant_id, goal.id),
-                &chapters
-                    .iter()
-                    .flat_map(|c| c.periods.iter().map(|p| p.id))
-                    .collect::<Vec<_>>(),
-            )
-            .await?;
+        let updates = history_updates(tx, goal, chapters).await?;
         let spend = GoalSpendReportRepository::builder()
             .connection(tx)
             .build()
             .history_through(goal.tenant_id, goal.id, through)
             .await?;
         let checks = check_numbers(tx, goal.id).await?;
+        let blocks = PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .block_history_through((goal.tenant_id, goal.id), through, now)
+            .await?;
         Ok(Self {
             plans,
             items,
@@ -95,6 +93,7 @@ impl Records {
             spend,
             rounds,
             checks,
+            blocks,
         })
     }
 
@@ -107,6 +106,11 @@ impl Records {
             .chain(self.pursuits.iter().map(|r| r.sponsor_person_id))
             .chain(self.updates.iter().map(|r| r.sponsor_person_id))
             .chain(self.rounds.iter().map(|r| r.person_id))
+            .chain(self.blocks.iter().flat_map(|r| {
+                [Some(r.requested_by), r.waits_on, r.decided_by]
+                    .into_iter()
+                    .flatten()
+            }))
             .map(|id| id.to_string())
             .collect()
     }
@@ -151,6 +155,7 @@ impl Records {
         self.terms_events(chapter, names, &mut events);
         self.pursuit_events(chapter, goal, names, &mut events);
         self.update_events(chapter, names, &mut events);
+        self.block_events(chapter, names, &mut events);
         if let Some(period) = chapter.periods.iter().find(|p| p.finish_state.is_some()) {
             finish_event(period, goal, names, &mut events);
         }
@@ -326,6 +331,56 @@ impl Records {
         }
     }
 
+    fn block_events(&self, chapter: &Chapter, names: &Names, events: &mut Vec<GoalChapterEvent>) {
+        for row in &self.blocks {
+            if chapter.contains(row.created_at) {
+                let on = row
+                    .waits_on
+                    .or(row.decided_by.filter(|_| row.status == "resolved"));
+                events.push(event(
+                    "blocked",
+                    (row.id, row.created_at),
+                    names.actor(row.requested_by, row.requester_agent_id),
+                    message!(
+                        messages,
+                        "goal-history-blocked",
+                        named = text(if on.is_some() { "yes" } else { "no" }),
+                        person = text(&on.map(|id| names.person(id)).unwrap_or_default()),
+                        needs = text(row.prompt.as_deref().unwrap_or_default())
+                    )
+                    .english(),
+                ));
+            }
+            if !matches!(row.status.as_str(), "resolved" | "withdrawn") {
+                continue;
+            }
+            let Some(at) = row.decided_at.filter(|at| chapter.contains(*at)) else {
+                continue;
+            };
+            let actor = row
+                .decided_by
+                .map(|id| names.person(id))
+                .unwrap_or_default();
+            let words = if row.status == "resolved" {
+                message!(
+                    messages,
+                    "goal-history-unblocked",
+                    actor = text(&actor),
+                    answer = text(row.resolution_text.as_deref().unwrap_or_default())
+                )
+                .english()
+            } else {
+                message!(
+                    messages,
+                    "goal-history-block-withdrawn",
+                    reason = text(row.reason.as_deref().unwrap_or_default())
+                )
+                .english()
+            };
+            events.push(event("unblocked", (row.id, at), actor, words));
+        }
+    }
+
     pub fn plan_change(&self, chapter: &Chapter) -> String {
         let before = chapter.after.and_then(|at| self.plan_at(Some(at)));
         let after = self.plan_at(chapter.end);
@@ -386,6 +441,24 @@ impl Records {
         }
         totals.into_values().collect()
     }
+}
+
+async fn history_updates(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    chapters: &[Chapter],
+) -> Result<Vec<space_goal_update::Model>, GoalError> {
+    Ok(GoalUpdateRepository::builder()
+        .connection(tx)
+        .build()
+        .for_periods(
+            (goal.tenant_id, goal.id),
+            &chapters
+                .iter()
+                .flat_map(|c| c.periods.iter().map(|p| p.id))
+                .collect::<Vec<_>>(),
+        )
+        .await?)
 }
 
 fn history_plan_ids(plans: &[space_goal_plan::Model], chapters: &[Chapter]) -> Vec<Uuid> {
