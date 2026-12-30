@@ -30,11 +30,12 @@ import { routePath } from "../routes";
 import type { RouteNavigation } from "../shell/route-navigation";
 import { initials } from "../views/people/members/model";
 import type {
+  GoalDecisionStepUpModel,
+  GoalStepUpModel,
+  RequestStepUpModel,
   RuleStepUpAsker,
   RuleStepUpChange,
   RuleStepUpHears,
-  GoalStepUpModel,
-  RequestStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 import { webAddress } from "./address";
 import { call } from "./caller";
@@ -46,6 +47,7 @@ import { pageNamespace, type PageNamespace } from "./namespace";
 import { readSpace } from "./space";
 
 export type {
+  GoalDecisionStepUpModel,
   GoalStepUpModel,
   RequestStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
@@ -218,10 +220,13 @@ async function readRuleStepUpImpl(
     request: resolved.requestId,
   });
 
+  const isGoalDecision =
+    request.kind === "proposal" && request.target?.kind === "goal";
   if (
     !options.allowClosed &&
     !request.step_up &&
-    request.kind !== "achievement"
+    request.kind !== "achievement" &&
+    !isGoalDecision
   )
     return undefined;
 
@@ -230,7 +235,8 @@ async function readRuleStepUpImpl(
   if (
     !options.allowClosed &&
     ruleProposals.length === 0 &&
-    request.kind !== "achievement"
+    request.kind !== "achievement" &&
+    !isGoalDecision
   )
     return undefined;
 
@@ -343,6 +349,7 @@ async function readRuleStepUpImpl(
       requestId: request.id,
       requestKey: request.key,
       status: request.status,
+      reason: request.reason,
       age: fmt.age(
         Math.max(0, (Date.now() - Date.parse(request.created_at)) / 60000),
       ),
@@ -372,6 +379,203 @@ async function readRuleStepUpImpl(
         ? inboxAddress(resolved.namespaceSlug).href
         : undefined,
       canNotYet: hasOp(request.decisions, "not_yet_goal"),
+      resolution: request.resolution,
+      decidedAt: request.decided_at,
+      time: request.decided_at ? fmt.time(request.decided_at) : "",
+      released: [...released],
+      navigation: {
+        permissions: [...record.permissions],
+        restrictedTo,
+        spaces,
+      },
+    };
+  }
+  if (isGoalDecision) {
+    const closed = request.status !== "pending";
+    const stepUpApprove = request.step_up?.decisions.find(
+      (decision) => decision.operation === "approve_goal",
+    );
+    const approveDecision = request.decisions.find(
+      (decision) => decision.operation === "approve_goal",
+    );
+    const declineDecision = request.decisions.find(
+      (decision) => decision.operation === "decline_goal",
+    );
+    if ((!closed && !stepUpApprove) || (closed && !options.allowClosed)) {
+      return {
+        kind: "redirect",
+        href: requestLinkDestination(
+          {
+            id: request.id,
+            namespace: {
+              id: resolved.namespaceId,
+              slug: resolved.namespaceSlug,
+            },
+            space,
+          },
+          new URLSearchParams(),
+        ),
+      };
+    }
+    const goal = request.target?.id;
+    if (!goal) return undefined;
+    const proposal =
+      request.words && "proposals" in request.words
+        ? request.words.proposals[0]
+        : undefined;
+    const isGoalChange =
+      Boolean(proposal && "rationale" in proposal) ||
+      request.resolution?.drops_goal === true;
+    const proposalVersion = request.target?.version ?? 1;
+    const requiresStepUp = Boolean(
+      stepUpApprove?.requires_step_up ?? approveDecision?.requires_step_up,
+    );
+    const canApprove =
+      !closed && Boolean(approveDecision) && Boolean(stepUpApprove);
+    const canDecline = !closed && Boolean(declineDecision);
+    const readOnly = !closed && !canApprove && !canDecline;
+    const isReversal = isGoalChange && request.asker?.kind === "person";
+    const isDrop = closed
+      ? request.resolution?.drops_goal === true
+      : isGoalChange &&
+        proposal !== undefined &&
+        "preview" in proposal &&
+        proposal.preview === null &&
+        !("goal" in proposal && proposal.goal !== undefined);
+    const t = await getTranslations();
+    const asker = askerOf(t, request, viewerPersonId);
+    const fmt = formats(locale, timeZone);
+    const goalKey = request.target?.key ?? undefined;
+    const goalTitle = request.target?.title ?? space.name;
+    const targetHref =
+      isReleased("goal_page", released) && goalKey
+        ? webAddress(
+            host.bases,
+            routePath("goal", {
+              namespace: resolved.namespaceSlug,
+              space: space.slug,
+              key: goalKey,
+            }),
+          ).href
+        : undefined;
+    let review: GoalDecisionStepUpModel["review"];
+    let termsVersion: number | undefined;
+    if (isGoalChange && proposal && "rationale" in proposal) {
+      termsVersion = proposal.base_version;
+      const preview =
+        "preview" in proposal &&
+        proposal.preview &&
+        "goal" in proposal &&
+        proposal.goal &&
+        "terms" in proposal.goal
+          ? {
+              ...proposal.preview,
+              checks: proposal.goal.terms.checks.filter(
+                (
+                  check,
+                ): check is typeof check & {
+                  state: "passed" | "failed" | "claimed_pass" | "not_checked";
+                } => "state" in check && typeof check.state === "string",
+              ),
+            }
+          : null;
+      const proposedBy =
+        !isReversal && request.asker?.kind === "agent"
+          ? {
+              agent: {
+                id: request.asker.id,
+                name: agentName(
+                  t,
+                  request.asker.name,
+                  request.asker.sponsor,
+                  viewerPersonId,
+                ),
+                vendor: request.asker.vendor,
+              },
+              for: request.asker.sponsor,
+              at: request.created_at,
+            }
+          : undefined;
+      review = {
+        kind: "goal",
+        change: {
+          id: goal,
+          title: goalTitle,
+          version: proposalVersion,
+          termsVersion: proposal.base_version,
+          rationale: proposal.rationale,
+          difference: proposal.difference,
+          effects:
+            "effects" in proposal && proposal.effects ? proposal.effects : [],
+          preview,
+          proposed_by: proposedBy,
+          freshSignIn: requiresStepUp,
+        },
+      };
+    } else if (
+      !isGoalChange &&
+      proposal &&
+      "goal" in proposal &&
+      proposal.goal &&
+      "owner" in proposal.goal
+    ) {
+      review = {
+        kind: "goal-terms",
+        owner: proposal.goal.owner,
+        terms: proposal.goal.terms,
+      };
+    }
+    return {
+      kind: isGoalChange ? "goal-change" : "goal-proposal",
+      changes: [],
+      goal,
+      proposalVersion,
+      termsVersion,
+      isDrop,
+      isReversal,
+      requiresStepUp,
+      canApprove,
+      canDecline,
+      readOnly,
+      review,
+      token,
+      namespaceId: resolved.namespaceId,
+      namespaceSlug: resolved.namespaceSlug,
+      spaceId: resolved.spaceId,
+      requestId: request.id,
+      requestKey: request.key,
+      status: request.status,
+      reason: request.reason,
+      age: fmt.age(
+        Math.max(0, (Date.now() - Date.parse(request.created_at)) / 60_000),
+      ),
+      asker,
+      hears:
+        closed || isReversal
+          ? null
+          : hearsOf(
+              request,
+              asker,
+              [
+                {
+                  kind: "unlisted_open",
+                  id: request.id,
+                  title: goalTitle,
+                },
+              ],
+              viewerPersonId,
+            ),
+      opener: request.step_up?.opener ?? null,
+      waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
+      target: {
+        title: goalTitle,
+        href: targetHref,
+        objectKey: goalKey,
+        space: space.name,
+      },
+      inboxHref: isReleased("inbox", released)
+        ? inboxAddress(resolved.namespaceSlug, request.id).href
+        : undefined,
       resolution: request.resolution,
       decidedAt: request.decided_at,
       time: request.decided_at ? fmt.time(request.decided_at) : "",
@@ -524,6 +728,7 @@ async function readRuleStepUpImpl(
     requestId: request.id,
     requestKey: request.key,
     status: request.status,
+    reason: request.reason,
     age: fmt.age(ageMinutes),
     asker,
     hears: hearsOf(request, asker, changes, viewerPersonId),

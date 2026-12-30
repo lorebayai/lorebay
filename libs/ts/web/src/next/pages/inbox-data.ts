@@ -864,6 +864,7 @@ export async function readInboxReview(
       goal.state !== "active" ||
       !exact ||
       !("preview" in exact) ||
+      !Array.isArray(exact.effects) ||
       exact.id !== goal.id ||
       exact.target.id !== goal.id ||
       exact.base_version !== goal.terms?.version ||

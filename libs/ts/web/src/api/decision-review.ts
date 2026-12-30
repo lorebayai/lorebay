@@ -288,6 +288,37 @@ export const requestGoalChange = z.object({
     .optional(),
 });
 
+export const requestClosedGoalChange = z.object({
+  id,
+  target: z.object({ kind: z.literal("goal"), id, key: z.string() }),
+  base_version: positive,
+  rationale: z.string(),
+  difference: lines,
+  effects: lines.nullish(),
+  preview: selectedGoalChange.shape.preview.omit({ checks: true }).nullish(),
+  goal: z
+    .object({
+      id,
+      terms: z.object({
+        checks: z.array(
+          selectedGoalChange.shape.preview.shape.checks.element.extend({ id }),
+        ),
+      }),
+    })
+    .optional(),
+});
+
+export const requestGoalProposal = z.object({
+  id,
+  target: z.object({ kind: z.literal("goal"), id, key: z.string() }),
+  difference: lines.default([]),
+  goal: z.object({
+    id,
+    owner: named,
+    terms: goalTerms,
+  }),
+});
+
 type SelectedGoalChange = z.output<typeof selectedGoalChange>;
 type InboxGoalChange = Omit<
   SelectedGoalChange,

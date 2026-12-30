@@ -814,11 +814,16 @@ export default async function LinkNoticePage() {
         if (ruleStepUp?.kind === "redirect") redirect(ruleStepUp.href);
         if (
           ruleStepUp &&
-          (ruleStepUp.kind === "goal" || ruleStepUp.changes.length > 0)
+          (ruleStepUp.kind === "goal" ||
+            ruleStepUp.kind === "goal-change" ||
+            ruleStepUp.kind === "goal-proposal" ||
+            ruleStepUp.changes.length > 0)
         ) {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
             (ruleStepUp.kind === "goal" ||
+              ruleStepUp.kind === "goal-change" ||
+              ruleStepUp.kind === "goal-proposal" ||
               ruleStepUp.changes.some((item) => item.kind === "open"));
           const normalHref =
             resumed && !isOpenStepUp

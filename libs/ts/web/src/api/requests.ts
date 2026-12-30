@@ -2,7 +2,9 @@ import { z } from "zod";
 
 import {
   goalText,
+  requestClosedGoalChange,
   requestGoalChange,
+  requestGoalProposal,
   requestKnowledgeReview,
   vendor,
 } from "./decision-review";
@@ -557,7 +559,12 @@ const detailWords = z
       z.object({
         erased_at: time.optional(),
         proposals: z.array(
-          z.union([requestKnowledgeReview, requestGoalChange]),
+          z.union([
+            requestKnowledgeReview,
+            requestGoalChange,
+            requestClosedGoalChange,
+            requestGoalProposal,
+          ]),
         ),
       }),
       words,
@@ -816,13 +823,20 @@ export const openPersonRequest = {
 export const createStepUp = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/step-ups",
-  input: z.discriminatedUnion("decision", [
+  input: z.union([
     z.object({
       namespace: z.string().min(1),
       request: z.string().min(1),
       decision: z.literal("approve"),
       proposal: z.string().min(1),
       hash: z.string().min(1),
+      password: z.string().min(1).optional(),
+    }),
+    z.object({
+      namespace: z.string().min(1),
+      request: z.string().min(1),
+      decision: z.literal("approve"),
+      version: z.int().positive(),
       password: z.string().min(1).optional(),
     }),
     z.object({

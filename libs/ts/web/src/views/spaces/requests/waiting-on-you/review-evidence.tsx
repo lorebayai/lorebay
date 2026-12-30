@@ -1830,6 +1830,7 @@ export function GoalProposal({
   headingLevel = 3,
   sheet,
   approved = false,
+  handoffAvailable = false,
 }: {
   /** Heads terms that are already approved. */
   approved?: boolean;
@@ -1838,6 +1839,8 @@ export function GoalProposal({
   sheet?: { why?: ReactNode; claim?: string };
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   showPreview?: boolean;
+  /** Mentions the step-up page only when the link can open it. */
+  handoffAvailable?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -1861,7 +1864,10 @@ export function GoalProposal({
               approved
                 ? "web.requestReview.evidence.goal.approvedTermsTitle"
                 : "web.requestReview.evidence.goal.termsTitle",
-              { version: terms.version },
+              {
+                version: terms.version,
+                showVersion: terms.version >= 2 ? "yes" : "no",
+              },
             ),
           )}
         </Title>
@@ -2076,7 +2082,9 @@ export function GoalProposal({
         <>
           <SheetBand>
             {head}
-            {serverLines && rationale}
+            {serverLines &&
+              !(proposer && sheet.claim !== undefined) &&
+              rationale}
             {fields}
           </SheetBand>
           {!serverLines && change.rationale !== sheet.claim && rationale}
@@ -2122,9 +2130,10 @@ export function GoalProposal({
           </ul>
         </>
       )}
-      {serverLines && change.freshSignIn && (
+      {sheet?.claim === undefined && serverLines && change.freshSignIn && (
         <Notice tone="warning">
           {t("web.requestReview.evidence.goal.freshSignIn", {
+            handoff: handoffAvailable ? "yes" : "no",
             refusal: proposer ? "decline" : "dismiss",
           })}
         </Notice>
@@ -2188,6 +2197,7 @@ export function SelectedReview({
           review={review}
           sheet={sheet}
           headingLevel={headingLevel}
+          handoffAvailable={Boolean(request.stepUpHref)}
         />
       );
     case "goal-terms":
