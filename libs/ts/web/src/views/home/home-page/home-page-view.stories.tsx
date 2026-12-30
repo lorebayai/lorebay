@@ -666,10 +666,12 @@ function HomeAnswerStory({
 }) {
   const session = useSpaceStorySession([]);
   const [hold, setHold] = useState<
-    { state: "held"; optionId: string; optionLabel: string } | undefined
+    | { id: string; state: "held"; optionId: string; optionLabel: string }
+    | undefined
   >(
     initiallyHeld
       ? {
+          id: "01940000-0000-7000-8000-000000000001",
           state: "held",
           optionId: crewAnswer.id,
           optionLabel: crewAnswer.label,
@@ -716,6 +718,7 @@ function HomeAnswerStory({
       );
       if (result.kind !== "held") return false;
       setHold({
+        id: "01940000-0000-7000-8000-000000000002",
         state: "held",
         optionId,
         optionLabel: result.outcome.answer,

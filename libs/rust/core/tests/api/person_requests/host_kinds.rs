@@ -570,6 +570,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
                     reason: Some("No".into()),
                     version: None,
                     quote: None,
+                    held: None,
                 },
             )
             .await

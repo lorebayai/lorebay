@@ -28,6 +28,7 @@ const empty = z.strictObject({});
 
 const history = z
   .object({
+    id,
     deadline: time,
     server_time: time,
   })

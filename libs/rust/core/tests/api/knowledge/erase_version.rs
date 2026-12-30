@@ -781,6 +781,7 @@ async fn submit_and_approve_revised(
                 SPACE,
                 request_id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: proposal_id.clone(),
                     changes: None,
                     rationale: Some("Revised secret rationale".into()),

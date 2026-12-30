@@ -5,9 +5,8 @@ import {
 } from "@lorebay/ui/date-picker";
 import { endOfDay, startOfDay } from "@lorebay/ui/format";
 import type { AuditFilters } from "../../views/people/audit-log/model";
-import { oneOf, pageNumber, words, type Search } from "./query-values";
+import { oneOf, words, type Search } from "./query-values";
 
-const maxAuditPage = 100;
 const isoDayPattern = /^(\d{4})-(\d{2})-(\d{2})$/u;
 const activePresets = [
   "last-7-days",
@@ -25,7 +24,6 @@ export type AuditQuery = {
   range?: DateRangePreset;
   from?: string;
   to?: string;
-  page: number;
 };
 
 function trimmedWord(value: Search[string]): string | undefined {
@@ -59,7 +57,6 @@ export function auditQuery(search: Search): AuditQuery {
     from = undefined;
     to = undefined;
   }
-  const page = pageNumber(search.page);
   return {
     person: trimmedWord(search.person),
     kind: trimmedWord(search.kind),
@@ -67,7 +64,6 @@ export function auditQuery(search: Search): AuditQuery {
     range,
     from,
     to,
-    page: page <= maxAuditPage ? page : 1,
   };
 }
 
@@ -78,7 +74,6 @@ export function auditSearch({
   range,
   from,
   to,
-  page,
 }: AuditQuery): URLSearchParams {
   const params = new URLSearchParams();
   if (person !== undefined) params.set("person", person);
@@ -90,7 +85,6 @@ export function auditSearch({
     if (from !== undefined) params.set("from", from);
     if (to !== undefined) params.set("to", to);
   }
-  if (page > 1) params.set("page", String(page));
   return params;
 }
 

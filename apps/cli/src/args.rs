@@ -334,6 +334,8 @@ pub(crate) enum GoalCommand {
     /// Approve the exact version of a proposed goal.
     Approve {
         #[command(flatten)]
+        edit: GoalEditOptions,
+        #[command(flatten)]
         target: GoalReference,
         #[arg(long)]
         version: Option<i64>,
@@ -501,6 +503,13 @@ pub(crate) struct GoalChange {
         help = "Current terms version; otherwise read and bind it for retries"
     )]
     pub version: Option<i64>,
+    #[command(flatten)]
+    pub edit: GoalEditOptions,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalEditOptions {
     #[arg(long, help = "New title")]
     pub title: Option<String>,
     #[arg(long, help = "New outcome")]
@@ -1442,6 +1451,8 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
+        #[command(flatten)]
+        edit: GoalEditOptions,
         #[arg(
             long,
             help = "Approval version printed by request show for a Knowledge proposal"
@@ -1621,6 +1632,8 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Revise your own pending request, keeping its key.
     Revise {
+        #[command(flatten)]
+        edit: GoalEditOptions,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
@@ -1629,7 +1642,7 @@ pub(crate) enum PersonRequestCommand {
         )]
         person_request: String,
         #[arg(long, help = "UUID of the proposal to revise")]
-        proposal_id: String,
+        proposal_id: Option<String>,
         #[command(flatten)]
         changes: KnowledgeChanges,
         #[arg(

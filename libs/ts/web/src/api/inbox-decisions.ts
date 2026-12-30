@@ -54,9 +54,11 @@ const request = namespace.extend({
 const requestVersion = request.extend({ version });
 const agent = namespace.extend({ agent: id, space: id });
 const answer = z.union([
-  requestVersion.extend({ text }).strict(),
+  requestVersion.extend({ text, held: id.optional() }).strict(),
   requestVersion.extend({ option: z.string(), hold: z.literal(true) }).strict(),
-  requestVersion.extend({ undo: z.literal(true) }).strict(),
+  requestVersion
+    .extend({ undo: z.literal(true), held: id.optional() })
+    .strict(),
 ]);
 const reversal = request.extend({ decision: id });
 const entry = space.extend({ entry: id });
@@ -92,7 +94,7 @@ export const requestWrites = {
   ),
   decline_request: requestWrite(
     "/decline",
-    requestVersion.extend({ reason }).strict(),
+    requestVersion.extend({ reason, held: id.optional() }).strict(),
   ),
   hand_off_request: requestWrite(
     "/hand-off",
@@ -108,9 +110,13 @@ export const requestWrites = {
     z.union([
       reversal.strict(),
       reversal.extend({ hold: z.literal(true) }).strict(),
-      reversal.extend({ undo: z.literal(true) }).strict(),
+      reversal.extend({ undo: z.literal(true), held: id.optional() }).strict(),
       reversal
-        .extend({ confirm: z.literal(true), preview: z.array(z.unknown()) })
+        .extend({
+          confirm: z.literal(true),
+          preview: z.array(z.unknown()),
+          held: id.optional(),
+        })
         .strict(),
     ]),
   ),

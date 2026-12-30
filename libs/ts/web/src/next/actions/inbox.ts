@@ -151,6 +151,7 @@ const intentSchema = z.discriminatedUnion("kind", [
     bound: z.record(z.string(), z.unknown()),
     fields,
     undo: z.boolean().optional(),
+    held: z.uuidv7().optional(),
     deadline: z.string().min(1).optional(),
   }),
   z.strictObject({
@@ -167,6 +168,7 @@ const intentSchema = z.discriminatedUnion("kind", [
     space: requestAddress.shape.space,
     target: notMe,
     phase: z.enum(["preview", "confirm", "hold", "undo"]),
+    held: z.uuidv7().optional(),
     preview: z.array(z.unknown()).optional(),
   }),
 ]);
@@ -808,7 +810,7 @@ async function prepareDecision(
   intent: Extract<InboxIntent, { kind: "decision" }>,
   reader?: string,
 ): Promise<PreparedWrite> {
-  const { request, targetId, operation, bound, fields, undo } = intent;
+  const { request, targetId, operation, bound, fields, undo, held } = intent;
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespaceId, request);
   if (row.state === "resolved") await alreadyDecided(row, reader);
@@ -994,10 +996,10 @@ async function prepareDecision(
           ...base,
           version: bound.version,
           ...(undo
-            ? { undo: true }
+            ? { undo: true, ...(held !== undefined ? { held } : {}) }
             : option !== undefined
               ? { option, hold: true }
-              : { text }),
+              : { text, ...(held !== undefined ? { held } : {}) }),
         }),
       );
     }
@@ -1017,6 +1019,7 @@ async function prepareDecision(
           ...base,
           version: bound.version,
           reason: reason || undefined,
+          ...(held !== undefined ? { held } : {}),
         }),
       );
     case "accept_task":
@@ -1302,9 +1305,16 @@ async function prepareReversal(
       ...(phase === "hold"
         ? { hold: true }
         : phase === "undo"
-          ? { undo: true }
+          ? {
+              undo: true,
+              ...(intent.held !== undefined ? { held: intent.held } : {}),
+            }
           : phase === "confirm"
-            ? { confirm: true, preview }
+            ? {
+                confirm: true,
+                preview,
+                ...(intent.held !== undefined ? { held: intent.held } : {}),
+              }
             : {}),
     }),
   );

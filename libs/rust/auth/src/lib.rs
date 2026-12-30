@@ -48,6 +48,11 @@ pub use domain::{
         mark_close_mailed, operator_act_actors_in, operator_act_reasons_in, read_account_export_in,
         record_export, resolve_account_target, start_account_close,
     },
+    operator_org::{
+        FinishOrgInput, OperatorRecipient, OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook,
+        OrgOwnerHookInput, StartOrgOwnerInput, StartedOrgOwner, finish_org_owner,
+        mark_recipient_mailed, org_owner_done_recipients, start_org_owner,
+    },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,
