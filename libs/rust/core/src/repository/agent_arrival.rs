@@ -238,10 +238,15 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         &self,
         key: AckSessionKey<'_>,
         bounds: (i64, i64),
+        skip_suggestions: bool,
     ) -> Result<(), DbErr> {
         let rows = self.lock_delivery_rows(key, bounds).await?;
-        self.acknowledge_ids(key, &rows.iter().map(|row| row.id).collect::<Vec<_>>())
-            .await
+        let ids: Vec<_> = rows
+            .iter()
+            .filter(|row| !skip_suggestions || row.kind != "suggestion")
+            .map(|row| row.id)
+            .collect();
+        self.acknowledge_ids(key, &ids).await
     }
 
     pub async fn acknowledge_ids(&self, key: AckSessionKey<'_>, ids: &[Uuid]) -> Result<(), DbErr> {

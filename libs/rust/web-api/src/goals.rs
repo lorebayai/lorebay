@@ -87,6 +87,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
         .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
         .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
+            post(writes::edit_review::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
             get(history::history::<S>),
         )
@@ -165,14 +169,14 @@ pub(crate) struct NamespacePath {
 pub(crate) struct GoalPath {
     /// The containing space, with its current slug.
     pub(crate) space: String,
-    /// The goal record at the selected terms version.
+    /// The goal at the selected proposal or terms version.
     pub(crate) goal: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalVersion {
-    /// An earlier terms version to read; omission reads the current version.
+    /// A proposal version while Proposed, otherwise a terms version; omission reads the current version.
     v: Option<i64>,
 }
 
@@ -497,7 +501,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space slug or ID"),
         ("goal" = String, Path, description = "The goal key or ID"),
-        ("v" = Option<i64>, Query, description = "An earlier terms version")),
+        ("v" = Option<i64>, Query, description = "A proposal version while Proposed, otherwise a terms version")),
     responses(
         (status = 200, body = GoalRead),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

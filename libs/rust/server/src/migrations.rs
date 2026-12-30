@@ -51,7 +51,6 @@ pub const OSS_TABLES: &[&str] = &[
     "idempotency_item",
     "idempotency_run",
     "indexed_change",
-    "job_cursor",
     "job_lease",
     "last_look",
     "live_outbox",
@@ -163,6 +162,9 @@ pub const OSS_TABLES: &[&str] = &[
     "space_tenant",
     "space_tenant_slug",
     "token_signing_key",
+    "trim_plan",
+    "trim_plan_version",
+    "trim_run",
 ];
 
 /// Reasons startup refuses a schema before applying any migration.

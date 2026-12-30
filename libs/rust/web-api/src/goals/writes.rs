@@ -232,6 +232,13 @@ enum GoalAction {
 }
 
 impl GoalAction {
+    fn edits(&self) -> Option<lorebay_core::GoalApproval> {
+        match self {
+            Self::Approve(input) if input.edit.has_edits() => Some(input.clone()),
+            _ => None,
+        }
+    }
+
     /// What a keyed write remembers as sent; some routes take no body.
     fn body(&self) -> Result<Option<Value>, ApiProblem> {
         if matches!(self, Self::Join | Self::Reopen) {
@@ -765,6 +772,7 @@ async fn write_goal<S: WebApiState>(
     } else {
         CallTarget::Space(&space)
     };
+    let edit = action.edits();
     let operation = action.operation();
     let call = WriteCall {
         caller: &caller,
@@ -781,7 +789,7 @@ async fn write_goal<S: WebApiState>(
     let written = match write_once(state.library(), call, apply.clone()).await {
         Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
-            record_cli_opener(state, &caller, &wait).await?;
+            record_cli_opener(state, &caller, &wait, edit.as_ref()).await?;
             return applied_response(state, &caller, operation, Applied::Waiting(*wait)).await;
         }
         Ok(value) => value,
@@ -809,7 +817,7 @@ async fn write_goal<S: WebApiState>(
         Written::Repeated(outcome) => recorded_goal(state, &caller, &space, outcome).await?,
     };
     if let Applied::Waiting(wait) = &applied {
-        record_cli_opener(state, &caller, wait).await?;
+        record_cli_opener(state, &caller, wait, edit.as_ref()).await?;
     }
     applied_response(state, &caller, operation, applied).await
 }
@@ -900,6 +908,7 @@ async fn record_cli_opener<S: WebApiState>(
     state: &S,
     caller: &Caller,
     wait: &StepUpWait,
+    edit: Option<&GoalApproval>,
 ) -> Result<(), ApiProblem> {
     if caller.channel == Some(lorebay_core::ActorChannel::Cli)
         && wait.destination.is_some()
@@ -910,6 +919,7 @@ async fn record_cli_opener<S: WebApiState>(
             caller,
             Uuid::parse_str(request_id).map_err(anyhow::Error::from)?,
             None,
+            edit,
         )
         .await?;
     }
@@ -938,6 +948,7 @@ async fn record_relay_opener<S: WebApiState>(
             caller,
             *request_id,
             Some(tool_name),
+            None,
         )
         .await
     {
@@ -1210,6 +1221,36 @@ pub(crate) async fn propose_change<S: WebApiState>(
     ApiJson(input): ApiJson<lorebay_core::ProposedGoalChange>,
 ) -> Result<Response, ApiProblem> {
     write_goal(&state, caller, path, key, GoalAction::ProposeChange(input)).await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review", operation_id = "review_goal_edits",
+    params(("namespace" = String, Path), ("space" = String, Path), ("goal" = String, Path)),
+    request_body = lorebay_core::GoalEditReviewInput,
+    responses(
+        (status = 200, body = lorebay_core::EditReview),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.change_stale; goal.decider_not_allowed; request.already_decided; request.already_withdrawn; request.already_stale", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn edit_review<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    ApiJson(input): ApiJson<lorebay_core::GoalEditReviewInput>,
+) -> Result<Json<lorebay_core::EditReview>, ApiProblem> {
+    Ok(Json(
+        lorebay_core::review_goal_edits(state.library(), &caller, &path.space, &path.goal, input)
+            .await?,
+    ))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer", operation_id = "offer_goal", request_body = GoalOffer,

@@ -114,18 +114,28 @@ pub(crate) enum AgentFileCommand {
         #[arg(value_parser = parse_file_version_selector, help = "Second version")]
         to: i64,
     },
-    /// Permanently delete one file version, with a reason.
+    /// Permanently delete a file version or trim older versions, with a reason.
     Delete {
-        #[arg(long, help = "Space containing the file")]
+        #[arg(long, help = "Space containing the file or versions to trim")]
         space: Option<String>,
-        #[arg(help = "File key, ID, name, address or short link")]
-        file: String,
+        #[arg(
+            required_unless_present = "superseded",
+            conflicts_with = "superseded",
+            help = "File key, ID, name, address or short link"
+        )]
+        file: Option<String>,
         #[arg(
             long,
             value_parser = parse_positive_version,
+            conflicts_with = "superseded",
             help = "Version to delete (required unless the file link names ?v=)"
         )]
         version: Option<i64>,
+        #[arg(
+            long,
+            help = "Trim counted older versions that no check, result or pin holds"
+        )]
+        superseded: bool,
         #[arg(long)]
         reason: String,
         #[arg(long, help = "Confirm after printing the deletion preview")]
@@ -324,6 +334,8 @@ pub(crate) enum GoalCommand {
     /// Approve the exact version of a proposed goal.
     Approve {
         #[command(flatten)]
+        edit: GoalEditOptions,
+        #[command(flatten)]
         target: GoalReference,
         #[arg(long)]
         version: Option<i64>,
@@ -500,6 +512,13 @@ pub(crate) struct GoalChange {
         help = "Current terms version; otherwise read and bind it for retries"
     )]
     pub version: Option<i64>,
+    #[command(flatten)]
+    pub edit: GoalEditOptions,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalEditOptions {
     #[arg(long, help = "New title")]
     pub title: Option<String>,
     #[arg(long, help = "New outcome")]
@@ -1441,6 +1460,8 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
+        #[command(flatten)]
+        edit: GoalEditOptions,
         #[arg(
             long,
             help = "Approval version printed by request show for a Knowledge proposal"
@@ -1620,6 +1641,8 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Revise your own pending request, keeping its key.
     Revise {
+        #[command(flatten)]
+        edit: GoalEditOptions,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
@@ -1628,7 +1651,7 @@ pub(crate) enum PersonRequestCommand {
         )]
         person_request: String,
         #[arg(long, help = "UUID of the proposal to revise")]
-        proposal_id: String,
+        proposal_id: Option<String>,
         #[command(flatten)]
         changes: KnowledgeChanges,
         #[arg(
@@ -2117,6 +2140,15 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
+    /// Record that a picked-up suggestion was addressed by a checkpoint or result decision.
+    Address {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
+        #[arg(long, value_name = "ID", help = "Checkpoint or result decision ID")]
+        by: String,
+    },
     /// Ask the sponsor of a working or failed task's agent a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
@@ -2173,6 +2205,16 @@ pub(crate) enum TaskCommand {
             help = "Latest review revision you read (defaults to 0)"
         )]
         after: i64,
+    },
+    /// Decline a picked-up suggestion with a reason.
+    #[command(name = "decline-suggestion")]
+    DeclineSuggestion {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
+        #[arg(long, help = "Why the suggestion wasn't taken up")]
+        reason: String,
     },
     /// Finish a task you hold, with a result headline or failure reason.
     Finish(TaskFinishOptions),
@@ -2284,6 +2326,13 @@ pub(crate) enum TaskCommand {
             help = "Result version; defaults to the latest version"
         )]
         version: Option<i64>,
+    },
+    /// Withdraw an unpicked-up suggestion you or your agent sent.
+    Withdraw {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
     },
 }
 

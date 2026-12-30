@@ -20,6 +20,7 @@ use crate::output::{Outcome, Table};
 use crate::writes::WriteKey;
 
 use super::context::confirm_or_preview;
+use super::person_remove::many;
 use super::{Listing, api_path, list_page};
 
 pub(super) async fn run(
@@ -220,13 +221,14 @@ fn print_list(preview: &Value, (mode, yes): (OutputMode, bool), agent_verb: &str
         let line = if let Some(line) = item.as_str() {
             line.to_owned()
         } else if item["kind"] == "agent" {
+            let count = |field: &str| item[field].as_u64().unwrap_or_default();
             format!(
-                "Agent {}{agent_verb}: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+                "Agent {}{agent_verb}: {} released, {} canceled, {} returned, {} withdrawn.",
                 item["agent_name"].as_str().unwrap_or_default(),
-                item["goals_released"],
-                item["tasks_canceled"],
-                item["planned_tasks_returned"],
-                item["requests_withdrawn"]
+                many(count("goals_released"), "goal"),
+                many(count("tasks_canceled"), "task"),
+                many(count("planned_tasks_returned"), "planned task"),
+                many(count("requests_withdrawn"), "request"),
             )
         } else if item["kind"] == "goal" {
             format!(
