@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
 use lorebay_messages::message;
-use sea_orm::{DbErr, Set};
+use sea_orm::{ActiveValue, DbErr, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -41,6 +41,7 @@ pub(super) struct HealthFacts<'a> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Derived {
     pub rules: Vec<HealthRule>,
+    pub ready: bool,
     pub fallback: Option<GoalHealthValue>,
     pub due_at: Option<DateTime<Utc>>,
 }
@@ -50,17 +51,38 @@ pub(super) struct Derived {
 pub(super) enum HealthRule {
     Blocked,
     CheckFailed { number: i64, at: DateTime<Utc> },
+    FailedInRow { number: i64 },
+    NoCheckPassed,
     NoPursuer,
     OverBudget,
     PastDeadline,
+    QuestionWaiting { request: Uuid },
+    SilentPursuer,
+    SpendAhead,
     UpdateMissing,
 }
 
 impl HealthRule {
+    pub(super) const fn waits_for_first_due(self) -> bool {
+        matches!(
+            self,
+            Self::FailedInRow { .. }
+                | Self::NoCheckPassed
+                | Self::QuestionWaiting { .. }
+                | Self::SilentPursuer
+                | Self::SpendAhead
+        )
+    }
+
     pub(super) const fn health(self) -> GoalHealthValue {
         match self {
             Self::Blocked => GoalHealthValue::BlockedGoal,
-            Self::NoPursuer => GoalHealthValue::AtRisk,
+            Self::FailedInRow { .. }
+            | Self::NoCheckPassed
+            | Self::QuestionWaiting { .. }
+            | Self::SilentPursuer
+            | Self::SpendAhead
+            | Self::NoPursuer => GoalHealthValue::AtRisk,
             Self::UpdateMissing => GoalHealthValue::UpdateMissing,
             Self::CheckFailed { .. } | Self::OverBudget | Self::PastDeadline => {
                 GoalHealthValue::OffTrack
@@ -77,7 +99,12 @@ impl HealthRule {
             ),
             Self::Blocked => String::new(),
             Self::NoPursuer => format!("No agent is working on {key}"),
-            Self::OverBudget => String::new(),
+            Self::FailedInRow { .. }
+            | Self::NoCheckPassed
+            | Self::QuestionWaiting { .. }
+            | Self::SilentPursuer
+            | Self::SpendAhead
+            | Self::OverBudget => String::new(),
             Self::UpdateMissing => message!(messages, "goal-health-update-missing").english(),
             Self::PastDeadline => format!(
                 "{} d past deadline",
@@ -131,6 +158,7 @@ pub(super) fn derive(
         }
     }
     Derived {
+        ready: false,
         fallback: None,
         rules,
         due_at: pending.into_iter().min(),
@@ -173,6 +201,7 @@ impl Derived {
     pub(super) fn health(&self) -> Option<String> {
         self.rules
             .iter()
+            .filter(|rule| self.ready || !rule.waits_for_first_due())
             .map(|rule| rule.health())
             .chain(self.fallback)
             .max_by_key(|health| health.severity())
@@ -203,7 +232,11 @@ pub(super) fn apply(
         let operation = write
             .current_operation()
             .context("Missing goal operation")?;
-        record_change(write, operation, before, &derived);
+        let after_state = match &row.state {
+            ActiveValue::Set(state) | ActiveValue::Unchanged(state) => state,
+            ActiveValue::NotSet => &before.state,
+        };
+        record_change(write, operation, before, after_state, &derived);
     }
     Ok(changed)
 }
@@ -213,6 +246,7 @@ pub(super) fn record_change(
     write: &mut Write<'_>,
     operation: WriteOperation,
     before: &space_goal::Model,
+    after_state: &str,
     derived: &Derived,
 ) {
     let refs = Refs::builder()
@@ -240,15 +274,7 @@ pub(super) fn record_change(
     if !failed.is_empty() {
         metadata.insert("failed_checks".into(), json!(failed));
     }
-    // Only active goals notify health changes; ending, returning to proposed, or activating/reactivating one does not.
-    if before.state == "active"
-        && !matches!(
-            operation,
-            WriteOperation::BlockGoal
-                | WriteOperation::ConfirmGoal
-                | WriteOperation::DropGoal
-                | WriteOperation::NotMeRequest
-        )
+    if before.state == "active" && after_state == "active" && operation != WriteOperation::BlockGoal
     {
         metadata.insert("recipients".into(), json!([before.owner_person_id]));
     }
@@ -268,6 +294,8 @@ pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct LoadedFacts {
     terms: HashMap<Uuid, space_goal_terms::Model>,
+    inputs: super::health_inputs::RuleInputs,
+    settings: crate::TaskSettings,
     reset_times: HashMap<Uuid, DateTime<chrono::FixedOffset>>,
     standings: HashMap<Uuid, Vec<CheckStanding>>,
     waiting: BTreeSet<Uuid>,
@@ -313,6 +341,12 @@ impl LoadedFacts {
             ),
             at,
         );
+        self.inputs.apply(
+            (row, terms, latest.filter(|p| p.ended_at.is_none())),
+            self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
+            (at.0, &self.settings),
+            &mut derived,
+        );
         apply_periods(
             (
                 self.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
@@ -350,6 +384,7 @@ pub(super) fn apply_periods(
                 && u.stopped_reason.is_none()
         });
         let ready = active.first().is_some_and(|p| p.due_at <= now);
+        derived.ready = ready;
         derived.fallback = update
             .and_then(|u| super::words::enum_value(&u.health).ok())
             .or(ready.then_some(GoalHealthValue::OnTrack));
@@ -406,15 +441,7 @@ pub(super) async fn load_facts(
         standings.entry(check.goal_id).or_default().push(check);
     }
     let totals = load_spend_totals(tx, goals).await?;
-    let mut periods = HashMap::<_, Vec<_>>::new();
-    for period in crate::repository::GoalPeriodRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goals(&ids)
-        .await?
-    {
-        periods.entry(period.goal_id).or_default().push(period);
-    }
+    let periods = load_goal_periods(tx, &ids).await?;
     let updates = crate::repository::GoalUpdateRepository::builder()
         .connection(tx)
         .build()
@@ -424,12 +451,10 @@ pub(super) async fn load_facts(
         .map(|u| (u.goal_id, u))
         .collect();
     let reset_times = check_reset_times(tx, &pairs).await?;
-    let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
-    let requests = PersonRequestRepository::builder().connection(tx).build();
-    let blocks = requests.open_blocks(&ids, now).await?;
-    let rests = super::requests::block_rest_until(&blocks)?;
-    let blocked = blocks.iter().map(|row| row.goal_id).collect();
+    let (rests, blocked) = load_goal_blocks(write, &ids).await?;
     Ok(LoadedFacts {
+        inputs: super::health_inputs::RuleInputs::load((tx, write.state()), goals).await?,
+        settings: write.task_settings().clone(),
         rests,
         blocked,
         periods,
@@ -440,6 +465,36 @@ pub(super) async fn load_facts(
         totals,
         waiting: super::confirmation::waiting_goals(write, goals).await?,
     })
+}
+
+async fn load_goal_periods(
+    tx: &sea_orm::DatabaseTransaction,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<space_goal_period::Model>>, DbErr> {
+    let mut periods = HashMap::<_, Vec<_>>::new();
+    for period in crate::repository::GoalPeriodRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(ids)
+        .await?
+    {
+        periods.entry(period.goal_id).or_default().push(period);
+    }
+    Ok(periods)
+}
+
+async fn load_goal_blocks(
+    write: &Write<'_>,
+    ids: &[Uuid],
+) -> Result<(HashMap<Uuid, DateTime<Utc>>, BTreeSet<Uuid>), DbErr> {
+    let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let blocks = requests.open_blocks(ids, now).await?;
+    let rests = super::requests::block_rest_until(&blocks)?;
+    let blocked = blocks.iter().map(|row| row.goal_id).collect();
+    Ok((rests, blocked))
 }
 
 /// Loads the latest `made_at` among terms versions that changed any check in the goal's history.
@@ -493,4 +548,14 @@ async fn load_spend_totals(
         }
     }
     Ok(totals)
+}
+
+pub(super) fn reason_rule(
+    rules: &[HealthRule],
+    health: Option<&str>,
+    ready: bool,
+) -> Option<usize> {
+    rules
+        .iter()
+        .position(|r| Some(r.health().as_str()) == health && (ready || !r.waits_for_first_due()))
 }

@@ -2306,6 +2306,7 @@ pub async fn assert_cli_ended_http(
                 CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
                 CliSignInEndReason::Removed => "ended because you were removed from this org",
                 CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                CliSignInEndReason::Restored => "was put back to an earlier time",
                 CliSignInEndReason::SignedOut => "was signed out",
                 CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
                 CliSignInEndReason::Unused => &unused,

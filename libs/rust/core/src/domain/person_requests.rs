@@ -838,7 +838,7 @@ fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest, settings: &L
     }
 }
 
-fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
+pub(super) fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
     match error {
         PersonRequestError::Access(error) => KnowledgeError::Access(error),
         PersonRequestError::Caller(error) => KnowledgeError::Caller(error),
@@ -957,6 +957,7 @@ async fn prepare_batches(
 ) -> Result<Vec<PreparedBatch>, PersonRequestError> {
     let settled = held_void_entries(write, caller, task_id).await?;
     let entries = lock_targets(write.transaction(), space, &contents, &settled).await?;
+    refuse_deleted_delete_targets(write, caller, &contents, &entries).await?;
     let snapshots = proposal_snapshots(write, operation, &contents, &entries).await?;
     let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let mut contents = contents.into_iter();
@@ -987,6 +988,30 @@ async fn prepare_batches(
         );
     }
     Ok(batches)
+}
+
+async fn refuse_deleted_delete_targets(
+    write: &Write<'_>,
+    caller: &Caller,
+    contents: &[PersonRequestContent],
+    entries: &[entry::Model],
+) -> Result<(), PersonRequestError> {
+    for content in contents {
+        if let PersonRequestContent::Delete { target, .. } = content
+            && let Ok(entry) = target_entry(&target.target, entries)
+            && entry.deleted_at.is_some()
+        {
+            return Err(super::knowledge::entry_removed_error(
+                write.state(),
+                write.transaction(),
+                caller,
+                entry,
+            )
+            .await
+            .into());
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn persist_batches(
@@ -1671,6 +1696,8 @@ async fn proposed_model(
     let (new_display_name, clear_display_name) = proposal_display_name(changes.display_name);
     Ok(proposal::Model {
         id: primary_key(),
+        erased_by: None,
+        erased_at: None,
         tenant_id: parent.tenant_id,
         space_id: parent
             .space_id

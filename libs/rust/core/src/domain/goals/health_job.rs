@@ -145,7 +145,13 @@ async fn refresh_health(
         .await?;
     super::update_reads::capture(write, &updated, now).await?;
     if row.health != derived.health() {
-        health::record_change(write, WriteOperation::ChangeGoalHealth, &row, &derived);
+        health::record_change(
+            write,
+            WriteOperation::ChangeGoalHealth,
+            &row,
+            &updated.state,
+            &derived,
+        );
     } else {
         write.finish_without_record();
     }

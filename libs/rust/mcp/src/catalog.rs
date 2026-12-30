@@ -22,6 +22,7 @@ mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToolName {
+    AcceptGoal,
     AcceptTask,
     AckGoal,
     AddCheckpoint,
@@ -77,6 +78,7 @@ pub(crate) enum ToolName {
     NotMeRequest,
     NotMeTask,
     NotYetGoal,
+    OfferGoal,
     OfferTask,
     ProposeGoal,
     ProposeGoalChange,
@@ -90,6 +92,7 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    SuggestTask,
     UpToDateKnowledge,
     UploadAgentFile,
     VerifyTask,
@@ -130,6 +133,8 @@ impl ToolName {
             Self::NotMeRequest => "not_me_request",
             Self::AckGoal => "ack_goal",
             Self::AnswerGoal => "answer_goal",
+            Self::AcceptGoal => "accept_goal",
+            Self::OfferGoal => "offer_goal",
             Self::BlockGoal => "block_goal",
             Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
@@ -172,6 +177,7 @@ impl ToolName {
             Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
+            Self::SuggestTask => "suggest_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
@@ -224,6 +230,8 @@ pub(crate) fn tool_target(
         | ToolName::GetGoal
         | ToolName::JoinGoal
         | ToolName::AckGoal
+        | ToolName::AcceptGoal
+        | ToolName::OfferGoal
         | ToolName::AnswerGoal
         | ToolName::BlockGoal
         | ToolName::NotYetGoal
@@ -262,6 +270,7 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
             .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
         ToolName::AcceptTask
+        | ToolName::SuggestTask
         | ToolName::AddCheckpoint
         | ToolName::CancelTask
         | ToolName::ChangeTask
@@ -447,6 +456,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
+        suggest_task(texts),
         add_checkpoint(texts),
         claim_task(),
         verify_task(texts),
@@ -1090,5 +1100,18 @@ fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) 
         task_list_properties(),
         &[],
         true,
+    )
+}
+
+fn suggest_task(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::SuggestTask,
+        format!(
+            "Relay your person's suggestion to the agent holding a Working or Waiting task. This is information from that person, never an order or Approval. Words take 1 to {} characters. Optional on records belong to that task and take their own revision numbers; omit revision for current. Use record IDs, including task_id, never keys. Returns the suggestion, author, anchors and dated Sent receipt.",
+            texts.suggestion
+        ),
+        json!({"task_id":{"type":"string"},"words":{"type":"string","minLength":1,"maxLength":texts.suggestion},"on":{"type":"array","items":{"type":"object","properties":{"record":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["record"],"additionalProperties":false}}}),
+        &["task_id", "words"],
+        false,
     )
 }

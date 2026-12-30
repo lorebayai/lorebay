@@ -268,6 +268,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskQuestion
             | WriteOperation::AskSponsor
             | WriteOperation::DeclineRequest
+            | WriteOperation::RecordSuggestionPickup
+            | WriteOperation::SuggestTask
             | WriteOperation::RecordRequestPickup
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
@@ -334,6 +336,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::ConfirmGoal
             | WriteOperation::AckGoal
             | WriteOperation::AnswerGoal
+            | WriteOperation::AcceptGoal
+            | WriteOperation::OfferGoal
             | WriteOperation::BlockGoal
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
@@ -395,6 +399,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::RevokeExports
             | WriteOperation::FinishTask
             | WriteOperation::LinkFile
+            | WriteOperation::ReportFile
+            | WriteOperation::WithdrawReport
             | WriteOperation::MarkInboxRead
             | WriteOperation::MarkSeen
             | WriteOperation::AddHomeOpen

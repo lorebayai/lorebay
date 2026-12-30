@@ -11,14 +11,47 @@
   background: var(--color-surface-raised);
 }
 
+.paneCard[data-has-top-bar] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md) 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .paneBody,
 .decisionFoot {
   min-width: 0;
-  padding: var(--space-lg) var(--sheet-pad);
+  padding-inline: var(--sheet-pad);
+}
+
+.paneBody {
+  padding-block: var(--request-pane-top-padding) var(--space-lg);
+}
+
+.paneBody > *,
+.decisionFoot > * {
+  inline-size: min(var(--request-pane-column-width), 100%);
+  margin-inline: auto;
 }
 
 .decisionFoot {
   padding-block: var(--space-md);
+  max-block-size: min(45dvh, var(--request-pane-foot-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.paneCard[data-unified] .decisionFoot {
+  border-block-start: 0;
+  padding-block-start: 0;
 }
 
 @media (width <= 640px) {
@@ -104,6 +137,20 @@
   min-inline-size: 0;
 }
 
+.phonePaneStart {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.phonePanePosition {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .phonePaneKey {
   flex: none;
   padding-inline-end: var(--space-xs);
@@ -123,12 +170,23 @@
   --sheet-pad: var(--focused-page-sheet-phone-padding);
 
   border-radius: 0;
-  border-inline: 0;
+  border: 0;
+  background: var(--color-surface);
+}
+
+.phonePaneBody .paneCard .decisionFoot {
+  border-block-start: 0;
+  background: var(--color-surface);
 }
 
 .phonePaneBody .paneBody,
 .phonePaneBody .decisionFoot {
   padding: var(--space-md) var(--sheet-pad);
+}
+
+.phonePaneBody .paneBody:has(> [data-question-center]),
+.phonePaneBody .paneBody:has(> [data-phone-answered-center]) {
+  align-content: center;
 }
 
 .phonePaneBody .paneBody:last-child {
@@ -154,7 +212,10 @@
   white-space: normal;
 }
 
-.phonePaneBody .decisionFoot [data-request-held] button {
+.phonePaneBody
+  .decisionFoot
+  [data-request-held]:not([data-phone-answered-foot])
+  button {
   inline-size: auto;
   min-block-size: var(--space-target-touch);
   padding-block: 0;
@@ -176,6 +237,8 @@
 .phonePaneBody .paneCard[data-flow] .decisionFoot {
   border-block-start: 0;
   padding-block-start: 0;
+  max-block-size: none;
+  overflow-y: visible;
 }
 
 .phonePaneBody .paneCard {
@@ -185,14 +248,14 @@
 }
 
 @media (height < 30rem) {
-  .paneCard,
-  .phonePaneBody .paneCard {
+  .paneCard:not(:has([data-request-held], [data-closed-card])),
+  .phonePaneBody .paneCard:not(:has([data-request-held], [data-closed-card])) {
     display: block;
     overflow: auto;
     overscroll-behavior: contain;
   }
 
-  .paneCard .paneBody {
+  .paneCard:not(:has([data-request-held], [data-closed-card])) .paneBody {
     overflow: visible;
   }
 }
@@ -203,6 +266,30 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+
+[data-outcome][data-tone="success"].outcome {
+  background: var(--color-success-subtle);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .paneCard {
+    animation: pane-fade var(--duration-fast) var(--easing-out);
+  }
+}
+
+:global(:root[data-motion="reduce"]) .paneCard {
+  animation: none;
+}
+
+@keyframes pane-fade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .outcome button {

@@ -4,7 +4,13 @@ The Editor screen's text wireframes, one state per heading. [Knowledge screens](
 
 ## Editor
 
-Contributors can change the title, summary, folder, kind and Markdown body. Their submit opens the difference and Preview as approved before sending the proposal.
+Contributors can change the title, summary, folder, kind and Markdown body.
+The title is editable in the colored cover. In one sentence sits directly
+below it, followed by Folder, a row of formatting tools, and a Markdown
+field that grows with the text. The cover's options hold Kind, Preview,
+and the available attachment and review date actions.
+Send for approval opens the difference and Preview as approved before
+sending the proposal.
 
 Stories in Storybook
 
@@ -53,12 +59,16 @@ Stories in Storybook
 
 ## Editor on a phone
 
-The editor fills the screen with Back and the entry's title in the header.
-Folder shows its folder or "Choose a folder", and Summary sits above a
-labeled field. The body keeps its visible label and Markdown hint with the same Write and
-Preview tools. Cancel and Publish (or Ask for approval) sit side by side in a
-single row at the foot, and contributor, rule, and restriction notes sit in the
-scrolling body above it. Confirmations open over the editor.
+The editor fills the screen with Close and the editable title in the
+colored cover. In one sentence comes first. For a new entry, Folder shows
+its folder or "Choose a folder". For an existing entry, Folder sits in
+the cover's options along with formatting tools and Preview. Publish or
+Send for approval sits at the foot. Contributor, rule, and
+restriction notes sit in the scrolling body above it. Confirmations open
+over the editor.
+
+Choosing New folder in an existing entry's options closes the sheet and
+focuses New folder name in the form.
 
 Stories in Storybook
 

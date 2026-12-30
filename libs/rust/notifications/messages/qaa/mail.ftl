@@ -18,9 +18,11 @@ notifications-confirm-link-once = [qaa] This link works once, until { $until }, 
 notifications-confirm-link-sign-in = [qaa] Sign in to Lorebay first.
 notifications-confirm-link-join = [qaa] Join { $org }
 
-notifications-relayed-decision =
+notifications-relayed-decision = [qaa]
     { $agent } recorded your { $operation ->
-        [ack_goal] [qaa] acknowledgment
+        [ack_goal] acknowledgment
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
@@ -42,9 +44,11 @@ notifications-relayed-decision =
        *[false] { "" }
     }
 
-notifications-relay-entry-decision =
+notifications-relay-entry-decision = [qaa]
     Your { $operation ->
-        [ack_goal] [qaa] acknowledgment
+        [ack_goal] acknowledgment
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
@@ -65,3 +69,5 @@ notifications-relay-entry-decision =
         [true] { " " }(taken back)
        *[false] { "" }
     }.
+
+notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }, who no longer owns the goal.

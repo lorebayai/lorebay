@@ -29,6 +29,7 @@ import {
   useStoryRevision,
 } from "../../../../sample/story-revision";
 import type {
+  ClosedQuestion,
   DecisionDetails,
   HeldPick,
   Outcome,
@@ -54,6 +55,7 @@ function InteractiveFocusedRequest({
   initialReceipt,
   initialHoldMs,
   initialRecovery,
+  closeWith,
   relayedNotMe = false,
   allowedVerbs = ["Answered", "Approved", "Declined"],
   revision,
@@ -66,6 +68,8 @@ function InteractiveFocusedRequest({
   initialReceipt?: Receipt;
   initialHoldMs?: number;
   initialRecovery?: RecoverySample;
+  /** Closes the question after the story types an answer. */
+  closeWith?: ClosedQuestion;
   relayedNotMe?: boolean;
   allowedVerbs?: readonly string[];
   /** What the request reads once the story's play revises it. */
@@ -126,6 +130,7 @@ function InteractiveFocusedRequest({
     <FocusedRequestView
       {...props}
       request={(revised && revision) || props.request}
+      closedQuestion={revised && closeWith ? closeWith : props.closedQuestion}
       open={props.open ?? open}
       onClose={() => {
         setOpen(false);
@@ -426,6 +431,139 @@ export const StalePagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
+  const canvas = within(canvasElement);
+  if (phone) {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /More answers/i }),
+    );
+  }
+  const body = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await body.findByRole("button", { name: /Write another answer/i }),
+  );
+  await userEvent.type(
+    await body.findByRole("textbox"),
+    focusedRecoverySample.unsentText,
+  );
+  reviseInStory();
+}
+
+export const ClosedWithdrawnNamed: Story = {
+  name: "Question closed while open · withdrawn by asker",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "withdrawn", asker: focusedHarbor.actor.name },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText(/Harbor withdrew this question\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+    await expect(
+      canvas.queryByRole("button", { name: "Try again" }),
+    ).toBeNull();
+  },
+};
+
+export const ClosedWithdrawnNamedPhone: Story = {
+  name: "Phone · question closed while open, withdrawn by asker",
+  args: { ...ClosedWithdrawnNamed.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, true);
+    await expect(
+      await canvas.findByText(/Harbor withdrew this question\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
+};
+
+export const ClosedStale: Story = {
+  name: "Question closed while open · no longer needed",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "stale" },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText("This isn’t needed any more."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+};
+
+export const ClosedDecided: Story = {
+  name: "Question closed while open · already answered",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "decided" },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText(/This question was already answered\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+};
+
+export const ClosedNoAccess: Story = {
+  name: "Question closed while open · access refused",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "no-access" },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText(/You don’t have access\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText(focusedStandaloneQuestion.question),
+    ).toBeNull();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+};
+
+export const ClosedNoAccessPhone: Story = {
+  name: "Phone · question closed while open, access refused",
+  args: { ...ClosedNoAccess.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, true);
+    await expect(
+      await canvas.findByText(/You don’t have access\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText(focusedStandaloneQuestion.question),
+    ).toBeNull();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
+};
+
 export const RecoveryPage: Story = {
   name: "Standalone request page · retry recovery",
   args: {
@@ -603,8 +741,10 @@ export const KnowledgeReopened: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.getByText(/Taken back by/)).toBeVisible();
+    const showRest = await page.findByRole("button", { name: "Show the rest" });
+    await userEvent.click(showRest);
     await expect(
-      page.getByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve" }),
     ).toBeEnabled();
   },
 };
@@ -652,7 +792,7 @@ export const KnowledgeRevisedWhileOpen: Story = {
     });
     await expect(page.getByText(/when finance approves/)).toBeInTheDocument();
     await expect(
-      await page.findByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve" }),
     ).toBeDisabled();
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();
@@ -691,8 +831,9 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
   },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const triggers = await page.findAllByRole("button", { name: "Decline…" });
-    const batchTrigger = triggers.at(-1);
+    const batchTrigger = canvasElement.ownerDocument.querySelector<HTMLElement>(
+      "[data-decline-remaining]",
+    );
     if (!batchTrigger) throw new Error("No batch Decline button found");
     await userEvent.click(batchTrigger);
     const dialog = within(await page.findByRole("dialog"));
@@ -708,7 +849,7 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();
     await expect(
-      (await page.findAllByRole("button", { name: "Decline…" })).at(-1),
+      canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
   },
 };

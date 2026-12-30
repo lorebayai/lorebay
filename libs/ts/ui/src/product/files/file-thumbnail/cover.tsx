@@ -1,4 +1,4 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Film, Image } from "lucide-react";
 import { Icon } from "../../../icon";
 import styles from "./cover.module.css";
 
@@ -103,8 +103,8 @@ function ObjectView({ file }: { file: FileCoverPreview }) {
       return file.image ? (
         <img className={styles.media} src={file.image} alt="" />
       ) : (
-        <span className={styles.page}>
-          <Lines />
+        <span className={styles.mediaPlaceholder}>
+          <Icon icon={Image} />
         </span>
       );
     case "video":
@@ -113,8 +113,8 @@ function ObjectView({ file }: { file: FileCoverPreview }) {
           {file.image ? (
             <img className={styles.media} src={file.image} alt="" />
           ) : (
-            <span className={styles.page}>
-              <Lines />
+            <span className={styles.mediaPlaceholder}>
+              <Icon icon={Film} />
             </span>
           )}
           <span className={styles.play} />

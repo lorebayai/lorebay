@@ -475,6 +475,8 @@ async fn single_org_preview(
     });
     let passing = render_passing_requests(&departure);
     let withdrawn = render_withdrawn_requests(&departure);
+    let passing_goals = render_passing_goals(&departure);
+    let space_owners = render_space_owners(&departure);
     Ok(record(
         "org",
         [
@@ -486,6 +488,8 @@ async fn single_org_preview(
             ("stays_as_former_member", json!(true)),
             ("passing_requests", json!(passing)),
             ("withdrawn_requests", json!(withdrawn)),
+            ("passing_goals", json!(passing_goals)),
+            ("space_owners", json!(space_owners)),
             ("agents", json!(agents)),
             ("private_work", json!(private_work)),
         ],
@@ -543,6 +547,51 @@ fn render_withdrawn_requests(departure: &PersonDeparturePreview) -> Vec<Value> {
                 "space_id": group.space_id,
                 "space_name": group.space_name,
                 "count": group.count,
+            })
+        })
+        .collect()
+}
+
+fn render_passing_goals(departure: &PersonDeparturePreview) -> Vec<Value> {
+    departure
+        .passing_goals
+        .iter()
+        .map(|goal| {
+            json!({
+                "space_id": goal.space_id,
+                "space_name": goal.space_name,
+                "goal_id": goal.goal_id,
+                "key": goal.key,
+                "title": goal.title,
+                "recipient": {
+                    "id": goal.recipient.id,
+                    "username": goal.recipient.username,
+                    "name": goal.recipient.name,
+                },
+            })
+        })
+        .collect()
+}
+
+fn render_space_owners(departure: &PersonDeparturePreview) -> Vec<Value> {
+    departure
+        .space_owners
+        .iter()
+        .map(|space| {
+            let owners: Vec<_> = space
+                .owners
+                .iter()
+                .map(|person| {
+                    json!({ "id": person.id, "username": person.username, "name": person.name })
+                })
+                .collect();
+            json!({
+                "space_id": space.space_id,
+                "space_name": space.space_name,
+                "private": space.private,
+                "gains_access": space.gains_access,
+                "gaining_owner_ids": space.gaining_owner_ids,
+                "owners": owners,
             })
         })
         .collect()

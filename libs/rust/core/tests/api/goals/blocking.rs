@@ -3,8 +3,9 @@ use std::sync::Arc;
 use lorebay_core::{
     ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, LibraryState,
     PersonRequestTarget, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
-    add_request_reminders, answer_goal, block_goal, goal_updates_due, list_relayed_decisions,
-    not_me_request, read_person_request, record_request_opening_if_needed, withdraw_person_request,
+    add_request_reminders, answer_goal, archive_space, block_goal, goal_updates_due,
+    list_relayed_decisions, not_me_request, read_person_request, record_request_opening_if_needed,
+    withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 
@@ -138,6 +139,7 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
             .await
             .unwrap();
         assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
+        super::health::assert_recipients(f, "BlockGoal", &[]).await;
         let request = blocked.waiting[0].expect_full();
         assert_eq!(request.waits_on.id, uid(sam.person_id()));
         assert_eq!(request.needs.as_deref(), Some("Vendor login"));
@@ -321,32 +323,42 @@ async fn shared_goal_block_reads_only_notice_and_request_address() {
 }
 
 #[tokio::test]
-async fn departing_agent_clears_blocked_health() {
-    databases(async |f| {
-        f.space().await;
-        set(f, &f.person, SPACE, input()).await.unwrap();
-        pursue(&f.state, &f.agent, "G-1").await.unwrap();
-        f.state
-            .run_write(async |w| {
-                block_goal(
-                    w,
-                    &f.agent,
-                    at("G-1"),
-                    GoalBlock {
-                        on: f.person.person_id().into(),
-                        needs: "Vendor login".into(),
-                    },
-                )
+async fn departure_clears_blocked_health() {
+    for cause in ["disconnect", "archive"] {
+        databases(async |f| {
+            f.space().await;
+            set(f, &f.person, SPACE, input()).await.unwrap();
+            pursue(&f.state, &f.agent, "G-1").await.unwrap();
+            let blocked = f
+                .state
+                .run_write(async |w| {
+                    block_goal(
+                        w,
+                        &f.agent,
+                        at("G-1"),
+                        GoalBlock {
+                            on: f.person.person_id().into(),
+                            needs: "Vendor login".into(),
+                        },
+                    )
+                    .await
+                })
                 .await
-            })
-            .await
-            .unwrap();
-        super::pursuit::disconnect(f, f.agent.agent().unwrap()).await;
-        let goal = read(&f.state, &f.person, "G-1").await;
-        assert!(goal.waiting.is_empty());
-        assert_ne!(goal.health.health, Some(GoalHealthValue::BlockedGoal));
-    })
-    .await;
+                .unwrap();
+            assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
+            if cause == "archive" {
+                archive_space(&f.state, &f.person, SPACE, true)
+                    .await
+                    .unwrap();
+            } else {
+                super::pursuit::disconnect(f, f.agent.agent().unwrap()).await;
+            }
+            let goal = read(&f.state, &f.person, "G-1").await;
+            assert!(goal.waiting.is_empty());
+            assert_ne!(goal.health.health, Some(GoalHealthValue::BlockedGoal));
+        })
+        .await;
+    }
 }
 
 #[tokio::test]

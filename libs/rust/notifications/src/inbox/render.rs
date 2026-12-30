@@ -254,6 +254,7 @@ pub(crate) fn render_text(
     );
     let ctx = RenderContext {
         names,
+        recipient_person_id: row.person_id,
         comment: candidate.comment,
         decision: candidate.decision,
         goal: candidate.goal,
@@ -394,7 +395,13 @@ fn worded(message: &Message, locale: &Locale) -> String {
 }
 
 pub(crate) fn record_key(fields: &Fields) -> Option<String> {
-    let keys = ["entry_key", "task_key", "request_key", "record_key"];
+    let keys = [
+        "entry_key",
+        "file_key",
+        "task_key",
+        "request_key",
+        "record_key",
+    ];
     keys.into_iter()
         .chain(["proposal_key", "goal_key"])
         .find_map(|k| fields.text(k))

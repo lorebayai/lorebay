@@ -21,6 +21,8 @@ pub struct AdvancedTextsConfig {
     pub name: Option<i64>,
     pub about: Option<i64>,
     pub summary: Option<i64>,
+    /// Greatest suggestion length, 1 to 2,000 characters; 2,000 by default.
+    pub suggestion: Option<i64>,
     pub reason: Option<i64>,
     pub brief: Option<i64>,
     pub comment: Option<i64>,
@@ -57,6 +59,8 @@ pub struct TextSettings {
     pub about: usize,
     #[builder(default = 500)]
     pub summary: usize,
+    #[builder(default = 2_000)]
+    pub suggestion: usize,
     #[builder(default = 2_000)]
     pub reason: usize,
     #[builder(default = 4_000)]
@@ -160,8 +164,20 @@ impl TextsConfig {
             ),
             ("unit", self.advanced.unit, &mut settings.unit, 8..=100),
         ]);
+        self.check_suggestion(advanced, settings);
         self.check_link(&mut advanced.group("link"), settings);
         name
+    }
+
+    fn check_suggestion(&self, group: &mut Group<'_>, settings: &mut TextSettings) {
+        settings.suggestion = group
+            .count(
+                "suggestion",
+                self.advanced.suggestion,
+                settings.suggestion,
+                1..=2_000,
+            )
+            .value;
     }
 
     fn check_link(&self, link: &mut Group<'_>, settings: &mut TextSettings) {

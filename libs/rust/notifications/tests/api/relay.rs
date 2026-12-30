@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    ActorChannel, ActorKind, ChangeConsumer, Event, EventWake, LogConsumerJob, LogHandler,
+    Actor, ActorChannel, ActorKind, ChangeConsumer, Event, EventWake, LogConsumerJob, LogHandler,
     RecordRef, applied_position,
 };
 use lorebay_jobs::{JobRunner, RunningJobs};
@@ -13,9 +13,10 @@ use lorebay_notifications::{
     AccountStop, Channel, CurrentNotification, DecisionFacts, DeliveryIntent, DeliveryState,
     EmailClass, EmailRule, EmailSettings, NotificationClass, NotificationConsumer,
     NotificationFacts, NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob,
-    RenderedEmail, TypeRegistry, list_deliveries,
+    RenderedEmail, TypeRegistry, core_types, list_deliveries,
 };
 use lorebay_types::SystemClock;
+use serde_json::json;
 use url::Url;
 use uuid::Uuid;
 
@@ -54,7 +55,7 @@ impl RelayScenario {
             .write()
             .map_err(|error| anyhow::anyhow!("{error}"))?
             .extend([(ACCOUNT, zone.into()), (MARKER, zone.into())]);
-        let types = [
+        let mut types: Vec<_> = [
             (PROMPT, RelayCopy::On),
             (QUESTION, RelayCopy::QuestionAnswer),
         ]
@@ -69,6 +70,7 @@ impl RelayScenario {
             notice
         })
         .collect();
+        types.extend(core_types());
         let clock = Arc::new(TestClock::new(at));
         let consumer = email_consumer(
             types,
@@ -204,16 +206,23 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
         }
         let first = relay.event(PROMPT, at - TimeDelta::seconds(2), ACCOUNT);
         let second = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
-        let single = relay.event(PROMPT, at, MARKER);
+        let single = ownership_offer(&relay, at);
         for (account, event, name, decision) in [
             (ACCOUNT, &first, "Juno", "Approved annual plans"),
             (ACCOUNT, &second, "Orion", "Answered budget review"),
-            (MARKER, &single, "Orion", "Approved travel plans"),
+            (MARKER, &single, "Orion", "Offer goal ownership"),
         ] {
-            relay
-                .directory
-                .current
-                .insert((account, event.id), relay_facts(name, decision)?);
+            let mut facts = relay_facts(name, decision)?;
+            if event.kind == "goal.offered"
+                && let CurrentNotification::Ready(facts) = &mut facts
+            {
+                let decision = facts.decision.as_mut().context("missing decision")?;
+                decision.decision = Some("offer_goal".into());
+                decision.request_kind = "ownership".into();
+                decision.target_key = Some("G-4".into());
+                decision.target_title = Some("Partner onboarding".into());
+            }
+            relay.directory.current.insert((account, event.id), facts);
         }
         relay.apply(db, &[first, second, single]).await?;
         relay.tick(db, at, MARKER, 1).await?;
@@ -246,6 +255,33 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
     .await
 }
 
+fn ownership_offer(relay: &RelayScenario, at: DateTime<Utc>) -> Event {
+    let mut single = relay.event("goal.offered", at, MARKER);
+    single.operation = "OfferGoal".into();
+    single.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Agent)
+            .person_id(relay.person(MARKER))
+            .agent_id(Some(Uuid::now_v7()))
+            .channel(ActorChannel::Mcp)
+            .build(),
+    );
+    single.refs.space_id = Some(Uuid::from_u128(121));
+    single.refs.record = Some(
+        RecordRef::builder()
+            .kind("goal")
+            .id(Uuid::now_v7())
+            .key(Some("G-4".into()))
+            .build(),
+    );
+    single.metadata.extend([
+        ("recorded_for".into(), json!(relay.person(MARKER))),
+        ("request".into(), json!(Uuid::now_v7())),
+        ("decision".into(), json!(Uuid::now_v7())),
+    ]);
+    single
+}
+
 fn assert_relay_copies(grouped: &RenderedEmail, single: &RenderedEmail) {
     assert!(grouped.subject.contains("Juno") && grouped.subject.contains("Orion"));
     assert!(grouped.subject.contains("Annual plans"));
@@ -253,7 +289,8 @@ fn assert_relay_copies(grouped: &RenderedEmail, single: &RenderedEmail) {
         grouped,
         &["Approved annual plans", "Answered budget review"],
     );
-    assert_relay_message(single, &["Approved travel plans"]);
+    assert_relay_message(single, &["Offer goal ownership"]);
+    assert!(single.text.contains("Your offer was recorded"));
     assert!(grouped.text.contains("by Juno (Claude)"));
     assert!(
         single.text.contains("by Orion (Claude)"),

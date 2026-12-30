@@ -67,6 +67,7 @@ impl TypeHandler for Recorded {
                 event.kind.as_str(),
                 "request.acknowledged"
                     | "request.resolved"
+                    | "goal.offered"
                     | "task.accepted"
                     | "task.declined"
                     | "task.returned"

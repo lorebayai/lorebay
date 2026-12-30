@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use reqwest::{Method, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::helpers::{
-    TEST_USERNAME, assert_problem, call, create_space, join_agent_in_space, list_page,
-    list_response, login, namespace_space_path, request,
+    TEST_USERNAME, assert_problem, authorize_for, call, create_space, join_agent_in_space,
+    list_page, list_response, login, namespace_space_path, request,
 };
 use crate::requests::answers::ask_person_question;
 use crate::requests::inbox::{get_inbox, wait_for_inbox_update};
@@ -12,6 +12,63 @@ use crate::requests::person_requests::helpers::setup_team;
 use crate::requests::request_emails::person_id;
 
 const INBOX: &str = "/v1/namespaces/team/inbox?kind=requests";
+
+#[tokio::test]
+async fn relayed_proposed_drop_gives_owner_no_health_update() -> Result<()> {
+    let (server, sam, juno, _harbor, _task) = setup_team().await;
+    let quill = authorize_for(&server, &sam, "Quill").await;
+    let path = format!("{}/goals", namespace_space_path("team"));
+    let goal = json!({"title":"Launch plan","outcome":"Ship refunds","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
+    let goal = request(&server, &sam, Method::POST, &path, goal)
+        .await
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    call(
+        &server,
+        &quill,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &quill,
+        "add_goal_update",
+        json!({"goal_id":goal["id"],"headline":"Launch needs another review","health":"at_risk"}),
+    )
+    .await;
+    let before = list_page(&server, &sam, &format!("{path}/G-1"), &[]).await;
+    assert_eq!(before["health"]["health"], "at_risk");
+    let proposed = call(&server, &quill, "propose_goal_change", json!({"goal_id":goal["id"],"version":1,"rationale":"The launch is canceled","drop":"No launch is needed"})).await;
+    let key = &proposed["waiting"][0]["request"]["key"];
+    let dropped = request(
+        &server,
+        &juno,
+        Method::POST,
+        &format!("{path}/G-1/approve"),
+        json!({"request":key,"version":1,"quote":"Drop the launch plan"}),
+    )
+    .await
+    .error_for_status()?
+    .json::<Value>()
+    .await?;
+    assert_eq!(dropped["state"], "dropped");
+    let token = sam["access_token"].as_str().context("Sam token")?;
+    wait_for_inbox_update(&server, token, INBOX, |item| {
+        item["kind"] == "relayed" && item["record_key"] == *key
+    })
+    .await
+    .context("Owner's Relayed drop approval")?;
+    let goals = get_inbox(&server, token, "/v1/namespaces/team/inbox?kind=goals").await?;
+    let items = goals["items"].as_array().context("Goal updates")?;
+    ensure!(
+        items.len() == 1 && items[0]["agent"]["name"] == "Quill",
+        "{goals}"
+    );
+    server.stop().await;
+    Ok(())
+}
 
 #[tokio::test]
 async fn request_lists_refuse_filters_outside_their_view() {
@@ -63,14 +120,16 @@ async fn list_relayed_mcp_admits_omitting_space_id() -> Result<()> {
 #[tokio::test]
 async fn list_relayed_mcp_accepts_blocked_goal_filter() {
     let (server, _, juno, _, _) = setup_team().await;
-    let page = call(
-        &server,
-        &juno,
-        "list_requests",
-        json!({"view": "relayed", "kind": "blocked_goal"}),
-    )
-    .await;
-    assert_eq!(page["total"], 0, "{page}");
+    for kind in ["blocked_goal", "ownership"] {
+        let page = call(
+            &server,
+            &juno,
+            "list_requests",
+            json!({"view": "relayed", "kind": kind}),
+        )
+        .await;
+        assert_eq!(page["total"], 0, "{page}");
+    }
     server.stop().await;
 }
 

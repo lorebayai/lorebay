@@ -3,8 +3,14 @@ import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { harnessNamedBy, resolveHarness } from "@lorebay/ui/harness-logo";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { followRouteLink } from "../../../../shell/route-navigation";
@@ -24,18 +30,18 @@ import {
   SponsorQuestionAction,
 } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
-import {
-  acceptWords,
-  isAskForReader,
-  isUnrequestedDelivery,
-  offerWords,
-} from "./model";
+import { isAskForReader, isUnrequestedDelivery, offerWords } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import { AsksCount } from "./result-page";
 import { showsReviewBar, showsReviewDock } from "./review-bar";
 import { ChecksSummary } from "./tested-popover";
-import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
+import {
+  QuestionFallback,
+  ReadOnlyTaskRequestDetail,
+  TaskQuestionControls,
+} from "./task-request-controls";
+import { PhoneAskHeader } from "./phone-task-screen";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -81,7 +87,6 @@ export function AskSponsor({
   const [sent, setSent] = useState(false);
   const t = useTranslations();
   const retry = topic === "retry";
-  const sponsor = view.scene.sponsor.split(" ")[0] ?? view.scene.sponsor;
   const message = t("web.tasks.taskPage.questionSentTo", {
     sponsor: view.scene.sponsor,
   });
@@ -99,33 +104,8 @@ export function AskSponsor({
   );
   return (
     <>
-      {retry && view.phone ? (
-        <Dock
-          className={css.retryDock}
-          receipt={sent ? { text: message } : undefined}
-          action={
-            sent
-              ? undefined
-              : {
-                  id: "ask-to-retry",
-                  // Only names the dock; the offered retry's dock is already "Retry".
-                  heading: label,
-                  title: label,
-                  actor: <Mark name={view.scene.agent} size="md" />,
-                  short: retryLine(view),
-                  subtitle: t("web.tasks.taskPage.sponsorCanRetry", {
-                    sponsor,
-                  }),
-                  openLabel: t("web.tasks.taskPage.askSponsorEllipsis", {
-                    sponsor,
-                  }),
-                  openDirect: showQuestion,
-                  actions: null,
-                }
-          }
-        />
-      ) : retry ? (
-        <WaitingNotice heading={t("web.tasks.retry")} label={label}>
+      {retry && !view.phone ? (
+        <WaitingNotice heading={t("web.tasks.nextStep")} label={label}>
           {action}
         </WaitingNotice>
       ) : (
@@ -151,42 +131,25 @@ export function AskSponsor({
 }
 
 export function DeliveredActs({ view }: { view: TaskView }) {
-  const t = useTranslations();
   const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
     view.stale ||
     view.version !== view.latestVersion ||
     !isUnrequestedDelivery(view.scene) ||
-    (!view.canAccept && !canRequestReview) ||
+    !canRequestReview ||
     view.verdict ||
     view.reviewer
   )
     return null;
   return (
     <div className={css.noReview}>
-      {!view.canAccept && view.canDecideResult && view.acceptanceAuthority && (
-        <p>{view.acceptanceAuthority}</p>
-      )}
       <div className={css.acts} data-phone={view.phone || undefined}>
-        {view.canAccept && (
-          <Button
-            size={view.buttonSize}
-            data-delivered-accept=""
-            onClick={() => {
-              view.showVerdictDialog("accepted");
-            }}
-          >
-            {acceptWords(t, view.version, !!view.nameVerdictVersion)}
-          </Button>
-        )}
-        {canRequestReview && (
-          <AskForReview
-            phone={view.phone}
-            reviewers={view.reviewers}
-            onSelect={view.askForReview}
-            initialOpen={view.mode === "reviewers"}
-          />
-        )}
+        <AskForReview
+          phone={view.phone}
+          reviewers={view.reviewers}
+          onSelect={view.askForReview}
+          initialOpen={view.mode === "reviewers"}
+        />
       </div>
     </div>
   );
@@ -207,9 +170,10 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
     !view.stale &&
     view.version === view.latestVersion &&
     isUnrequestedDelivery(view.scene) &&
-    (view.canAccept || canRequestReview) &&
+    (view.canAccept || view.canRequestChanges || canRequestReview) &&
     !view.verdict &&
-    !view.reviewer;
+    !view.reviewer &&
+    !view.compareOpen;
   if (alsoDecides)
     return (
       <WaitingNotice heading={t("web.tasks.alsoDecide")}>
@@ -429,6 +393,7 @@ function RecordWaitingMark({
 export function currentAction(
   view: TaskView,
   t: Translate,
+  options?: { initialDeclining?: boolean; onLeave?: () => void },
 ): WaitingAction | undefined {
   if (view.historyRequest) return undefined;
   const ask = view.decisionAsk;
@@ -576,8 +541,10 @@ export function currentAction(
       <Controls
         view={view}
         ask={ask}
+        initialDeclining={options?.initialDeclining}
         onLeave={() => {
-          view.openDecision(false);
+          if (options?.onLeave) options.onLeave();
+          else view.openDecision(false);
         }}
       />
     ),
@@ -611,7 +578,9 @@ function reviewBarAction(
           variant="primary"
           size={view.buttonSize}
           data-review-open=""
-          onClick={view.openReview}
+          onClick={() => {
+            view.openReview();
+          }}
         >
           {t("web.tasks.taskReview.reviewAct")}
         </Button>
@@ -636,7 +605,23 @@ export function ReviewStrip({
 }) {
   const t = useTranslations();
   if (view.historyRequest) return null;
-  const bar = showsReviewBar(view) ? reviewBarAction(view, t) : undefined;
+  const inlineDecision =
+    view.decisionAsk?.kind === "verdict" &&
+    view.canDecideResult &&
+    !view.compareOpen;
+  const bar =
+    !inlineDecision && showsReviewBar(view)
+      ? reviewBarAction(view, t)
+      : undefined;
+  const shownAction = inlineDecision ? undefined : (bar ?? action);
+  const activeAskId = view.scene.ask?.id;
+  const activeKey = view.scene.ask?.requestKey;
+  const urgentFacts = view.scene.facts.filter(
+    ({ id, value, figure }) =>
+      (id.startsWith("wait-") || figure === "off") &&
+      (!activeAskId || id !== `wait-${activeAskId}`) &&
+      (!activeKey || !value.includes(activeKey)),
+  );
   return (
     <section
       className={css.strip}
@@ -658,17 +643,30 @@ export function ReviewStrip({
           />
         </WaitingNotice>
       )}
-      <WaitingCard
-        action={bar ?? action}
-        receipt={receipt}
-        pager={pager}
-        animate={view.animateVerdict}
-        variant={bar ? "bar" : "card"}
-      />
+      {(shownAction || receipt) && (
+        <WaitingCard
+          action={shownAction}
+          receipt={receipt}
+          pager={pager}
+          animate={view.animateVerdict}
+          variant={bar ? "bar" : "card"}
+        />
+      )}
       {retry}
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
+      {urgentFacts.length > 0 && (
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...view.scene,
+              facts: urgentFacts,
+            },
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -710,12 +708,39 @@ export function Side({
   }, [view.verdict, view.decidedNow, view.mode, view.stale, view.tight]);
 
   if (view.historyRequest) return null;
+  const filteredFacts = view.scene.facts.filter(
+    ({ id, figure }) =>
+      (id.startsWith("wait-") &&
+        (!view.scene.ask?.id || id !== `wait-${view.scene.ask.id}`)) ||
+      figure === "off",
+  );
+  const hasContent =
+    Boolean(view.taskConflictNotice) ||
+    Boolean(action || receipt) ||
+    Boolean(retry) ||
+    Boolean(view.scene.noReviewerReason) ||
+    (!view.stale &&
+      view.version === view.latestVersion &&
+      isUnrequestedDelivery(view.scene) &&
+      view.canRequestReview &&
+      view.reviewers.length > 0 &&
+      !view.verdict &&
+      !view.reviewer) ||
+    Boolean(
+      view.canDecideResult &&
+      !view.canAccept &&
+      view.acceptanceAuthority &&
+      view.scene.status !== "accepted" &&
+      view.verdict !== "accepted",
+    ) ||
+    filteredFacts.length > 0;
+  if (!hasContent) return null;
   return (
     <aside
       className={css.side}
       aria-label={t("web.tasks.taskPage.taskFactsAndDecisionsLabel")}
     >
-      {!view.tight && view.taskConflictNotice && (
+      {view.taskConflictNotice && (
         <WaitingNotice
           heading={t(
             view.requestOutcomeKind === "pending"
@@ -731,7 +756,7 @@ export function Side({
           />
         </WaitingNotice>
       )}
-      {!view.tight && (action || receipt) && (
+      {(action || receipt) && (
         <div className={css.decisionSlot} ref={rail}>
           <WaitingCard
             action={action}
@@ -745,7 +770,17 @@ export function Side({
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
-      <Facts view={view} />
+      {filteredFacts.length > 0 && (
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...view.scene,
+              facts: filteredFacts,
+            },
+          }}
+        />
+      )}
     </aside>
   );
 }
@@ -765,7 +800,9 @@ export function ReviewDockBody({ view }: { view: TaskView }) {
           variant="primary"
           size={view.phone ? "touch" : "md"}
           data-review-open=""
-          onClick={view.openReview}
+          onClick={() => {
+            view.openReview();
+          }}
         >
           {t("web.tasks.taskReview.reviewAct")}
         </Button>
@@ -777,7 +814,7 @@ export function ReviewDockBody({ view }: { view: TaskView }) {
 /** The phone dock while a result's review waits on the reader. */
 export function ReviewDock({ view }: { view: TaskView }) {
   const t = useTranslations();
-  if (!showsReviewDock(view)) return null;
+  if (!showsReviewDock(view) || view.layout !== "sheet") return null;
   return (
     <Dock
       id="task-review-dock"
@@ -787,6 +824,153 @@ export function ReviewDock({ view }: { view: TaskView }) {
     >
       <ReviewDockBody view={view} />
     </Dock>
+  );
+}
+
+/** Centered desktop question card keeping the prompt and fallback visible, with secondary metadata behind a disclosure. */
+export function DesktopQuestionCard({
+  view,
+  pager,
+}: {
+  view: TaskView;
+  pager?: ReactNode;
+}) {
+  const t = useTranslations();
+  const ask = view.decisionAsk;
+  if (!ask || ask.kind !== "answer") return null;
+  const { scene } = view;
+  const spaceName = scene.spaceName ?? scene.space;
+  const subtitle =
+    ask.blocking !== false
+      ? t("web.tasks.taskPage.phoneSpaceHoldsUp", { space: spaceName })
+      : spaceName;
+  const hasRequestLink = Boolean(ask.requestKey && ask.requestHref);
+  const hasMeta = Boolean(hasRequestLink || ask.from || ask.age);
+  const hasDetails = Boolean(
+    ask.answerer || ask.note || ask.meanwhile || ask.chatHint || hasMeta,
+  );
+  const urgentFacts = scene.facts.filter(
+    ({ id, value, figure }) =>
+      (id.startsWith("wait-") &&
+        (!scene.ask?.id || id !== `wait-${scene.ask.id}`) &&
+        (!scene.ask?.requestKey || !value.includes(scene.ask.requestKey))) ||
+      figure === "off",
+  );
+  const metaItems = [
+    hasRequestLink ? (
+      <RequestKeyLink key="request" ask={ask} view={view} />
+    ) : null,
+    ask.from ? (
+      <Link key="from" href={ask.from.href}>
+        {ask.from.title}
+      </Link>
+    ) : null,
+    ask.age ? (
+      <bdi key="age">{t("web.tasks.taskPage.askedAgo", { age: ask.age })}</bdi>
+    ) : null,
+  ].filter(Boolean);
+  return (
+    <div className={css.desktopQuestionSlot}>
+      {view.taskConflictNotice && (
+        <WaitingNotice
+          heading={t(
+            view.requestOutcomeKind === "pending"
+              ? "web.tasks.taskPage.stillWaiting"
+              : "web.tasks.taskPage.alreadyUpdated",
+          )}
+        >
+          <OutcomeLine
+            outcome={{
+              kind: view.requestOutcomeKind ?? "refused",
+              message: view.taskConflictNotice,
+            }}
+          />
+        </WaitingNotice>
+      )}
+      {urgentFacts.length > 0 && (
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...scene,
+              facts: urgentFacts,
+            },
+          }}
+        />
+      )}
+      <section
+        className={css.questionCard}
+        aria-label={t("web.tasks.taskPage.phoneAsks", {
+          who: ask.name ?? ask.who,
+        })}
+        data-waiting-card=""
+      >
+        <div className={css.questionCardHead}>
+          <PhoneAskHeader
+            name={ask.who}
+            bareName={ask.bareName}
+            harness={ask.harness}
+            title={t("web.tasks.taskPage.phoneAsks", {
+              who: ask.name ?? ask.who,
+            })}
+            subtitle={subtitle}
+            markSize="lg"
+          />
+          {pager}
+        </div>
+        <h2
+          className={css.questionCardTitle}
+          tabIndex={-1}
+          data-waiting-title=""
+        >
+          {ask.title}
+        </h2>
+        {!view.answerRecord && <QuestionFallback ask={ask} />}
+        {hasDetails && (
+          <Disclosure>
+            <DisclosureTrigger
+              variant="detail"
+              className={css.questionDetailsTrigger}
+            >
+              {t("web.tasks.taskPage.seeDetails")}
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              <div className={css.questionDetailsBody}>
+                {ask.answerer && (
+                  <p>
+                    {t.rich("web.tasks.taskPage.waitingOnPersonRich", {
+                      name: ask.answerer,
+                      bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </p>
+                )}
+                {ask.note && <p dir="auto">{ask.note}</p>}
+                {ask.meanwhile && (
+                  <p dir="auto">
+                    {t.rich("web.tasks.taskPage.meanwhileColon", {
+                      meanwhile: ask.meanwhile,
+                      bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </p>
+                )}
+                {ask.chatHint && <p dir="auto">{ask.chatHint}</p>}
+                {metaItems.length > 0 && (
+                  <p className={css.questionDetailsMeta}>
+                    {metaItems.map((item, index) => (
+                      <span key={index}>
+                        {index > 0 && <span aria-hidden="true"> · </span>}
+                        {item}
+                      </span>
+                    ))}
+                  </p>
+                )}
+              </div>
+            </DisclosurePanel>
+          </Disclosure>
+        )}
+        <TaskQuestionControls view={view} ask={ask} hideFallback />
+      </section>
+    </div>
   );
 }
 
@@ -826,5 +1010,73 @@ export function WaitingDock({
       open={view.showDecision}
       onOpenChange={view.openDecision}
     />
+  );
+}
+
+/** Standalone phone decision sheet that mounts independently of the bottom dock bar. */
+export function PhoneDecisionSheet({
+  view,
+  action,
+  receipt,
+  pager,
+  onOpenChange,
+}: {
+  view: TaskView;
+  action?: WaitingAction;
+  receipt?: DecisionReceipt;
+  pager?: ReactNode;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const t = useTranslations();
+  if (!action && !receipt) return null;
+  const heading = action?.title ?? receipt?.text ?? view.scene.title;
+  const showContext = Boolean(pager || action?.lead);
+  const context = showContext ? (
+    <span className={css.sheetContext}>
+      {action?.lead && (
+        <span className={css.sheetContextLead}>{action.lead}</span>
+      )}
+      {pager}
+    </span>
+  ) : undefined;
+  const showDetail = Boolean(action?.detail);
+  const detailNode =
+    action?.detail || action?.hint ? (
+      <>
+        {action.detail}
+        {action.hint && <p className={css.actionOrigin}>{action.hint}</p>}
+      </>
+    ) : undefined;
+  return (
+    <PhoneSheet open={view.showDecision} onOpenChange={onOpenChange}>
+      <PhoneSheetContent
+        variant="question"
+        size={showDetail ? "tall" : "resting"}
+        initialFocus="[data-waiting-title]"
+        title={
+          <span className={css.titleFocus} tabIndex={-1} data-waiting-title="">
+            {heading}
+          </span>
+        }
+        context={context}
+        detail={detailNode}
+      >
+        <div data-drawer-no-drag="">
+          {action?.actions ?? null}
+          {receipt && !action?.actions && (
+            <div className={css.reviewDockBody}>
+              <p role="status" data-decision-receipt="">
+                {receipt.text}
+              </p>
+              {receipt.onUndo && (
+                <Button variant="ghost" size="touch" onClick={receipt.onUndo}>
+                  {t("web.tasks.taskPage.undo")}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </PhoneSheetContent>
+    </PhoneSheet>
   );
 }

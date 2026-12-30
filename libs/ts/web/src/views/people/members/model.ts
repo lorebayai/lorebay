@@ -27,7 +27,11 @@ export interface MemberRecord {
   sponsoredAgents: readonly SponsoredAgent[];
 }
 
-export type MembersFilters = MemberFilters & { former?: boolean };
+export type MemberSort = "name" | "role";
+export type MembersFilters = MemberFilters & {
+  former?: boolean;
+  sort?: MemberSort;
+};
 export type MemberTarget = {
   readonly namespaceId: string;
   readonly personId: string;
@@ -63,8 +67,10 @@ export interface RemovalImpact {
   goals?: readonly {
     id: string;
     name: string;
+    spaceName?: string;
     recipient: string;
     recipientId?: string | null;
+    recipientUsername?: string;
   }[];
   requests?: readonly {
     id: string;
@@ -72,6 +78,7 @@ export interface RemovalImpact {
     count?: number;
     recipient: string | null;
     recipientId: string | null;
+    recipientUsername?: string;
   }[];
   withdrawnRequests?: readonly {
     id: string;
@@ -90,7 +97,10 @@ export interface RemovalImpact {
   spaceOwners?: readonly {
     id: string;
     name: string;
-    owners: readonly { id: string; name: string }[];
+    owners: readonly { id: string; name: string; username?: string }[];
+    private?: boolean;
+    gainsAccess?: boolean;
+    gainingOwnerIds?: readonly string[];
   }[];
   privateSpaceOwners?: { spaces: number; yours: number };
   hostLines?: readonly string[];

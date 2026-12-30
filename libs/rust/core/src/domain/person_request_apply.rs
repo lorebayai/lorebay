@@ -857,7 +857,7 @@ async fn proposal_needs_rules_lock(
 }
 
 /// The batch and its proposal, read before any lock names what to lock.
-async fn observed_rows(
+pub(super) async fn observed_rows(
     write: &Write<'_>,
     space: Uuid,
     item: ItemRef<'_>,
@@ -881,7 +881,7 @@ async fn observed_rows(
 
 /// Locks the task of every batch this write may settle, before any entry, and names the other
 /// batches on the entry that a delete or a taken-back approval sweeps.
-async fn lock_batch_tasks(
+pub(super) async fn lock_batch_tasks(
     write: &Write<'_>,
     operation: WriteOperation,
     (observed, child): (&person_request::Model, &proposal::Model),
@@ -957,7 +957,7 @@ async fn settle_batches(
     Ok(())
 }
 
-async fn reload_proposal(
+pub(super) async fn reload_proposal(
     write: &Write<'_>,
     id: Uuid,
 ) -> Result<proposal::Model, PersonRequestError> {
@@ -969,7 +969,10 @@ async fn reload_proposal(
         .ok_or(PersonRequestError::NotFound)
 }
 
-async fn reload_entry(write: &Write<'_>, id: Uuid) -> Result<entry::Model, PersonRequestError> {
+pub(super) async fn reload_entry(
+    write: &Write<'_>,
+    id: Uuid,
+) -> Result<entry::Model, PersonRequestError> {
     KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1398,7 +1401,7 @@ async fn apply_delete(
     person_request: &str,
 ) -> Result<entry::Model, PersonRequestError> {
     if entry.deleted_at.is_some() {
-        return Ok(entry);
+        return Err(PersonRequestError::ProposalStale);
     }
     let entry =
         super::knowledge::append_removal(transaction, caller, entry, (Some(person_request), None))
@@ -1950,7 +1953,7 @@ async fn lock_knowledge_entries(
 }
 
 /// Locks the entries, then the observed batch and the entry's other `batches`.
-async fn lock_proposal_parent(
+pub(super) async fn lock_proposal_parent(
     write: &Write<'_>,
     tenant_id: Uuid,
     (observed, child_observed): (&person_request::Model, &proposal::Model),

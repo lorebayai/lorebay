@@ -377,6 +377,15 @@ goal-health-ended = { $state ->
    *[dropped] Dropped
 }
 
+goal-health-spend-ahead = { $spent }% of budget spent, { $time }% of time gone
+goal-health-no-check-passed = No check passed at { $share }% of time
+goal-health-failed-in-row = { $count } tasks in a row failed on { $check }
+goal-health-silent-pursuer = { $agent } has written nothing for { $days } d
+goal-health-question-shared = A question waiting { $days } d
+goal-health-question-waiter = { " " }on { $person }
+goal-health-question-waiting = { $request } waiting { $days } d{ $waiter }
+goal-spend-partly-reported = { $total } · spend partly reported
+goal-spend-reports-stopped = reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
 goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
 request-withdrawn-goal-ended = { $goal } is { $state ->
     [achieved] achieved
@@ -445,3 +454,26 @@ goal-history-finished = { $state ->
 
 goal-ack-future = Give an answer time in the future.
 goal-block-seen = Seen · by { $by }
+goal-offer-owner-only = Only the goal's owner or a space Owner or Admin may offer it.
+goal-offer-already-owner = That person already owns the goal.
+goal-offer-already-open = This goal already has an open ownership offer.
+goal-offer-viewer = A Viewer cannot accept ownership of a goal.
+goal-offer-no-version = An ownership offer takes no version.
+goal-proposal-needs-version = Give the version of the goal proposal to decline.
+goal-offer-restore-preview = Return the goal to { $person }.
+goal-offer-withdraw-preview = Withdraw the open ownership offer.
+request-withdrawn-goal-offer = The person who made this offer took it back.
+request-withdrawn-goal-offer-superseded = Another offer or a later ownership change supersedes this offer.
+request-withdrawn-goal-offer-owner = The person offered { $goal } already owns it.
+request-withdrawn-already-owns-goal = { $name } already owns the goal.
+goal-offer-cannot-withdraw = An ownership offer cannot be withdrawn as a request.
+goal-offer-words = { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-withdrawn-words = { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-decide-as-goal = Use the goal ownership decision to accept or decline this offer.
+goal-history-offered = { $offerer } offered ownership of the goal.
+goal-history-owner-changed = { $person } took over from { $previous }.
+goal-history-offer-declined = { $person } declined ownership of the goal.
+
+goal-offer-person-only = Only a person can own a goal.
+goal-offer-member-only = Only people in { $space } can own a goal.
+goal-offer-non-viewer = Viewers in { $space } cannot own a goal.

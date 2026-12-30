@@ -164,7 +164,7 @@ pub(in crate::domain) async fn not_me_ack(
             .update(prep.row.into_active_model().reset_all())
             .await?;
         if let Some(goal) = prep.row.goal_id {
-            super::pursuit::refresh_reopened_many(write, &[goal]).await?;
+            super::pursuit::refresh_goals(write, &[goal]).await?;
         }
     }
     let at = write.now_millis()?;

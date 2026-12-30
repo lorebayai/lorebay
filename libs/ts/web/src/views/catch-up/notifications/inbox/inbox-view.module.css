@@ -1,14 +1,59 @@
+.headerRow {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.headerRow > :has(> [role="tablist"]) {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  border-block-end: 0;
+}
+
+.page:not([data-phone]) .headerRow > * {
+  border-block-end: 0;
+}
+
+.page[data-phone] .headerRow {
+  gap: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.headerControls {
+  margin-inline-start: auto;
+  flex: none;
+}
+
 .page .tabList {
   padding-inline: 0;
+  border-block-end: 0;
+  min-inline-size: 0;
 }
 
 .page[data-empty] .tabList {
   min-inline-size: 0;
-  margin-inline: auto;
 }
 
 .page[data-empty] .split {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.split[data-only-resolved] {
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: min(392px, 100%);
+  margin-inline: auto;
+}
+
+.page:not([data-phone], [data-empty]) .split[data-no-pane] {
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: min(640px, 100%);
+  margin-inline: auto;
+}
+
+.page:not([data-phone], [data-empty]) .tabPanel:has(> .split[data-no-pane]) {
+  padding-block-start: var(--space-xl);
 }
 
 .titleWrap,
@@ -28,9 +73,113 @@
 }
 
 .titleLine[data-empty] {
+  justify-items: start;
+  text-align: start;
+}
+
+.page[data-empty],
+.page[data-only-resolved] {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-block-size: calc(100% - 1px);
+}
+
+.page[data-phone][data-empty],
+.page[data-phone][data-only-resolved] {
+  padding-block-end: 0;
+}
+
+.page[data-empty] > [data-orientation="horizontal"],
+.page[data-empty] .tabPanel,
+.page[data-only-resolved] > [data-orientation="horizontal"],
+.page[data-only-resolved] .tabPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.page[data-phone][data-empty] .tabPanel,
+.page[data-phone][data-only-resolved] .tabPanel {
+  padding-block: var(--shell-inset-bottom, var(--space-lg)) 0;
+}
+
+.page[data-empty] .emptyCenter,
+.emptyCenter[data-only-resolved] {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-content: center;
+}
+
+.emptyCenter[data-only-resolved] [data-variant="seal"],
+.page[data-empty] .emptyCenter [data-variant="seal"] {
+  min-block-size: 0;
+  padding-block: 0;
+}
+
+.emptyCenter img {
+  inline-size: 112px;
+  block-size: auto;
+}
+
+.quietEmpty {
+  margin: 0;
+  padding-block: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.emptyCenter [data-variant="seal"] a,
+.emptyCenter [data-variant="seal"] button {
+  inline-size: 200px;
+  min-block-size: 40px;
+  margin-inline: auto;
   justify-content: center;
-  justify-items: center;
-  text-align: center;
+}
+
+.page[data-phone] .emptyCenter [data-variant="seal"] > div:has(> a),
+.page[data-phone] .emptyCenter [data-variant="seal"] > div:has(> button) {
+  inline-size: auto;
+  margin-inline: auto;
+}
+
+.page[data-phone] .emptyCenter [data-variant="seal"] a,
+.page[data-phone] .emptyCenter [data-variant="seal"] button {
+  inline-size: 200px;
+  min-block-size: 48px;
+}
+
+.page [data-older] > div {
+  align-items: flex-start;
+  padding-block: var(--space-2xs) var(--space-sm);
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + var(--space-sm)
+  );
+}
+
+.page [data-older] button {
+  min-block-size: var(--space-control-sm);
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.page [data-older] button:hover {
+  background: transparent;
+  color: var(--color-on-surface);
+}
+
+.page[data-phone] [data-older] > div {
+  align-items: flex-start;
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + 4px
+  );
 }
 
 .titleWrap h1 {
@@ -47,7 +196,7 @@
   display: grid;
   align-content: start;
   gap: var(--space-sm);
-  padding-block-end: var(--space-lg);
+  padding-block: 22px var(--space-lg);
   overflow-wrap: anywhere;
 }
 
@@ -167,7 +316,7 @@
 .split {
   --pane-offset: 16px;
   display: grid;
-  grid-template-columns: minmax(300px, 0.64fr) minmax(0, 1fr);
+  grid-template-columns: 392px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-lg);
   min-width: 0;
@@ -185,6 +334,10 @@
 
 /* A card as tall as the window would end below it; short of room, it scrolls with the page. */
 .pane > section {
+  block-size: max(
+    min(20rem, 100dvh - 2 * var(--pane-offset)),
+    100dvh - var(--pane-start, var(--pane-offset)) - var(--pane-offset)
+  );
   max-block-size: max(
     min(20rem, 100dvh - 2 * var(--pane-offset)),
     100dvh - var(--pane-start, var(--pane-offset)) - var(--pane-offset)
@@ -209,8 +362,8 @@
   gap: var(--space-xs);
   align-items: baseline;
   margin: 0;
-  padding: var(--space-xs) var(--space-sm);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-xs) 0;
+  border-block-end: 0;
   color: var(--color-on-surface);
   font: var(--type-headline-sm);
 }
@@ -390,6 +543,19 @@
   border: 0;
 }
 
+.resolvedHeadRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.resolvedHeadRow > h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
 .resolved .resolvedHead {
   min-height: 0;
   padding: var(--space-xs) var(--space-sm);
@@ -397,8 +563,36 @@
   border-radius: 0;
 }
 
-.page[data-phone] .resolved .resolvedHead {
+.resolvedHeadRow .resolvedHead {
+  border-block-end: 0;
+}
+
+.resolvedFilterChip {
+  flex: none;
+  margin-inline-end: var(--space-xs);
+}
+
+.page[data-phone] .resolved .resolvedHead,
+.page[data-phone] .resolvedFilterChip {
   min-height: var(--space-target-touch);
+}
+
+.resolvedEmptyWrap {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  padding: var(--space-md) var(--space-sm);
+}
+
+.resolvedEmptyWrap .resolvedEmpty {
+  padding: 0;
+}
+
+.resolvedEmpty {
+  margin: 0;
+  padding: var(--space-md) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
 }
 
 .headCount {

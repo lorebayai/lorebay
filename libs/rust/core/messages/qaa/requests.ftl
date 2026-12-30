@@ -43,9 +43,11 @@ task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.
 
-request-decision-noun = { $operation ->
+request-decision-noun = [qaa] { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
     [accept_task] acceptance
-    [ack_goal] [qaa] acknowledgment
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -59,5 +61,5 @@ request-decision-noun = { $operation ->
     [up_to_date_knowledge] mark
    *[decline] decline
 }
-
+# What a decision that carries no words of its own came to, quoted inside another sentence.
 request-relayed-acknowledgment = [qaa] Acknowledged

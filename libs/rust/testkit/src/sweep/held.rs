@@ -150,16 +150,10 @@ async fn add_waiter(
     Ok(text(bob, "id")?.to_owned())
 }
 
-async fn refused_person_writes(
-    server: &RunningServer,
-    fixture: &TwoTenants,
-    target: &Target,
-    request: &str,
-    ledger: &mut Ledger,
-) -> Result<()> {
-    for &(operation, method, suffix) in PERSON_WRITES {
-        match operation {
-            "ChangeSpace"
+fn checked_person_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "ChangeSpace"
             | "AskSponsor"
             | "RotateJoinCode"
             | "AddPin"
@@ -184,8 +178,22 @@ async fn refused_person_writes(
             | "BlockGoal"
             | "AckGoal"
             | "AnswerGoal"
-            | "ReopenGoal" => (),
-            _ => continue,
+            | "OfferGoal"
+            | "AcceptGoal"
+            | "ReopenGoal"
+    )
+}
+
+async fn refused_person_writes(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    request: &str,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    for &(operation, method, suffix) in PERSON_WRITES {
+        if !checked_person_operation(operation) {
+            continue;
         }
         refused_http(
             server,
@@ -263,6 +271,8 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("block_goal", "BlockGoal"),
     ("ack_goal", "AckGoal"),
     ("answer_goal", "AnswerGoal"),
+    ("offer_goal", "OfferGoal"),
+    ("accept_goal", "AcceptGoal"),
     ("pursue_goal", "PursueGoal"),
     ("release_goal", "ReleaseGoal"),
     ("bind_goal", "BindGoal"),

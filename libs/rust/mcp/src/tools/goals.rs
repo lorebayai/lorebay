@@ -1,13 +1,14 @@
 use std::mem::take;
 
 use lorebay_core::{
-    CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalAcknowledgement, GoalAnswer,
-    GoalBlock, GoalConfirm, GoalError, GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding,
-    NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound,
-    NewRoundUsed, PursuitTarget, TargetKind, Write, WriteOperation, ack_goal, answer_goal,
-    block_goal, confirm_goal, get_goal_bearings, get_goal_by_id, get_goal_dead_ends,
-    get_goal_done_condition, join_goal, list_goals, list_namespace_goals, not_yet_goal,
-    pursue_goal, read_finding, read_plan_revision, read_pursuit, read_round, release_goal,
+    CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalAccept, GoalAcknowledgement,
+    GoalAnswer, GoalBlock, GoalConfirm, GoalError, GoalNotYetAnswer, GoalOffer, GoalQuery,
+    LibraryState, NewFinding, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
+    NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget, TargetKind, Write, WriteOperation,
+    accept_goal, ack_goal, answer_goal, block_goal, confirm_goal, get_goal_bearings,
+    get_goal_by_id, get_goal_dead_ends, get_goal_done_condition, join_goal, list_goals,
+    list_namespace_goals, not_yet_goal, offer_goal, pursue_goal, read_finding, read_plan_revision,
+    read_pursuit, read_round, release_goal,
 };
 use lorebay_http::{ApiTime, WriteResult};
 use serde::Deserialize;
@@ -772,6 +773,36 @@ pub(super) async fn ack(
         caller,
         (args, WriteOperation::AckGoal),
         async |write, target| ack_goal(write, caller, target, input).await,
+    )
+    .await
+}
+
+pub(super) async fn accept(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = args.ask_input::<GoalAccept>()?;
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::AcceptGoal),
+        async |write, target| accept_goal(write, caller, target, input).await,
+    )
+    .await
+}
+
+pub(super) async fn offer(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = args.ask_input::<GoalOffer>()?;
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::OfferGoal),
+        async |write, target| offer_goal(write, caller, target, input).await,
     )
     .await
 }

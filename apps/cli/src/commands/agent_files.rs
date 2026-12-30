@@ -94,11 +94,16 @@ pub(super) async fn run(
 async fn restore_named(
     store: &Store,
     (space, file): (Option<&str>, &str),
-    version: i64,
+    version: Option<i64>,
 ) -> Result<Outcome> {
     let (space, file, link_version) = locate(store, space, file).await?;
-    records::merge_version(link_version, Some(version))?;
-    restore(&space, store, &file, version).await
+    let version = required_version(link_version, version)?;
+    restore(&space, &space.session.store, &file, version).await
+}
+
+fn required_version(link: Option<i64>, flag: Option<i64>) -> Result<i64> {
+    records::merge_version(link, flag)?
+        .ok_or_else(|| Failure::local(CLI_USAGE, "Pass --version <N>, or a file link with ?v=<N>."))
 }
 
 async fn compare(
@@ -415,9 +420,10 @@ async fn remove_command(
         ));
     }
     if let Credential::Agent(agent) = &space.session.sign_in.credential {
-        return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
+        return agent_shell::refuse_person_only(&space.session.store, agent, "file remove", None)
+            .await;
     }
-    remove(&space, store, &file, (yes, mode)).await
+    remove(&space, &space.session.store, &file, (yes, mode)).await
 }
 
 async fn remove(
@@ -680,7 +686,20 @@ async fn list(
     task: Option<String>,
     page: Page,
 ) -> Result<Outcome> {
-    let space = Space::required(store, input, FILE_GROUP).await?;
+    let (space, task) = match task {
+        Some(task) => {
+            let named = records::named(store, input, &task, RecordKind::Task).await?;
+            let (space, task) = Space::item(
+                &named.store,
+                named.space.as_deref(),
+                &named.item,
+                FILE_GROUP,
+            )
+            .await?;
+            (space, Some(task))
+        }
+        None => (Space::required(store, input, FILE_GROUP).await?, None),
+    };
     let mut command = format!("file list --space {}", space.argument());
     let mut query = Vec::new();
     if let Some(task) = task {
@@ -912,12 +931,8 @@ fn file_output(body: Value) -> Outcome {
     if body["link"].is_object() {
         return link_output(body);
     }
-    if let Some(tombstone) = body["tombstone"].as_str() {
-        let values = vec![
-            Field::SingleLine("Version", display_field(&body, "number")),
-            Field::SingleLine("Tombstone", tombstone.to_owned()),
-        ];
-        return Outcome::new(body, Fields::builder().values(values).build());
+    if body["tombstone"].is_string() {
+        return tombstone_output(body);
     }
     let mut values: Vec<_> = FILE_FIELDS
         .into_iter()
@@ -968,6 +983,18 @@ fn file_output(body: Value) -> Outcome {
         values.push(Field::SingleLine("Restored", line.to_owned()));
     }
     push_file_text(&body, &mut values);
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn tombstone_output(body: Value) -> Outcome {
+    let mut values = Vec::new();
+    if body["id"].is_string() {
+        values.push(Field::SingleLine("ID", display_field(&body, "id")));
+    }
+    values.extend([
+        Field::SingleLine("Version", display_field(&body, "number")),
+        Field::SingleLine("Tombstone", display_field(&body, "tombstone")),
+    ]);
     Outcome::new(body, Fields::builder().values(values).build())
 }
 
@@ -1223,14 +1250,14 @@ fn invalid_download() -> Failure {
 async fn delete(
     store: &Store,
     (space, file): (Option<&str>, &str),
-    (version, reason): (i64, String),
+    (version, reason): (Option<i64>, String),
     (mode, yes): (OutputMode, bool),
 ) -> Result<Outcome> {
     let (space, file, linked) = locate(store, space, file).await?;
-    records::merge_version(linked, Some(version))?;
-    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
+    let version = required_version(linked, version)?;
     let http = Http::new()?;
     if store.agent.is_some() {
+        let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
         let body = http
             .authorized(
                 &space.session,
@@ -1241,6 +1268,11 @@ async fn delete(
             .await?;
         return Ok(file_output(body));
     }
+    let label = file.clone();
+    let (space, pinned_file) =
+        super::pin_target(&http, &space, Some((&space.path(&[FILES, &file])?, "id"))).await?;
+    let file = pinned_file.unwrap_or(file);
+    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
     let body = json!({"reason": reason, "confirm": false});
     match http
         .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
@@ -1260,7 +1292,7 @@ async fn delete(
                 preview,
                 (mode, yes),
                 "",
-                ("Delete", &format!("{file} v{version}")),
+                ("Delete", &format!("{label} v{version}")),
             )?;
         }
         Err(error) => return Err(error),

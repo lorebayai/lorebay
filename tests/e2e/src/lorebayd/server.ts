@@ -50,7 +50,7 @@ export function addresses(block = 0) {
   };
 }
 
-type Addresses = ReturnType<typeof addresses>;
+export type Addresses = ReturnType<typeof addresses>;
 
 /** The shared web configuration for this server's app and its adapter cases. */
 export function webEnvironment(at: Addresses) {

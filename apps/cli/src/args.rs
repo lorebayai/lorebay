@@ -118,8 +118,12 @@ pub(crate) enum AgentFileCommand {
         space: Option<String>,
         #[arg(help = "File key, ID, name, address or short link")]
         file: String,
-        #[arg(long, value_parser = parse_positive_version)]
-        version: i64,
+        #[arg(
+            long,
+            value_parser = parse_positive_version,
+            help = "Version to delete (required unless the file link names ?v=)"
+        )]
+        version: Option<i64>,
         #[arg(long)]
         reason: String,
         #[arg(long, help = "Confirm after printing the deletion preview")]
@@ -147,7 +151,10 @@ pub(crate) enum AgentFileCommand {
     List {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
-        #[arg(long, help = "Show only the files of one task, by key or ID")]
+        #[arg(
+            long,
+            help = "Show only the files of one task, by key, ID, address or short link"
+        )]
         task: Option<String>,
         #[command(flatten)]
         page: Page,
@@ -167,8 +174,13 @@ pub(crate) enum AgentFileCommand {
         space: Option<String>,
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
-        #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
-        version: i64,
+        #[arg(
+            long,
+            value_name = "N",
+            value_parser = parse_file_version_selector,
+            help = "Version to restore (required unless the file link names ?v=)"
+        )]
+        version: Option<i64>,
     },
     /// Find a task's files by name, description or text in a space.
     Search {
@@ -273,6 +285,15 @@ pub(crate) struct FeedList {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Accept an ownership offer waiting on you.
+    Accept {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        request: Option<String>,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Acknowledge a block and promise a future answer time.
     Ack {
         #[command(flatten)]
@@ -344,7 +365,7 @@ pub(crate) enum GoalCommand {
         #[arg(long)]
         part: Option<i64>,
     },
-    /// Decline a proposed goal with a reason.
+    /// Decline a goal proposal or ownership offer with a reason.
     Decline {
         #[command(flatten)]
         target: GoalReference,
@@ -397,6 +418,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "What is still missing")]
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
+    /// Offer a goal to a new owner; you keep it until they accept.
+    Offer {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        to: String,
+        #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
     /// Submit a revised plan for a goal you pursue.
@@ -671,6 +701,8 @@ pub(crate) struct GoalPropose {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSet {
+    #[arg(long, help = "Person invited to take ownership after the goal is set")]
+    pub offer_to: Option<String>,
     #[arg(long, help = SPACE_HELP)]
     pub space: Option<String>,
     #[arg(long, help = "Outcome to achieve")]
@@ -1019,7 +1051,7 @@ pub(crate) enum KnowledgeCommand {
             long,
             required_if_eq("reason", "duplicate"),
             requires = "reason",
-            help = "Duplicate entry key, ID or path"
+            help = "Duplicate entry key, ID, path, address or short link"
         )]
         duplicate_of: Option<String>,
         #[arg(long, help = "Optional words about the decline")]
@@ -1050,12 +1082,18 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         changes: KnowledgeEdits,
     },
-    /// Erase an entry and every version for good, as the space's Owner.
+    /// Erase an entry or a decided proposal's text for good, as the space's Owner.
     Erase {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
-        entry: String,
+        #[arg(
+            required_unless_present = "proposal",
+            conflicts_with = "proposal",
+            help = "Entry path, key, ID, text reference, address or short link"
+        )]
+        entry: Option<String>,
+        #[arg(long, help = "Decided proposal ID or request reference")]
+        proposal: Option<String>,
         #[arg(long, help = "Entry's exact name")]
         name: Option<String>,
         #[arg(long, help = "Erase without prompting")]
@@ -1095,6 +1133,13 @@ pub(crate) enum KnowledgeCommand {
         space: Option<String>,
         #[arg(help = "Folder path; omit to list the root")]
         folder: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "folder",
+            allow_hyphen_values = true,
+            help = "Search entries across the space by keyword"
+        )]
+        keyword: Option<String>,
         #[command(flatten)]
         page: Page,
     },
@@ -1329,6 +1374,15 @@ pub(crate) enum AddedRole {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonRequestCommand {
+    /// Accept a goal ownership offer.
+    Accept {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST")]
+        person_request: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Acknowledge a Blocked goal request and promise an answer time.
     Ack {
         #[arg(long)]
@@ -1449,7 +1503,10 @@ pub(crate) enum PersonRequestCommand {
             help = "Reason for declining the request (optional for Approvals)"
         )]
         reason: Option<String>,
-        #[arg(long, help = "Duplicate entry for a Knowledge decline")]
+        #[arg(
+            long,
+            help = "Duplicate entry for a Knowledge decline, by key, ID, path, address or short link"
+        )]
         duplicate_of: Option<String>,
         #[arg(long, help = "Optional words for a Knowledge decline")]
         text: Option<String>,
@@ -2074,7 +2131,7 @@ pub(crate) enum TaskCommand {
         #[arg(
             long,
             required_if_eq("reason", "duplicate"),
-            help = "Duplicate task key or ID in the same space"
+            help = "Duplicate task key, ID, address or short link in the same space"
         )]
         of: Option<String>,
         #[arg(
@@ -2170,6 +2227,8 @@ pub(crate) enum TaskCommand {
     Show(TaskShowOptions),
     /// Start a task and hold its claim, as an agent.
     Start(TaskStartOptions),
+    /// Send a suggestion to the agent working on a task.
+    Suggest(TaskSuggestOptions),
     /// Record a verification pass or failure on one Verified item of a finished task.
     #[command(group(ArgGroup::new("verdict").required(true).args(["pass", "fail"])))]
     Verify {
@@ -2249,6 +2308,23 @@ pub(crate) struct TaskCreateOptions {
     pub blocked_by: Vec<String>,
     #[arg(long, help = "Linked Knowledge path or ID in this space; repeatable")]
     pub knowledge: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskSuggestOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(
+        long,
+        value_name = "KEY[@REV]",
+        help = "Record key or ID, optionally at its revision; repeat to select several"
+    )]
+    pub on: Vec<String>,
+    #[arg(long, help = "Suggestion words; omit to read standard input")]
+    pub words: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

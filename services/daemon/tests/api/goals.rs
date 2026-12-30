@@ -956,3 +956,53 @@ async fn assert_ack_audit(server: &Server, person: &Value) {
     .unwrap();
     assert_eq!(audit["items"].as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn ownership_offer_and_accept_change_owner_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    space_member(&server, &person, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let bob_agent = authorize_for(&server, &bob, "Partner agent").await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let offered = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/offer"),
+        json!({"to":"bob"}),
+    )
+    .await;
+    assert_eq!(offered.status(), StatusCode::OK);
+    let accepted: Value = request(
+        &server,
+        &bob,
+        Method::POST,
+        &format!("{GOALS}/G-1/accept"),
+        json!({}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_ne!(accepted["owner"]["id"], goal["owner"]["id"]);
+    call(
+        &server,
+        &bob_agent,
+        "offer_goal",
+        json!({"goal_id":goal["id"],"to":TEST_USERNAME,"quote":"Ask them to own it again"}),
+    )
+    .await;
+    let back = call(
+        &server,
+        &agent,
+        "accept_goal",
+        json!({"goal_id":goal["id"],"quote":"I will own this goal again"}),
+    )
+    .await;
+    assert_eq!(back["owner"]["id"], goal["owner"]["id"]);
+    server.stop().await;
+}

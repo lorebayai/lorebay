@@ -182,6 +182,7 @@ export type AgentViewRecord = {
   vendorStrength?: string;
   onVendor?: () => void;
   onDisconnect?: () => void;
+  relayedHref?: string;
   spaces: readonly {
     id: string;
     name: string;
@@ -392,6 +393,13 @@ function AgentRecordCards({
   const showToday =
     isReleased("figures", navigation.released) &&
     Boolean(record.writes || identity.activity || identity.spendToday);
+  const relayedHref = allowedRouteHref(
+    base,
+    navigation,
+    record.relayedHref,
+    "inbox",
+    { selectNamespace: true },
+  );
   const showTrackRecord = Boolean(
     identity.trackRecord && isReleased("track_record", navigation.released),
   );
@@ -847,6 +855,30 @@ function AgentRecordCards({
                   },
                 ]
               : []),
+            ...(relayedHref
+              ? [
+                  {
+                    label: t("web.agents.myAgents.decisions"),
+                    value: (
+                      <Link
+                        href={relayedHref}
+                        onClick={(event) => {
+                          followRouteLink(
+                            event,
+                            relayedHref,
+                            navigation.onNavigate,
+                          );
+                        }}
+                      >
+                        {t.rich("web.agents.myAgents.recordedBy", {
+                          name: identity.name,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                        })}
+                      </Link>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       </Card>
@@ -967,6 +999,13 @@ function AgentRecordFacts({
   const readOnly = record.connection === "read-only";
   const size = phone ? "touch" : "lg";
   const followUp = status === "Quiet" ? actions.followUpPrompt : undefined;
+  const relayedHref = allowedRouteHref(
+    base,
+    navigation,
+    actions.relayedHref,
+    "inbox",
+    { selectNamespace: true },
+  );
 
   const facts: Fact[] = [];
   if (usage) {
@@ -1004,6 +1043,24 @@ function AgentRecordFacts({
       label: t("web.agents.myAgents.reason"),
       value: record.outcome,
     });
+  if (relayedHref) {
+    facts.push({
+      label: t("web.agents.myAgents.decisions"),
+      value: (
+        <Link
+          href={relayedHref}
+          onClick={(event) => {
+            followRouteLink(event, relayedHref, navigation.onNavigate);
+          }}
+        >
+          {t.rich("web.agents.myAgents.recordedBy", {
+            name,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </Link>
+      ),
+    });
+  }
   if (followUp) {
     facts.push({
       label: t("web.agents.myAgents.nextStep"),

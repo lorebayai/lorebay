@@ -10,6 +10,7 @@ mod digest;
 mod findings;
 mod health;
 mod history;
+mod offers;
 mod plans;
 mod proposed_changes;
 mod proposing;
@@ -44,6 +45,7 @@ async fn databases(run: impl AsyncFn(&Fixture)) {
 
 pub(crate) fn input() -> NewGoal {
     NewGoal {
+        offer_to: None,
         title: "Launch plan".into(),
         outcome: "The team can use the release".into(),
         constraints: None,
@@ -174,7 +176,7 @@ fn assert_record(value: &Value) {
     }
     assert_eq!(
         value["spend"],
-        json!({"words":"100 EUR budget · nothing reported", "budget": value["terms"]["budget"],"total":null,"other_units":[],"figures":[],"coverage":null,"stopped":[],"bounds":null})
+        json!({"words":"100 EUR budget · nothing reported", "budget": value["terms"]["budget"],"total":null,"other_units":[],"figures":[],"coverage":true,"stopped":[],"bounds":null})
     );
     assert_goal_optional_terms(value);
     assert_eq!(value["waiting"], json!([]));

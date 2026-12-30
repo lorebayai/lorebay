@@ -71,22 +71,10 @@
     "failedChecks": "{count, plural, one {# failed check} other {# failed checks}}"
   },
   "goalOutline": {
-    "tasksEnded": "{count, plural, one {# task ended} other {# tasks ended}}",
-    "noAgent": "No agent pursues this goal yet",
-    "noChapters": "No chapters yet",
-    "workStopped": "Work stopped",
-    "next": "Next",
-    "moreInPlan": "{count, number} more in the plan",
-    "earlierChapters": "Earlier chapters",
-    "morePeriods": "{count, plural, one {# more period} other {# more periods}}",
-    "moreChapters": "{count, plural, one {# more chapter} other {# more chapters}}",
     "oldestFirst": "Oldest first",
     "newestFirst": "Newest first",
-    "loadingChapters": "Loading chapters…",
-    "moreChaptersButton": "More chapters",
-    "taskOutlineLabel": "Task outline",
-    "goalOutlineLabel": "Goal outline",
-    "spendNotReported": "Spend not reported"
+    "stepFailed": "Failed",
+    "stepsOfTotal": "{done, number} of {total, number}"
   },
   "liveRoad": {
     "tasksDone": "{count, plural, one {# task done} other {# tasks done}}",
