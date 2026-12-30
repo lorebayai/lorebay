@@ -199,7 +199,9 @@ export function DatePicker({
     }
   }
 
-  const word = applied ? deadlineWord(t, locale, applied, today) : "";
+  const word = applied
+    ? deadlineWord(t, locale, applied, today, allowPast && applied < today)
+    : "";
   const label =
     triggerLabel?.(applied, today) ?? deadlineLabel(t, locale, applied, today);
   const dateName = applied
@@ -307,7 +309,13 @@ export function DatePicker({
                     aria-live="polite"
                   >
                     {draft
-                      ? deadlineWord(t, locale, draft, today)
+                      ? deadlineWord(
+                          t,
+                          locale,
+                          draft,
+                          today,
+                          allowPast && draft < today,
+                        )
                       : (emptyText ?? t("ui.primitives.datePicker.noDeadline"))}
                   </strong>
                   {draft !== null && (
