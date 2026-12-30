@@ -50,6 +50,7 @@ mod display_caller;
 mod done_lately;
 mod export_build;
 mod export_comments;
+mod export_goals;
 mod export_storage;
 mod export_tasks;
 mod exports;

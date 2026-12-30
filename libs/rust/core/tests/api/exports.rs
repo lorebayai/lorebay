@@ -11,18 +11,20 @@ use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
     CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, Export,
-    ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
-    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText,
-    NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead,
+    ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk, Goal, GoalDrop,
+    GoalHealthValue, GoalVerdict, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
+    LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewFinding, NewGoalUpdate,
+    NewKnowledgeEntry, OrgRole, PersonDetails, PersonRequest, PersonRequestContent,
+    PersonRequestRejection, PersonRequestSource, PursuitTarget, RequestAnswer, RequestRead,
     RequestWords, SpaceRole, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput,
     TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskTitle, TenantKind,
-    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_person,
-    add_space_member, answer_request, approve_person_request, ask_question, change_lapsed_claims,
-    claim_task, create_export_in, create_knowledge_entry, decline_task, decode_task_id,
-    delete_knowledge_entry, export_location_owners, export_purge_functions, finish_task,
-    get_export, link_agent_file, plan_task, read_export_content, read_task, reject_person_request,
-    remove_person, savable_exports_in, submit_person_requests,
+    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding,
+    add_goal_update, add_person, add_space_member, answer_request, approve_person_request,
+    ask_question, change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry,
+    decline_task, decode_task_id, delete_knowledge_entry, drop_goal, export_location_owners,
+    export_purge_functions, finish_task, get_export, link_agent_file, plan_task, pursue_goal,
+    read_export_content, read_task, reject_person_request, remove_person, savable_exports_in,
+    set_goal, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -53,6 +55,7 @@ use crate::helpers::delete;
 
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
+use super::goals::input as goal_input;
 use super::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, org_member, space_uuid,
     target, uid, with_blob_stores, with_local_blob_stores,
@@ -79,6 +82,131 @@ impl CallerResolver for FreshResolver {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+#[tokio::test]
+async fn space_export_keeps_goals() {
+    with_local_blob_stores(async |store| {
+        assert_exported_goals(store, ExportScope::Space(SPACE)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn namespace_export_keeps_goals() {
+    with_local_blob_stores(async |store| {
+        assert_exported_goals(store, ExportScope::Namespace).await;
+    })
+    .await;
+}
+
+async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
+    store.fixture.space().await;
+    let state = fresh_state(store, Gates::default());
+    let owner = Caller {
+        org_role: Some(OrgRole::Admin),
+        ..browser(&store.fixture.person)
+    };
+    let active = state
+        .run_write(async |write| set_goal(write, &owner, SPACE, goal_input()).await)
+        .await
+        .unwrap();
+    record_goal_evidence(&state, &owner, &store.fixture.agent, &active).await;
+    let mut input = goal_input();
+    input.title = "Old launch plan".into();
+    let old = state
+        .run_write(async |write| set_goal(write, &owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let drop = GoalDrop {
+        reason: "The release was canceled".into(),
+        confirm: true,
+    };
+    state
+        .run_write(async |write| drop_goal(write, &owner, SPACE, &old.key, drop).await)
+        .await
+        .unwrap();
+    let export = build_export(store, &state, &owner, scope).await;
+    let content = read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+    let items = manifest["spaces"][0]["goals"]
+        .as_array()
+        .expect("goals in manifest");
+    assert_eq!(items.len(), 2);
+    for (goal, expected_state) in [(&active, "active"), (&old, "dropped")] {
+        let item = items
+            .iter()
+            .find(|item| item["id"] == goal.id.to_string())
+            .unwrap();
+        assert_goal_files(&mut zip, item, goal, expected_state);
+    }
+}
+
+fn assert_goal_files(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    item: &Value,
+    goal: &Goal,
+    expected_state: &str,
+) {
+    assert_eq!(item["key"], goal.key);
+    let data: Value =
+        serde_json::from_reader(zip.by_name(item["path"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(data["goal"]["state"], expected_state);
+    assert_eq!(data["goal"]["id"], goal.id.to_string());
+    assert_eq!(
+        data["terms"][0]["checks"][0]["id"],
+        goal.terms.checks[0].id.to_string()
+    );
+    let mut markdown = String::new();
+    zip.by_name(item["markdown_path"].as_str().unwrap())
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    assert!(markdown.contains(&goal.title));
+    assert!(markdown.contains("The team can use the release"));
+    assert!(markdown.contains("The release is usable"));
+    if expected_state == "active" {
+        assert_eq!(
+            data["findings"][0]["evidence_note"],
+            "The rollout is incomplete"
+        );
+        assert_eq!(data["updates"][0]["headline"], "The rollout needs review");
+        assert!(markdown.contains("The rollout is incomplete"));
+        assert!(markdown.contains("The rollout needs review"));
+    }
+}
+
+async fn record_goal_evidence(state: &LibraryState, owner: &Caller, agent: &Caller, goal: &Goal) {
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &goal.key,
+    };
+    let finding = NewFinding {
+        verdict: Some(GoalVerdict::Fail),
+        note: Some("The rollout is incomplete".into()),
+        wording_version: Some(goal.terms.checks[0].wording_version),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |write| add_finding(write, owner, target, "C-1", finding).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await
+        .unwrap();
+    let update = NewGoalUpdate {
+        headline: Some("The rollout needs review".into()),
+        health: Some(GoalHealthValue::OffTrack),
+        ..NewGoalUpdate::default()
+    };
+    state
+        .run_write(async |write| add_goal_update(write, agent, target, update).await)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

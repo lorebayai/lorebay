@@ -451,3 +451,10 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+export-goal-checks = ### Checks
+export-goal-constraints = Constraints: { $words }
+export-goal-deadline = Deadline: { $date }
+export-goal-findings = ## Findings
+export-goal-state = State: { $state }
+export-goal-terms = ## Terms v{ $version }
+export-goal-updates = ## Updates
