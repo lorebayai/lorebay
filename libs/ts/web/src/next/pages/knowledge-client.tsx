@@ -2509,6 +2509,7 @@ function KnowledgeWorkspace({
             kind="knowledge"
             id={currentEntry.id}
             spaceId={scene.spaceId}
+            folder={(currentEntry.canonicalPath ?? resolved.path).join("/")}
           />
         )
       )}

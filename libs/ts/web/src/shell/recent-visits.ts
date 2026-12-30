@@ -18,11 +18,12 @@ const validKinds = new Set<string>([
   "request",
 ]);
 
-/** Immutable ID-only record reference; title and destination are always resolved under current access. */
+/** ID-only record reference (plus Knowledge folder path for scoped lookup); title and destination always resolve under current access. */
 export interface RecentVisitEntry {
   readonly id: string;
   readonly kind: SearchKind;
   readonly spaceId: string;
+  readonly folder?: string;
 }
 
 type StoredVisits = Record<string, RecentVisitEntry[]>;
@@ -67,7 +68,8 @@ function isValidEntry(value: unknown): value is RecentVisitEntry {
     typeof entry.spaceId === "string" &&
     entry.spaceId.length > 0 &&
     typeof entry.kind === "string" &&
-    validKinds.has(entry.kind)
+    validKinds.has(entry.kind) &&
+    (entry.folder === undefined || typeof entry.folder === "string")
   );
 }
 
@@ -91,8 +93,15 @@ export function recordRecentVisit(
   const all = readAll();
   const key = bucketKey(viewerId, namespaceId);
   const existing = Array.isArray(all[key]) ? all[key].filter(isValidEntry) : [];
-  const next = [
-    { id: entry.id, kind: entry.kind, spaceId: entry.spaceId },
+  const next: RecentVisitEntry[] = [
+    entry.folder !== undefined
+      ? {
+          id: entry.id,
+          kind: entry.kind,
+          spaceId: entry.spaceId,
+          folder: entry.folder,
+        }
+      : { id: entry.id, kind: entry.kind, spaceId: entry.spaceId },
     ...existing.filter(
       (item) => !(item.kind === entry.kind && item.id === entry.id),
     ),
@@ -140,10 +149,12 @@ export function RecentVisit({
   kind,
   id,
   spaceId,
+  folder,
 }: {
   kind: SearchKind;
   id: string;
   spaceId: string;
+  folder?: string;
 }) {
   const context = useContext(FrameContext);
   const limit = useWebSettings().lists.recentVisits;
@@ -151,7 +162,7 @@ export function RecentVisit({
   const namespaceId = context?.frame.namespace.id;
   const restricted = context?.frame.restrictedTo != null;
   const sent = useRef<string | undefined>(undefined);
-  const token = `${viewerId ?? ""}:${namespaceId ?? ""}:${kind}:${spaceId}:${id}`;
+  const token = `${viewerId ?? ""}:${namespaceId ?? ""}:${kind}:${spaceId}:${id}:${folder ?? ""}`;
 
   useEffect(() => {
     if (!viewerId || !namespaceId || restricted || !id || !spaceId) return;
@@ -159,14 +170,31 @@ export function RecentVisit({
       if (document.visibilityState !== "visible" || sent.current === token)
         return;
       sent.current = token;
-      recordRecentVisit(viewerId, namespaceId, { id, kind, spaceId }, limit);
+      recordRecentVisit(
+        viewerId,
+        namespaceId,
+        folder !== undefined
+          ? { id, kind, spaceId, folder }
+          : { id, kind, spaceId },
+        limit,
+      );
     };
     record();
     document.addEventListener("visibilitychange", record);
     return () => {
       document.removeEventListener("visibilitychange", record);
     };
-  }, [viewerId, namespaceId, restricted, id, kind, spaceId, limit, token]);
+  }, [
+    viewerId,
+    namespaceId,
+    restricted,
+    id,
+    kind,
+    spaceId,
+    folder,
+    limit,
+    token,
+  ]);
 
   return null;
 }

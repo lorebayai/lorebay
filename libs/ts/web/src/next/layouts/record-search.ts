@@ -232,7 +232,7 @@ const recentResponse = z.object({
   gone: z.array(z.string()),
 });
 
-const recentBatchSize = 20;
+const recentBatchSize = 10;
 
 /** Resolves ID-only recent visits under current permissions when Search opens. */
 export function useRecentVisits(
@@ -292,7 +292,11 @@ export function useRecentVisits(
         url.searchParams.set(
           "items",
           batch
-            .map((entry) => `${entry.kind}:${entry.spaceId}:${entry.id}`)
+            .map((entry) =>
+              entry.folder !== undefined
+                ? `${entry.kind}:${entry.spaceId}:${entry.id}:${encodeURIComponent(entry.folder)}`
+                : `${entry.kind}:${entry.spaceId}:${entry.id}`,
+            )
             .join(","),
         );
         const response = await fetch(url, { signal: controller.signal });

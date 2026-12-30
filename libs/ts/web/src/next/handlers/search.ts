@@ -28,10 +28,7 @@ const recentBatchMax = 25;
 
 const recentQuerySchema = z.object({
   namespace: liveSlug,
-  items: z
-    .string()
-    .max(recentBatchMax * 100)
-    .default(""),
+  items: z.string().max(16000).default(""),
 });
 
 const uuidId = z.uuid();
@@ -42,6 +39,7 @@ interface RecentEntry {
   kind: RecentKind;
   spaceId: string;
   id: string;
+  folder?: string;
 }
 
 function isValidRecentId(kind: RecentKind, id: string): boolean {
@@ -50,12 +48,21 @@ function isValidRecentId(kind: RecentKind, id: string): boolean {
     : uuidId.safeParse(id).success;
 }
 
+function decodeFolder(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 function parseRecentItems(raw: string, limit: number): RecentEntry[] {
   const cap = Math.min(limit, recentBatchMax);
   const out: RecentEntry[] = [];
   for (const part of raw.split(",")) {
     if (!part) continue;
-    const [kind, spaceId, id] = part.split(":");
+    const [kind, spaceId, id, rawFolder] = part.split(":");
     if (
       !kind ||
       !spaceId ||
@@ -65,7 +72,12 @@ function parseRecentItems(raw: string, limit: number): RecentEntry[] {
       !isValidRecentId(kind as RecentKind, id)
     )
       continue;
-    out.push({ kind: kind as RecentKind, spaceId, id });
+    out.push({
+      kind: kind as RecentKind,
+      spaceId,
+      id,
+      folder: decodeFolder(rawFolder),
+    });
     if (out.length >= cap) break;
   }
   return out;
@@ -113,61 +125,42 @@ interface KnowledgeMeta {
   name: string;
 }
 
-/** Traverses knowledge folders by prefix and cursor without recording content reads. */
-async function findKnowledgeMeta(
+/** Lists only one recorded knowledge folder (at most 3 pages) without recording content reads. */
+async function findKnowledgeInFolder(
   namespace: string,
   spaceId: string,
+  folder: string,
   wantedIds: ReadonlySet<string>,
   signal: AbortSignal,
-): Promise<{ found: Map<string, KnowledgeMeta>; complete: boolean }> {
+): Promise<Map<string, KnowledgeMeta>> {
   const found = new Map<string, KnowledgeMeta>();
-  const visited = new Set<string>([""]);
-  const queue: string[] = [""];
-  let pages = 0;
-  let complete = true;
-  while (queue.length > 0 && found.size < wantedIds.size) {
-    const prefix = queue.shift();
-    if (prefix === undefined) break;
-    let cursor: string | undefined;
-    do {
-      if (pages >= 100) {
-        complete = false;
-        break;
+  let cursor: string | undefined;
+  for (let page = 0; page < 3 && found.size < wantedIds.size; page += 1) {
+    const res = await call(
+      listKnowledge,
+      {
+        namespace,
+        space: spaceId,
+        prefix: folder || undefined,
+        limit: 100,
+        cursor,
+      },
+      { signal },
+    );
+    for (const item of res.items) {
+      if (item.id && wantedIds.has(item.id)) {
+        found.set(item.id, {
+          id: item.id,
+          key: item.key ?? null,
+          path: item.path,
+          name: item.name,
+        });
       }
-      pages += 1;
-      const res = await call(
-        listKnowledge,
-        {
-          namespace,
-          space: spaceId,
-          prefix: prefix || undefined,
-          limit: 100,
-          cursor,
-        },
-        { signal },
-      );
-      for (const item of res.items) {
-        if (!item.id && item.path.endsWith("/")) {
-          const next = item.path.slice(0, -1);
-          const key = next.toLowerCase();
-          if (next && !visited.has(key)) {
-            visited.add(key);
-            queue.push(next);
-          }
-        } else if (item.id && wantedIds.has(item.id)) {
-          found.set(item.id, {
-            id: item.id,
-            key: item.key ?? null,
-            path: item.path,
-            name: item.name,
-          });
-        }
-      }
-      cursor = res.next_cursor ?? undefined;
-    } while (cursor && found.size < wantedIds.size);
-    if (!complete) break;
+    }
+    if (!res.next_cursor) break;
+    cursor = res.next_cursor;
   }
-  return { found, complete };
+  return found;
 }
 
 async function resolveRecent(
@@ -213,23 +206,28 @@ async function resolveRecent(
       }
       return cached;
     };
-    const docIdsBySpace = new Map<string, Set<string>>();
+    const docIdsByFolder = new Map<string, Set<string>>();
     for (const entry of requested) {
-      if (entry.kind !== "knowledge") continue;
-      const set = docIdsBySpace.get(entry.spaceId) ?? new Set<string>();
+      if (entry.kind !== "knowledge" || entry.folder === undefined) continue;
+      const folderKey = `${entry.spaceId}\0${entry.folder}`;
+      const set = docIdsByFolder.get(folderKey) ?? new Set<string>();
       set.add(entry.id);
-      docIdsBySpace.set(entry.spaceId, set);
+      docIdsByFolder.set(folderKey, set);
     }
-    const docMetaCache = new Map<
-      string,
-      Promise<{ found: Map<string, KnowledgeMeta>; complete: boolean }>
-    >();
-    const loadDocs = (spaceId: string) => {
-      let cached = docMetaCache.get(spaceId);
+    const docMetaCache = new Map<string, Promise<Map<string, KnowledgeMeta>>>();
+    const loadFolder = (spaceId: string, folder: string) => {
+      const folderKey = `${spaceId}\0${folder}`;
+      let cached = docMetaCache.get(folderKey);
       if (!cached) {
-        const wanted = docIdsBySpace.get(spaceId) ?? new Set<string>();
-        cached = findKnowledgeMeta(namespace, spaceId, wanted, request.signal);
-        docMetaCache.set(spaceId, cached);
+        const wanted = docIdsByFolder.get(folderKey) ?? new Set<string>();
+        cached = findKnowledgeInFolder(
+          namespace,
+          spaceId,
+          folder,
+          wanted,
+          request.signal,
+        );
+        docMetaCache.set(folderKey, cached);
       }
       return cached;
     };
@@ -264,10 +262,9 @@ async function resolveRecent(
             }),
           );
         } else if (entry.kind === "knowledge") {
-          const { found, complete } = await loadDocs(space.id);
-          const doc = found.get(entry.id);
+          if (entry.folder === undefined) continue;
+          const doc = (await loadFolder(space.id, entry.folder)).get(entry.id);
           if (doc) items.push(toHit("knowledge", space, doc));
-          else if (complete) gone.push(entry.id);
         } else if (entry.kind === "file") {
           const file = await call(
             getFile,
