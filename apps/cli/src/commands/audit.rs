@@ -251,6 +251,11 @@ fn audit_field(item: &Value, field: &str) -> String {
                     named(&actor["token"])
                 ),
                 Some("lorebay") => "Lorebay".to_owned(),
+                Some("operator") => format!(
+                    "Operator {} ({})",
+                    actor["name"].as_str().unwrap_or(""),
+                    actor["reason"].as_str().unwrap_or("")
+                ),
                 _ => person(&actor["person"]),
             }
         }

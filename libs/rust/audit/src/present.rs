@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::SecondsFormat;
-use lorebay_auth::{AuthState, audit_agent_names};
+use lorebay_auth::{AuthState, OperatorActActor, audit_agent_names, operator_act_actors_in};
 use lorebay_core::{
     ActorKind, AuditContext, AuditNames, AuditNamesRequest, KnowledgeProposalVendor,
     TARGET_PUBLIC_ID, read_audit_names,
@@ -92,6 +92,10 @@ pub(crate) enum AuditActor {
         sponsor: AuditPerson,
     },
     Lorebay,
+    Operator {
+        name: String,
+        reason: String,
+    },
     Person {
         person: AuditPerson,
     },
@@ -168,12 +172,13 @@ pub(crate) async fn hydrate_audit_items(
     } else {
         audit_agent_names(connection, tenant_id, &ids.agents).await?
     };
+    let operator_acts = operator_act_actors_in(connection, &ids.operator_acts).await?;
     let link_base = context
         .short_links_released
         .then_some(context.web_base.as_str());
     Ok(entries
         .iter()
-        .map(|entry| present_item(entry, &core_names, &agent_names, link_base))
+        .map(|entry| present_item(entry, &core_names, &agent_names, &operator_acts, link_base))
         .collect())
 }
 
@@ -230,6 +235,7 @@ struct LookupIds<'a> {
     files: Vec<Uuid>,
     requests: Vec<Uuid>,
     tenants: Vec<Uuid>,
+    operator_acts: Vec<Uuid>,
     extra_targets: Vec<(&'a str, Uuid)>,
 }
 
@@ -244,6 +250,7 @@ struct LookupSets<'a> {
     files: BTreeSet<Uuid>,
     requests: BTreeSet<Uuid>,
     tenants: BTreeSet<Uuid>,
+    operator_acts: BTreeSet<Uuid>,
     extra_targets: BTreeSet<(&'a str, Uuid)>,
 }
 
@@ -280,6 +287,7 @@ impl<'a> LookupIds<'a> {
             files: BTreeSet::new(),
             requests: BTreeSet::new(),
             tenants: BTreeSet::new(),
+            operator_acts: BTreeSet::new(),
             extra_targets: BTreeSet::new(),
         };
         for entry in entries {
@@ -288,6 +296,11 @@ impl<'a> LookupIds<'a> {
             sets.agents.extend(entry.actor_agent_id);
             sets.tokens.extend(entry.actor_token_id);
             sets.spaces.extend(entry.space_id);
+            if entry.actor_kind.is_none()
+                && let Some(id) = operator_act_id(entry)
+            {
+                sets.operator_acts.insert(id);
+            }
             if let (Some(kind), Some(id)) = (entry.target_kind.as_deref(), entry.target_id) {
                 sets.push_target(kind, id);
             }
@@ -303,6 +316,7 @@ impl<'a> LookupIds<'a> {
             files: sets.files.into_iter().collect(),
             requests: sets.requests.into_iter().collect(),
             tenants: sets.tenants.into_iter().collect(),
+            operator_acts: sets.operator_acts.into_iter().collect(),
             extra_targets: sets.extra_targets.into_iter().collect(),
         }
     }
@@ -314,10 +328,18 @@ fn is_space_erased(entry: &AuditEntry, core_names: &AuditNames) -> bool {
         .is_some_and(|space_id| core_names.erased.contains(&space_id))
 }
 
+fn operator_act_id(entry: &AuditEntry) -> Option<Uuid> {
+    entry
+        .codes
+        .get("operator_act")
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+}
+
 fn present_item(
     entry: &AuditEntry,
     core_names: &AuditNames,
     agent_names: &HashMap<Uuid, String>,
+    operator_acts: &HashMap<Uuid, OperatorActActor>,
     link_base: Option<&str>,
 ) -> AuditEventItem {
     let facts = core_names.facts.get(&entry.event_id);
@@ -325,7 +347,7 @@ fn present_item(
         event_id: entry.event_id.to_string(),
         occurred_at: ApiTime(entry.occurred_at),
         kind: entry.kind.clone(),
-        actor: present_actor(entry, core_names, agent_names, facts),
+        actor: present_actor(entry, core_names, agent_names, operator_acts, facts),
         target: present_target(entry, core_names, agent_names, facts, link_base),
         space: present_space(entry, core_names, facts),
     }
@@ -335,6 +357,7 @@ fn present_actor(
     entry: &AuditEntry,
     core_names: &AuditNames,
     agent_names: &HashMap<Uuid, String>,
+    operator_acts: &HashMap<Uuid, OperatorActActor>,
     facts: Option<&BTreeMap<Uuid, String>>,
 ) -> AuditActor {
     let space_erased = is_space_erased(entry, core_names);
@@ -361,7 +384,12 @@ fn present_actor(
             },
             _ => AuditActor::Lorebay,
         },
-        None => AuditActor::Lorebay,
+        None => operator_act_id(entry)
+            .and_then(|id| operator_acts.get(&id))
+            .map_or(AuditActor::Lorebay, |act| AuditActor::Operator {
+                name: act.name.clone(),
+                reason: act.reason.clone(),
+            }),
     }
 }
 

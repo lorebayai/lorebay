@@ -170,6 +170,7 @@
     "formerMember": "Former member",
     "formerSponsor": "{name} · Sponsor is a former member",
     "namedFormerMember": "{name}, former member",
+    "operatorActor": "{name}, operator ({reason})",
     "tokenActor": "{name} via token {token}"
   }
 }

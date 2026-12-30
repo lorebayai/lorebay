@@ -55,6 +55,8 @@ function projectActor(
       };
     case "lorebay":
       return { kind: "lorebay" };
+    case "operator":
+      return { kind: "operator", name: actor.name, reason: actor.reason };
   }
 }
 
