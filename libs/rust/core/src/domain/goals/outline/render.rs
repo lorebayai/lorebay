@@ -19,7 +19,7 @@ use crate::domain::outline_text::render::{
     truncate_chars,
 };
 use crate::domain::person_request_list::RequestWords;
-use crate::{TaskState, TaskVerdict};
+use crate::{PersonRequestStatus, TaskState, TaskVerdict};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -288,6 +288,11 @@ pub(super) fn object(
         Content::Round(r) => round_excerpt(r, round_cap),
         Content::Event(e) => event_line(e, request_cap),
         Content::Finding(f) => finding_line(data, f),
+        Content::Request(r)
+            if !compact_requests && r.details.status == PersonRequestStatus::Pending =>
+        {
+            format_waiting_request_whole(r, forms)
+        }
         Content::Request(r) => format_asked_request_line_capped(r, forms, request_cap),
         Content::Outcome(r) => format_outcome_line_capped(r, forms, request_cap),
         Content::RequestLink(line) => line.as_str().into(),

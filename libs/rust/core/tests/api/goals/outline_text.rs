@@ -444,6 +444,7 @@ async fn waiting_goal_change_shows_rationale_and_difference() {
         .await
         .unwrap();
         assert!(ch.text.contains(&reworded), "{}", ch.text);
+        assert!(ch.text.contains("Match partner rollout scope"), "{}", ch.text);
     })
     .await;
 }
