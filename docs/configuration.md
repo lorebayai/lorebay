@@ -449,10 +449,10 @@ leaves already stored text whole.
 | --- | --- | --- | --- |
 | `texts.advanced.name` | `100` | `20` to `500` | Maximum characters in organization, space, person, agent and device names. |
 | `texts.advanced.about` | `120` | `20` to `1000` | Maximum characters in short "about" summaries. |
-| `texts.advanced.summary` | `500` | `20` to `1000` | Maximum characters in task and checkpoint summaries. |
+| `texts.advanced.summary` | `500` | `20` to `1000` | Maximum characters in file descriptions and file link summaries. |
 | `texts.advanced.suggestion` | `2000` | `1` to `2000` | Maximum characters in a member suggestion sent to a working task. |
 | `texts.advanced.reason` | `2000` | `200` to `100000` | Maximum characters in request, decision and plan revision reasons. |
-| `texts.advanced.brief` | `4000` | `20` to `100000` | Maximum characters in task and goal briefs. |
+| `texts.advanced.brief` | `4000` | `20` to `100000` | Maximum characters in task briefs, including tasks in a goal's plan. |
 | `texts.advanced.comment` | `5000` | `20` to `20000` | Maximum characters in a single comment. |
 | `texts.advanced.personal_context` | `2000` | `20` to `100000` | Maximum characters in a personal context entry. |
 | `texts.advanced.knowledge_path` | `200` | `20` to `500` | Maximum characters in a Knowledge entry path. |
