@@ -283,7 +283,7 @@ async fn by_id(space: Space, record: &Value) -> Result<Space> {
 
 fn noun(request: &Value) -> &'static str {
     match request["resolution"]["decision"].as_str() {
-        Some("accept_task") => "acceptance",
+        Some("accept_task" | "accept_goal") => "acceptance",
         Some("answer_request" | "answer_goal") => "answer",
         Some("approve_request" | "approve_knowledge" | "approve_goal") => "approval",
         Some("confirm_goal") => "confirmation",
@@ -291,7 +291,9 @@ fn noun(request: &Value) -> &'static str {
         Some("return_task") => "request for changes",
         Some("decline_request") if request["kind"] == "question" => "dismissal",
         Some("dismiss_knowledge") => "dismissal",
-        Some("decline_request" | "decline_task" | "decline_knowledge") => "decline",
+        Some("decline_request" | "decline_task" | "decline_goal" | "decline_knowledge") => {
+            "decline"
+        }
         _ => "decision",
     }
 }
@@ -415,12 +417,29 @@ fn receipt(body: Value, target: &WriteTarget) -> Outcome {
     } else if target.mark.is_some() {
         vec![format!("The mark on {label} was taken back.")]
     } else {
-        let mut lines = vec![format!("{label} was taken back.")];
+        let mut lines = vec![request_receipt_line(&body, target.id, label)];
         lines.extend(standing(&body));
         lines
     };
     let lines: Vec<_> = lines.iter().map(|line| output::safe(line)).collect();
     Outcome::text(body, lines.join("\n"))
+}
+
+fn request_receipt_line(body: &Value, decision: Uuid, label: &str) -> String {
+    // A relayed goal dismissal can have a free-text reason in the request's resolution.
+    if let Some(key) = body["key"].as_str()
+        && label == format!("{key}'s decline")
+    {
+        let id = decision.to_string();
+        let dismissed = body["taken_back_decisions"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["id"] == id && row["outcome"] == "Dismissed")
+        });
+        if dismissed {
+            return format!("{key}'s dismissal was taken back.");
+        }
+    }
+    format!("{label} was taken back.")
 }
 
 fn task_receipt(body: &Value, decision: Uuid) -> Vec<String> {

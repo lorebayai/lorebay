@@ -423,10 +423,11 @@ async fn request_show_prints_the_pending_batch_child_relay() {
         panic!("{text}")
     };
     let proposals = pending["proposals"].as_array().unwrap();
-    let (id, entry) = (&proposals[0]["id"], &proposals[0]["target"]["id"]);
+    let id = proposals[0]["id"].as_str().unwrap();
+    let entry = proposals[0]["target"]["id"].as_str().unwrap();
     let relayed = [first, second]
         .into_iter()
-        .find(|section| section.starts_with(id.as_str().unwrap()))
+        .find(|section| section.starts_with(id))
         .unwrap();
     assert!(
         relayed.lines().any(|line| line.starts_with("Channel: ")
@@ -438,14 +439,42 @@ async fn request_show_prints_the_pending_batch_child_relay() {
         relayed.contains(&format!("Quoted words: {quote}\n")),
         "{text}"
     );
-    let command = format!(
-        "Not me: lorebay knowledge not-me {} --version 1 --space ",
-        entry.as_str().unwrap()
-    );
-    assert!(relayed.contains(&command), "{text}");
     assert!(header.contains("Status: pending\n"), "{text}");
     assert_eq!(text.matches("Not me:").count(), 1, "{text}");
     assert_eq!(text.matches("Quoted words:").count(), 1, "{text}");
+    assert_printed_knowledge_take_back(&team, key, id, entry, relayed).await;
+}
+
+async fn assert_printed_knowledge_take_back(
+    team: &Team<'_>,
+    key: &str,
+    id: &str,
+    entry: &str,
+    relayed: &str,
+) {
+    let command = relayed
+        .lines()
+        .find_map(|line| line.strip_prefix("Not me: lorebay "))
+        .unwrap();
+    assert!(
+        command.starts_with(&format!("knowledge not-me {entry} --version 1 --space ")),
+        "{relayed}"
+    );
+    let mut args: Vec<_> = command.split_whitespace().collect();
+    args.push("--yes");
+    let taken_back = team.server.run(&args).await;
+    assert_success(&taken_back);
+    let receipt = String::from_utf8_lossy(&taken_back.stdout);
+    assert!(receipt.contains("was taken back."), "{receipt}");
+    let shown = team.shown(key).await;
+    let reopened = shown["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|proposal| proposal["id"] == id)
+        .unwrap();
+    assert_eq!(reopened["status"], "pending", "{shown}");
+    assert!(reopened["taken_back_by"].is_string(), "{shown}");
 }
 
 #[tokio::test]
