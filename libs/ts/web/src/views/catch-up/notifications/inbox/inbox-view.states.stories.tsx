@@ -36,7 +36,16 @@ export const StaleRequestAddress: Story = {
 export const StaleRequestAddressPhone: Story = {
   name: "The request address no longer applies · phone",
   ...onPhone(StaleRequestAddress),
-  play: StaleRequestAddress.play,
+  async play(context) {
+    await StaleRequestAddress.play?.(context);
+    const tabs = context.canvas.getByRole("tablist");
+    const all = within(tabs).getByRole("tab", { name: "All", exact: true });
+    await expect(tabs.closest("[data-phone]")).toBeVisible();
+    await expect(all).toBeVisible();
+    await expect(
+      Math.floor(all.getBoundingClientRect().right),
+    ).toBeLessThanOrEqual(Math.ceil(tabs.getBoundingClientRect().right));
+  },
 };
 
 export const StaleRequestAddressAll: Story = {

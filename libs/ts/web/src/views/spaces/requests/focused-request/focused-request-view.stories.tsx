@@ -917,7 +917,9 @@ async function submitBatchDecline(canvas: HTMLElement, count: number) {
   await userEvent.click(trigger);
   const page = within(canvas.ownerDocument.body);
   await userEvent.click(
-    await page.findByRole("button", { name: `Decline ${count} changes` }),
+    await page.findByRole("button", {
+      name: `Decline ${String(count)} changes`,
+    }),
   );
 }
 
