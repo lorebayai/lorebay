@@ -342,14 +342,16 @@ fn server_approval() -> Cond {
 }
 
 fn assignment() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceRequestAssignment::Table)
         .col(uuid(SpaceRequestAssignment::Id).primary_key())
         .col(uuid(SpaceRequestAssignment::TenantId))
         .col(uuid(SpaceRequestAssignment::RequestId))
         .col(uuid_null(SpaceRequestAssignment::FromPersonId))
         .col(uuid_null(SpaceRequestAssignment::ToPersonId))
+        .col(uuid_null(SpaceRequestAssignment::ByPersonId))
         .col(text(SpaceRequestAssignment::Cause))
+        .col(text_null(SpaceRequestAssignment::Reason))
         .col(timestamp_with_time_zone(SpaceRequestAssignment::CreatedAt))
         .check(Expr::col(SpaceRequestAssignment::Cause).is_in([
             "role_changed",
@@ -358,7 +360,14 @@ fn assignment() -> TableCreateStatement {
             "member_left",
             "person_removed",
             "person_left",
+            "handed_off",
         ]))
+        .check((
+            "space_request_assignment_reason_check",
+            Expr::col(SpaceRequestAssignment::Reason)
+                .is_null()
+                .or(length(SpaceRequestAssignment::Reason).between(1, TEXT_CEILING)),
+        ))
         .foreign_key(&mut composite_fk(
             "space_request_assignment_tenant_id_request_id_fkey",
             SpaceRequestAssignment::Table,
@@ -369,27 +378,30 @@ fn assignment() -> TableCreateStatement {
             SpacePersonRequest::Table,
             (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
         ))
-        .foreign_key(&mut composite_fk(
+        .to_owned();
+    for (name, col) in [
+        (
             "space_request_assignment_tenant_id_from_person_id_fkey",
-            SpaceRequestAssignment::Table,
-            (
-                SpaceRequestAssignment::TenantId,
-                SpaceRequestAssignment::FromPersonId,
-            ),
-            SpacePerson::Table,
-            (SpacePerson::TenantId, SpacePerson::Id),
-        ))
-        .foreign_key(&mut composite_fk(
+            SpaceRequestAssignment::FromPersonId,
+        ),
+        (
             "space_request_assignment_tenant_id_to_person_id_fkey",
+            SpaceRequestAssignment::ToPersonId,
+        ),
+        (
+            "space_request_assignment_tenant_id_by_person_id_fkey",
+            SpaceRequestAssignment::ByPersonId,
+        ),
+    ] {
+        table.foreign_key(&mut composite_fk(
+            name,
             SpaceRequestAssignment::Table,
-            (
-                SpaceRequestAssignment::TenantId,
-                SpaceRequestAssignment::ToPersonId,
-            ),
+            (SpaceRequestAssignment::TenantId, col),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
-        ))
-        .to_owned()
+        ));
+    }
+    table
 }
 
 fn rotation() -> TableCreateStatement {

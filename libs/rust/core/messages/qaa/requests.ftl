@@ -52,6 +52,10 @@ request-approval-gate = [qaa] { $goal } · Ask before: '{ $wording }'
 request-approval-gate-unlisted = [qaa] { $goal } · Ask before: not listed
 request-stale-goal-gate-changed = [qaa] The gate's wording or person changed
 request-stale-goal-gate-removed = [qaa] The gate was removed
+core-validation-failed-hand-off-no-deciders = [qaa] Nobody else may decide this request.
+core-validation-failed-hand-off-deciders = [qaa] Choose someone who may decide this request: { $people }.
+core-validation-failed-hand-off-deciders-more = [qaa] Choose someone who may decide this request: { $people }, and { $count } more.
+
 request-decision-noun = [qaa] { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer

@@ -1480,7 +1480,9 @@ function TaskState({
       verdict={verdict}
       verdictReason={
         servedSnapshot?.verdictReason ??
-        (verdict ? localVerdict?.reason : recorded?.reason)
+        (verdict
+          ? localVerdict?.reason
+          : (recorded?.reason ?? sample.verdictReason))
       }
       earlierVerdicts={[
         ...earlierVerdicts.filter(

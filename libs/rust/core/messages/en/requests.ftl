@@ -330,3 +330,6 @@ request-approval-gate = { $goal } · Ask before: '{ $wording }'
 request-approval-gate-unlisted = { $goal } · Ask before: not listed
 request-stale-goal-gate-changed = The gate's wording or person changed
 request-stale-goal-gate-removed = The gate was removed
+core-validation-failed-hand-off-no-deciders = Nobody else may decide this request.
+core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
+core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.

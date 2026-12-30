@@ -21,6 +21,7 @@ use super::account::account_scoped_record;
 use super::account_deletion::refuse_deleted_account;
 use super::account_link;
 use super::appearance::{publish_display_change, save_language};
+use super::operator::mark_waiting_close_used_in;
 use super::person_sign_in::{
     LoginError, PasswordAge, PasswordAttemptError, check_password_attempt, holds_passwords,
     issue_tokens, new_refresh_token, token_audiences,
@@ -467,6 +468,7 @@ pub(crate) async fn write_session_and_device(
         .occurred_at(created.signed_in_at.0)
         .build();
     append_account_event(&state.library, transaction, event).await?;
+    mark_waiting_close_used_in(transaction, account.id, state.clock.now()).await?;
     accounts.mark_signed_in(&account).await?;
     Ok(created)
 }

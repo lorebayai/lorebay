@@ -21,8 +21,6 @@ import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { sampleReader } from "../../../../sample/story-account";
 import { SpaceStoryDestination } from "../../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../../sample/story-session";
-import { requiredFixture } from "../../../../sample/required-fixture";
-import { TasksListStory } from "../../../../sample/tasks-list-story";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   refuseClipboard,
@@ -303,6 +301,30 @@ export const RequestChanges: Story = {
 export const RequestChangesPhone: Story = {
   name: "Request changes on a phone",
   args: { state: "changes", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RequestChangesGone: Story = {
+  name: "Request changes, agent gone",
+  args: { state: "changes-agent-gone" },
+};
+
+export const RequestChangesGonePhone: Story = {
+  ...RequestChangesGone,
+  name: "Request changes, agent gone on a phone",
+  args: { state: "changes-agent-gone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CompactVerdictGone: Story = {
+  name: "Compact verdict, agent gone",
+  args: { state: "compact-verdict-gone" },
+};
+
+export const CompactVerdictGonePhone: Story = {
+  ...CompactVerdictGone,
+  name: "Compact verdict, agent gone on a phone",
+  args: { state: "compact-verdict-gone", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -862,6 +884,18 @@ export const ReturnedOther: Story = {
 export const ReturnedOtherPhone: Story = {
   name: "Returned · other member on a phone",
   args: { state: "returned-other", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReturnedAgentGone: Story = {
+  name: "Task page, returned, agent gone",
+  args: { state: "returned-agent-gone" },
+};
+
+export const ReturnedAgentGonePhone: Story = {
+  ...ReturnedAgentGone,
+  name: "Task page, returned, agent gone on a phone",
+  args: { state: "returned-agent-gone", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -1931,27 +1965,13 @@ export const StopTaskPromptCopyRefused: Story = {
 
 export const ReturnedTaskPromptCopyRefused: Story = {
   name: "Returned task next-attempt prompt copy refused",
-  render: () => <TasksListStory state="returned-sponsor" />,
+  args: { state: "returned-agent-gone" },
   beforeEach: refuseClipboard,
-  async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    const task = within(
-      requiredFixture(
-        (
-          await page.findByText("Link to the Crew plan sheet before sharing.", {
-            exact: true,
-          })
-        ).closest("article") ?? undefined,
-        "Selected task record",
-      ),
-    );
-    await userEvent.click(
-      task.getByRole("button", { name: /Copy a prompt for/u }),
-    );
-    await expect(
-      await task.findByLabelText("Next-attempt prompt to copy by hand"),
-    ).toHaveTextContent(/Take the next attempt on Webinar follow-up draft/u);
-  },
+  play: copyTaskPrompt(
+    "Copy prompt",
+    "Next-attempt prompt to copy by hand",
+    /Take the next attempt on T-19:.*Reason: Link the plan sheet/u,
+  ),
 };
 
 const crewTask = routePath("task", {
@@ -3893,7 +3913,7 @@ function ReviewFormsLoseAccessStory({
 }) {
   const sample = taskSample("review-sheet", phone, false, false, []);
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
-  const [dialog, setDialog] = useState<TaskPageViewProps["dialog"]>("changes");
+  const [dialog, setDialog] = useState<TaskPageViewProps["dialog"]>("accepted");
   const [lost, setLost] = useState(false);
   useImperativeHandle(
     loseAccess,
@@ -3935,8 +3955,12 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       <ReviewFormsLoseAccessStory phone={phone} loseAccess={loseAccess} />,
     );
     const page = within(canvasElement.ownerDocument.body);
-    const submit = await page.findByRole("button", { name: /^Send to /u });
-    const sheet = within(submit.closest("[role='dialog']") ?? canvasElement);
+    const sheet = within(
+      await page.findByRole("dialog", { name: /^Review version /u }),
+    );
+    await userEvent.click(
+      sheet.getByRole("radio", { name: "Ask for changes" }),
+    );
     const changeBox = await sheet.findByRole("textbox", {
       name: "What should change?",
     });
@@ -3957,7 +3981,7 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
     loseAccess.current?.();
     await waitFor(async () => {
       await expect(
-        sheet.getByRole("button", { name: /^Send to /u }),
+        sheet.getByRole("button", { name: "Ask for changes" }),
       ).toBeDisabled();
       await expect(
         sheet.getByRole("button", { name: "Record failure" }),

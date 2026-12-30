@@ -5,6 +5,8 @@
     "reasonSubmit": "{kind, select, goal {Keep goal open} goalChange {Decline goal change} rule {Decline Rule change} gate {Decline payment} removal {Decline removal} other {Decline result}}",
     "alreadyDecided": "Already decided",
     "changesConsequence": "<bdi>{name}</bdi> gets your reason. The task is Returned.",
+    "goneChangesTitle": "Ask for changes",
+    "closesResult": "Closes this review.",
     "declineResultConsequence": "The task stays Done and leaves To review.",
     "duplicateRefusal": "Choose a reason and enter another task in this space for a duplicate.",
     "offlineDecide": "Reconnect to decide on this request.",

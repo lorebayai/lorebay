@@ -698,6 +698,35 @@ export const TaskDrawerLongApprovalPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const LongApprovalPage: Story = {
+  name: "Standalone request page · long Approval",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedLongApproval,
+    actor: focusedScout.actor,
+    space: focusedOpsSpace,
+    provenance: focusedScout.provenance,
+    allowedVerbs: ["Approved", "Declined"],
+    back: {
+      href: focusedOpsSpace.href,
+      label: `Back to ${focusedOpsSpace.label}`,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      await expect(
+        page.getByRole("button", { name: "Read the rest" }),
+      ).toBeVisible();
+    });
+    await expect(
+      page.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+    await expect(page.getByRole("button", { name: "Decline" })).toBeEnabled();
+  },
+};
+
 export const TaskDrawerHeld: Story = {
   name: "Request drawer · held pick with Undo",
   args: {
@@ -921,6 +950,52 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
   },
+};
+
+export const LongApprovalPageJaPhone: Story = {
+  name: "Phone · standalone request page · long Japanese approval",
+  args: {
+    ...LongApprovalPage.args,
+    phone: true,
+    request: {
+      ...focusedLongApproval,
+      question: "クルー空間の名前と説明を更新しますか？".repeat(2),
+      approval: {
+        values: [
+          {
+            name: "新しい名前",
+            value: "全社運用管理および製品発売準備空間".repeat(5),
+          },
+          {
+            name: "説明",
+            value:
+              "各チームの承認手順と記録をまとめて管理するための空間です。".repeat(
+                4,
+              ),
+          },
+          ...(focusedLongApproval.approval?.values ?? []),
+        ],
+      },
+    },
+    space: {
+      ...focusedOpsSpace,
+      label: "クルー運営".repeat(4),
+    },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ApprovalArabicPhone: Story = {
+  name: "Phone · request drawer · long Arabic approval",
+  args: {
+    ...TaskDrawerLongApprovalPhone.args,
+    request: {
+      ...focusedLongApproval,
+      question:
+        "هل نوافق على فاتورة الطباعة لشهر أكتوبر رقم TP-2026-1048 مع الشحن السريع وإرسال النسخة النهائية؟",
+    },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 const batchChoices = focusedBatchWithRefusal.review.proposals;
