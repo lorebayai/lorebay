@@ -120,6 +120,7 @@ pub(super) async fn seed_org_goal(h: &AuthHarness) -> Result<(AuthState, Caller,
 
 pub(super) async fn seed_goal(state: &AuthState, caller: &Caller, space: &str) -> Result<()> {
     let input = NewGoal {
+        period: None,
         offer_to: None,
         title: "Launch".into(),
         outcome: "People can use the release".into(),
