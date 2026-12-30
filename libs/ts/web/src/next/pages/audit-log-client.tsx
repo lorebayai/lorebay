@@ -1,24 +1,20 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Dock } from "@lorebay/ui/dock";
 import { useFormats } from "@lorebay/ui/format";
 import { useMedia } from "@lorebay/ui/goal-live-road";
+import type { LoadMoreState } from "@lorebay/ui/load-more";
 import { useRouter } from "next/navigation";
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { matchRoute, routes } from "../../routes";
-import { FrameWebBase, PhoneWorkspaceFooter } from "../../shell/app-frame";
+import { FrameWebBase } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
-import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
-import styles from "../../views/people/audit-log/audit-log-view.module.css";
-import { AuditLogExport } from "../../views/people/audit-log/audit-log-export";
-import {
-  AuditLogPager,
-  AuditLogView,
-} from "../../views/people/audit-log/audit-log-view";
+import { auditKinds } from "../../views/people/audit-log/audit-words";
+import { AuditLogView } from "../../views/people/audit-log/audit-log-view";
 import type {
   AuditEvent,
   AuditFilterChoice,
@@ -35,7 +31,6 @@ import {
   auditSearch,
   type AuditQuery,
 } from "./audit-query";
-import { auditKinds } from "./audit-words";
 import { useAddressQuery } from "./use-address-query";
 
 function saveCsvBlob(blob: Blob) {
@@ -51,6 +46,35 @@ function saveCsvBlob(blob: Blob) {
   }, 1000);
 }
 
+type CursorPageState = {
+  ssrKey: string;
+  items: readonly AuditEvent[];
+  cursor: string | null;
+  hidden?: AuditHidden;
+  loadState: LoadMoreState;
+};
+
+type JsonAuditResponse = {
+  items: AuditEvent[];
+  next_cursor: string | null;
+  hidden?: AuditHidden;
+};
+
+function mergeUnique(
+  current: readonly AuditEvent[],
+  incoming: readonly AuditEvent[],
+): AuditEvent[] {
+  const seen = new Set(current.map((event) => event.event_id));
+  const merged = [...current];
+  for (const event of incoming) {
+    if (!seen.has(event.event_id)) {
+      seen.add(event.event_id);
+      merged.push(event);
+    }
+  }
+  return merged;
+}
+
 export function AuditLogClient({
   namespace,
   reader,
@@ -62,7 +86,7 @@ export function AuditLogClient({
   events,
   hidden,
   query,
-  hasNext,
+  nextCursor,
   who,
   today: readDay,
   availability,
@@ -78,7 +102,7 @@ export function AuditLogClient({
   events: readonly AuditEvent[];
   hidden?: AuditHidden;
   query: AuditQuery;
-  hasNext: boolean;
+  nextCursor: string | null;
   who: readonly AuditFilterChoice[];
   today?: string;
   availability?: MembersAvailability;
@@ -96,17 +120,98 @@ export function AuditLogClient({
     availability === undefined ||
     availability === "ready" ||
     availability === "stale";
-  const hasEvents = events.length > 0;
   const releasedSet = new Set(released);
   const permissionsSet = new Set(permissions);
+  const ssrKey = `${auditSearch(shown).toString()}|${events.map((e) => e.event_id).join(",")}|${nextCursor ?? ""}`;
+  const initialPage: CursorPageState = {
+    ssrKey,
+    items: events,
+    cursor: nextCursor,
+    hidden,
+    loadState: nextCursor ? "more" : "end",
+  };
+  const [pageState, setPageState] = useState<CursorPageState>(initialPage);
+  const activePage = pageState.ssrKey === ssrKey ? pageState : initialPage;
+  const generationRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  if (pageState.ssrKey !== ssrKey) {
+    setPageState(initialPage);
+  }
 
   function handleFiltersChange(next: AuditFilters) {
-    changeQuery({ ...auditChange(next), page: 1 });
+    generationRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    changeQuery(auditChange(next));
+  }
+
+  async function handleLoadMore() {
+    if (!activePage.cursor || activePage.loadState === "loading") return;
+    const cursor = activePage.cursor;
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setPageState((prior) => ({
+      ...(prior.ssrKey === ssrKey ? prior : initialPage),
+      loadState: "loading",
+    }));
+
+    const params = auditSearch(shown);
+    params.set("namespace", namespace.id);
+    params.set("cursor", cursor);
+    const endpoint = new URL(
+      `${webBase.replace(/\/+$/u, "")}/web/audit-events`,
+      window.location.origin,
+    );
+    endpoint.search = params.toString();
+
+    try {
+      const response = await fetch(endpoint, {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (generation !== generationRef.current) return;
+      if (response.status === 401) {
+        router.refresh();
+        setPageState((prior) => ({
+          ...(prior.ssrKey === ssrKey ? prior : initialPage),
+          loadState: "failed",
+        }));
+        return;
+      }
+      if (!response.ok)
+        throw new Error(`Audit load failed (${String(response.status)})`);
+      const body = (await response.json()) as JsonAuditResponse;
+      if (generation !== generationRef.current) return;
+      const next = body.next_cursor ?? null;
+      setPageState((prior) => {
+        const base = prior.ssrKey === ssrKey ? prior : initialPage;
+        return {
+          ssrKey,
+          items: mergeUnique(base.items, body.items),
+          cursor: next,
+          hidden: body.hidden ?? base.hidden,
+          loadState: next ? "more" : "end",
+        };
+      });
+    } catch {
+      if (generation !== generationRef.current || controller.signal.aborted)
+        return;
+      setPageState((prior) => ({
+        ...(prior.ssrKey === ssrKey ? prior : initialPage),
+        loadState: "failed",
+      }));
+    }
   }
 
   async function handleExport(nextFilters: AuditFilters) {
     if (!ready) throw new Error("Audit export requires a loaded log");
-    const params = auditSearch({ ...auditChange(nextFilters), page: 1 });
+    const params = auditSearch({ ...auditChange(nextFilters) });
     params.set("namespace", namespace.id);
     const endpoint = new URL(
       `${webBase.replace(/\/+$/u, "")}/web/audit-events`,
@@ -133,65 +238,51 @@ export function AuditLogClient({
     return undefined;
   }
 
-  const showPager = ready && (shown.page > 1 || hasNext);
-  const showExport = ready && hasEvents;
-  const showPhoneDock = phone && (showPager || showExport);
+  function renderFrame(
+    body: ReactNode,
+    headerAction: ReactNode,
+    options?: { hideHeading?: boolean },
+  ) {
+    return (
+      <SettingsSection
+        width="list"
+        title={t("web.audit.auditLogClient.auditLog")}
+        headerAction={headerAction}
+        hideHeading={options?.hideHeading}
+      >
+        {body}
+      </SettingsSection>
+    );
+  }
 
   return (
-    <SettingsSection
-      title={t("web.audit.auditLogClient.auditLog")}
-      headerAction={({ compact }) =>
-        ready &&
-        !compact && <AuditLogExport filters={filters} onExport={handleExport} />
-      }
-    >
-      <AuditLogView
-        namespace={namespace}
-        reader={reader}
-        released={releasedSet}
-        permissions={permissionsSet}
-        restrictedTo={restrictedTo}
-        spaces={spaces}
-        webBase={webBase}
-        onNavigate={navigate}
-        phone={phone}
-        events={events}
-        hidden={hidden}
-        filters={filters}
-        onFiltersChange={handleFiltersChange}
-        who={who}
-        what={auditKinds(t)}
-        today={today}
-        page={{ number: shown.page, hasNext }}
-        onPageChange={(nextPage) => {
-          changeQuery({ page: nextPage });
-        }}
-        availability={availability}
-        onRetry={onRetry}
-      />
-      {showPhoneDock && (
-        <PhoneWorkspaceFooter>
-          <div className={styles.workspaceDock}>
-            <Dock
-              variant="workspace"
-              label={t("web.audit.auditLogClient.auditLogActions")}
-            >
-              {showPager && (
-                <AuditLogPager
-                  page={{ number: shown.page, hasNext }}
-                  onPageChange={(nextPage) => {
-                    changeQuery({ page: nextPage });
-                  }}
-                />
-              )}
-              {showExport && (
-                <AuditLogExport filters={filters} onExport={handleExport} />
-              )}
-            </Dock>
-          </div>
-        </PhoneWorkspaceFooter>
-      )}
-    </SettingsSection>
+    <AuditLogView
+      namespace={namespace}
+      reader={reader}
+      released={releasedSet}
+      permissions={permissionsSet}
+      restrictedTo={restrictedTo}
+      spaces={spaces}
+      webBase={webBase}
+      onNavigate={navigate}
+      phone={phone}
+      events={activePage.items}
+      hidden={activePage.hidden}
+      filters={filters}
+      onFiltersChange={handleFiltersChange}
+      who={who}
+      what={auditKinds(t)}
+      today={today}
+      hasMore={Boolean(activePage.cursor)}
+      loadMoreState={activePage.loadState}
+      onLoadMore={() => {
+        void handleLoadMore();
+      }}
+      onExport={handleExport}
+      availability={availability}
+      onRetry={onRetry}
+      renderFrame={renderFrame}
+    />
   );
 }
 
@@ -212,7 +303,7 @@ export function AuditLogFailure({
   const name = context?.frame.namespace.name ?? "";
   return (
     <AuditLogClient
-      namespace={{ id: slug, slug, name }}
+      namespace={{ id: context?.frame.namespace.id ?? slug, slug, name }}
       released={[...(context?.frame.released ?? [])]}
       permissions={[]}
       restrictedTo={
@@ -222,7 +313,7 @@ export function AuditLogFailure({
       webBase={webBase}
       events={[]}
       query={query}
-      hasNext={false}
+      nextCursor={null}
       who={[]}
       today={today}
       availability="failed"

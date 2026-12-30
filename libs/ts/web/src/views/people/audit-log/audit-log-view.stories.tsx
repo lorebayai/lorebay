@@ -1,6 +1,6 @@
 import { englishTranslator } from "../../../sample/translator";
 import { formats } from "@lorebay/ui/format";
-import { Dock } from "@lorebay/ui/dock";
+import type { LoadMoreState } from "@lorebay/ui/load-more";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   auditExportEvent,
@@ -12,24 +12,18 @@ import {
   auditVisibleSeed as visibleSeed,
 } from "../../../sample/audit-log";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { sharedFrame } from "../../../sample/frame";
 import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
 import { useSpaceStorySession } from "../../../sample/story-session";
 import { SettingsFrame } from "../../../shell/settings-frame";
-import { AuditLogExport } from "./audit-log-export";
-import styles from "./audit-log-view.module.css";
-import {
-  AuditLogPager,
-  AuditLogView,
-  type AuditLogViewProps,
-} from "./audit-log-view";
+import { AuditLogView, type AuditLogViewProps } from "./audit-log-view";
 import {
   auditActorText,
-  auditTarget,
   auditChoices,
+  auditTarget,
   newestAuditEvents,
   type AuditEvent,
   type AuditFilters,
@@ -47,14 +41,14 @@ function csvRow(fields: readonly string[]) {
 function downloadAuditCsv(records: readonly AuditEvent[]) {
   const csv = [
     csvRow(["Time", "Actor", "Action", "Target"]),
-    ...records.map((record) => {
-      return csvRow([
+    ...records.map((record) =>
+      csvRow([
         record.occurred_at,
         auditActorText(englishTranslator, record.actor),
         record.action,
         record.target ? auditTarget(englishTranslator, record.target) : "",
-      ]);
-    }),
+      ]),
+    ),
   ].join("\r\n");
   const href = URL.createObjectURL(
     new Blob([csv], { type: "text/csv;charset=utf-8" }),
@@ -100,21 +94,25 @@ function AuditStory({
   initial = "all",
   records: seed = visibleSeed,
   initialFilters,
-  initialPage = 1,
-  pageSize = 4,
+  initialSize = 5,
   withPrivate = true,
   availability,
   exportOutcome,
+  initialFiltersOpen,
+  initialEntryId,
+  initialLoadMoreState,
 }: {
   phone?: boolean;
   initial?: "all" | "agents" | "export";
   records?: readonly AuditEvent[];
   initialFilters?: AuditFilters;
-  initialPage?: number;
-  pageSize?: number;
+  initialSize?: number;
   withPrivate?: boolean;
   availability?: AuditLogViewProps["availability"];
   exportOutcome?: WriteOutcome;
+  initialFiltersOpen?: boolean;
+  initialEntryId?: string;
+  initialLoadMoreState?: LoadMoreState;
 }) {
   const session = useSpaceStorySession();
   const [filters, setFilters] = useState<AuditFilters>(
@@ -125,7 +123,7 @@ function AuditStory({
           ? { range: lastThirtyDays }
           : {}),
   );
-  const [page, setPage] = useState(initialPage);
+  const [shownCount, setShownCount] = useState(initialSize);
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [records, setRecords] = useState(seed);
@@ -140,27 +138,20 @@ function AuditStory({
   const visible = newestAuditEvents(
     records.filter((event) => matches(event, filters)),
   );
-  const size = pageSize;
-  const pageState = {
-    number: page,
-    count: Math.max(1, Math.ceil(visible.length / size)),
-  };
-  const pageEvents = visible.slice((page - 1) * size, page * size);
-  const ready =
-    availability === undefined ||
-    availability === "ready" ||
-    availability === "stale";
-  const pagerVisible = ready && pageState.count > 1;
-  const showExport = ready && pageEvents.length > 0;
+  const pageEvents = visible.slice(0, shownCount);
+  const hasMore = visible.length > shownCount;
+  const loadMoreState: LoadMoreState =
+    initialLoadMoreState ?? (hasMore ? "more" : "end");
+
   function handleExport(selected: AuditFilters) {
     const csvRecords = newestAuditEvents(
       records.filter((event) => matches(event, selected)),
     );
     downloadAuditCsv(csvRecords);
     setRecords((prior) => [auditExportEvent(prior.length), ...prior]);
-    setPage(1);
     return Promise.resolve(undefined);
   }
+
   const frame = settingsStoryFrame(undefined, {
     singleKeyShortcuts: shortcuts,
     onSingleKeyShortcutsChange: setShortcuts,
@@ -168,72 +159,65 @@ function AuditStory({
       showSettings(true);
     },
   });
+
+  function renderFrame(
+    body: ReactNode,
+    headerAction: ReactNode,
+    options?: { hideHeading?: boolean },
+  ) {
+    return (
+      <SettingsFrame
+        {...frame}
+        settingsNamespace={storyFrameNamespaceSettings(
+          { ...sharedFrame, viewer: jordan },
+          { session },
+        )}
+        composition="organization"
+        viewer={jordan}
+        screen="audit-log"
+        width="list"
+        title={settings ? "Rowanfield settings" : "Audit log"}
+        headerAction={settings ? undefined : headerAction}
+        hideHeading={options?.hideHeading}
+        initialIndex={settings ? "namespace" : undefined}
+        key={String(settings)}
+      >
+        {!settings && body}
+      </SettingsFrame>
+    );
+  }
+
+  if (settings) return renderFrame(null, null);
+
   return (
-    <SettingsFrame
-      {...frame}
-      settingsNamespace={storyFrameNamespaceSettings(
-        { ...sharedFrame, viewer: jordan },
-        { session },
-      )}
-      composition="organization"
-      viewer={jordan}
-      screen="audit-log"
-      title={settings ? "Rowanfield settings" : "Audit log"}
-      phoneWorkspaceFooter={
-        phone && (pagerVisible || showExport) ? (
-          <div className={styles.workspaceDock}>
-            <Dock variant="workspace" label="Audit log actions">
-              {pagerVisible && (
-                <AuditLogPager page={pageState} onPageChange={setPage} />
-              )}
-              {showExport && (
-                <AuditLogExport
-                  filters={filters}
-                  initialOutcome={exportOutcome}
-                  onExport={handleExport}
-                />
-              )}
-            </Dock>
-          </div>
-        ) : undefined
-      }
-      headerAction={({ compact }) =>
-        ready &&
-        !compact &&
-        !settings && (
-          <AuditLogExport
-            filters={filters}
-            initialOutcome={exportOutcome}
-            onExport={handleExport}
-          />
-        )
-      }
-      initialIndex={settings ? "namespace" : undefined}
-      key={String(settings)}
-    >
-      {!settings && (
-        <AuditLogView
-          namespace={namespace}
-          released={frame.released}
-          permissions={new Set(["read_tenant", "read_content"])}
-          spaces={frame.spaces}
-          phone={phone}
-          events={pageEvents}
-          hidden={hidden ? { events: hidden, private_spaces: 1 } : undefined}
-          filters={filters}
-          onFiltersChange={(next) => {
-            setFilters(next);
-            setPage(1);
-          }}
-          who={choices.who}
-          what={choices.what}
-          today="2026-11-30"
-          page={pageState}
-          onPageChange={setPage}
-          availability={availability}
-        />
-      )}
-    </SettingsFrame>
+    <AuditLogView
+      namespace={namespace}
+      released={frame.released}
+      permissions={new Set(["read_tenant", "read_content"])}
+      spaces={frame.spaces}
+      phone={phone}
+      events={pageEvents}
+      hidden={hidden ? { events: hidden, private_spaces: 1 } : undefined}
+      filters={filters}
+      onFiltersChange={(next) => {
+        setFilters(next);
+        setShownCount(initialSize);
+      }}
+      who={choices.who}
+      what={choices.what}
+      today="2026-11-30"
+      hasMore={hasMore}
+      loadMoreState={loadMoreState}
+      onLoadMore={() => {
+        setShownCount((prior) => prior + 4);
+      }}
+      onExport={handleExport}
+      initialExportOutcome={exportOutcome}
+      availability={availability}
+      initialFiltersOpen={initialFiltersOpen}
+      initialEntryId={initialEntryId}
+      renderFrame={renderFrame}
+    />
   );
 }
 
@@ -248,27 +232,9 @@ type Story = StoryObj<typeof meta>;
 export const AuditLog: Story = {
   name: "Audit log",
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Next audit log page" }),
-    );
-    await expect(await canvas.findByText(/Removed a person/)).toBeVisible();
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Previous audit log page" }),
-    );
-  },
-};
-
-export const PageTwo: Story = {
-  name: "Page two of the audit log",
-  args: { initialPage: 2, pageSize: 3 },
-  play: async ({ canvas }) => {
-    await expect(canvas.getByText("2 of 3")).toBeVisible();
-    await expect(
-      canvas.getByRole("button", { name: "Previous audit log page" }),
-    ).toBeEnabled();
-    await expect(
-      canvas.getByRole("button", { name: "Next audit log page" }),
-    ).toBeEnabled();
+    const loadMore = canvas.getByRole("button", { name: "Load more events" });
+    await userEvent.click(loadMore);
+    await expect(await canvas.findByText(/disconnected/i)).toBeVisible();
   },
 };
 
@@ -277,10 +243,8 @@ export const Narrowed: Story = {
   args: { initial: "agents" },
   play: async ({ canvas }) => {
     await expect(canvas.getByText("1 event in 1 private space")).toBeVisible();
-    await expect(
-      canvas.getByText(/Proposed a Knowledge change/u),
-    ).toBeVisible();
-    await expect(canvas.queryByText(/Changed a role/u)).toBeNull();
+    await expect(canvas.getByText(/proposed a change to/u)).toBeVisible();
+    await expect(canvas.queryByText(/changed .*role/u)).toBeNull();
   },
 };
 
@@ -301,20 +265,18 @@ export const ExportCsv: Story = {
     }
     document.addEventListener("click", observeDownload);
     try {
-      await userEvent.click(canvas.getByRole("button", { name: "Export CSV" }));
+      await userEvent.click(canvas.getByRole("button", { name: "Export" }));
       const csv = await downloaded;
       await expect(csv).toContain('"Quill · Sponsor is a former member"');
       await expect(csv).toContain('"Dana Brooks via token weekly-report"');
-      await expect(csv).not.toContain("Changed access in an older month");
+      await expect(csv).not.toContain("Changed a space");
       await expect(csv?.split("\r\n")).toHaveLength(8);
     } finally {
       document.removeEventListener("click", observeDownload);
     }
     const list = await canvas.findByRole("list", { name: "Audit events" });
-    await expect(list.firstElementChild).toHaveTextContent(
-      "Exported the audit log",
-    );
-    await expect(list.firstElementChild).toHaveTextContent("Jordan Ellis");
+    await expect(list).toHaveTextContent("exported the audit log");
+    await expect(list).toHaveTextContent("Jordan Ellis");
   },
 };
 
@@ -323,12 +285,17 @@ export const LongNames: Story = {
   args: { records: longEvents, withPrivate: false },
 };
 
+export const LoadMoreFailed: Story = {
+  name: "Load more events",
+  args: { initialSize: 4, initialLoadMoreState: "failed" },
+};
+
 const expectExportUnavailable: NonNullable<Story["play"]> = async ({
   canvasElement,
 }) => {
   const page = within(canvasElement.ownerDocument.body);
   await expect(
-    page.queryByRole("button", { name: "Export CSV" }),
+    page.queryByRole("button", { name: "Export" }),
   ).not.toBeInTheDocument();
 };
 
@@ -364,7 +331,7 @@ export const NoMatch: Story = {
 
 export const PrivateOnly: Story = {
   name: "Only private events for these filters",
-  args: { initialFilters: { person: "dana", kind: "space" } },
+  args: { initialFilters: { person: "dana", kind: "space.changed" } },
 };
 
 export const ExportPending: Story = {
@@ -398,6 +365,12 @@ export const AuditLogPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const OneEntryPhone: Story = {
+  name: "One entry on a phone",
+  args: { phone: true, initialEntryId: "task" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const BackPhone: Story = {
   name: "Back to settings from the audit log on a phone",
   args: { phone: true },
@@ -414,9 +387,7 @@ export const BackPhone: Story = {
       );
       await expect(nav).toBeVisible();
     });
-    await expect(
-      canvas.queryByRole("button", { name: "Export CSV" }),
-    ).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Export" })).toBeNull();
   },
 };
 
@@ -428,13 +399,8 @@ export const NarrowedPhone: Story = {
 
 export const FiltersPhone: Story = {
   name: "Audit log filters on a phone",
-  args: { phone: true },
+  args: { phone: true, initialFiltersOpen: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
-    const page = within(canvasElement.ownerDocument.body);
-    await expect(await page.findByText("Filter the audit log")).toBeVisible();
-  },
 };
 
 export const EmptyPhone: Story = {
