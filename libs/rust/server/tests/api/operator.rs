@@ -43,6 +43,7 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, InsertStatement, Query, UpdateS
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbErr, Value as SeaValue};
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
+use tokio::process::Command as AsyncCommand;
 use url::Url;
 use uuid::Uuid;
 
@@ -1060,7 +1061,7 @@ async fn assert_close_prechecks_refuse(
 
 async fn run_close_cli(config_path: &Path, account: &str) -> Result<Uuid> {
     let exe = ensure_example_built()?;
-    let output = tokio::process::Command::new(exe)
+    let output = AsyncCommand::new(exe)
         .arg("--config")
         .arg(config_path)
         .args([
@@ -1082,7 +1083,7 @@ async fn run_close_cli(config_path: &Path, account: &str) -> Result<Uuid> {
     Ok(Uuid::parse_str(raw)?)
 }
 
-fn write_close_config(fixture: &Fixture, cfg: &ServerConfig, stub: &MailStub) -> Result<PathBuf> {
+fn write_close_config(fixture: &Fixture, cfg: &ServerConfig) -> Result<PathBuf> {
     let config_path = fixture.directory.path().join("close-config.json");
     let json = serde_json::to_vec(&json!({
         "database_url": cfg.database_url.as_ref().context("db url")?.expose(),
@@ -1098,12 +1099,7 @@ fn write_close_config(fixture: &Fixture, cfg: &ServerConfig, stub: &MailStub) ->
                 "audience": "lorebay",
             }],
         },
-        "notifier": {
-            "adapter": "mailgun",
-            "security_from": "security@sec.example.com",
-            "security_key": "sec-key",
-            "mailgun_api_url": stub.base_url()?.as_str(),
-        },
+        "notifier": &cfg.notifier,
         "storage": {
             "path": cfg.storage.path,
             "root": cfg.storage.root,
@@ -1120,7 +1116,7 @@ async fn assert_close_deduplicates(
     auth: &AuthState,
     account: Uuid,
 ) -> Result<()> {
-    let config_path = write_close_config(fixture, cfg, stub)?;
+    let config_path = write_close_config(fixture, cfg)?;
     let (r1, r2) = tokio::join!(
         run_close_cli(&config_path, "alice@example.com"),
         run_close_cli(&config_path, "alice@example.com"),
