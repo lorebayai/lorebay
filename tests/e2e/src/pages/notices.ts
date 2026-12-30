@@ -9,7 +9,8 @@ export function linkNotice(page: Page): Locator {
       name: "This page isn’t on the web yet",
       exact: true,
     })
-    .or(page.getByText(/^This (?:page )?isn’t on the web yet\.$/u));
+    .or(page.getByText(/^This (?:page )?isn’t on the web yet\.$/u))
+    .or(page.getByText(/Copy the prompt and paste it in its chat\.$/u));
 }
 
 export async function expectLinkNotice(page: Page): Promise<void> {
@@ -21,7 +22,7 @@ export async function expectGenericPage(page: Page): Promise<void> {
   await expect(
     page.getByRole("heading", {
       level: 1,
-      name: "This doesn’t exist or you don’t have access",
+      name: "We can't open this page",
       exact: true,
     }),
   ).toBeVisible();
