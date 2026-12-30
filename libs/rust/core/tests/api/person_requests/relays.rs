@@ -3,6 +3,7 @@ use crate::knowledge::erase_proposal::erase_text;
 use crate::request_reads::RequestReadExt;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use lorebay_core::{
     ActorChannel, AttachmentKind, Caller, DecisionTarget, DisplayNameChange, Event, FileAt,
@@ -11,9 +12,10 @@ use lorebay_core::{
     NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
     PersonRequestFilters, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
     PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole,
-    SubmittedPersonRequest, TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters, add_pin,
-    add_space_member, answer_request, answer_request_in_namespace, approve_person_request,
-    change_knowledge_entry, delete_knowledge_entry, list_agent_waiting_requests,
+    SubmittedPersonRequest, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
+    TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters, add_pin, add_space_member,
+    answer_request, answer_request_in_namespace, approve_person_request, ask_task_sponsor,
+    change_knowledge_entry, delete_knowledge_entry, finish_task, list_agent_waiting_requests,
     list_person_requests, not_me_knowledge, not_me_request, read_events, read_knowledge_entry,
     read_not_me_states, read_person_request, read_space_file_detail, reject_person_request,
     submit_person_request, withdraw_person_request,
@@ -25,8 +27,9 @@ use uuid::Uuid;
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
     Fixture, Gates, JournalingBlobStore, RefuseRead, SPACE, TestCallerResolver, browser, page,
-    wait_for_events, with_postgres, with_sqlite,
+    target as task_target, wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::task_claims::StepClock;
 use super::{questions, writes};
 use crate::knowledge::{create, files::attach_using_streams};
 use crate::pins::pin_targets;
@@ -2060,6 +2063,69 @@ async fn take_back_restored_entry(fixture: &Fixture) {
     };
     let reopened = relay_approval(&state, &web, request, 0).await;
     assert_eq!(reopened.details.status.as_str(), "resolved");
+}
+
+#[tokio::test]
+async fn not_me_answer_reopens_failed_task_sponsor_question() {
+    with_sqlite(async |fixture, _| failed_task_sponsor_answer(fixture).await).await;
+    with_postgres(failed_task_sponsor_answer).await;
+}
+
+async fn failed_task_sponsor_answer(fixture: &Fixture) {
+    fixture.space().await;
+    let bob = writes::person(fixture, "bob").await.unwrap();
+    writes::member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let task = fixture.task("Check release route").await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let (state, agent) = relay_state(
+        fixture,
+        Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        },
+    );
+    let finish = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(
+            TaskFailureInput::builder()
+                .reason(TaskReason::try_from("Route unavailable".to_owned()).unwrap())
+                .build(),
+        ))
+        .build();
+    state
+        .run_write(async |w| finish_task(w, &fixture.agent, task_target(&task), finish).await)
+        .await
+        .unwrap();
+    clock.advance(1);
+    let question = ("Which route now?".into(), None);
+    let asked = state
+        .run_write(async |w| ask_task_sponsor(w, &bob, SPACE, &task.task_id, question).await)
+        .await
+        .unwrap();
+    let id = &asked.request.details.id;
+    let answer = RequestAnswer {
+        text: Some("Use the reviewed route".into()),
+        quote: Some("Use the reviewed route".into()),
+        ..RequestAnswer::default()
+    };
+    state
+        .run_write(async |w| answer_request(w, &agent, SPACE, id, answer).await)
+        .await
+        .unwrap();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let decision = decision(fixture, id).await;
+    let reopened = void(&state, &web, id, decision).await;
+    assert_eq!(reopened.details.status, PersonRequestStatus::Pending);
+    let read = read_person_request(&state, &bob, SPACE, id).await.unwrap();
+    assert_eq!(read.details.status, PersonRequestStatus::Pending);
+    assert_eq!(
+        read.details.waits_on.unwrap().id,
+        fixture.person.person_id()
+    );
 }
 
 async fn assert_take_back_readback(fixture: &Fixture, entry: &str, request_id: &str) {

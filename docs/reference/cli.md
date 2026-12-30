@@ -576,6 +576,19 @@ Usage: `lorebay goal approve [OPTIONS] <GOAL>`
 | `--version <VERSION>` | No |  |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal ask-sponsor`
+
+Ask the sponsor of an agent working on a goal
+
+Usage: `lorebay goal ask-sponsor [OPTIONS] --agent <AGENT> --words <WORDS> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--agent <AGENT>` | Yes | Agent pursuing or holding work under the goal |
+| `--words <WORDS>` | Yes | Question for the sponsor |
+
 ### `lorebay goal bearings`
 
 Read a goal's compact bearings
@@ -2013,7 +2026,7 @@ Usage: `lorebay task address [OPTIONS] --by <ID> <SUGGESTION>`
 
 ### `lorebay task ask-sponsor`
 
-Ask a quiet task's agent sponsor a question
+Ask the sponsor of a working or failed task's agent a question
 
 Usage: `lorebay task ask-sponsor [OPTIONS] --words <WORDS> <TASK>`
 

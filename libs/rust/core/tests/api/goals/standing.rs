@@ -611,10 +611,38 @@ async fn standing_health_history_uses_the_due_time_terms() {
 
 #[tokio::test]
 async fn standing_health_history_uses_the_due_time_for_questions() {
-    databases(async |f| {
-        let (state, clock) = setup(f).await;
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        clock.advance(FIRST_DUE - 3600);
+    for case in [
+        (false, 3600, GoalHealthValue::OnTrack),
+        (true, 3600, GoalHealthValue::OnTrack),
+        (true, 5 * 3600, GoalHealthValue::AtRisk),
+    ] {
+        databases(async |f| question_health_at_due(f, case).await).await;
+    }
+}
+
+async fn question_health_at_due(
+    f: &Fixture,
+    (goal_question, wait, expected): (bool, u64, GoalHealthValue),
+) {
+    let (state, clock) = setup(f).await;
+    pursue(&state, &f.agent, "G-1").await.unwrap();
+    clock.advance(FIRST_DUE - wait);
+    if goal_question {
+        let bob = super::member(f, "bob", super::SpaceRole::Contributor).await;
+        state
+            .run_write(async |w| {
+                lorebay_core::ask_goal_sponsor(
+                    w,
+                    &bob,
+                    SPACE,
+                    "G-1",
+                    (f.agent.agent().unwrap(), "Which route?".into()),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    } else {
         let task = super::tasks::start(&state, &f.agent, SPACE, "Check route", Some("G-1")).await;
         super::tasks::ask(
             &state,
@@ -623,19 +651,23 @@ async fn standing_health_history_uses_the_due_time_for_questions() {
             ("Which route?", None, true),
         )
         .await;
-        clock.advance(4 * 3600 + 2);
-        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+    }
+    clock.advance(wait + 3 * 3600 + 2);
+    if goal_question {
+        let answer =
+            serde_json::from_value(serde_json::json!({"text": "Use the reviewed route"})).unwrap();
+        state
+            .run_write(async |w| {
+                lorebay_core::answer_request(w, &f.person, SPACE, "R-1", answer).await
+            })
             .await
             .unwrap();
-        let goal = read(&state, &f.person, "G-1").await;
-        assert_eq!(
-            goal.health.history[0].health,
-            Some(GoalHealthValue::OnTrack),
-            "{:?}",
-            goal.health.history[0]
-        );
-    })
-    .await;
+    }
+    send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+        .await
+        .unwrap();
+    let goal = read(&state, &f.person, "G-1").await;
+    assert_eq!(goal.health.history[0].health, Some(expected));
 }
 
 #[tokio::test]
