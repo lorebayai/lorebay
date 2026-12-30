@@ -4,6 +4,7 @@ import { expect, test, type Session } from "../fixtures";
 import {
   addDatabasePerson,
   asPerson,
+  expectProfileUnreleased,
   needsAll,
   needsWithRefusals,
   personAt,
@@ -14,11 +15,9 @@ import { expectGenericPage } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
 import { loginOf, type Org } from "../target";
 
+const handOffSurfaces = ["web", "step_up", "short_links", "account_deletion"];
 const handOffNeeds = [
-  "surface.web",
-  "surface.step_up",
-  "surface.short_links",
-  "surface.account_deletion",
+  ...handOffSurfaces.map((surface) => `surface.${surface}` as const),
   "surface.profile",
 ] as const;
 
@@ -37,14 +36,19 @@ async function checkDeletionUnavailable(
   ) => Promise<Session>,
 ) {
   const session = await signIn(org, personAt(org, 0));
-  const refused = await session.cli.run("account", "delete");
-  expect(refused.exitCode).toBe(7);
-  expect(refused.problem?.code).toBe("server.feature_unsupported");
-  const response = await asPerson(discovery, session, "v1/me/account", {
-    method: "DELETE",
-  });
-  await response.body?.cancel();
-  expect(response.status).toBe(501);
+  if (!handOffSurfaces.every((surface) => discovery.surfaces.includes(surface))) {
+    const refused = await session.cli.run("account", "delete");
+    expect(refused.exitCode).toBe(7);
+    expect(refused.problem?.code).toBe("server.feature_unsupported");
+    const response = await asPerson(discovery, session, "v1/me/account", {
+      method: "DELETE",
+    });
+    await response.body?.cancel();
+    expect(response.status).toBe(501);
+  }
+  if (!discovery.surfaces.includes("profile")) {
+    await expectProfileUnreleased(discovery, session);
+  }
 }
 
 test("web/account/accounts: delete from the CLI through the step-up page", async ({

@@ -136,6 +136,7 @@ export function DeletionStepUpView({
         {canConfirm && confirmation && (
           <form
             id={formId}
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               if (emptyPrompt || deleting) return;
