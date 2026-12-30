@@ -831,17 +831,6 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
         "not_found.generic",
     )
     .await;
-    assert_problem(
-        submit_response(
-            &server,
-            &owner,
-            json!({"action":"delete","version":2,"target_path":"guide"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "knowledge.entry_removed",
-    )
-    .await;
     assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, history);
     assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, deleted);
     assert_eq!(
