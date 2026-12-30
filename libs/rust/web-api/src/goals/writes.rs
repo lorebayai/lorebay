@@ -6,8 +6,8 @@ use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
     GoalAccept, GoalAnswer, GoalApproval, GoalBlock, GoalChanges, GoalCheckChange, GoalCheckKind,
     GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
-    GoalOffer, PursuedGoal, PursuitTarget, StepUpWait, TargetKind, Write, WriteCall,
-    WriteOperation, Written, write_once,
+    GoalOffer, GoalStandingInput, PursuedGoal, PursuitTarget, StepUpWait, TargetKind, Write,
+    WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
@@ -223,6 +223,7 @@ enum GoalAction {
     Drop(GoalDrop),
     Gates(GoalGateChanges),
     Join,
+    MakeStanding(GoalStandingInput),
     NotYet(GoalNotYetAnswer),
     Offer(GoalOffer),
     ProposeChange(lorebay_core::ProposedGoalChange),
@@ -261,6 +262,7 @@ impl GoalAction {
             Self::Drop(_) => WriteOperation::DropGoal,
             Self::Gates(_) => WriteOperation::ChangeGoalGates,
             Self::Join => WriteOperation::JoinGoal,
+            Self::MakeStanding(_) => WriteOperation::MakeGoalStanding,
             Self::NotYet(_) => WriteOperation::NotYetGoal,
             Self::Release(_) => WriteOperation::ReleaseGoal,
             Self::Reopen => WriteOperation::ReopenGoal,
@@ -298,6 +300,10 @@ impl GoalAction {
             Self::Drop(_) => ("POST", DROP_ROUTE),
             Self::Gates(_) => ("PATCH", GATES_ROUTE),
             Self::Join => ("POST", JOIN_ROUTE),
+            Self::MakeStanding(_) => (
+                "POST",
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing",
+            ),
             Self::NotYet(_) => ("POST", NOT_YET_ROUTE),
             Self::Release(_) => ("POST", RELEASE_ROUTE),
             Self::Reopen => ("POST", REOPEN_ROUTE),
@@ -307,6 +313,34 @@ impl GoalAction {
             ),
         }
     }
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing", operation_id = "make_goal_standing", request_body = GoalStandingInput,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.state_invalid; goal.unit_mismatch; goal.decider_not_allowed; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn make_standing<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<GoalStandingInput>,
+) -> Result<Response, ApiProblem> {
+    write_goal(&state, caller, path, key, GoalAction::MakeStanding(input)).await
 }
 
 #[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}", operation_id = "change_goal", request_body = ChangeRequest,
@@ -993,6 +1027,9 @@ async fn apply_action(
             lorebay_core::release_goal(write, caller, pursuit, &input.reason).await
         }
         GoalAction::Reopen => lorebay_core::reopen_goal(write, caller, space, goal).await,
+        GoalAction::MakeStanding(input) => {
+            lorebay_core::make_goal_standing(write, caller, space, goal, input).await
+        }
         GoalAction::ProposeChange(input) => {
             lorebay_core::propose_goal_change(write, caller, pursuit, input).await
         }

@@ -24,6 +24,57 @@ fn input() -> Value {
 }
 
 #[tokio::test]
+async fn standing_goals_repeat_and_convert_through_web_api() {
+    let (server, person, agent) = setup().await;
+    let mut repeating = input();
+    repeating.as_object_mut().unwrap().remove("due");
+    repeating["period"] = json!("week");
+    let response = request(&server, &person, Method::POST, GOALS, repeating).await;
+    let status = response.status();
+    let created: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["kind"], "standing");
+    let listed = list_page(&server, &agent, GOALS, &[("view", "repeating")]).await;
+    assert_eq!(listed["items"][0]["id"], created["id"]);
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-2/make-standing"),
+        json!({"period":"day"}),
+    )
+    .await;
+    let status = response.status();
+    let converted: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{converted}");
+    assert_eq!(converted["standing"]["period"], "day");
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":converted["id"]}),
+    )
+    .await;
+    call(&server, &agent, "add_spend_report", json!({"goal_id":converted["id"], "amount":5, "unit":"usd", "basis":"estimated", "as_of":"2026-01-01T00:00:00Z", "period":1, "period_amount":5})).await;
+    let read = call(
+        &server,
+        &agent,
+        "get_goal",
+        json!({"goal_id":converted["id"]}),
+    )
+    .await;
+    assert_eq!(
+        read["spend"]["other_units"][0]["amount"].as_f64(),
+        Some(5.0)
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn goals_answer_the_same_through_web_api_and_mcp() {
     let (server, person, agent) = setup().await;
     let document: Value = server

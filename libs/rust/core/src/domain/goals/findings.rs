@@ -254,6 +254,7 @@ fn validate_finding<'a>(
 struct FindingWriteContext {
     person_id: Uuid,
     now: chrono::DateTime<chrono::FixedOffset>,
+    from: Option<chrono::DateTime<chrono::FixedOffset>>,
     pursuit_independent: bool,
     served_checks: HashSet<Uuid>,
     absent: HashMap<Uuid, super::check_state::Absence>,
@@ -267,7 +268,11 @@ async fn load_write_context(
     validated: &[ValidatedFinding<'_>],
 ) -> Result<FindingWriteContext, GoalError> {
     let person_id = require_stored_id(caller.person_id())?;
+    let bounds =
+        super::periods::finding_bounds(write.transaction(), &[row.id], health::now(write)?).await?;
+    let from = bounds.get(&row.id).map(|(from, _)| *from);
     let now = health::now(write)?.fixed_offset();
+    let now = from.map_or(now, |from| from.max(now));
     let pursuit_independent = independent(write, caller, row.id).await?;
     let served_checks = if pursuit_independent && let Some(agent) = caller.agent_id() {
         let pairs: Vec<_> = validated
@@ -298,7 +303,7 @@ async fn load_write_context(
     let latest_rows = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_by_wording(row.id)
+        .latest_by_wording(row.id, None)
         .await?;
     let mut latest_by_check: HashMap<Uuid, space_goal_finding::Model> = HashMap::new();
     for existing in latest_rows {
@@ -314,6 +319,7 @@ async fn load_write_context(
     Ok(FindingWriteContext {
         person_id,
         now,
+        from,
         pursuit_independent,
         served_checks,
         absent,
@@ -365,7 +371,10 @@ fn build_finding_row(
     };
     let last = context.latest_by_check.get(&finding.check_id).cloned();
     finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
-    let previous = last.filter(|last| last.wording_version == finding.wording_version);
+    let previous = last.filter(|last| {
+        last.wording_version == finding.wording_version
+            && context.from.is_none_or(|from| last.created_at >= from)
+    });
     advance(previous.as_ref(), &mut finding);
     let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
     context
