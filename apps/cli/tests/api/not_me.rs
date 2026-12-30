@@ -395,6 +395,89 @@ async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
 }
 
 #[tokio::test]
+async fn request_show_prints_the_pending_batch_child_relay() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let proposed = team
+        .post(
+            &team.harbor,
+            "knowledge/propose",
+            json!({"proposals": [
+                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"First", "rationale":"Publish the guide"},
+                {"action":"create", "path":"manual.md", "summary":"Manual", "content":"Second", "rationale":"Document the steps"}
+            ]}),
+        )
+        .await;
+    let pending = &proposed["requests"][0];
+    let quote = "Please approve the guide.";
+    team.approve(&team.juno, pending, Some(quote)).await;
+
+    let key = pending["key"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", key, "--space", &team.space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let sections = text.split("Proposal: ").collect::<Vec<_>>();
+    let [header, first, second] = sections.as_slice() else {
+        panic!("{text}")
+    };
+    let proposals = pending["proposals"].as_array().unwrap();
+    let id = proposals[0]["id"].as_str().unwrap();
+    let entry = proposals[0]["target"]["id"].as_str().unwrap();
+    let relayed = [first, second]
+        .into_iter()
+        .find(|section| section.starts_with(id))
+        .unwrap();
+    assert!(
+        relayed.lines().any(|line| line.starts_with("Channel: ")
+            && line.contains("relayed by")
+            && line.contains("Juno")),
+        "{text}"
+    );
+    assert!(
+        relayed.contains(&format!("Quoted words: {quote}\n")),
+        "{text}"
+    );
+    assert!(header.contains("Status: pending\n"), "{text}");
+    assert_eq!(text.matches("Not me:").count(), 1, "{text}");
+    assert_eq!(text.matches("Quoted words:").count(), 1, "{text}");
+    assert_printed_knowledge_take_back(&team, key, id, entry, relayed).await;
+}
+
+async fn assert_printed_knowledge_take_back(
+    team: &Team<'_>,
+    key: &str,
+    id: &str,
+    entry: &str,
+    relayed: &str,
+) {
+    let command = relayed
+        .lines()
+        .find_map(|line| line.strip_prefix("Not me: lorebay "))
+        .unwrap();
+    assert!(
+        command.starts_with(&format!("knowledge not-me {entry} --version 1 --space ")),
+        "{relayed}"
+    );
+    let mut args: Vec<_> = command.split_whitespace().collect();
+    args.push("--yes");
+    let taken_back = team.server.run(&args).await;
+    assert_success(&taken_back);
+    let receipt = String::from_utf8_lossy(&taken_back.stdout);
+    assert!(receipt.contains("was taken back."), "{receipt}");
+    let shown = team.shown(key).await;
+    let reopened = shown["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|proposal| proposal["id"] == id)
+        .unwrap();
+    assert_eq!(reopened["status"], "pending", "{shown}");
+    assert!(reopened["taken_back_by"].is_string(), "{shown}");
+}
+
+#[tokio::test]
 async fn knowledge_not_me_previews_first_and_restores_on_yes() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;
