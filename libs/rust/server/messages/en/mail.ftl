@@ -88,3 +88,6 @@ server-digest-goals-health = { $health ->
     [update_missing] Update missing
    *[other] New
     }
+
+# The operator supplies these words; only the footer is translated.
+server-operator-message-text = { $text }

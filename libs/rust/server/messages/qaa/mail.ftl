@@ -18,3 +18,6 @@ server-email-change-body = [qaa] Someone asked to use this address for a Lorebay
 server-account-close-subject = [qaa] The server's operator started closing your Lorebay account
 server-account-close-body = [qaa] The operator gave this reason: { $reason }. Your account will close after { $wait } unless you reply to this email or sign in before then.
 server-account-close-action = [qaa] Open Lorebay
+
+# The operator supplies these words; only the footer is translated.
+server-operator-message-text = { $text }

@@ -43,9 +43,10 @@ pub const OPERATOR_ACT_METADATA_KEY: &str = "operator_act";
 pub struct OperatorAct {
     pub id: Uuid,
     pub command: String,
-    pub account_id: Uuid,
-    pub proof_one: String,
-    pub proof_two: String,
+    pub account_id: Option<Uuid>,
+    pub proof_one: Option<String>,
+    pub proof_two: Option<String>,
+    pub message_hash: Option<String>,
     pub by_name: String,
     pub reason: String,
     pub state: String,
@@ -285,9 +286,12 @@ pub async fn record_export(
             .insert(operator_act::ActiveModel {
                 id: Set(id),
                 command: Set(OperatorCommand::AccountExport.to_value()),
-                account_id: Set(account.id),
-                proof_one: Set(input.proof_one),
-                proof_two: Set(input.proof_two),
+                account_id: Set(Some(account.id)),
+                proof_one: Set(Some(input.proof_one)),
+                proof_two: Set(Some(input.proof_two)),
+                message_hash: Set(None),
+                lease_id: Set(None),
+                lease_until: Set(None),
                 by_name: Set(input.by_name),
                 reason: Set(input.reason),
                 state: Set(OperatorActState::Started.to_value()),
@@ -416,7 +420,7 @@ pub async fn finish_export(
             .await?
             .ok_or_else(|| anyhow!("operator act no longer exists"))?;
         ensure!(
-            row.account_id == input.binding.account_id,
+            row.account_id == Some(input.binding.account_id),
             "operator act belongs to a different account"
         );
         let started = OperatorActState::Started.to_value();
@@ -524,9 +528,12 @@ async fn insert_waiting_close(
     acts.insert(operator_act::ActiveModel {
         id: Set(Uuid::now_v7()),
         command: Set(OperatorCommand::AccountClose.to_value()),
-        account_id: Set(account_id),
-        proof_one: Set(input.proof_one),
-        proof_two: Set(input.proof_two),
+        account_id: Set(Some(account_id)),
+        proof_one: Set(Some(input.proof_one)),
+        proof_two: Set(Some(input.proof_two)),
+        message_hash: Set(None),
+        lease_id: Set(None),
+        lease_until: Set(None),
         by_name: Set(input.by_name),
         reason: Set(input.reason),
         state: Set(OperatorActState::Waiting.to_value()),
@@ -712,13 +719,14 @@ pub async fn list_operator_acts(database: &Database) -> Result<Vec<OperatorAct>>
     Ok(rows.into_iter().map(map_act).collect())
 }
 
-fn map_act(row: operator_act::Model) -> OperatorAct {
+pub(super) fn map_act(row: operator_act::Model) -> OperatorAct {
     OperatorAct {
         id: row.id,
         command: row.command,
         account_id: row.account_id,
         proof_one: row.proof_one,
         proof_two: row.proof_two,
+        message_hash: row.message_hash,
         by_name: row.by_name,
         reason: row.reason,
         state: row.state,
@@ -732,7 +740,7 @@ fn map_act(row: operator_act::Model) -> OperatorAct {
     }
 }
 
-fn account_language(account: &account::Model) -> AccountLanguage {
+pub(super) fn account_language(account: &account::Model) -> AccountLanguage {
     AccountLanguage {
         language: account.language.as_deref().and_then(Locale::from_tag),
         language_detected: account

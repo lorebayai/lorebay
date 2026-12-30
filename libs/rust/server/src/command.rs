@@ -23,6 +23,11 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: AllowlistAction,
     },
+    /// Send a plain-text message to this server's verified accounts.
+    Message {
+        #[command(subcommand)]
+        action: MessageAction,
+    },
     /// Inspect or hold a restored database.
     Restore {
         #[command(subcommand)]
@@ -114,6 +119,29 @@ pub enum AllowlistAction {
     Add { address: String },
     /// Take the address off the list.
     Remove { address: String },
+}
+
+/// Messages sent directly by the server's operator.
+#[derive(Clone, Debug, Subcommand)]
+pub enum MessageAction {
+    /// Preview the recipient count, or confirm it to send or resume the same message.
+    Send {
+        /// One-line subject, with no control characters.
+        #[arg(long)]
+        subject: String,
+        /// UTF-8 plain-text file, read once, with at most 100,000 characters.
+        #[arg(long)]
+        body: PathBuf,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the message is being sent; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Confirm the displayed recipient count; the same subject and text resume their fixed audience.
+        #[arg(long)]
+        confirm: Option<u64>,
+    },
 }
 
 /// Operations available while recovering a database.

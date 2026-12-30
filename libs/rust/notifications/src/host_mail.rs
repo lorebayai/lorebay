@@ -31,6 +31,8 @@ pub struct HostMail {
 /// What a Host's email says under its body.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostFooter {
+    /// The two lines explaining the operator's always-sent message to every account.
+    OperatorMessage,
     /// One whole line saying why the reader gets the email.
     Reason(Message),
     /// The two lines every security notice ends with.
@@ -84,6 +86,10 @@ pub fn render_host_mail(
     let mut text = mail.text.clone();
     retain_local_action(&mut text, web_base);
     let footer = match &mail.footer {
+        HostFooter::OperatorMessage => vec![
+            message!(messages, "notifications-always-operator-message"),
+            message!(messages, "notifications-why-operator-message"),
+        ],
         HostFooter::Reason(reason) => vec![reason.clone()],
         HostFooter::Security => vec![
             message!(messages, "notifications-always-security"),

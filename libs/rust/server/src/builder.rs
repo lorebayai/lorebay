@@ -82,8 +82,8 @@ use crate::listeners::BoundAddresses;
 use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
 use crate::operator::{
-    self, ActDecideCommand, CloseCommand, CloseDeps, ExportCommand, ExportDeps, OperatorHooks,
-    OperatorLimits,
+    self, ActDecideCommand, CloseCommand, CloseDeps, ExportCommand, ExportDeps, MessageCommand,
+    MessageDeps, OperatorHooks, OperatorLimits, PreparedMessage,
 };
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
@@ -94,7 +94,7 @@ use crate::release_gates::released;
 use crate::restore::{self, RestoreBlock};
 use crate::router::Routers;
 use crate::{
-    AccountAction, ActAction, AllowlistAction, AppState, HostExtension, HostRoute,
+    AccountAction, ActAction, AllowlistAction, AppState, HostExtension, HostRoute, MessageAction,
     MigrationRefusal, OrgDirectory, OssMigrator, ServerCommand, ServerConfig, ServerError,
     ServerListeners, catalogs, default_org_directory,
 };
@@ -486,26 +486,26 @@ impl ServerBuilder {
                     .reason(reason)
                     .proofs(proofs.clone())
                     .build();
-                let args = operator::validate_close_args(limits, &cmd)?;
-                let help_email = self
-                    .config
-                    .help_email
-                    .clone()
-                    .context("help_email must be configured to close an account")?;
-                self.load_email()?;
-                let notifier = self
-                    .parts
-                    .get::<Arc<dyn Notifier>>()
-                    .context("missing Notifier")?;
-                anyhow::ensure!(
-                    notifier.capabilities().offers_email(EmailClass::Security),
-                    "Security email notifier must be configured to close an account"
-                );
-                Ok(Some(Prechecked::Close {
-                    args,
-                    help_email,
-                    notifier,
-                }))
+                self.precheck_close(limits, &cmd)
+            }
+            ServerCommand::Message {
+                action:
+                    MessageAction::Send {
+                        subject,
+                        body,
+                        by,
+                        reason,
+                        confirm,
+                    },
+            } => {
+                let cmd = MessageCommand {
+                    subject: subject.clone(),
+                    body: body.clone(),
+                    by: by.clone(),
+                    reason: reason.clone(),
+                    confirm: *confirm,
+                };
+                self.precheck_message(limits, cmd)
             }
             ServerCommand::Act {
                 action:
@@ -524,6 +524,109 @@ impl ServerBuilder {
         }
     }
 
+    fn precheck_close(
+        &mut self,
+        limits: OperatorLimits,
+        cmd: &CloseCommand,
+    ) -> Result<Option<Prechecked>> {
+        let args = operator::validate_close_args(limits, cmd)?;
+        let help_email = self
+            .config
+            .help_email
+            .clone()
+            .context("help_email must be configured to close an account")?;
+        self.load_email()?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        anyhow::ensure!(
+            notifier.capabilities().offers_email(EmailClass::Security),
+            "Security email notifier must be configured to close an account"
+        );
+        Ok(Some(Prechecked::Close {
+            args,
+            help_email,
+            notifier,
+        }))
+    }
+
+    fn precheck_message(
+        &mut self,
+        limits: OperatorLimits,
+        cmd: MessageCommand,
+    ) -> Result<Option<Prechecked>> {
+        let args = operator::validate_message_args(limits, cmd)?;
+        let help_email = self
+            .config
+            .help_email
+            .clone()
+            .context("help_email must be configured to send a message")?;
+        anyhow::ensure!(
+            !help_email.trim().is_empty() && !help_email.contains(['\r', '\n', '\0']),
+            "help_email must be a non-empty single address"
+        );
+        self.load_email()?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        anyhow::ensure!(
+            notifier
+                .capabilities()
+                .offers_email(EmailClass::Transactional),
+            "Transactional email notifier must be configured to send a message"
+        );
+        Ok(Some(Prechecked::Message {
+            args,
+            help_email,
+            notifier,
+        }))
+    }
+
+    async fn run_message(
+        &mut self,
+        database: &Database,
+        prechecked: Option<Prechecked>,
+    ) -> Result<String> {
+        let Some(Prechecked::Message {
+            args,
+            help_email,
+            notifier,
+        }) = prechecked
+        else {
+            return Err(anyhow!("missing validated message command"));
+        };
+        let bases = self.prepare_operator_parts(database).await?;
+        let library = self
+            .parts
+            .get::<LibraryState>()
+            .context("missing LibraryState")?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        let emails = self
+            .parts
+            .get::<EmailSettings>()
+            .context("missing EmailSettings")?;
+        let deps = MessageDeps {
+            database,
+            library: &library,
+            clock: clock.as_ref(),
+            notifier: notifier.as_ref(),
+            help_email: &help_email,
+            provider_timeout: emails.provider_timeout,
+            web_base: &bases.web,
+            catalogs: catalogs.as_ref(),
+        };
+        operator::send_message(deps, args).await
+    }
+
     async fn execute_command(
         &mut self,
         database: &Database,
@@ -531,7 +634,9 @@ impl ServerBuilder {
         prechecked: Option<Prechecked>,
     ) -> Result<String> {
         match command {
-            ServerCommand::Account { .. } | ServerCommand::Act { .. } => {
+            ServerCommand::Account { .. }
+            | ServerCommand::Act { .. }
+            | ServerCommand::Message { .. } => {
                 self.operator_command(database, command, prechecked).await
             }
             ServerCommand::Allowlist { action } => {
@@ -584,6 +689,7 @@ impl ServerBuilder {
                 self.account_command(database, action, prechecked).await
             }
             ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
+            ServerCommand::Message { .. } => self.run_message(database, prechecked).await,
             _ => Err(anyhow!("unexpected operator command")),
         }
     }
@@ -1783,6 +1889,11 @@ enum Prechecked {
         notifier: Arc<dyn Notifier>,
     },
     Decide((Uuid, String, String)),
+    Message {
+        args: PreparedMessage,
+        help_email: String,
+        notifier: Arc<dyn Notifier>,
+    },
 }
 
 type AccountsHook = Box<dyn FnOnce(AuthState) -> BoxFuture<'static, Result<()>> + Send + Sync>;

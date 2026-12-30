@@ -491,7 +491,7 @@ leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by` and each `--proof` flag on operator commands. |
+| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by`, `--subject` and each `--proof` flag on operator commands. |
 | `operator.reason_limit` | `2048` | `1` to `2048` | Maximum characters accepted in `--reason` on operator commands. |
 
 ## Setup
