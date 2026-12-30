@@ -128,8 +128,13 @@ export const TakeBackNonePhone: Story = {
   ...onPhone(TakeBackNone),
 };
 
-async function typeInInboxThenClose(canvasElement: HTMLElement) {
+async function typeInInboxThenClose(canvasElement: HTMLElement, phone = false) {
   const body = within(canvasElement.ownerDocument.body);
+  if (phone) {
+    await userEvent.click(
+      await body.findByRole("button", { name: /More answers/i }),
+    );
+  }
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
@@ -159,6 +164,25 @@ export const ClosedWithdrawnInInbox: Story = {
   },
 };
 
+export const ClosedWithdrawnInInboxPhone: Story = {
+  name: "Question closed while open in Inbox · withdrawn · phone",
+  args: {
+    ...ClosedWithdrawnInInbox.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    await typeInInboxThenClose(canvasElement, true);
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(
+      await body.findByText(/withdrew this question\./i),
+    ).toBeVisible();
+    await expect(
+      body.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
+};
+
 export const ClosedNoAccessInInbox: Story = {
   name: "Question closed while open in Inbox · access refused",
   args: {
@@ -169,8 +193,29 @@ export const ClosedNoAccessInInbox: Story = {
     await expect(
       await canvas.findByText(/You don’t have access\./i),
     ).toBeVisible();
+    await expect(canvas.queryByText(requests[0].question)).toBeNull();
     await expect(
       canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
+};
+
+export const ClosedNoAccessInInboxPhone: Story = {
+  name: "Question closed while open in Inbox · access refused · phone",
+  args: {
+    ...ClosedNoAccessInInbox.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    await typeInInboxThenClose(canvasElement, true);
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(
+      await body.findByText(/You don’t have access\./i),
+    ).toBeVisible();
+    await expect(body.queryByText(requests[0].question)).toBeNull();
+    await expect(
+      body.getByText(focusedRecoverySample.unsentText),
     ).toBeVisible();
   },
 };

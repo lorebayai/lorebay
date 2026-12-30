@@ -823,13 +823,11 @@ export function InboxClient({
         !frame.spaces.some(({ id }) => id === selectedSpace.id)));
   if (
     lostSelectedSpace &&
-    !isClosedCard &&
     selected &&
     "row" in selected &&
     selected.row.kind === "question" &&
-    selection?.source &&
-    "row" in selection.source &&
-    selection.source.row.state === "open"
+    (selected.row.state === "open" || isClosedCard) &&
+    (closedCard?.id !== selected.row.id || closedCard.reason !== "no-access")
   )
     setClosedCard(closedCardFor(selected.row.id, "no-access"));
   if (
@@ -913,7 +911,7 @@ export function InboxClient({
     if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
   });
 
-  const evictRecord = useEffectEvent((id: string) => {
+  function evictRow(id: string, keepSelection = false) {
     const window = latest.current;
     const { items, waiting } = window.data;
     const other = (row: InboxRequest) => row.id !== id;
@@ -927,12 +925,36 @@ export function InboxClient({
           ...waiting,
           items: waiting.items.filter(other),
           also_decide: waiting.also_decide.filter(other),
+          resolved: waiting.resolved.filter(other),
         },
       },
     });
-    select((before) => (before?.position.id === id ? undefined : before));
+    if (!keepSelection)
+      select((before) => (before?.position.id === id ? undefined : before));
     if (windowRead.current === "refresh") void refresh(window.filters);
-  });
+  }
+  const evictRecord = useEffectEvent(evictRow);
+
+  function pinClosed(
+    item: InboxItem,
+    reason: ClosedQuestion["reason"],
+    asker?: string,
+  ) {
+    const id = itemId(item);
+    setFocusError(undefined);
+    recordError(id);
+    setReceipt((before) => (before?.row === id ? undefined : before));
+    select({
+      position: {
+        id,
+        section: latest.current.filters.tab === "all" ? "all" : "queue",
+      },
+      source: item,
+    });
+    setClosedCard(closedCardFor(id, reason, asker));
+    if (reason === "no-access") evictRow(id, true);
+  }
+  const pinClosedCard = useEffectEvent(pinClosed);
 
   // A closed request's record can't be read, so it closes and the list says why.
   const closeRequest = useEffectEvent((id: string) => {
@@ -952,44 +974,53 @@ export function InboxClient({
     );
   });
 
-  const selectionRef = useRef(selection);
-  useLayoutEffect(() => {
-    selectionRef.current = selection;
-  }, [selection]);
+  useEffect(() => {
+    if (closedCard?.reason !== "no-access") return;
+    const item = selectedRef.current;
+    if (item && itemId(item) === closedCard.id) {
+      select((before) =>
+        before?.position.id === closedCard.id
+          ? before
+          : {
+              position: {
+                id: closedCard.id,
+                section: latest.current.filters.tab === "all" ? "all" : "queue",
+              },
+              source: item,
+            },
+      );
+    }
+    evictRecord(closedCard.id, true);
+  }, [closedCard?.id, closedCard?.reason]);
 
   useEffect(() => {
     if (!currentWindow || !selected || lostSelectedSpace || isClosedCard)
       return;
     let active = true;
     const generation = focusSequence.current;
+    const startedOpen =
+      "row" in selected &&
+      selected.row.kind === "question" &&
+      selected.row.state === "open";
     void networkResult(() => focusInbox(scope, readFocus(selected))).then(
       (result) => {
         if (!active || generation !== focusSequence.current) return;
-        const openedRow =
-          selectionRef.current?.source && "row" in selectionRef.current.source
-            ? selectionRef.current.source.row
-            : undefined;
         if (result.ok) {
           setFocusError(undefined);
           const now = Date.now();
           if (
+            startedOpen &&
             result.value.kind === "request" &&
-            openedRow?.id === result.value.row.id &&
-            openedRow.state === "open" &&
-            openedRow.kind === "question" &&
+            result.value.row.id === itemId(selected) &&
             (result.value.row.state === "withdrawn" ||
               (result.value.row.state === "resolved" &&
-                !answeredHere.current.has(result.value.row.id)))
+                !answeredHere.current.has(result.value.row.id) &&
+                !heldNotes.lost.has(result.value.row.id)))
           ) {
-            recordError(result.value.row.id);
-            setClosedCard(
-              closedCardFor(
-                result.value.row.id,
-                result.value.row.state === "withdrawn"
-                  ? "withdrawn"
-                  : "decided",
-                result.value.row.asker.name,
-              ),
+            pinClosedCard(
+              selected,
+              result.value.row.state === "withdrawn" ? "withdrawn" : "decided",
+              result.value.row.asker.name,
             );
             return;
           }
@@ -1038,11 +1069,7 @@ export function InboxClient({
           if ("row" in selected && selected.row.kind === "question") {
             const reason = closedQuestionReason(result.code);
             if (reason) {
-              setFocusError(undefined);
-              recordError(selected.row.id);
-              setClosedCard(
-                closedCardFor(selected.row.id, reason, selected.row.asker.name),
-              );
+              pinClosedCard(selected, reason, selected.row.asker.name);
               return;
             }
           }
@@ -1071,6 +1098,7 @@ export function InboxClient({
     current,
     lostSelectedSpace,
     isClosedCard,
+    heldNotes.lost,
   ]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
@@ -1518,6 +1546,7 @@ export function InboxClient({
       !nextCursor
     )
       return;
+    setClosedCard(undefined);
     select(undefined);
     void refresh(next, true, latest.current.origin, nextCursor);
   });
@@ -1725,14 +1754,12 @@ export function InboxClient({
           openRow.kind === "question"
             ? closedQuestionReason(response.code)
             : undefined;
-        if (reason && openRow) {
-          recordError(row);
-          setReceipt(undefined);
+        if (reason && openRow && selectedRef.current) {
           acceptedWrites.current.delete(accepted);
           setFailedWrites((previous) =>
             previous.filter((item) => item.accepted !== accepted),
           );
-          setClosedCard(closedCardFor(row, reason, openRow.asker.name));
+          pinClosed(selectedRef.current, reason, openRow.asker.name);
           void refresh(latest.current.filters);
           return false;
         }
@@ -2132,7 +2159,10 @@ export function InboxClient({
     let applied: InboxDecisionResult | undefined;
     await accept(intent, subject.id, (result) => {
       if (result.kind !== "write") return;
-      if (intent.operation === "answer_request")
+      if (
+        intent.operation === "answer_request" ||
+        intent.operation === "decline_request"
+      )
         answeredHere.current.add(subject.id);
       const { value } = result;
       if (value.outcome !== "done") {
@@ -2434,6 +2464,7 @@ export function InboxClient({
     const intent = decisionIntent(subject, binding, {}, true, deadline);
     if (!intent) throw new Error("The held choice is unavailable");
     const ok = await accept(intent, subject.id, () => {
+      answeredHere.current.delete(subject.id);
       if (deadline) setHold(subject.id, deadline, { state: "undone" });
       void refresh(latest.current.filters);
     });
@@ -3173,6 +3204,9 @@ export function InboxClient({
       closed={closedCard}
       onCloseClosed={(id) => {
         setClosedCard((before) => (before?.id === id ? undefined : before));
+        select((before) => (before?.position.id === id ? undefined : before));
+        if (selectedRef.current && itemId(selectedRef.current) === id)
+          evictRow(id);
       }}
       recordDialog={recordDialog}
       detailNavigation={

@@ -336,7 +336,7 @@ export function FocusedRequestView({
         phone={phone}
         open={open}
         title={heading}
-        keyLabel={request.targetRequestId}
+        keyLabel={noAccess ? undefined : request.targetRequestId}
         back={back?.label}
         onClose={onClose ?? noop}
         bodyRef={answerScope}

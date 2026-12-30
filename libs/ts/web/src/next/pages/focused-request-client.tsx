@@ -278,7 +278,9 @@ export function FocusedRequestClient({
         model.request.kind === "Question" &&
         acceptedSend !== model.id &&
         !optimisticOutcome &&
-        !hold
+        !hold &&
+        !heldNotes.lost.has(model.id) &&
+        heldNotes.notes[model.id] !== "unknown"
       ) {
         setClosedCard(
           closedCardFor(
