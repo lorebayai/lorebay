@@ -10,7 +10,8 @@ use crate::domain::goals::GoalError;
 use crate::domain::person_request_list::project_picks;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::task_outline::changes::{
-    OUTSIDE_OUTLINE, event_task, load_events, request_id, reset,
+    OUTSIDE_OUTLINE, event_task, has_knowledge_conflict, knowledge_events, load_events, request_id,
+    reset,
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
@@ -159,10 +160,11 @@ impl Changes {
         Ok(())
     }
 
-    async fn refresh_expired(
+    async fn refresh_requests(
         &mut self,
         read: &Read<'_>,
         sources: &Sources,
+        events: &[Event],
     ) -> Result<(), GoalError> {
         let tx = read.cursor.handle.transaction();
         let rows = PersonRequestRepository::builder()
@@ -170,6 +172,13 @@ impl Changes {
             .build()
             .outline_for_goal(read.goal.id)
             .await?;
+        let knowledge = knowledge_events(events, None)
+            .into_iter()
+            .filter(|e| e.refs.space_id == Some(read.goal.space_id))
+            .collect::<Vec<_>>();
+        if has_knowledge_conflict(&rows, &knowledge, None) {
+            return Err(from_task(reset()));
+        }
         let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
         let (holds, picks) = project_picks(tx, &ids, live_database_now(tx).await?).await?;
         let tasks = rows
@@ -287,7 +296,7 @@ pub(super) async fn select(
     }) {
         changes.event(event, read.goal.id, &sources, (chapters, records, objects))?;
     }
-    changes.refresh_expired(read, &sources).await?;
+    changes.refresh_requests(read, &sources, &events).await?;
     changes.ids.extend(
         TaskResultRepository::builder()
             .connection(read.cursor.handle.transaction())

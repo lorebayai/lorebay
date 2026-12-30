@@ -357,7 +357,10 @@ pub(super) fn is_unrebuildable_base(event: &Event) -> bool {
                 != Some(true))
 }
 
-pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> Vec<&'a Event> {
+pub(in crate::domain) fn knowledge_events<'a>(
+    events: &'a [Event],
+    extra: Option<&str>,
+) -> Vec<&'a Event> {
     events
         .iter()
         .filter(|event| {
@@ -374,7 +377,7 @@ pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> 
         .collect()
 }
 
-pub(super) fn has_knowledge_conflict(
+pub(in crate::domain) fn has_knowledge_conflict(
     rows: &[space_person_request::Model],
     events: &[&Event],
     extra: Option<&str>,

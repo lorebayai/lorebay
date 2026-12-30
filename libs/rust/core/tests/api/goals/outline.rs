@@ -6,16 +6,17 @@ use sea_orm::DatabaseTransaction;
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
     ActorChannel, AgentFileName, AgentFileSummary, AllowAll, Allowance, AskQuestion, CallContext,
-    CallTarget, Caller, CallerPolicy, CancelTaskInput, CreatedTask, FileAt, GoalAccept, GoalAnswer,
-    GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue, GoalOffer,
-    GoalOutlineContent as Content, GoalOutlineInput as Input, LibraryState, NewAgentFile,
-    NewAgentFileStore, NewKnowledgeEntry, NewPlanItem, NewPlanRevision, NewRoundFinding,
-    NewRoundUsed, NewTask, NotePassageInput, OpenNoteInput, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection,
-    StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
-    TaskTitle, accept_goal, answer_goal, answer_request, ask_question, block_goal, cancel_task,
-    change_goal, change_task, claim_task, decline_goal, finish_task, get_goal_outline as outline,
+    CallTarget, Caller, CallerPolicy, CancelTaskInput, CreatedTask, DisplayNameChange, FileAt,
+    GoalAccept, GoalAnswer, GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue,
+    GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input, KnowledgeChanges,
+    KnowledgeTarget, LibraryState, NewAgentFile, NewAgentFileStore, NewKnowledgeEntry, NewPlanItem,
+    NewPlanRevision, NewRoundFinding, NewRoundUsed, NewTask, NotePassageInput, OpenNoteInput,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskState, TaskTitle, VersionedKnowledgeTarget, accept_goal, answer_goal,
+    answer_request, ask_question, block_goal, cancel_task, change_goal, change_knowledge_entry,
+    change_task, claim_task, decline_goal, finish_task, get_goal_outline as outline,
     not_me_request, offer_goal, plan_task, put_agent_file_part, read_person_request, reopen_goal,
     report_agent_file, start_agent_file_store, submit_person_request,
 };
@@ -33,6 +34,7 @@ use super::updates::{report, send};
 use crate::agent_file_stores::support::body;
 use crate::declined_duplicates::RefuseReadTarget;
 use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target, title};
+use crate::knowledge::create as create_entry;
 use crate::person_requests::backdate;
 use crate::person_requests::relays::relay_state;
 use crate::wait_for_outline;
@@ -1299,4 +1301,30 @@ async fn outline_changes_refresh_tasks_when_blocker_finishes() {
             assert_eq!(summary(&delta), summary(&full));
         }).await;
     }
+}
+
+#[tokio::test]
+async fn outline_changes_require_full_read_when_proposed_knowledge_changes() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "Improve guide").await;
+        let entry = create_entry(&t.state, &f.person, "Guide", "Summary", "Original").await.unwrap();
+        let entry_target = VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(entry.key)).unwrap(), 1).unwrap();
+        let changes = KnowledgeChanges::new(None, DisplayNameChange::Keep, Some("Better summary".into()), None, None).unwrap();
+        let content = PersonRequestContent::Change { target: entry_target.clone(), changes: changes.clone(), rationale: Some("Improve guide".into()) };
+        t.state.run_write(async |w| submit_person_request(w, &t.quill, PersonRequestSource::Task(target(&task)), content).await).await.unwrap();
+        let before = outline(&t.state, &f.person, at("G-1"), Input::builder().build()).await.unwrap();
+        let request = &before.header.as_ref().unwrap().requests[0];
+        assert_ne!(request.details.proposals[0].outdated, Some(true));
+        t.state.run_write(async |w| change_knowledge_entry(w, &f.person, SPACE, entry_target, changes).await).await.unwrap();
+        let after = outline(&t.state, &f.person, at("G-1"), Input::builder().build()).await.unwrap();
+        assert_eq!(after.header.as_ref().unwrap().requests[0].details.proposals[0].outdated, Some(true));
+        wait_for_outline("reset after proposed knowledge changes", async || {
+            let delta = outline(&t.state, &f.person, at("G-1"), Input::builder()
+                .since(Some(Text(before.revision.clone()))).build()).await;
+            assert!(delta.is_ok() || matches!(&delta, Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
+            delta.is_err().then_some(())
+        }).await;
+    }).await;
 }
