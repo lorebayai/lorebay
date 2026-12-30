@@ -1009,6 +1009,11 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
         missing_ns_detail,
         "Include the namespace before '/': use namespace/space#key, or #key with --space."
     );
+    assert_local_open_errors(proxy, &base).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "The scenario reads the refusals' JSON.")]
+async fn assert_local_open_errors(proxy: &Proxy, base: &str) {
     let mut answers = Vec::new();
     for (link, exit, code) in [
         (format!("{base}/goals/G-1"), 4, "not_found.generic"),
