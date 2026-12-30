@@ -20,6 +20,8 @@ export interface TargetReading {
   /** The source's name as Core gives it, such as "Dana" or "Scout (Gemini CLI)". */
   source: string;
   independent: boolean;
+  /** Whether evidence is attached; omitted treats independent readings as evidenced. */
+  evidenced?: boolean;
   /** True on the one reading that sets the check's state. */
   setsState: boolean;
   /** The check's wording version the reading was recorded on. */
@@ -81,6 +83,10 @@ export function meetsTarget(
   return direction === "at_most" ? value <= target : value >= target;
 }
 
+function isChecked(reading: Pick<TargetReading, "independent" | "evidenced">) {
+  return reading.independent && reading.evidenced !== false;
+}
+
 /** A reading in Core's words, such as "117 ms · Dana checked this" or "Quill reports 115 ms". */
 export function readingWords(
   t: Translate,
@@ -90,10 +96,14 @@ export function readingWords(
     unit,
     source,
     independent,
-  }: Pick<TargetReading, "value" | "unit" | "source" | "independent">,
+    evidenced,
+  }: Pick<
+    TargetReading,
+    "value" | "unit" | "source" | "independent" | "evidenced"
+  >,
 ) {
   const amount = measure(t, formats, value, unit);
-  return independent
+  return isChecked({ independent, evidenced })
     ? t("ui.goalChecks.targetReadings.checked", { amount, source })
     : t("ui.goalChecks.targetReadings.reports", { amount, source });
 }
@@ -105,7 +115,7 @@ export function datedReadingWords(
 ) {
   const amount = measure(t, formats, reading.value, reading.unit);
   const date = readingDate(formats, reading.at);
-  return reading.independent
+  return isChecked(reading)
     ? t("ui.goalChecks.targetReadings.checkedDated", {
         amount,
         source: reading.source,
@@ -136,7 +146,7 @@ export function readingStateWords(
 ) {
   const amount = measure(t, formats, reading.value, reading.unit);
   const goal = targetWords(t, formats, direction, target, unit);
-  return reading.independent
+  return isChecked(reading)
     ? t("ui.goalChecks.targetReadings.stateChecked", {
         amount,
         target: goal,

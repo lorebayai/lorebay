@@ -120,6 +120,7 @@ pub(super) async fn seed_org_goal(h: &AuthHarness) -> Result<(AuthState, Caller,
 
 pub(super) async fn seed_goal(state: &AuthState, caller: &Caller, space: &str) -> Result<()> {
     let input = NewGoal {
+        offer_to: None,
         title: "Launch".into(),
         outcome: "People can use the release".into(),
         constraints: None,
@@ -1790,6 +1791,7 @@ async fn assert_s1_mid_state(
             .await?
             .context("missing removed person")?;
         assert!(person.removed_at.is_some());
+        assert!(person.left, "deleted account must record as left");
     }
     assert!(
         tenants_by_id(&tx, from_ref(&setup.alice_p.to_string()))

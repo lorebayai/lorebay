@@ -33,7 +33,10 @@ import {
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
 import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
-import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import {
+  knowledgeBatchOutcome,
+  withdrawnBatchDecisions,
+} from "../../views/spaces/requests/knowledge-batch-receipt";
 
 const minute = 60_000;
 
@@ -104,6 +107,7 @@ function requestKind(kind: string): Request["kind"] {
     case "result":
       return "Review";
     case "blocked_goal":
+    case "ownership":
     case "proposal":
       return "Goal decision";
     default:
@@ -232,6 +236,8 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 type StaleDecisionRequest = {
   key: string | null;
   kind: string;
+  asker?: { kind: string };
+  target?: { kind: string } | null;
   resolution: {
     by: { id: string; name: string } | null;
     resolved_at: string;
@@ -555,17 +561,18 @@ export function projectFocusedRequest(
       : bareName
         ? agentName(t, bareName, req.asker?.sponsor, ctx.reader)
         : requesterName;
+  const harness =
+    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const actor: KindActor = req.requester_agent_id
     ? {
         name: requesterName,
         type: "agent",
         tint: 1,
         initial: Array.from(bareName ?? requesterName)[0],
+        ...(harness ? { harness } : {}),
       }
     : { name: requesterName, type: "person" };
 
-  const harness =
-    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const provenance: ProvenanceSegment[] = req.requester_agent_id
     ? [
         {
@@ -645,6 +652,15 @@ export function projectFocusedRequest(
     kind === "Approval" && words && "values" in words
       ? { values: words.values }
       : undefined;
+  const serverWorded =
+    words && "values" in words
+      ? Boolean(words.server_worded) || undefined
+      : undefined;
+  const serverActed =
+    words && "values" in words
+      ? Boolean(words.server_acted) || undefined
+      : undefined;
+  const agentJoin = isAgentJoinRequest(req) || undefined;
 
   const decisionVersions: {
     answer?: number;
@@ -743,6 +759,9 @@ export function projectFocusedRequest(
       };
     }
   } else if (req.status === "withdrawn") {
+    const knowledgeDecisions = withdrawnBatchDecisions(t, req);
+    if (knowledgeDecisions)
+      outcome = { verb: "Withdrawn", answer: "", knowledgeDecisions };
     notice = {
       words: t("web.requestProjection.notice.withdrawn"),
       detail:
@@ -796,6 +815,9 @@ export function projectFocusedRequest(
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
     person: !req.requester_agent_id,
     approval,
+    serverWorded,
+    serverActed,
+    agentJoin,
     targetRequestId: key,
     review,
     reviewError,

@@ -62,9 +62,16 @@ struct LeaveSnapshot {
     #[builder(default = BTreeMap::new())]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     requests: BTreeMap<Uuid, u64>,
+    #[builder(default = 0)]
+    #[serde(default, skip_serializing_if = "is_zero")]
+    requests_withdrawn: u64,
     #[builder(default = BTreeMap::new())]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     agents: BTreeMap<Uuid, StoredAgentCounts>,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 /// Destructive effect counts captured per sponsored agent, keyed by agent ID.
@@ -200,6 +207,7 @@ pub(super) fn pending_leave_words(
         meanwhile: row.meanwhile.clone(),
         leave_handoffs: leave_handoffs(row),
         server_worded: true,
+        server_acted: true,
     }))
 }
 
@@ -433,6 +441,11 @@ fn render_leave_values(
             &recipient.username,
         ));
     }
+    if stored.snapshot.requests_withdrawn > 0 {
+        values.push(leave_withdrawn_requests_value(
+            stored.snapshot.requests_withdrawn,
+        ));
+    }
     Ok(values)
 }
 
@@ -467,6 +480,7 @@ fn capture_leave_snapshot(
     Ok(LeaveSnapshot {
         goals,
         requests,
+        requests_withdrawn: preview.requests_withdrawn,
         agents,
     })
 }
@@ -540,6 +554,9 @@ fn leave_approval_values(
             &recipient.username,
         ));
     }
+    if preview.requests_withdrawn > 0 {
+        values.push(leave_withdrawn_requests_value(preview.requests_withdrawn));
+    }
     values
 }
 
@@ -578,6 +595,13 @@ fn leave_preview_messages(preview: &MemberRemovalPreview) -> Vec<Message> {
             count = message_count(group.count),
             name = MessageValue::Text(to.name.clone()),
             username = MessageValue::Text(to.username.clone())
+        ));
+    }
+    if preview.requests_withdrawn > 0 {
+        lines.push(message!(
+            messages,
+            "request-leave-requests-withdrawn",
+            count = message_count(preview.requests_withdrawn)
         ));
     }
     lines
@@ -634,6 +658,16 @@ fn leave_requests_value(count: u64, name: &str, username: &str) -> ApprovalValue
             username = MessageValue::Text(username.to_owned())
         )
     };
+    value(label.english(), text.english())
+}
+
+fn leave_withdrawn_requests_value(count: u64) -> ApprovalValue {
+    let label = message!(messages, "request-leave-label-withdrawn");
+    let text = message!(
+        messages,
+        "request-leave-requests-withdrawn",
+        count = message_count(count)
+    );
     value(label.english(), text.english())
 }
 
@@ -1572,5 +1606,11 @@ fn effect_values(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<Approva
         let line = format!("{} pass to {} (@{}).", group.count, to.name, to.username);
         value("Open requests", line)
     });
-    goals.chain(agents).chain(requests).collect()
+    let withdrawn = (preview.requests_withdrawn > 0)
+        .then(|| leave_withdrawn_requests_value(preview.requests_withdrawn));
+    goals
+        .chain(agents)
+        .chain(requests)
+        .chain(withdrawn)
+        .collect()
 }

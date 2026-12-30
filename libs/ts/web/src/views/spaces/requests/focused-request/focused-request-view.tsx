@@ -15,13 +15,16 @@ import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { PhonePane } from "@lorebay/ui/request-pane";
+import { useReadRestLabel } from "@lorebay/ui/read-first";
 import { ArrowLeft, X } from "lucide-react";
-import { useRef, useState, type ReactNode, type Ref } from "react";
+import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
+import { FrameSingleKeys } from "../../../../shell/app-frame";
 import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import type {
+  ClosedQuestion,
   Decide,
   HeldPick,
   Outcome,
@@ -59,10 +62,13 @@ export interface FocusedRequestViewProps {
   recovery?: ReactNode;
   back?: { href: string; label: string };
   readOnlyHint?: string;
+  shortcutsEnabled?: boolean;
   knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
   /** A selector for where the drawer returns focus, if not to what had it. */
   finalFocus?: string;
+  /** Set once an open question stops accepting answers while on screen. */
+  closedQuestion?: ClosedQuestion;
 }
 
 const emptySettled: Settled = {};
@@ -266,28 +272,35 @@ export function FocusedRequestView({
   recovery,
   back,
   readOnlyHint,
+  shortcutsEnabled,
   knowledgeReview,
   settled = emptySettled,
   finalFocus,
+  closedQuestion,
 }: FocusedRequestViewProps) {
   const t = useTranslations();
+  const readRestLabel = useReadRestLabel();
+  const singleKeys = useContext(FrameSingleKeys);
   const answerScope = useRef<HTMLDivElement>(null);
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
-  const heading = request.targetRequestId
-    ? t("web.focusedRequest.focused.requestWithId", {
-        id: request.targetRequestId,
-      })
-    : t("web.focusedRequest.focused.request");
+  const noAccess = closedQuestion?.reason === "no-access";
+  const heading =
+    !noAccess && request.targetRequestId
+      ? t("web.focusedRequest.focused.requestWithId", {
+          id: request.targetRequestId,
+        })
+      : t("web.focusedRequest.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
-  const detailSpace = variant === "page" && back ? undefined : space;
+  const detailSpace = noAccess ? undefined : space;
 
   const detail = (
     <RequestDetail
       key={detailRequest.id}
       request={detailRequest}
-      shortcuts
+      pageHeading={variant === "page"}
+      shortcuts={shortcutsEnabled ?? singleKeys}
       answerScope={answerScope}
       actor={actor}
       space={detailSpace}
@@ -315,6 +328,8 @@ export function FocusedRequestView({
       recovery={recovery}
       readOnlyHint={readOnlyHint}
       knowledgeReview={knowledgeReview}
+      restLabel={variant === "page" ? readRestLabel : undefined}
+      closed={closedQuestion}
     />
   );
 
@@ -324,8 +339,8 @@ export function FocusedRequestView({
         phone={phone}
         open={open}
         title={heading}
-        keyLabel={request.targetRequestId}
-        back={back?.label}
+        keyLabel={noAccess ? undefined : request.targetRequestId}
+        back={noAccess ? undefined : back?.label}
         onClose={onClose ?? noop}
         bodyRef={answerScope}
         finalFocus={finalFocus}
@@ -341,7 +356,7 @@ export function FocusedRequestView({
       data-phone={phone || undefined}
       data-phone-content-scroll=""
     >
-      {(back || request.targetRequestId) && (
+      {(back || (!noAccess && request.targetRequestId)) && (
         <div className={css.pageHeader}>
           {back ? (
             <Link
@@ -352,12 +367,14 @@ export function FocusedRequestView({
               }}
             >
               <Icon icon={ArrowLeft} size="sm" />
-              <span>{back.label}</span>
+              <span>
+                {noAccess ? t("web.focusedRequest.focused.back") : back.label}
+              </span>
             </Link>
           ) : (
             <span />
           )}
-          {request.targetRequestId && (
+          {!noAccess && request.targetRequestId && (
             <span className={css.requestKey}>{request.targetRequestId}</span>
           )}
         </div>

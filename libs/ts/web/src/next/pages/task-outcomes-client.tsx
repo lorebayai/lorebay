@@ -105,7 +105,7 @@ export function TaskOutcomesClient({
 
   function onOpenTask(key: string) {
     const href = sceneRouteHref(webBase, scene, "task", key);
-    if (href) router.push(href, { scroll: false });
+    if (href) router.push(href);
   }
 
   const loadState: LoadMoreState | undefined =

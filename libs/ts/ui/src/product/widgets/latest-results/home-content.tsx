@@ -192,17 +192,20 @@ export function HomeLatestResults({
     );
 
   function shelf(page: readonly ResultCard[]) {
-    const columns = fullList || size === "L" ? 4 : 3;
+    const columns = fullList ? 4 : 2;
+    const shownPage = fullList ? page : page.slice(0, 2);
     return (
       <ul
         className={css.results}
         data-shelf={(phone && !fullList) || undefined}
         data-expanded={fullList || (!preview && size !== "S") || undefined}
         style={
-          { "--result-count": Math.min(columns, page.length) } as CSSProperties
+          {
+            "--result-count": Math.min(columns, shownPage.length),
+          } as CSSProperties
         }
       >
-        {page.map((record) => {
+        {shownPage.map((record) => {
           const state = stateFor(record);
           const space =
             spaces.find(({ id }) => id === record.spaceId)?.name ??

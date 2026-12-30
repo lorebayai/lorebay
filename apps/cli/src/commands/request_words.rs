@@ -100,7 +100,7 @@ fn goal_change_fields(proposal: &Value, base_version: i64) -> Vec<Field> {
 fn preview_lines(proposal: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(goal) = proposal.get("goal").filter(|goal| goal.is_object()) {
-        lines.extend(goals::check_lines(&goal["terms"]));
+        lines.extend(goals::check_lines(&goal["terms"], true));
         lines.extend(goals::gate_lines(goal));
     }
     if let Some(health) = proposal.get("preview").filter(|health| health.is_object()) {

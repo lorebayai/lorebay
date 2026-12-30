@@ -128,6 +128,7 @@ async fn move_request(
     open_request_spaces(write, &row, entry, Some(caller)).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, HoldAction::Keep)).await?;
+    let had_hold = hold.is_some();
     Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
     check_closed_request(write, caller, &row).await?;
     if matches!(kind, Move::HandOff) {
@@ -141,6 +142,9 @@ async fn move_request(
     }
     let actor = require_stored_id(caller.person_id())?;
     commit_move(write, caller, &mut row, (to, actor), (kind, reason)).await?;
+    if had_hold {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
+    }
     decided_response(write, caller, &row, Vec::new()).await
 }
 
@@ -158,7 +162,7 @@ pub(super) fn request_deciders(
         || tenant_kind == TenantKind::Personal
         || matches!(
             row.kind.as_str(),
-            "goal_proposal" | "goal_change" | "achievement"
+            "goal_proposal" | "goal_change" | "achievement" | "ownership"
         )
     {
         return Vec::new();

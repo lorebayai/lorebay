@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
-import { requestHold } from "./requests";
+import { requestHold, reversalTaskId } from "./requests";
 
 const id = z.uuidv7();
 const requestRef = z.union([id, z.string().regex(/^R-[1-9][0-9]*$/u)]);
@@ -69,7 +69,11 @@ const selector = z.union([
     })
     .strict(),
   entry
-    .extend({ mark: z.string(), confirm: z.literal(true).optional() })
+    .extend({
+      mark: z.string(),
+      confirm: z.literal(true).optional(),
+      preview: z.array(z.string()).optional(),
+    })
     .strict(),
 ]);
 
@@ -169,12 +173,12 @@ export const targetWrites = {
   ),
   not_yet_goal: write(
     goalPath + "/not-yet",
-    goal.extend({ reason: text }).strict(),
+    goal.extend({ revision: version, reason: text }).strict(),
   ),
   accept_goal: write(goalPath + "/accept", goal.strict()),
   decline_goal: write(
     goalPath + "/decline",
-    goal.extend({ version, reason }).strict(),
+    goal.extend({ version: version.optional(), reason }).strict(),
   ),
   answer_goal: write(
     goalPath + "/answer",
@@ -187,6 +191,20 @@ export const targetWrites = {
     agent.strict(),
   ),
   not_me_knowledge: write(spacePath + "/knowledge/{entry}/not-me", selector),
+  not_me_task: write(
+    taskPath + "/not-me",
+    z.union([
+      space.extend({ task: reversalTaskId, decision: id }).strict(),
+      space
+        .extend({
+          task: reversalTaskId,
+          decision: id,
+          confirm: z.literal(true),
+          preview: z.array(z.string()),
+        })
+        .strict(),
+    ]),
+  ),
 };
 
 export type InboxWriteResult = z.output<typeof result>;

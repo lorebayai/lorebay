@@ -2,13 +2,16 @@ import { z } from "zod";
 
 import {
   goalText,
+  requestGoalChange,
   requestKnowledgeReview,
-  selectedGoalChange,
   vendor,
 } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 
 const id = z.uuidv7();
+export const reversalTaskId = z
+  .string()
+  .regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u);
 const time = z.iso.datetime({ precision: 3 });
 const count = z.int().nonnegative();
 const positive = z.int().positive();
@@ -16,6 +19,7 @@ const verb = z.enum(["answer", "approve", "review", "decide"]);
 const named = z.object({ id, name: z.string() });
 const former = z.boolean().optional();
 const member = named.extend({ former });
+export const knowledgeErasure = z.object({ by: member.optional(), at: time });
 const space = z.object({ id, slug: z.string().min(1), name: z.string() });
 const keyed = z.object({ id, key: z.string() });
 const ref = keyed.extend({ key: z.string().nullable() });
@@ -78,6 +82,12 @@ const reversal = z.union([
     version: z.never().optional(),
     mark: z.string(),
   }),
+  z.object({
+    operation: z.literal("not_me_task"),
+    task: z.object({ task_id: reversalTaskId, key: z.string() }),
+    decision: id,
+    mode: z.literal("preview"),
+  }),
 ]);
 export const notMe = z.union([
   z.intersection(reversal, z.object({ state: z.literal("available") })),
@@ -113,6 +123,8 @@ const words = z.intersection(
       values: z.array(z.object({ name: z.string(), value: z.string() })),
       gate: z.string().optional(),
       preview: maybePreview.optional(),
+      server_worded: z.boolean().optional(),
+      server_acted: z.boolean().optional(),
     }),
     z.object({
       erased_at: time.optional(),
@@ -125,6 +137,7 @@ const words = z.intersection(
             key: z.string(),
           }),
           difference: z.array(z.string()),
+          base_version: positive.optional(),
           removes_rule: z.boolean().optional(),
         }),
       ),
@@ -175,7 +188,7 @@ const operations = {
   confirm_goal: goalRevision,
   not_yet_goal: goal,
   accept_goal: goal,
-  decline_goal: goalVersion,
+  decline_goal: z.union([goalVersion, goal]),
   answer_goal: goal,
   ack_goal: goal,
   hand_off_request: empty,
@@ -235,6 +248,7 @@ const resolution = z.object({
   outcome_bare: z.boolean().optional(),
   outcome_names_take_back: z.boolean().optional(),
   result_decline_detail: z.string().optional(),
+  drops_goal: z.boolean().optional(),
   version: positive,
   bound: z.record(z.string(), z.unknown()),
   relay: requestRelay.nullable(),
@@ -244,22 +258,19 @@ const previewOnly = notMe.refine(
   (target) =>
     target.operation === "not_me_request" && target.mode === "preview",
 );
-const askerWith = <Sponsor extends z.ZodType>(sponsor: Sponsor) =>
-  z.discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("person"),
-      id,
-      name: z.string().optional(),
-      former,
-    }),
-    named.extend({
-      kind: z.literal("agent"),
-      sponsor,
-      vendor: vendor.optional(),
-    }),
-  ]);
-// Lists drop the sponsor's flag, so they name a former member bare.
-export const asker = askerWith(named);
+export const asker = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("person"),
+    id,
+    name: z.string().optional(),
+    former,
+  }),
+  named.extend({
+    kind: z.literal("agent"),
+    sponsor: member,
+    vendor: vendor.optional(),
+  }),
+]);
 const takenBackDecisions = z
   .array(z.object({ id, outcome: z.string(), voided_by: named }))
   .optional();
@@ -342,8 +353,14 @@ const withdrawn = row.extend({
   decided_at: time.nullable().optional(),
   decided_by: z.string().nullable().optional(),
 });
+const stale = withdrawn.extend({ state: z.literal("stale") });
 const closedRow = z.union([resolved, withdrawn]);
-const requestRow = z.discriminatedUnion("state", [open, resolved, withdrawn]);
+const requestRow = z.discriminatedUnion("state", [
+  open,
+  resolved,
+  withdrawn,
+  stale,
+]);
 
 /** Leaves out a row the Inbox can't read, so the rest of its list still loads. */
 const readable = <Row extends z.ZodType>(row: Row, max?: number) => {
@@ -449,6 +466,50 @@ export const listAlsoDecide = {
   surface: "inbox",
 } as const;
 
+const relayedDecisionTarget = z.object({
+  kind: z.enum(["entry", "goal", "task"]),
+  id: z.string().min(1),
+  key: z.string(),
+  title: z.string(),
+  short_link: z.string().nullable(),
+  version: positive.nullable(),
+});
+const relayedDecisionItem = z.object({
+  id,
+  operation: z.string(),
+  request_kind: z.string().nullable(),
+  space,
+  request: z
+    .object({ id, key: z.string(), short_link: z.string().nullable() })
+    .nullable(),
+  asker: asker.nullable(),
+  target: relayedDecisionTarget.nullable(),
+  outcome: z.string(),
+  ...decisionChannel,
+  relay: requestRelay,
+  decided_at: time,
+  not_me: notMe.nullable(),
+  not_me_command: z.string().nullable(),
+});
+export type RelayedDecisionItem = z.output<typeof relayedDecisionItem>;
+
+const relayedDecisionsPage = z.object({
+  server_time: time,
+  total: count,
+  items: readable(relayedDecisionItem, 100),
+  next_cursor: z.string().min(1).nullable(),
+});
+export type RelayedDecisionsPage = z.output<typeof relayedDecisionsPage>;
+
+export const listRelayedDecisions = {
+  ...listRequests,
+  input: input.omit({ order: true }).extend({
+    view: z.literal("relayed"),
+  }),
+  answer: relayedDecisionsPage,
+  surface: "inbox",
+} as const;
+
 // One unreadable row fails the read, so a count of a space's requests is never short.
 export const listSpaceRequestRows = {
   method: "GET",
@@ -496,7 +557,7 @@ const detailWords = z
       z.object({
         erased_at: time.optional(),
         proposals: z.array(
-          z.union([requestKnowledgeReview, selectedGoalChange]),
+          z.union([requestKnowledgeReview, requestGoalChange]),
         ),
       }),
       words,
@@ -508,6 +569,7 @@ const detailRow = z.discriminatedUnion("state", [
   open.extend({ words: detailWords }),
   resolved.extend({ words: detailWords }),
   withdrawn.extend({ words: detailWords }),
+  stale.extend({ words: detailWords }),
 ]);
 const details = z.object({
   deciders: z.array(named).optional(),
@@ -533,12 +595,6 @@ export const getInboxNamespaceRequest = {
   ...getInboxRequest,
   path: "/v1/namespaces/{namespace}/requests/{request}",
   input: getInboxRequest.input.omit({ space: true }),
-} as const;
-
-/** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
-export const getLinkedInboxRequest = {
-  ...getInboxNamespaceRequest,
-  answer: z.union([inboxDetail, closedRequest.transform(() => undefined)]),
 } as const;
 
 export type InboxRequestDetail = z.output<typeof inboxDetail>;
@@ -579,6 +635,7 @@ const requestStepUp = z.object({
 });
 
 const requestKnowledgeProposal = z.object({
+  erased: knowledgeErasure.optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),
   action: z.enum(["create", "change", "delete"]),
@@ -637,6 +694,7 @@ export type RequestKnowledgeProposal = z.output<
 
 export const inboxKnowledgeProposals = z.array(
   requestKnowledgeProposal.pick({
+    erased: true,
     id: true,
     taken_back_by: true,
     action: true,
@@ -668,8 +726,10 @@ export function approvedRemovals(row: {
 export const requestDetail = z.object({
   id: z.string(),
   key: z.string().nullable(),
+  short_link: z.string().nullable().optional(),
   status: z.enum([
     "approved",
+    "dismissed",
     "pending",
     "rejected",
     "resolved",
@@ -682,7 +742,7 @@ export const requestDetail = z.object({
   requested_by: z.string(),
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
-  asker: askerWith(member).optional(),
+  asker: asker.optional(),
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),

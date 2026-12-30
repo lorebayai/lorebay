@@ -2,7 +2,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_messages::{Catalogs, Value as MessageValue, message};
-use sea_orm::DatabaseTransaction;
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, ExprTrait, JoinType, QueryFilter,
+    QuerySelect, RelationTrait,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -11,10 +16,11 @@ use super::super::check_state::NOT_CHECKED;
 use super::super::{GoalAmount, GoalError, compute_diff};
 use super::{GoalChapterEvent, Names, api_time};
 use crate::domain::request_reads::waiting_notice_parts;
+use crate::domain::stored::stored_id;
 use crate::entity::{
     space_goal, space_goal_finding, space_goal_period, space_goal_plan, space_goal_plan_item,
     space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
-    space_goal_update, space_person_request,
+    space_goal_update, space_person_request, space_task, space_task_result,
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository, GoalPlanRepository,
@@ -35,7 +41,9 @@ pub(super) struct Records {
     spend: Vec<space_goal_spend_report::Model>,
     pub(super) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
-    blocks: Vec<space_person_request::Model>,
+    requests: Vec<space_person_request::Model>,
+    task_failures: Vec<DateTime<FixedOffset>>,
+    result_failures: Vec<DateTime<FixedOffset>>,
 }
 
 impl Records {
@@ -79,11 +87,12 @@ impl Records {
             .history_through(goal.tenant_id, goal.id, through)
             .await?;
         let checks = check_numbers(tx, goal.id).await?;
-        let blocks = PersonRequestRepository::builder()
+        let requests = PersonRequestRepository::builder()
             .connection(tx)
             .build()
-            .block_history_through((goal.tenant_id, goal.id), through, now)
+            .goal_request_history_through((goal.tenant_id, goal.id), through, now)
             .await?;
+        let (task_failures, result_failures) = load_failures(tx, goal).await?;
         Ok(Self {
             plans,
             items,
@@ -94,7 +103,9 @@ impl Records {
             spend,
             rounds,
             checks,
-            blocks,
+            requests,
+            task_failures,
+            result_failures,
         })
     }
 
@@ -107,13 +118,30 @@ impl Records {
             .chain(self.pursuits.iter().map(|r| r.sponsor_person_id))
             .chain(self.updates.iter().map(|r| r.sponsor_person_id))
             .chain(self.rounds.iter().map(|r| r.person_id))
-            .chain(self.blocks.iter().flat_map(|r| {
-                [Some(r.requested_by), r.waits_on, r.decided_by]
-                    .into_iter()
-                    .flatten()
+            .chain(self.requests.iter().flat_map(|r| {
+                [
+                    Some(r.requested_by),
+                    r.waits_on,
+                    r.decided_by,
+                    r.values
+                        .as_ref()
+                        .and_then(|v| v["previous_owner"].as_str())
+                        .and_then(stored_id),
+                ]
+                .into_iter()
+                .flatten()
             }))
             .map(|id| id.to_string())
             .collect()
+    }
+
+    pub fn has_failure(&self, chapter: &Chapter) -> bool {
+        self.findings.iter().any(|finding| {
+            chapter.contains(finding.created_at)
+                && finding.verdict == "failed"
+                && finding.sets_state
+        }) || self.task_failures.iter().any(|at| chapter.contains(*at))
+            || self.result_failures.iter().any(|at| chapter.contains(*at))
     }
 
     pub fn closing_headline(&self, period: &space_goal_period::Model) -> Option<String> {
@@ -351,7 +379,11 @@ impl Records {
         catalogs: &Catalogs,
         events: &mut Vec<GoalChapterEvent>,
     ) {
-        for row in &self.blocks {
+        for row in &self.requests {
+            if row.kind == "ownership" {
+                ownership_events(row, chapter, names, events);
+                continue;
+            }
             if chapter.contains(row.created_at) {
                 let on = row
                     .waits_on
@@ -482,6 +514,71 @@ async fn history_updates(
         .await?)
 }
 
+fn ownership_events(
+    row: &space_person_request::Model,
+    chapter: &Chapter,
+    names: &Names,
+    events: &mut Vec<GoalChapterEvent>,
+) {
+    if chapter.contains(row.created_at) {
+        let words = message!(
+            messages,
+            "goal-history-offered",
+            offerer = text(&names.person(row.requested_by))
+        )
+        .english();
+        events.push(event(
+            "offered",
+            (row.id, row.created_at),
+            names.person(row.requested_by),
+            words,
+        ));
+    }
+    let Some(at) = row
+        .decided_at
+        .filter(|at| chapter.contains(*at) && row.status == "resolved")
+    else {
+        return;
+    };
+    let Some(actor) = row.decided_by else {
+        return;
+    };
+    let name = names.person(actor);
+    if row.resolution_decision.as_deref() == Some("accept_goal") {
+        let previous = row
+            .values
+            .as_ref()
+            .and_then(|v| v["previous_owner"].as_str())
+            .and_then(stored_id)
+            .map(|id| names.person(id))
+            .unwrap_or_default();
+        events.push(event(
+            "owner_changed",
+            (row.id, at),
+            name.clone(),
+            message!(
+                messages,
+                "goal-history-owner-changed",
+                person = text(&name),
+                previous = text(&previous)
+            )
+            .english(),
+        ));
+    } else if row.resolution_decision.as_deref() == Some("decline_goal") {
+        events.push(event(
+            "offer_declined",
+            (row.id, at),
+            name.clone(),
+            message!(
+                messages,
+                "goal-history-offer-declined",
+                person = text(&name)
+            )
+            .english(),
+        ));
+    }
+}
+
 fn history_plan_ids(plans: &[space_goal_plan::Model], chapters: &[Chapter]) -> Vec<Uuid> {
     let mut numbers = HashSet::new();
     for plan in plans
@@ -574,6 +671,127 @@ async fn check_numbers(
         .into_iter()
         .map(|check| (check.id, check.number))
         .collect())
+}
+
+type FailureRow = (
+    Uuid,
+    String,
+    Option<DateTime<FixedOffset>>,
+    DateTime<FixedOffset>,
+    Option<i64>,
+    Option<String>,
+    Option<DateTime<FixedOffset>>,
+    Option<DateTime<FixedOffset>>,
+);
+
+async fn load_failures(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+) -> Result<(Vec<DateTime<FixedOffset>>, Vec<DateTime<FixedOffset>>), GoalError> {
+    let join = space_task::Relation::SpaceTaskResult
+        .def()
+        .on_condition(|left, right| {
+            Condition::all()
+                .add(
+                    Expr::col((left, space_task::Column::TenantId))
+                        .equals((right.clone(), space_task_result::Column::TenantId)),
+                )
+                .add(Expr::col((right.clone(), space_task_result::Column::CheckpointId)).is_null())
+                .add(Expr::col((right, space_task_result::Column::Version)).gt(0))
+        });
+    let rows: Vec<FailureRow> = space_task::Entity::find()
+        .select_only()
+        .column(space_task::Column::Id)
+        .column(space_task::Column::State)
+        .column(space_task::Column::EndedAt)
+        .column(space_task::Column::StateChangedAt)
+        .column(space_task_result::Column::Version)
+        .column(space_task_result::Column::ReviewState)
+        .column(space_task_result::Column::ReviewChangedAt)
+        .column(space_task_result::Column::CreatedAt)
+        .join(JoinType::LeftJoin, join)
+        .filter(space_task::Column::TenantId.eq(goal.tenant_id))
+        .filter(space_task::Column::SpaceId.eq(goal.space_id))
+        .filter(space_task::Column::GoalId.eq(goal.id))
+        .filter(
+            Condition::any()
+                .add(space_task::Column::State.eq("failed"))
+                .add(space_task_result::Column::ReviewState.is_in([
+                    "accepted",
+                    "changes_requested",
+                    "declined",
+                ])),
+        )
+        .into_tuple()
+        .all(tx)
+        .await?;
+    let erased = erased_task_ids(tx, &rows).await?;
+    Ok(split_failure_times(rows, &erased))
+}
+
+async fn erased_task_ids(
+    tx: &DatabaseTransaction,
+    rows: &[FailureRow],
+) -> Result<HashSet<Uuid>, GoalError> {
+    let scopes: Vec<Scope> = rows
+        .iter()
+        .map(|row| row.0)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|id| Scope {
+            kind: ScopeKind::Record,
+            id,
+        })
+        .collect();
+    if scopes.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(covering_tombstones(tx, &scopes)
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .filter(|row| row.cause != ErasureCause::Removal)
+        .map(|row| row.scope.id)
+        .collect())
+}
+
+fn split_failure_times(
+    rows: Vec<FailureRow>,
+    erased: &HashSet<Uuid>,
+) -> (Vec<DateTime<FixedOffset>>, Vec<DateTime<FixedOffset>>) {
+    let mut max_accepted: HashMap<Uuid, i64> = HashMap::new();
+    let mut failed_tasks = HashSet::new();
+    let mut task_times = Vec::new();
+    let mut pending_results = Vec::new();
+    for (task_id, state, ended_at, changed_at, version, review, review_at, created_at) in rows {
+        if erased.contains(&task_id) {
+            continue;
+        }
+        if state == "failed" && failed_tasks.insert(task_id) {
+            task_times.push(ended_at.unwrap_or(changed_at));
+        }
+        let Some(version) = version else { continue };
+        match review.as_deref() {
+            Some("accepted") => {
+                max_accepted
+                    .entry(task_id)
+                    .and_modify(|max| *max = Ord::max(*max, version))
+                    .or_insert(version);
+            }
+            Some("changes_requested" | "declined") => {
+                if let Some(at) = review_at.or(created_at) {
+                    pending_results.push((task_id, version, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    let result_times = pending_results
+        .into_iter()
+        .filter(|(task_id, version, _)| max_accepted.get(task_id).is_none_or(|a| *a < *version))
+        .map(|(_, _, at)| at)
+        .collect();
+    (task_times, result_times)
 }
 
 fn pursuit_stop_event(

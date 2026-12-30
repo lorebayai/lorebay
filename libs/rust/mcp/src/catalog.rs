@@ -22,6 +22,7 @@ mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToolName {
+    AcceptGoal,
     AcceptTask,
     AddCheckpoint,
     AddFinding,
@@ -76,6 +77,7 @@ pub(crate) enum ToolName {
     NotMeRequest,
     NotMeTask,
     NotYetGoal,
+    OfferGoal,
     OfferTask,
     ProposeGoal,
     ProposeGoalChange,
@@ -89,6 +91,7 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    SuggestTask,
     UpToDateKnowledge,
     UploadAgentFile,
     VerifyTask,
@@ -128,6 +131,8 @@ impl ToolName {
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
             Self::AnswerGoal => "answer_goal",
+            Self::AcceptGoal => "accept_goal",
+            Self::OfferGoal => "offer_goal",
             Self::BlockGoal => "block_goal",
             Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
@@ -170,6 +175,7 @@ impl ToolName {
             Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
+            Self::SuggestTask => "suggest_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
@@ -221,6 +227,8 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AcceptGoal
+        | ToolName::OfferGoal
         | ToolName::AnswerGoal
         | ToolName::BlockGoal
         | ToolName::NotYetGoal
@@ -259,6 +267,7 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
             .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
         ToolName::AcceptTask
+        | ToolName::SuggestTask
         | ToolName::AddCheckpoint
         | ToolName::CancelTask
         | ToolName::ChangeTask
@@ -444,6 +453,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
+        suggest_task(texts),
         add_checkpoint(texts),
         claim_task(),
         verify_task(texts),
@@ -595,7 +605,7 @@ fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
+        "Claim a planned task or take the next attempt on a returned done task. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. For a returned task, only the original sponsor's agents can claim it while that sponsor can write in the space. Other agents receive task.other_sponsor. If the original sponsor can no longer write there, an agent whose sponsor can write there may take the next attempt. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
         json!({"task_id":{"type":"string"}, "take_over":{"type":"boolean","default":false}}),
         &["task_id"],
         false,
@@ -1087,5 +1097,18 @@ fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) 
         task_list_properties(),
         &[],
         true,
+    )
+}
+
+fn suggest_task(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::SuggestTask,
+        format!(
+            "Relay your person's suggestion to the agent holding a Working or Waiting task. This is information from that person, never an order or Approval. Words take 1 to {} characters. Optional on records belong to that task and take their own revision numbers; omit revision for current. Use record IDs, including task_id, never keys. Returns the suggestion, author, anchors and dated Sent receipt.",
+            texts.suggestion
+        ),
+        json!({"task_id":{"type":"string"},"words":{"type":"string","minLength":1,"maxLength":texts.suggestion},"on":{"type":"array","items":{"type":"object","properties":{"record":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["record"],"additionalProperties":false}}}),
+        &["task_id", "words"],
+        false,
     )
 }

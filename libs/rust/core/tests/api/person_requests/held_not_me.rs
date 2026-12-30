@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
     NewKnowledgeEntry, NotMeRead, PageOptions, PersonRequest, PersonRequestContent,
@@ -7,8 +7,8 @@ use lorebay_core::{
     VersionedKnowledgeTarget, WaitingRequestFilters, answer_request, approve_person_request,
     approve_request, cancel_task, change_agent_member_role, count_waiting_requests,
     create_knowledge_entry, decline_request, delete_knowledge_entry, delete_task,
-    list_agent_waiting_requests, list_arrivals, list_waiting_requests, not_me_request,
-    read_knowledge_entry, read_not_me_states, read_person_request, read_task_by_id,
+    list_agent_waiting_requests, list_arrivals, list_person_requests, list_waiting_requests,
+    not_me_request, read_knowledge_entry, read_not_me_states, read_person_request, read_task_by_id,
     reject_person_request, rule_knowledge, submit_person_request, submit_person_requests,
 };
 use lorebay_http::PageSizes;
@@ -21,6 +21,7 @@ use super::super::helpers::{
 };
 use super::relays::{decision, setup};
 use super::{questions, writes};
+use crate::knowledge::erase_proposal::erase_text;
 
 const QUOTE: &str = "Go East.";
 
@@ -723,4 +724,175 @@ async fn run_job_past_sentinel(
     .await
     .unwrap();
     jobs.stop().await;
+}
+
+#[tokio::test]
+async fn erased_base_version_takes_back_held_decline_without_reopening() {
+    with_sqlite(async |f, _| erased_decline(f).await).await;
+    with_postgres(erased_decline).await;
+}
+
+async fn erased_decline(f: &Fixture) {
+    let relayed = relayed_answer(f, false).await;
+    let owner = member(f, "dana", SpaceRole::Owner).await;
+    let target = guide(f, "Guide").await;
+    let proposal = propose(&relayed.state, &relayed.agent, change_of(target)).await;
+    let declined = declined(f, &relayed, &proposal).await;
+    hold(&declined).await;
+    let target = KnowledgeTarget::from_reference("Guide".into()).unwrap();
+    let changes = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        None,
+        Some("Current".into()),
+        None,
+    )
+    .unwrap();
+    declined
+        .state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(
+                w,
+                &owner,
+                SPACE,
+                VersionedKnowledgeTarget::new(target.clone(), 1).unwrap(),
+                changes,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    declined
+        .state
+        .run_write(async |w| {
+            lorebay_core::erase_knowledge(
+                w,
+                &owner,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target: Some(target),
+                    proposal: None,
+                    version: Some(1),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    questions::backdate(f, &declined.id).await.unwrap();
+    let kept = read(&declined.state, &declined.web, &declined.id).await;
+    assert_eq!(statuses(&kept), ["rejected"]);
+    post_erase_decline_not_me(f, &relayed, &owner).await;
+}
+
+async fn post_erase_decline_not_me(f: &Fixture, relayed: &Relayed, owner: &Caller) {
+    let target = KnowledgeTarget::from_reference("Guide".into()).unwrap();
+    let changes = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        None,
+        Some("Third".into()),
+        None,
+    )
+    .unwrap();
+    let v2 = VersionedKnowledgeTarget::new(target.clone(), 2).unwrap();
+    relayed
+        .state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(w, owner, SPACE, v2, changes).await
+        })
+        .await
+        .unwrap();
+    let v3 = VersionedKnowledgeTarget::new(target.clone(), 3).unwrap();
+    let proposal = propose(&relayed.state, &relayed.agent, change_of(v3)).await;
+    let second = declined(f, relayed, &proposal).await;
+    assert!(not_me_state(f, &second.id, second.decision).await.is_some());
+    let erase_v3 = lorebay_core::EraseKnowledgeInput {
+        target: Some(target),
+        proposal: None,
+        version: Some(3),
+        confirm: true,
+        name: Some("Guide".into()),
+    };
+    second
+        .state
+        .run_write(async |w| lorebay_core::erase_knowledge(w, owner, SPACE, erase_v3).await)
+        .await
+        .unwrap();
+    assert_eq!(not_me_state(f, &second.id, second.decision).await, None);
+    let after = read(&second.state, &second.web, &second.id).await;
+    assert_eq!(statuses(&after), ["rejected"]);
+    assert_eq!(after["resolution"]["not_me"], Value::Null);
+    for input in [
+        json!({"decision": second.decision}),
+        json!({"decision": second.decision, "hold": true}),
+    ] {
+        let error = not_me(&second.state, &second.web, &second.id, input)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "person_request.not_found");
+    }
+    assert_eq!(
+        statuses(&read(&second.state, &second.web, &second.id).await),
+        ["rejected"]
+    );
+    let page = PageOptions::new(None, None, PageSizes::default()).unwrap();
+    let filters = lorebay_core::PersonRequestFilters::new(None, None).unwrap();
+    let listed = list_person_requests(&second.state, &second.web, SPACE, page, filters)
+        .await
+        .unwrap();
+    assert!(listed.items.iter().any(|item| item.id == second.id));
+}
+
+#[tokio::test]
+async fn erase_proposal_takes_back_counting_not_me_and_refuses_due_reopening() {
+    for due in [false, true] {
+        with_sqlite(async |f, _| erase_held_proposal(f, due).await).await;
+        with_postgres(async |f| erase_held_proposal(f, due).await).await;
+    }
+}
+
+async fn erase_held_proposal(f: &Fixture, due: bool) {
+    let relay = relayed_answer(f, false).await;
+    let owner = member(f, "dana", SpaceRole::Owner).await;
+    let request = propose(&relay.state, &relay.agent, creation("Private guide")).await;
+    let declined = declined(f, &relay, &request).await;
+    hold(&declined).await;
+    if due {
+        questions::backdate(f, &declined.id).await.unwrap();
+    } else {
+        questions::set_pick_deadline(f, &declined.id, Utc::now() + Duration::days(365))
+            .await
+            .unwrap();
+    }
+    let child = &request.details.proposals[0];
+    let erased = erase_text(&f.state, &owner, (&child.id, &child.proposed_title)).await;
+    if due {
+        assert_eq!(erased.unwrap_err().code(), "knowledge.proposal_open");
+        let after = read(&relay.state, &relay.web, &declined.id).await;
+        assert_eq!(after["proposals"][0]["status"], "pending");
+        assert_eq!(
+            after["proposals"][0]["proposed_title"],
+            child.proposed_title
+        );
+        assert!(after["proposals"][0].get("erased").is_none());
+    } else {
+        erased.unwrap();
+        questions::backdate(f, &declined.id).await.unwrap();
+        let after = read(&relay.state, &relay.web, &declined.id).await;
+        assert_eq!(after["proposals"][0]["status"], "rejected");
+        assert!(after["proposals"][0]["erased"].is_object());
+        assert!(after["resolution"].get("not_me").is_none_or(Value::is_null));
+        assert_eq!(not_me_state(f, &declined.id, declined.decision).await, None);
+        let input = json!({"decision":declined.decision,"hold":true});
+        let error = not_me(&relay.state, &relay.web, &declined.id, input)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "person_request.not_found");
+        let refused = read(&relay.state, &relay.web, &declined.id).await;
+        assert_eq!(refused["proposals"], after["proposals"]);
+        assert_eq!(refused["resolution"], after["resolution"]);
+    }
 }

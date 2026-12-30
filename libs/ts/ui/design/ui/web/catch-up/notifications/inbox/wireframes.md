@@ -4,13 +4,22 @@ The Inbox screen's text wireframes, one state per heading. [Notifications screen
 
 ## Inbox, the All tab
 
-All lists updates and requests beside the selected record. Every row
-shows the actor and kind, what happened, the space, any state and the time.
-A dot marks unread updates. The pane opens the request or update and links
-to its object. A filled `inboxBanner` slot sits above the tabs and counts
-nowhere. The kind filter's choices hold its `notificationGroups` place,
-where a server may name its own kinds in the label of the choice they file
-under, adding no choice.
+Title, tabs (`Waiting on you`, `All`), and `Display` sit in one horizontal line
+on a computer. All lists updates and requests beside the selected record in a
+392px list and reading pane split. Compact 56px rows show a 32px actor tile
+with tool corner mark, 1-line truncated title, muted actor, and trailing wait
+once over a day (`2 days`, not `2 d`); the selected row uses `primary-subtle`
+with radius 10. Request rows in All use the same compact row form, keeping All's
+fixed unread-dot gutter, normal weight when read, resolved outcome, error line,
+and Undo. The shared 280px Display menu holds filters that open in place, Sort (`default`, `oldest` on
+All; `default`, `oldest`, `space`, `kind` on Waiting), Show (`Name of
+the space`, `Kind of request`, `Age`) saved per organization and person, Unread
+only and Mark all as read on All, and Reset. Show uses checkmarks on a computer and switches in the phone sheet. It is always shown while something
+waits. On a phone it opens as a sheet from `⋯`; New for you shows two rows then
+a quiet `N more` line. Resolved omits its daily total when 0. A filled
+`inboxBanner` slot sits above the tabs and counts nowhere. The kind filter's
+choices hold its `notificationGroups` place, where a server may name its own
+kinds in the label of the choice they file under, adding no choice.
 
 Stories in Storybook
 
@@ -18,9 +27,11 @@ Stories in Storybook
 
 ## Phone, the Inbox's All tab
 
-All sits under the phone header, with filters in a sheet.
-Mark all read sits beside the filter control. Each row opens its record
-full screen.
+All sits under the phone header, with Display in a sheet opened from `⋯`
+(holding filters, order, show switches, Unread only, and Mark all as read).
+Every group uses the same single-line phone row (32px tile with tool mark,
+1-line title, a decided goal request's outcome, wait once over a day, chevron).
+Each row opens its record full screen.
 
 Stories in Storybook
 
@@ -29,12 +40,10 @@ Stories in Storybook
 
 ## Filters with long names and many values
 
-Each filter names its value on its button, such as "Space: Field
-Operations…", with its own remove button. The menu scrolls and shows each
-name whole. Choosing another value replaces the first. Clear all ends the
-row, after Order and Unread. On a phone, Filters says how many apply, and
-the sheet shows each filter's values as chips. The chosen values stay on
-top, each with a remove button.
+Inside Display, each filter uses a select whose menu scrolls and shows each
+name whole. Choosing another value replaces the first. Reset clears filters,
+order, and show switches. On a phone, `⋯` opens the Display sheet with the same
+controls and Done at the foot.
 
 Stories in Storybook
 
@@ -155,3 +164,7 @@ actions until Sam decides again.
 Harbor's requests can share one grouped row, as other requests
 do. Opening one puts Back to grouped requests above its decision block,
 and deciding returns to the group.
+
+## The request address no longer applies
+
+An address for a stale request opens the Inbox with a notice above the list. The reader picks a request to open its pane.

@@ -81,6 +81,13 @@ function checkWords(t: Translate, check: GoalCheck) {
   };
 }
 
+function hasDistinctMetric(check: GoalCheck) {
+  const metric = check.target?.name?.trim();
+  return Boolean(
+    metric && metric.toLowerCase() !== check.title.trim().toLowerCase(),
+  );
+}
+
 /** The one line under a check's title on a phone: what happened to it last. */
 function checkLine(t: Translate, formats: Formats, check: GoalCheck) {
   const v = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
@@ -90,7 +97,7 @@ function checkLine(t: Translate, formats: Formats, check: GoalCheck) {
   );
   if (target && reading)
     return t.rich(
-      reading.independent
+      reading.independent && reading.evidenced !== false
         ? "web.goals.checksTab.readingChecked"
         : "web.goals.checksTab.readingReported",
       {
@@ -107,11 +114,14 @@ function checkLine(t: Translate, formats: Formats, check: GoalCheck) {
       },
     );
   const named = by?.kind === "action" ? by.actor : undefined;
+  const agentName = by?.kind === "agent" ? by.name : undefined;
   const text = by?.kind === "text" ? by.text : undefined;
   const author =
     typeof named === "string"
       ? named
-      : (check.badge?.name ?? (typeof text === "string" ? text : undefined));
+      : (check.badge?.name ??
+        agentName ??
+        (typeof text === "string" ? text : undefined));
   const date =
     by?.kind === "action" && typeof by.date === "string"
       ? by.date
@@ -130,9 +140,10 @@ function checkLine(t: Translate, formats: Formats, check: GoalCheck) {
         ? t("web.goals.checksTab.passedBare")
         : checkWords(t, check).summary;
     case "failed":
+      if (author && check.summary && !check.badge) return check.summary;
       return author
         ? t.rich("web.goals.checksTab.failedLine", words)
-        : t("web.goals.checksTab.failedBare");
+        : checkWords(t, check).summary || t("web.goals.checksTab.failedBare");
     case "claimed":
     case "says":
       // A token's claim names both its person and the token only in its summary.
@@ -177,6 +188,7 @@ function CheckEvidence({
   const t = useTranslations();
   return (
     <>
+      {check.proofNeeded && <p>{check.proofNeeded}</p>}
       {finding !== undefined && <p>{finding}</p>}
       {check.by?.kind === "channel" && (
         <p>
@@ -186,6 +198,11 @@ function CheckEvidence({
       {check.evidence?.map((evidence, index) => (
         <p key={index}>{evidence}</p>
       ))}
+      {check.target && hasDistinctMetric(check) && check.target.lines[0] && (
+        <p dir="auto" aria-hidden="true">
+          {check.target.lines[0]}
+        </p>
+      )}
       {check.target && <TargetReadings {...check.target} />}
       <div className={css.evidenceActions} data-phone={phone || undefined}>
         <div className={css.evidenceLinks}>
@@ -213,6 +230,11 @@ function CheckEvidence({
               </Link>
             ))}
           {proofLink}
+          {check.proofLinks?.map((extra, index) => (
+            <Link key={`${extra.href}-${String(index)}`} href={extra.href}>
+              {extra.label}
+            </Link>
+          ))}
           {!!check.history?.length && (
             <Link
               variant="ink"
@@ -230,8 +252,8 @@ function CheckEvidence({
       </div>
       {earlier && (
         <ul className={css.history}>
-          {check.history?.map((item) => (
-            <li key={item}>{item}</li>
+          {check.history?.map((item, index) => (
+            <li key={index}>{item}</li>
           ))}
         </ul>
       )}

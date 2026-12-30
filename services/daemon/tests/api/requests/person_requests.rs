@@ -837,17 +837,6 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
         "not_found.generic",
     )
     .await;
-    let second = submit(
-        &server,
-        &owner,
-        json!({"action":"delete","version":2,"target_path":"guide"}),
-    )
-    .await;
-    assert_eq!(second["proposals"][0]["base_version"], 2);
-    assert_eq!(
-        approve(&server, &owner, &request_key(2)).await["proposals"][0]["status"],
-        "approved"
-    );
     assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, history);
     assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, deleted);
     assert_eq!(

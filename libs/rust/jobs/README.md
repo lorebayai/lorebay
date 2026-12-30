@@ -35,9 +35,8 @@ check this crate's entities. The Postgres scenarios use Docker.
 
 ## Configuration
 
-| Key | Default | Values |
-| --- | --- | --- |
-| `jobs.leases` | `in_process` | `in_process` holds leases within one process. `postgres` uses advisory locks shared by every participating process on the same database. |
+See [Database and processes](../../../docs/configuration.md#database-and-processes)
+for `jobs.leases`.
 
 Hosts construct `InProcessLeases::default()` for the in-process adapter and
 share it across runners in the same process. For `postgres`, the Host passes

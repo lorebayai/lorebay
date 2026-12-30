@@ -49,6 +49,8 @@ pub(in crate::domain) use not_me_change::{
     not_me_goal_change, record_reopened_stale, reopen_goal_change,
 };
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
+pub(in crate::domain) use offer::not_me_offer;
+pub use offer::{GoalAccept, GoalOffer, accept_goal, offer_goal};
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
 };
@@ -64,13 +66,13 @@ pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
-pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
+pub(in crate::domain) use pursuit::{refresh_goals, refresh_request_goals, refresh_task_goals};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(in crate::domain) use requests::reopen as reopen_goal_request;
 pub use rounds::{add_round, read_round};
-pub(super) use spend::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE};
+pub(super) use spend::AMOUNT_PRECISION;
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
-pub(in crate::domain) use spend::{SpendSource, record_task_spend};
+pub(in crate::domain) use spend::{SpendSource, finish_task_spend, record_task_spend};
 pub use spend_words::amount as spend_amount;
 pub use verifying::join_goal;
 pub(super) use words::{
@@ -87,6 +89,7 @@ mod block;
 mod change;
 mod chapters;
 mod history;
+mod offer;
 pub use history::{
     GoalChapterEvent, GoalChapterHeading, GoalHistory, GoalHistoryChapter, GoalHistoryInput,
     get_goal_history,
@@ -102,7 +105,9 @@ mod draft_serde;
 mod findings;
 mod finish;
 mod health;
+mod health_inputs;
 mod health_job;
+mod health_reads;
 mod input;
 mod not_me;
 mod not_me_change;
@@ -961,10 +966,10 @@ pub struct GoalSpend {
     pub other_units: Vec<GoalSpendWords>,
     /// The attributed figures underlying the reported spending.
     pub figures: Vec<GoalSpendFigure>,
-    /// Whether the figures cover all spending, or null when unknown.
+    /// Whether the pursuer and agents on older Working tasks have fresh budget-unit reports; null without a budget.
     #[schema(required = true)]
     pub coverage: Option<bool>,
-    /// Agents whose spending reports have stopped, with their last figures.
+    /// Agents missing from coverage who previously reported in the budget unit, with their last figures.
     pub stopped: Vec<GoalStoppedSpend>,
     /// The stated spending bounds and how to stop, or null.
     #[schema(required = true)]
@@ -1383,6 +1388,9 @@ pub struct NewGoal {
     pub budget: Option<NewGoalBudget>,
     /// Ask-first conditions and their deciding people.
     pub gates: Vec<NewGoalGate>,
+    /// A non-Viewer person invited to own the goal; the caller owns it until acceptance.
+    #[builder(default = None)]
+    pub offer_to: Option<String>,
 }
 
 /// One check when setting a goal.
@@ -1631,6 +1639,8 @@ pub enum GoalError {
     NotReady(Message),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
+    #[error("{}", .0.english())]
+    OfferNotAllowed(Message),
     #[error("{}", self.message().english())]
     PlanChanged {
         goal: String,
@@ -1659,6 +1669,12 @@ pub enum GoalError {
     RequestStale(Message),
     #[error("{}", .0.english())]
     RequestWithdrawn(Message),
+    #[error("{}", self.message().english())]
+    RevisionChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
     #[error("{}", .0.english())]
     RoleHeld(Message),
     #[error("{}", .0.english())]
@@ -1737,6 +1753,7 @@ impl GoalError {
             | Self::RelayNotAllowed(detail)
             | Self::StepUpRelay { detail, .. }
             | Self::NotDecider(detail)
+            | Self::OfferNotAllowed(detail)
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)
@@ -1770,6 +1787,11 @@ impl GoalError {
                 current,
                 given,
             } => proposal_version_changed_msg(goal, *current, *given),
+            Self::RevisionChanged {
+                goal,
+                current,
+                given,
+            } => revision_changed_msg(goal, *current, *given),
             Self::VersionChanged {
                 goal,
                 current,
@@ -1887,6 +1909,10 @@ pub struct GoalDrop {
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub revision: Option<i64>,
 }
 
 fn not_target_msg(check: i64) -> Message {
@@ -1921,6 +1947,16 @@ fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
     message!(
         messages,
         "goal-version-changed",
+        goal = MessageValue::Text(goal.to_owned()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
+}
+
+fn revision_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-revision-changed",
         goal = MessageValue::Text(goal.to_owned()),
         current = MessageValue::Count(current),
         given = MessageValue::Count(given)

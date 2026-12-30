@@ -66,7 +66,6 @@ export const states = {
   "sentence-many": "Sentence · Two off track",
   "sentence-rtl": "Sentence · Long Arabic goal",
   "answered-first": "Question · Answered elsewhere",
-  "answer-receipts": "Question · Answered, picked up and addressed",
   "unknown-address": "Address · Unknown",
   "forbidden-address": "Address · No access",
   "cant-open": "Can’t open",
@@ -93,7 +92,6 @@ export const states = {
   loading: "Loading",
   "request-review": "Focused · result review",
   "knowledge-review": "Focused · Knowledge review",
-  "agent-answer": "My agents · answer",
   phone: "Phone",
   "goal-prompt": "My goals · Copy a prompt",
   "changes-by-goal": "Since you looked · By goal in a space",
@@ -417,13 +415,11 @@ export function sampleHomeData(state: keyof typeof states) {
     ? []
     : state === "worst-case"
       ? stressRequests
-      : state === "run" || state === "agent-answer"
+      : state === "run"
         ? [larkQuestion]
         : state === "lead"
           ? requests.filter(({ id }) => id !== "R-35")
-          : state === "answer-receipts"
-            ? requests.filter(({ id }) => id !== "R-31")
-            : requests;
+          : requests;
   const goals: readonly HomeGoal[] =
     state === "goal-prompt"
       ? [
@@ -493,7 +489,7 @@ export function sampleHomeData(state: keyof typeof states) {
         ? []
         : state === "worst-case"
           ? stressAgents
-          : state === "run" || state === "agent-answer"
+          : state === "run"
             ? waitingLark
             : myAgents,
   };

@@ -4,18 +4,24 @@ import { useTranslations } from "#translator";
 import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
-import { CodeBlock } from "@lorebay/ui/code-block";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Icon } from "@lorebay/ui/icon";
 import { Logo } from "@lorebay/ui/logo";
 import { ManualCopyHint } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
-import { FrameOfflineNotice } from "../frame-offline-notice";
 import { Seal } from "@lorebay/ui/seal";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import {
   BookOpen,
+  Check,
+  Copy,
   File,
   History,
   Layers,
@@ -24,8 +30,17 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { useContext, useState, type ReactNode } from "react";
-import { SettingsHeading } from "../frame-context";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useAppFrameCompact } from "../app-frame";
+import { copyText } from "../copy-text";
+import { AgentNoticeShellContext, SettingsHeading } from "../frame-context";
+import { FrameOfflineNotice } from "../frame-offline-notice";
 import styles from "./link-notice-view.module.css";
 
 const kinds = {
@@ -73,24 +88,113 @@ export type LinkNoticeViewProps = {
   back?: NoticeWayBack;
 };
 
-function AgentSentence({ address }: { address: string }) {
+function AgentSentence({
+  address,
+  kind,
+  compact,
+  back,
+  frame,
+  recordKey,
+  metadata,
+  kindIcon,
+}: {
+  address: string;
+  kind?: string;
+  compact: boolean;
+  back?: NoticeWayBack;
+  frame: "shell" | "standalone";
+  recordKey?: string;
+  metadata?: ReactNode;
+  kindIcon?: ReactNode;
+}) {
   const t = useTranslations();
-  const [refused, setRefused] = useState(false);
+  const promptRef = useRef<HTMLParagraphElement>(null);
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const prompt = t("web.shell.linkNotice.show", {
+    address: address.replace(/^https?:\/\//u, ""),
+  });
+
+  async function handleCopy() {
+    try {
+      await copyText(prompt);
+      setState("copied");
+    } catch {
+      setState("failed");
+      setDetailsOpen(true);
+      requestAnimationFrame(() => {
+        const node = promptRef.current;
+        if (!node) return;
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      });
+    }
+  }
 
   return (
     <div className={styles.ask}>
-      <CodeBlock
-        variant="prompt"
-        label={t("web.shell.linkNotice.ask")}
-        copyLabel={t("web.shell.linkNotice.copy")}
-        text={t("web.shell.linkNotice.show", {
-          address: address.replace(/^https?:\/\//u, ""),
-        })}
-        onCopyResult={(result) => {
-          setRefused(result === "failed");
-        }}
-      />
-      {refused && <ManualCopyHint />}
+      <p className={styles.sentence}>
+        {compact
+          ? t("web.shell.linkNotice.opensInAgentPhone")
+          : t("web.shell.linkNotice.opensInAgent", { kind: kind ?? "other" })}
+      </p>
+      <div className={styles.actions}>
+        <Button
+          variant="primary"
+          size={frame === "standalone" ? "lg" : "page-action"}
+          leadingIcon={state === "copied" ? Check : Copy}
+          data-copy-state={state}
+          onClick={() => {
+            void handleCopy();
+          }}
+        >
+          {state === "copied"
+            ? t("web.shell.linkNotice.copied")
+            : t("web.shell.linkNotice.copyPrompt")}
+        </Button>
+        {back && (
+          <Button
+            className={styles.action}
+            variant="ghost"
+            size={frame === "standalone" ? "lg" : "page-action"}
+            render={<a href={back.href} />}
+          >
+            {back.label ?? t("web.shell.linkNotice.goBack")}
+          </Button>
+        )}
+      </div>
+      {state === "failed" && <ManualCopyHint />}
+      <Disclosure
+        open={detailsOpen}
+        onOpenChange={setDetailsOpen}
+        className={styles.details}
+      >
+        <DisclosureTrigger variant="detail">
+          {t("web.shell.linkNotice.details")}
+        </DisclosureTrigger>
+        <DisclosurePanel>
+          <p ref={promptRef} className={styles.promptText}>
+            {prompt}
+          </p>
+          {metadata && (
+            <p className={styles.detailRow}>
+              <span className={styles.metadata}>
+                {kindIcon}
+                {metadata}
+              </span>
+            </p>
+          )}
+          {recordKey && (
+            <p className={styles.detailRow}>
+              <span>{t("web.shell.linkNotice.keyLabel")}</span>
+              <span className={styles.key}>{recordKey}</span>
+            </p>
+          )}
+        </DisclosurePanel>
+      </Disclosure>
     </div>
   );
 }
@@ -105,11 +209,22 @@ export function LinkNoticeView({
   settings = false,
 }: LinkNoticeViewProps) {
   const t = useTranslations();
+  const compact = useAppFrameCompact();
   const settingsHeading = useContext(SettingsHeading);
+  const setAgentNoticeShell = useContext(AgentNoticeShellContext);
   const record = object?.kind === "namespace" ? undefined : object;
   const kind = record && kinds[record.kind];
   const keyed = record?.title !== undefined && record.kind !== "space";
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
+  const showsAgentPrompt = !membershipRequired && Boolean(object);
+
+  useLayoutEffect(() => {
+    if (frame !== "shell" || !showsAgentPrompt || settings) return;
+    setAgentNoticeShell?.(true);
+    return () => {
+      setAgentNoticeShell?.(false);
+    };
+  }, [frame, settings, showsAgentPrompt, setAgentNoticeShell]);
 
   const title = object
     ? (object.title ?? object.key)
@@ -146,16 +261,20 @@ export function LinkNoticeView({
               space: record.space,
             })
           : t(kind.label));
-  // With no object the title says it all; Settings draws its own, so say it below any other one.
   const body = membershipRequired ? (
     <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
   ) : object ? (
-    <>
-      <CapabilityLine cause="unsupported">
-        {t("web.shell.linkNotice.unsupported")}
-      </CapabilityLine>
-      <AgentSentence key={address} address={address} />
-    </>
+    <AgentSentence
+      key={address}
+      address={address}
+      kind={object.kind}
+      compact={compact}
+      back={back}
+      frame={frame}
+      recordKey={recordKey}
+      metadata={metadata}
+      kindIcon={kindIcon}
+    />
   ) : (
     settings &&
     settingsHeading !== title && (
@@ -164,36 +283,31 @@ export function LinkNoticeView({
       </CapabilityLine>
     )
   );
-  const action = back && (
-    <Button
-      className={styles.action}
-      variant="primary"
-      size={frame === "standalone" ? "lg" : "page-action"}
-      render={<a href={back.href} />}
-    >
-      {back.label ?? t("web.shell.linkNotice.goBack")}
-    </Button>
-  );
+  const action =
+    !showsAgentPrompt && back ? (
+      <Button
+        className={styles.action}
+        variant="primary"
+        size={frame === "standalone" ? "lg" : "page-action"}
+        render={<a href={back.href} />}
+      >
+        {back.label ?? t("web.shell.linkNotice.goBack")}
+      </Button>
+    ) : undefined;
 
   if (frame === "standalone") {
     return (
       <FocusedPage
         fullScreen
-        brand={<Logo />}
+        align={object ? undefined : "center"}
+        brand={<Logo size="lg" />}
         titleSize={object ? "section" : "headline"}
         trust={
           object ? (
-            (banner ?? recordKey ?? status) && (
+            (banner ?? status) && (
               <div className={styles.record}>
                 {banner}
-                {(recordKey ?? status) && (
-                  <div className={styles.identity}>
-                    {recordKey && (
-                      <span className={styles.key}>{recordKey}</span>
-                    )}
-                    {status}
-                  </div>
-                )}
+                {status && <div className={styles.identity}>{status}</div>}
               </div>
             )
           ) : (
@@ -202,12 +316,12 @@ export function LinkNoticeView({
         }
         title={<h1>{title}</h1>}
         description={
-          metadata && (
+          metadata && !showsAgentPrompt ? (
             <span className={styles.metadata}>
               {kindIcon}
               {metadata}
             </span>
-          )
+          ) : undefined
         }
         primaryAction={action}
         actionLayout="stack"
@@ -218,20 +332,38 @@ export function LinkNoticeView({
   }
 
   return (
-    <section className={styles.notice} data-settings={settings || undefined}>
+    <section
+      className={styles.notice}
+      data-settings={settings || undefined}
+      data-centered={showsAgentPrompt || undefined}
+    >
       {banner}
-      {!settings && (
-        <PageHeader
-          variant="record"
-          recordKey={recordKey}
-          status={status}
-          title={title}
-          metadataLeading={kindIcon}
-          metadata={metadata}
-        />
-      )}
       <FrameOfflineNotice />
-      {body}
+      {!settings && showsAgentPrompt ? (
+        <EmptyState
+          className={styles.empty}
+          reason="seal"
+          sealPose="not-found"
+          headingLevel={2}
+          title={title}
+          description={status}
+        >
+          {body}
+        </EmptyState>
+      ) : (
+        <>
+          {!settings && (
+            <PageHeader
+              variant="record"
+              status={status}
+              title={title}
+              metadataLeading={kindIcon}
+              metadata={metadata}
+            />
+          )}
+          {body}
+        </>
+      )}
       {action}
     </section>
   );

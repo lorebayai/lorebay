@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, Query, SelectStatement, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -29,6 +29,12 @@ pub(crate) struct ResolvedPick {
     pub hold: Model,
     pub effective: EffectivePick,
     pub scope_held: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum TaskRequestScope {
+    All,
+    BlockingOnly,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -94,7 +100,11 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
     }
 
     /// Requests of any status whose held Not me would put a proposal back on this entry.
-    pub async fn held_void_parent_ids_for_entry(&self, entry: Uuid) -> Result<Vec<Uuid>, DbErr> {
+    pub async fn held_void_parent_ids_for_entry(
+        &self,
+        entry: Uuid,
+        version: Option<i64>,
+    ) -> Result<Vec<Uuid>, DbErr> {
         // Joins by primary key from the live holds, whatever the size of the history.
         let decision = Entity::belongs_to(relay::Entity)
             .from(Column::DecisionId)
@@ -111,6 +121,9 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             .filter(Column::State.eq("held"))
             .filter(Column::Kind.eq("not_me"))
             .filter(proposal::Column::KnowledgeId.eq(entry))
+            .apply_if(version, |query, number| {
+                query.filter(proposal::Column::BaseVersion.eq(number))
+            })
             .into_tuple()
             .all(self.connection)
             .await
@@ -322,17 +335,35 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         tasks: Select<task::Entity>,
         now: DateTime<Utc>,
     ) -> Result<PickDeadlines, DbErr> {
+        self.task_deadlines_for(tasks, now, TaskRequestScope::BlockingOnly)
+            .await
+    }
+
+    pub async fn all_task_deadlines(
+        &self,
+        tasks: Select<task::Entity>,
+        now: DateTime<Utc>,
+    ) -> Result<PickDeadlines, DbErr> {
+        self.task_deadlines_for(tasks, now, TaskRequestScope::All)
+            .await
+    }
+
+    async fn task_deadlines_for(
+        &self,
+        tasks: Select<task::Entity>,
+        now: DateTime<Utc>,
+        scope_kind: TaskRequestScope,
+    ) -> Result<PickDeadlines, DbErr> {
         let ids = QuerySelect::query(&mut tasks.select_only().column(task::Column::Id))
             .clear_order_by()
             .to_owned();
-        self.deadlines(
-            request::Entity::find()
-                .filter(request::Column::FromTaskId.in_subquery(ids))
-                .filter(request::Column::Blocking.eq(true))
-                .filter(held_void_scope()),
-            now,
-        )
-        .await
+        let mut scope = request::Entity::find()
+            .filter(request::Column::FromTaskId.in_subquery(ids))
+            .filter(held_void_scope());
+        if matches!(scope_kind, TaskRequestScope::BlockingOnly) {
+            scope = scope.filter(request::Column::Blocking.eq(true));
+        }
+        self.deadlines(scope, now).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {

@@ -36,7 +36,7 @@
 }
 
 .section[data-comments-panel="result"] {
-  margin-block: var(--space-md);
+  margin-block: 0;
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-lg);
 }

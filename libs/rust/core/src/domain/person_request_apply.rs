@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 
+use futures_util::FutureExt;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
@@ -858,7 +859,7 @@ async fn proposal_needs_rules_lock(
 }
 
 /// The batch and its proposal, read before any lock names what to lock.
-async fn observed_rows(
+pub(super) async fn observed_rows(
     write: &Write<'_>,
     space: Uuid,
     item: ItemRef<'_>,
@@ -882,7 +883,7 @@ async fn observed_rows(
 
 /// Locks the task of every batch this write may settle, before any entry, and names the other
 /// batches on the entry that a delete or a taken-back approval sweeps.
-async fn lock_batch_tasks(
+pub(super) async fn lock_batch_tasks(
     write: &Write<'_>,
     operation: WriteOperation,
     (observed, child): (&person_request::Model, &proposal::Model),
@@ -930,7 +931,7 @@ async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, Pers
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .held_void_parent_ids_for_entry(entry)
+            .held_void_parent_ids_for_entry(entry, None)
             .await?,
     );
     Ok(batches)
@@ -958,7 +959,7 @@ async fn settle_batches(
     Ok(())
 }
 
-async fn reload_proposal(
+pub(super) async fn reload_proposal(
     write: &Write<'_>,
     id: Uuid,
 ) -> Result<proposal::Model, PersonRequestError> {
@@ -970,7 +971,10 @@ async fn reload_proposal(
         .ok_or(PersonRequestError::NotFound)
 }
 
-async fn reload_entry(write: &Write<'_>, id: Uuid) -> Result<entry::Model, PersonRequestError> {
+pub(super) async fn reload_entry(
+    write: &Write<'_>,
+    id: Uuid,
+) -> Result<entry::Model, PersonRequestError> {
     KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1180,7 +1184,9 @@ async fn apply_person_request(
     (before, rules_limit): (&EntrySnapshot, u64),
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
-        return apply_create(transaction, caller, person_request).await;
+        return apply_create(transaction, caller, person_request)
+            .boxed()
+            .await;
     }
     if person_request.action == "delete" {
         return apply_delete(
@@ -1189,6 +1195,7 @@ async fn apply_person_request(
             entry,
             &person_request.request_id.to_string(),
         )
+        .boxed()
         .await;
     }
     if person_request.action != "change" {
@@ -1216,6 +1223,7 @@ async fn apply_person_request(
             rules_limit,
         ),
     )
+    .boxed()
     .await?)
 }
 
@@ -1320,7 +1328,7 @@ async fn lock_create_slot(
             });
         }
     }
-    let number = next_version(entry.latest_version)?;
+    let number = next_version(transaction, entry.id).await?;
     Ok((entry, number))
 }
 
@@ -1407,7 +1415,7 @@ async fn apply_delete(
     person_request: &str,
 ) -> Result<entry::Model, PersonRequestError> {
     if entry.deleted_at.is_some() {
-        return Ok(entry);
+        return Err(PersonRequestError::ProposalStale);
     }
     let entry =
         super::knowledge::append_removal(transaction, caller, entry, (Some(person_request), None))
@@ -1593,6 +1601,7 @@ async fn apply_target_and_effects(
         entry,
         (&before, rules_limit),
     )
+    .boxed()
     .await?;
     finish_applied_side_effects(
         write,
@@ -1601,6 +1610,7 @@ async fn apply_target_and_effects(
         (&entry, &before),
         before_rule,
     )
+    .boxed()
     .await?;
     Ok((entry, before_rule))
 }
@@ -1807,6 +1817,7 @@ async fn finish_applied_side_effects(
             (entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((model.id, parent.id)),
         )
+        .boxed()
         .await?;
     } else {
         rebase_open_proposals(
@@ -1816,6 +1827,7 @@ async fn finish_applied_side_effects(
             (entry, before),
             Some(model.id),
         )
+        .boxed()
         .await?;
     }
     Ok(())
@@ -1959,7 +1971,7 @@ async fn lock_knowledge_entries(
 }
 
 /// Locks the entries, then the observed batch and the entry's other `batches`.
-async fn lock_proposal_parent(
+pub(super) async fn lock_proposal_parent(
     write: &Write<'_>,
     tenant_id: Uuid,
     (observed, child_observed): (&person_request::Model, &proposal::Model),

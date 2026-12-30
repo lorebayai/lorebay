@@ -462,6 +462,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::HandOffRequest
         | WriteOperation::ReassignRequest
         | WriteOperation::ViewKnowledge
+        | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::SuggestTask
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -528,6 +530,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -586,6 +590,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RevokeExports
         | WriteOperation::FinishTask
         | WriteOperation::LinkFile
+        | WriteOperation::ReportFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen

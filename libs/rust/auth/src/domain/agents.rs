@@ -683,6 +683,31 @@ pub async fn agent_hears_next_chat(
     Ok(!sign_ins.is_empty() && sign_ins.iter().all(is_personal_tool))
 }
 
+pub(crate) async fn agent_has_live_sign_in(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    agent: Uuid,
+    now: SystemTime,
+) -> anyhow::Result<bool> {
+    let rows = AgentRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(tenant, from_ref(&agent))
+        .await?;
+    let Some(row) = rows.first().filter(|row| row.disconnected_at.is_none()) else {
+        return Ok(false);
+    };
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(tx)
+        .build()
+        .live_for_agent(
+            (tenant, row.account_id, row.sponsor_person_id, agent),
+            unix_millis(now)?,
+        )
+        .await?;
+    Ok(sign_ins.iter().any(|row| row.refresh_token_hash.is_some()))
+}
+
 /// Reads live tool identities without updating activity or storing a tool preference.
 pub async fn live_agent_tools(
     database: &lorebay_database::Database,

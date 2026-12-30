@@ -22,6 +22,17 @@ pub(crate) struct CheckpointRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
+    pub async fn for_tasks(&self, tenant: Uuid, tasks: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, task_id: &str, id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TaskId.eq(stored_id(task_id)))

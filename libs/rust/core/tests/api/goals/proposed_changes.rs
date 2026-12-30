@@ -5,11 +5,12 @@ use lorebay_core::{
     NewFinding, NewGoalUpdate, PersonRequestStatus, PersonRequestTarget, ProposedGoalChange,
     SpaceRole, StepUpTarget, add_finding, add_goal_update, approve_goal, change_goal,
     create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, propose_goal_change,
-    read_person_request, set_goal, withdraw_person_request,
+    read_agent_waiting, read_person_request, set_goal, withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
 use uuid::Uuid;
 
 use super::pursuit::at;
@@ -89,7 +90,101 @@ async fn approved_change_becomes_next_terms_version() {
         assert_eq!(saved.terms.version, 2);
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.changes_waiting.is_none());
+        let approved = read_person_request(&f.state, &f.person, SPACE, &key).await.unwrap();
+        assert!(approved.details.resolution.unwrap().drops_goal.is_none());
     }).await;
+}
+
+#[tokio::test]
+async fn waiting_line_says_who_decides_change_to_which_goal() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let proposed = propose(
+            &f.state,
+            &f.agent,
+            change(1, json!({"title":"Smaller scope"})),
+        )
+        .await;
+        let other = f.agent_named(&f.person, "Listener").await;
+        let waiting = read_agent_waiting(&f.state, &other, false).await.unwrap();
+        let line = format!(
+            "{} decides a change to G-1 Launch plan · asked by research",
+            proposed.owner.name
+        );
+        assert!(waiting.text.contains(&line), "{}", waiting.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_preview_keeps_spend_ahead_after_pursuer_releases_goal() {
+    databases(async |f| {
+        let (state, clock) = super::health::rules_goal(f, "2026-12-31", "daily").await;
+        clock.advance(36 * 3600);
+        super::health::spend_now(&state, &clock, &f.agent, 312.0).await;
+        clock.advance(3 * 24 * 3600);
+        let released = super::pursuit::release(&state, &f.agent, "G-1", "Handing over")
+            .await
+            .unwrap();
+        assert_eq!(released.health.health, Some(GoalHealthValue::AtRisk));
+        assert!(released.health.reason.contains("78% of budget spent"));
+        let proposed = propose(
+            &state,
+            &f.agent,
+            change(1, json!({"title":"Partner launch"})),
+        )
+        .await;
+        let key = request(&proposed);
+        let detail = serde_json::to_value(
+            read_person_request(&state, &f.person, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let preview = &detail["words"]["proposals"][0]["preview"];
+        assert_eq!(preview["health"], "at_risk", "{preview}");
+        let ConfirmGoalOutcome::Done(saved) =
+            approve(&state, &f.person, &key, 1, None).await.unwrap()
+        else {
+            panic!("unexpected wait")
+        };
+        assert_eq!(*preview, serde_json::to_value(saved.health).unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_preview_clears_failure_streak_when_check_is_removed() {
+    databases(async |f| {
+        let (state, _) = super::health::failure_setup(f).await;
+        super::health::fail_health_task(f, &state, "T-3", None).await;
+        assert_eq!(
+            read(&state, &f.person).await.health.health,
+            Some(GoalHealthValue::AtRisk)
+        );
+        let fields = json!({
+            "remove":["C-1"],
+            "checks":[{"wording":{"parts":[{"inferred":"The replacement release is usable"}]}}]
+        });
+        let proposed = propose(&state, &f.agent, change(1, fields)).await;
+        let key = request(&proposed);
+        let detail = serde_json::to_value(
+            read_person_request(&state, &f.person, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let preview = &detail["words"]["proposals"][0]["preview"];
+        assert_eq!(preview["health"], "on_track", "{preview}");
+        let ConfirmGoalOutcome::Done(saved) =
+            approve(&state, &f.person, &key, 1, None).await.unwrap()
+        else {
+            panic!("unexpected wait")
+        };
+        assert_eq!(*preview, serde_json::to_value(saved.health).unwrap());
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -99,6 +194,10 @@ async fn change_preview_keeps_update_derived_health() {
         let clock = super::health::clock();
         let state = f.state_with(Gates {
             clock: Some(clock.clone()),
+            task_timers: Some(lorebay_core::TaskSettings {
+                goal_silent_after: Duration::from_secs(30 * 24 * 3600),
+                ..Default::default()
+            }),
             ..Gates::default()
         });
         let mut terms = input();
@@ -359,17 +458,23 @@ async fn reworded_check_needs_a_step_up() {
 }
 
 #[tokio::test]
-async fn not_me_restores_terms_while_version_is_current() {
+async fn not_me_restores_current_terms_and_names_owner_on_health_change() {
     databases(async |f| {
         let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false,false)).await;
-        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Smaller scope","checks":[{"wording":{"parts":[{"inferred":"Partners can sign in"}]}}]}))).await;
+        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Smaller scope","due":"2026-12-02","checks":[{"wording":{"parts":[{"inferred":"Partners can sign in"}]}}]}))).await;
         let key = request(&proposed);
         approve(&r.state, &r.juno, &key, 1, Some("Approved")).await.unwrap();
+        r.clock.advance(2 * 24 * 3600);
+        super::health::tick(&r.state).await;
+        assert_eq!(read(&r.state, &r.sam).await.health.health, Some(GoalHealthValue::OffTrack));
         let decision = super::proposing::relayed_decision(&r, &key).await;
         super::confirming::confirm_not_me(&r, &key, decision).await;
         let restored = read(&r.state, &r.sam).await;
         assert_eq!(restored.terms.version, 3);
         assert_eq!(restored.title, "Launch plan");
+        assert_eq!(restored.state, GoalState::Active);
+        assert_eq!(restored.health.health, Some(GoalHealthValue::AtRisk));
+        super::health::assert_recipients(f, "NotMeRequest", &[restored.owner.id]).await;
         assert_eq!(restored.terms.checks.len(), 1);
         assert!(restored.terms.made.taken_back.is_some());
         assert_eq!(
@@ -516,6 +621,39 @@ async fn file_and_offer(
 }
 
 #[tokio::test]
+async fn approved_proposed_drop_names_no_health_recipient() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        r.clock.advance(25 * 3600);
+        super::health::tick(&r.state).await;
+        assert_eq!(
+            read(&r.state, &r.sam).await.health.health,
+            Some(GoalHealthValue::AtRisk)
+        );
+        let proposed = propose(
+            &r.state,
+            &r.quill,
+            change(1, json!({"drop":"No launch is needed"})),
+        )
+        .await;
+        let key = request(&proposed);
+        approve(&r.state, &r.juno, &key, 1, Some("Drop it"))
+            .await
+            .unwrap();
+        let dropped = read(&r.state, &r.sam).await;
+        assert_eq!(dropped.state, GoalState::Dropped);
+        assert!(dropped.health.health.is_none());
+        super::health::assert_recipients(f, "ApproveGoal", &[]).await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn proposed_drop_says_what_approving_does() {
     databases(async |f| {
         f.space().await;
@@ -554,6 +692,10 @@ async fn proposed_drop_says_what_approving_does() {
                 .any(|e| e.as_str().unwrap().contains("cancels"))
         );
         approve(&f.state, &f.person, &key, 1, None).await.unwrap();
+        let approved = read_person_request(&f.state, &f.person, SPACE, &key)
+            .await
+            .unwrap();
+        assert_eq!(approved.details.resolution.unwrap().drops_goal, Some(true));
         let dropped = read(&f.state, &f.person).await;
         assert_eq!(dropped.state, GoalState::Dropped);
         assert!(dropped.pursuer.is_none());
@@ -563,16 +705,7 @@ async fn proposed_drop_says_what_approving_does() {
         assert_eq!(ended.details.status, PersonRequestStatus::Stale);
         assert!(dropped.confirmation.is_none());
         assert!(dropped.waiting.is_empty());
-        for task in [planned, child] {
-            assert_eq!(
-                lorebay_core::read_task(&f.state, &f.person, SPACE, &task.key, None)
-                    .await
-                    .unwrap()
-                    .task
-                    .state,
-                lorebay_core::TaskState::Canceled
-            );
-        }
+        assert_canceled(&f.state, &f.person, [planned, child]).await;
     })
     .await;
 }
@@ -606,16 +739,7 @@ async fn not_me_on_a_drop_reopens_goal_and_lists_canceled_tasks() {
         let tasks = taken_back.canceled_tasks;
         assert!(tasks.iter().any(|task| task.key == planned.key));
         assert!(tasks.iter().any(|task| task.key == child.key));
-        for task in [planned, child] {
-            assert_eq!(
-                lorebay_core::read_task(&r.state, &r.sam, SPACE, &task.key, None)
-                    .await
-                    .unwrap()
-                    .task
-                    .state,
-                lorebay_core::TaskState::Canceled
-            );
-        }
+        assert_canceled(&r.state, &r.sam, [planned, child]).await;
     })
     .await;
 }
@@ -638,7 +762,7 @@ async fn declined(r: &super::confirming::RelayTeam) -> (String, String) {
                 GoalDecline {
                     from_step_up_page: false,
                     request: Some(key.clone()),
-                    version: 1,
+                    version: Some(1),
                     reason: "Later".into(),
                     quote: Some("Later".into()),
                 },
@@ -835,6 +959,23 @@ async fn owner_terms_edit_makes_changes_stale() {
     .await;
 }
 
+async fn assert_canceled(
+    state: &LibraryState,
+    person: &Caller,
+    tasks: [lorebay_core::CreatedTask; 2],
+) {
+    for task in tasks {
+        assert_eq!(
+            lorebay_core::read_task(state, person, SPACE, &task.key, None)
+                .await
+                .unwrap()
+                .task
+                .state,
+            lorebay_core::TaskState::Canceled
+        );
+    }
+}
+
 async fn assert_stale_notice(state: &LibraryState, agent: &Caller) {
     let arrivals = deliver_ordinary_arrivals(state, agent).await.unwrap();
     assert!(
@@ -857,7 +998,7 @@ async fn dismiss(state: &LibraryState, caller: &Caller, reversal: String) {
                 GoalDecline {
                     from_step_up_page: false,
                     request: Some(reversal),
-                    version: 1,
+                    version: Some(1),
                     reason: "Keep the later terms".into(),
                     quote: None,
                 },

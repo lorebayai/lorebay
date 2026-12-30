@@ -104,6 +104,7 @@ export function useTaskUploads({
           ? {
               ...row,
               phase: "refused",
+              status: undefined,
               code: code ?? "viewer.changed",
               detail,
               messageKey: "web.tasks.taskPage.viewerChanged",
@@ -124,6 +125,7 @@ export function useTaskUploads({
     if (failure.status === 401) onRefreshRef.current();
     patch(key, {
       phase: failure.kind,
+      status: failure.status,
       code: failure.code,
       detail: failure.detail,
       messageKey: failure.messageKey,
@@ -138,6 +140,7 @@ export function useTaskUploads({
       fileId,
       assignedName: name,
       received: size,
+      status: undefined,
       code: undefined,
       detail: undefined,
       messageKey: undefined,
@@ -156,6 +159,7 @@ export function useTaskUploads({
     let row = initial;
     patch(row.key, {
       phase: "sending",
+      status: undefined,
       code: undefined,
       detail: undefined,
       messageKey: undefined,
@@ -351,6 +355,7 @@ export function useTaskUploads({
     if (!current || current.phase !== "failed") return;
     patch(key, {
       phase: "queued",
+      status: undefined,
       code: undefined,
       detail: undefined,
       messageKey: undefined,

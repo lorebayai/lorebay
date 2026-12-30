@@ -55,12 +55,8 @@ import {
   type ChecksTabProps,
 } from "./checks-tab";
 import { DetailsTab, type DetailsTabProps } from "./details-tab";
-import {
-  elapsedDays,
-  money,
-  type GoalDialog,
-  type GoalTab,
-} from "./goal-model";
+import { elapsedDays, type GoalDialog, type GoalTab } from "./goal-model";
+import { formatSpendAmount } from "@lorebay/ui/spend-figure";
 import { UpdatesTab, type UpdatesTabProps } from "./updates-tab";
 import { WorkTab, type WorkTabProps } from "./work-tab";
 import css from "./goal-page-view.module.css";
@@ -80,7 +76,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   status: StatusLineProps;
   due?: { date: string; started: string };
   deadlineFact?: Fact;
-  spend?: { used?: number; limit: number; currency?: string };
+  spend?: { used?: number; limit?: number; currency?: string };
   working?: Omit<Fact, "desktopOnly"> & { liveHref?: string };
   waiting?: WaitingAction & { spaceId: string; goalId: string };
   waitingPosition?: {
@@ -171,29 +167,48 @@ function goalFacts(
       <CheckPipsTrack states={states} variant="compact" aria-hidden="true" />
     ),
   });
-  if (spend)
-    facts.push({
-      label:
-        spend.used === undefined
-          ? t("web.goalPages.page.factBudget")
-          : t("web.goalPages.page.factSpent"),
-      value: money(locale, spend.used ?? spend.limit, spend.currency),
-      detail:
-        spend.used === undefined
-          ? undefined
-          : t("web.goalPages.page.ofLimit", {
-              limit: money(locale, spend.limit, spend.currency),
-            }),
-      figure: (
-        <FactMeter
-          share={
-            spend.limit > 0
-              ? Math.min(1, (spend.used ?? 0) / spend.limit)
-              : Number((spend.used ?? 0) > 0)
-          }
-        />
-      ),
-    });
+  if (spend) {
+    const spendOpts = { maximumFractionDigits: 2, minimumFractionDigits: 0 };
+    const valueAmount = spend.used ?? spend.limit;
+    if (valueAmount !== undefined) {
+      const limit = spend.limit;
+      facts.push({
+        label:
+          spend.used === undefined
+            ? t("web.goalPages.page.factBudget")
+            : t("web.goalPages.page.factSpent"),
+        value: formatSpendAmount(
+          t,
+          format,
+          valueAmount,
+          spend.currency,
+          spendOpts,
+        ),
+        detail:
+          spend.used === undefined || limit === undefined
+            ? undefined
+            : t("web.goalPages.page.ofLimit", {
+                limit: formatSpendAmount(
+                  t,
+                  format,
+                  limit,
+                  spend.currency,
+                  spendOpts,
+                ),
+              }),
+        figure:
+          limit !== undefined ? (
+            <FactMeter
+              share={
+                limit > 0
+                  ? Math.min(1, (spend.used ?? 0) / limit)
+                  : Number((spend.used ?? 0) > 0)
+              }
+            />
+          ) : undefined,
+      });
+    }
+  }
   if (working) {
     const { liveHref, ...fact } = working;
     facts.push({
@@ -306,6 +321,15 @@ function GoalPage(input: GoalPageViewProps) {
         return {
           ...check,
           proof: check.proof && href ? { ...check.proof, href } : undefined,
+          proofLinks: check.proofLinks
+            ?.map((item) => {
+              const allowed = source(item.href);
+              return allowed ? { ...item, href: allowed } : undefined;
+            })
+            .filter(
+              (item): item is { href: string; label: string } =>
+                item !== undefined,
+            ),
           proofWords: href
             ? check.proofWords
             : (check.proof?.label ?? check.proofWords),
@@ -315,10 +339,9 @@ function GoalPage(input: GoalPageViewProps) {
     },
     work: {
       ...input.work,
-      mapHref:
-        isReleased("goal_map", navigation.released) && tasksHref
-          ? `${tasksHref}?goal=${encodeURIComponent(goalKey)}&view=map`
-          : undefined,
+      mapHref: tasksHref
+        ? `${tasksHref}?goal=${encodeURIComponent(goalKey)}`
+        : undefined,
       lanes: input.work.lanes.map((lane) => ({
         ...lane,
         liveHref: link(lane.liveHref),
@@ -329,6 +352,10 @@ function GoalPage(input: GoalPageViewProps) {
         href: link(item.href),
       })),
       results: input.work.results?.map((item) => ({
+        ...item,
+        href: link(item.href),
+      })),
+      questions: input.work.questions?.map((item) => ({
         ...item,
         href: link(item.href),
       })),

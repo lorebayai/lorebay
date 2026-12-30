@@ -98,6 +98,8 @@
     "fileUploaded": "Uploaded a file",
     "fileRestored": "Restored a file version",
     "fileLinked": "Linked a file",
+    "fileReported": "Reported a link that doesn’t open",
+    "fileReportWithdrawn": "Withdrew a link report",
     "fileVersionDeleted": "Deleted a file’s version",
     "fileStoreEnded": "Ended an unfinished upload",
     "requestCreated": "Made a request",
@@ -170,6 +172,7 @@
     "formerMember": "Former member",
     "formerSponsor": "{name} · Sponsor is a former member",
     "namedFormerMember": "{name}, former member",
+    "operatorActor": "{name}, operator ({reason})",
     "tokenActor": "{name} via token {token}"
   }
 }

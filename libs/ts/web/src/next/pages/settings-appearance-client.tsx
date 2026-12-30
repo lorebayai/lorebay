@@ -366,6 +366,7 @@ function AccountLanguageForm({
   const refusal = state && !state.ok ? state : undefined;
   return (
     <LanguageForm
+      autoSubmit
       options={options}
       selected={refusal?.submitted ?? saved}
       action={action}

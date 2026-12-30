@@ -107,6 +107,7 @@ impl From<StorageError> for AttemptFailure {
 }
 
 const CLAIM: Duration = Duration::from_secs(60);
+// Fixed with `PAUSE` so the active probe finishes before the failed job is tried again.
 const DOWN_WAIT: Duration = Duration::from_secs(60);
 
 enum Claimed {

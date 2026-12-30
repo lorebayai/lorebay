@@ -3,11 +3,13 @@
   "dropEmpty": "Drop a file here, or choose one",
   "uploadListLabel": "Files being added",
   "sendingProgress": "Sending {name}",
-  "queued": "Waiting to send…",
-  "sent": "Added as {name}.",
   "renamed": "{original} was added as {name}.",
   "refresh": "Refresh",
   "dismiss": "Dismiss",
-  "connectionFailed": "Couldn’t send {name}. Check your connection.",
+  "noConnection": "No connection",
+  "tooBig": "Too big",
+  "notAllowed": "Not allowed",
+  "sendAgain": "Send again",
+  "sendFailed": "Couldn’t send this file.",
   "refusedFallback": "{brand} couldn’t add this file."
 }

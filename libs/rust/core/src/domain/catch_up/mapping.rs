@@ -27,11 +27,15 @@ const IGNORED: &[&str] = &[
     "file.bytes_freed",
     "file.linked",
     "file.removed",
+    "file.report_withdrawn",
+    "file.reported",
     "file.restored",
     "file.store_ended",
     "file.uploaded",
     "file.version_deleted",
     "file_version.preview_changed",
+    "goal.offered",
+    "goal.offer_declined",
     "goal.blocked",
     "goal.unblocked",
     "goal.not_yet",
@@ -49,9 +53,11 @@ const IGNORED: &[&str] = &[
     "knowledge.declined",
     "knowledge.dismissed",
     "knowledge.erased",
+    "knowledge.version_erased",
     "knowledge.marked_up_to_date",
     "knowledge.out_of_date",
     "knowledge.proposal_ended",
+    "knowledge.proposal_erased",
     "knowledge.review_date_set",
     "knowledge.taken_back",
     "knowledge.viewed",
@@ -84,6 +90,8 @@ const IGNORED: &[&str] = &[
     "space.join_code_rotated",
     "space.restored",
     "space.deleted",
+    "suggestion.sent",
+    "suggestion.picked_up",
     "task.changed",
     "task.checkpoint_added",
     "task.flags_changed",
@@ -595,7 +603,7 @@ fn outermost(
     let kind = event.metadata.get("kind").and_then(Value::as_str);
     Some(
         if event.kind == "finding.added"
-            || (request && matches!(kind, Some("achievement" | "blocked_goal")))
+            || (request && matches!(kind, Some("achievement" | "blocked_goal" | "ownership")))
         {
             (Some("goal".into()), Some(goal?))
         } else if request && kind == Some("result") {
@@ -619,34 +627,36 @@ fn anchor_task(event: &Event, record: &RecordRef, tasks: &RequestTargets) -> Opt
 }
 
 fn change_values(event: &Event) -> Value {
-    Value::Object(
-        [
-            "action",
-            "decision",
-            "edited",
-            "kind",
-            "relayed",
-            "request",
-            "verdict",
-            "before",
-            "after",
-            "finding_id",
-            "plan_id",
-            "agent_id",
-            "from",
-            "to",
-            "headline",
-            "stated_health",
-            "health",
-            "to_version",
-        ]
-        .into_iter()
-        .filter_map(|field| {
-            let value = change_value(event, field)?;
-            Some((field.into(), value))
-        })
-        .collect(),
-    )
+    let mut values: serde_json::Map<String, Value> = [
+        "action",
+        "decision",
+        "edited",
+        "kind",
+        "relayed",
+        "request",
+        "verdict",
+        "before",
+        "after",
+        "finding_id",
+        "plan_id",
+        "agent_id",
+        "from",
+        "to",
+        "headline",
+        "stated_health",
+        "health",
+        "to_version",
+    ]
+    .into_iter()
+    .filter_map(|field| {
+        let value = change_value(event, field)?;
+        Some((field.into(), value))
+    })
+    .collect();
+    if event.kind == "member.left" {
+        values.insert("left".into(), json!(true));
+    }
+    Value::Object(values)
 }
 
 pub(super) fn anchor(change: &indexed_change::Model) -> Anchor {
@@ -704,6 +714,7 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
             *value,
             "achievement"
                 | "blocked_goal"
+                | "ownership"
                 | "approval"
                 | "proposal"
                 | "question"

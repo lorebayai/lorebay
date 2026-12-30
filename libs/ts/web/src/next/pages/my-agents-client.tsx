@@ -24,6 +24,7 @@ import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import {
   basedRouteHref,
   followRouteLink,
+  relayedDecisionsHref,
   routeIsVisible,
 } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
@@ -827,29 +828,45 @@ function MyAgentsClientInNamespace({
       selection={effectiveSelection}
       onSelection={onSelection}
       join={initialJoin?.account && frameOffline ? undefined : join}
-      joinFlow={
-        joinFlow && {
-          ...joinFlow,
-          title: initialJoin?.account
-            ? t("web.agents.myAgents.setUpWithAgent")
-            : undefined,
-        }
-      }
+      joinFlow={joinFlow}
       canAnswer={canAnswer}
       decisions={decisions}
       onDecision={onDecision}
       onOpenHistory={onOpenHistory}
-      actionsFor={(id) =>
-        liveById.has(id)
-          ? {
-              disconnect: () => {
-                const target = liveRecords.find((item) => item.id === id);
-                if (target)
-                  void disconnect.openOne({ id: target.id, name: target.name });
+      actionsFor={(id) => {
+        const item =
+          roster.liveItems.find((entry) => entry.id === id) ??
+          roster.historyItems.find((entry) => entry.id === id);
+        const isSponsor = item?.sponsor === viewerId;
+        const relayedHref = isSponsor
+          ? relayedDecisionsHref(
+              webBase,
+              {
+                released: frameContext.frame.released,
+                restrictedTo: frameContext.frame.restrictedTo,
+                namespace: namespace.slug,
+                permissions: new Set(permissions),
+                spaces: frameContext.frame.spaces,
               },
-            }
-          : undefined
-      }
+              id,
+            )
+          : undefined;
+        if (liveById.has(id)) {
+          return {
+            relayedHref,
+            disconnect: () => {
+              const target = liveRecords.find((entry) => entry.id === id);
+              if (target)
+                void disconnect.openOne({
+                  id: target.id,
+                  name: target.name,
+                  isSponsor,
+                });
+            },
+          };
+        }
+        return relayedHref ? { relayedHref } : undefined;
+      }}
       empty={{
         createSpaceHref: openSpaces
           ? basedRouteHref(webBase, "namespace", {

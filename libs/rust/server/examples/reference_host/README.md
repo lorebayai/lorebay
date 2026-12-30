@@ -59,14 +59,14 @@ by double-underscore-separated sections, such as
 | --- | --- |
 | `database_url` | File-backed SQLite or Postgres URL |
 | `data_directory` | Private directory for keys and local file storage |
-| `listen_address` | Public listener; defaults to `127.0.0.1:8080` |
+| `listen_address` | Public listener; defaults to [`127.0.0.1:8080`](../../../../../docs/configuration.md#database-and-processes) |
 | `internal_listen_address` | Required Internal listener |
 | `render_listen_address` | Required Render listener for the default combined roles |
 | `org.bootstrap` | Must be `false` |
 | `identity.hash_key` | Required 64-character lowercase hex secret |
-| `identity.sign_up` | Defaults to `invite_only`; use `open` for the first hosted account, or `allowlist` with the `allowlist add` command |
+| `identity.sign_up` | Defaults to [`invite_only`](../../../../../docs/configuration.md#identity-and-bot-check); use `open` for the first hosted account, or `allowlist` with the `allowlist add` command |
 | `identity.issuers` | Nonempty list with `issuer`, `jwks_uri` and `audience`; the first issuer is also the adapter provider URL |
-| `bases.web`, `bases.api`, `bases.mcp` | Reachable canonical public bases; API and MCP default to the web origin plus `/api` and `/mcp` |
+| `bases.web`, `bases.api`, `bases.mcp` | Reachable canonical public bases; API and MCP default to the web origin plus [`/api` and `/mcp`](../../../../../docs/configuration.md#bases-and-pages) |
 | `web_process_url` | Origin of the separately running `@lorebay/app` |
 
 See the [server configuration](../../README.md#configuration) for shared keys.

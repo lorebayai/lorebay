@@ -33,6 +33,7 @@ import {
 } from "../views/spaces/tasks/task-page/model";
 import type { Suggestion } from "../views/spaces/tasks/task-page/views";
 import { TaskPageView } from "../views/spaces/tasks/task-page/task-page-view";
+import { StaleResultNotice } from "../views/spaces/tasks/task-page/task-header";
 import type {
   AnswerRecord,
   EarlierVerdict,
@@ -64,6 +65,7 @@ import {
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { world } from "@lorebay/ui/story-data";
+import { replacedTaskReview } from "./task";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Tile } from "@lorebay/ui/tile";
 import { ChevronRight } from "lucide-react";
@@ -171,7 +173,7 @@ export function compactTaskPrompt(task: Task, reader: string) {
         .failed;
       if (!failure) return undefined;
       return {
-        label: "Copy a prompt to retry",
+        label: "Copy prompt",
         text: `Start a new task linked to ${task.title}: ${href}. Needs: ${failure.needs ?? ""}. Next: ${failure.next ?? ""}.`,
       };
     }
@@ -710,7 +712,13 @@ function TaskState({
     record?.selectedVersion !== undefined &&
     record.selectedVersion !== record.task.version;
   const base = taskSample(
-    historical && record.task.key === "T-19" ? "stale" : state,
+    historical && record.task.key === "T-19"
+      ? "stale"
+      : state === "replaced-result-open"
+        ? "review"
+        : state === "replaced-result-closed"
+          ? "accepted"
+          : state,
     phone,
 
     reconnected,
@@ -1235,6 +1243,26 @@ function TaskState({
   const taskView = (
     <TaskPageView
       {...sample}
+      spaceBanner={
+        state.startsWith("replaced-result-") ? (
+          <StaleResultNotice
+            request={replacedTaskReview.request}
+            version={2}
+            replacement={
+              state === "replaced-result-open"
+                ? {
+                    request: replacedTaskReview.nextRequest,
+                    href: routePath("request", {
+                      namespace: world.org.slug,
+                      space: scene.space,
+                      key: replacedTaskReview.nextRequest,
+                    }),
+                  }
+                : undefined
+            }
+          />
+        ) : undefined
+      }
       files={emptyFiles ? [] : taskFiles}
       adding={adding}
       taskId={scene.id}
@@ -1451,7 +1479,9 @@ function TaskState({
       verdict={verdict}
       verdictReason={
         servedSnapshot?.verdictReason ??
-        (verdict ? localVerdict?.reason : recorded?.reason)
+        (verdict
+          ? localVerdict?.reason
+          : (recorded?.reason ?? sample.verdictReason))
       }
       earlierVerdicts={[
         ...earlierVerdicts.filter(

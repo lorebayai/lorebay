@@ -1,6 +1,7 @@
 use crate::helpers::target;
 use lorebay_core::{NewCheckpoint, add_checkpoint};
 use std::sync::Arc;
+use std::time::Duration;
 
 use lorebay_core::{
     AgentFileError, AgentSpend, Caller, GoalError, GoalHealthValue, GoalQuery, LibraryState,
@@ -25,7 +26,7 @@ fn report(amount: f64, unit: &str) -> SpendInput {
         .amount(Some(amount))
         .unit(Some(unit.to_owned()))
         .basis(Some("estimated".to_owned()))
-        .as_of(Some("2026-01-02T00:00:00Z".to_owned()))
+        .as_of(Some("2026-12-01T12:00:00Z".to_owned()))
         .build()
 }
 
@@ -252,6 +253,15 @@ async fn agent_spend_assigns_signed_deltas_to_days_and_keeps_unsplit_intervals()
             "2026-11-17T23:00:00.000Z"
         );
         assert!(!item.reporting);
+        let longer_window = f.state_with(Gates {
+            clock: Some(super::health::clock()),
+            task_timers: Some(lorebay_core::TaskSettings {
+                goal_spend_fresh_for: Duration::from_secs(30 * 86_400),
+                ..Default::default()
+            }),
+            ..Gates::default()
+        });
+        assert!(spend_figure(&longer_window, &f.person).await.page.items[0].reporting);
     })
     .await;
 }

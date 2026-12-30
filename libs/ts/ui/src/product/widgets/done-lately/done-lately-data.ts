@@ -16,7 +16,7 @@ export type DoneLatelyWeek = {
   spaceId: string;
   /** ISO calendar date of the Monday that starts this bucket. */
   weekOf: string;
-  goalsAchieved: number;
+  goalsAchieved?: number;
   resultsAccepted: number;
 };
 
@@ -48,13 +48,20 @@ function totals(
   inScope: (spaceId: string) => boolean,
 ) {
   let goalsAchieved = 0;
+  let hasGoals = false;
   let resultsAccepted = 0;
   for (const week of weeks) {
     if (week.weekOf !== monday || !inScope(week.spaceId)) continue;
-    goalsAchieved += week.goalsAchieved;
+    if (week.goalsAchieved !== undefined) {
+      hasGoals = true;
+      goalsAchieved += week.goalsAchieved;
+    }
     resultsAccepted += week.resultsAccepted;
   }
-  return { goalsAchieved, resultsAccepted };
+  return {
+    goalsAchieved: hasGoals ? goalsAchieved : undefined,
+    resultsAccepted,
+  };
 }
 
 export function doneLatelyTotals(input: DoneLatelyVisibilityInput) {
@@ -66,7 +73,7 @@ export function isDoneLatelyHidden(input: DoneLatelyVisibilityInput) {
   const state = input.state?.kind ?? "ready";
   if (state !== "ready") return state === "empty";
   const { goalsAchieved, resultsAccepted } = doneLatelyTotals(input);
-  return goalsAchieved === 0 && resultsAccepted === 0;
+  return (goalsAchieved ?? 0) === 0 && resultsAccepted === 0;
 }
 
 export function doneLatelySeries(

@@ -13,7 +13,7 @@ export const searchKinds = [
 
 export type SearchKind = (typeof searchKinds)[number];
 
-const searchHit = z.object({
+export const searchHit = z.object({
   kind: z.enum(searchKinds),
   id: z.string(),
   key: z.string().nullable(),

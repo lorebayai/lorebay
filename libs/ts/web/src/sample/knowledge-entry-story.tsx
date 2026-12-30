@@ -701,6 +701,7 @@ function KnowledgeRecordStory({
   phone = false,
   handoff,
   entryId,
+  entryNotice,
   linkedLibrary: suppliedLibrary,
   routedFiles,
 }: {
@@ -708,6 +709,7 @@ function KnowledgeRecordStory({
 
   phone?: boolean;
   entryId?: string;
+  entryNotice?: React.ReactNode;
   linkedLibrary?: LinkedKnowledgeLibrary;
   routedFiles?: AttachmentFileSession;
   handoff?: {
@@ -1770,6 +1772,7 @@ function KnowledgeRecordStory({
         putBack: {
           change: "taken_back" as const,
           version: replay.takenBack.version,
+          fromVersion: replay.source.n,
           name: replay.takenBack.person,
           date: today,
         },
@@ -2809,10 +2812,11 @@ function KnowledgeRecordStory({
           )}
           <KnowledgeView
             {...scopedNavigation}
+            spaceBanner={entryNotice}
             pin={pin}
             spacePageLayout
+            versionCount={versions[0]?.n}
             provenanceOpen={state === "provenance"}
-            entryEditDock={mode === "read" && !active.rule && !query}
             entryEditor={
               mode === "edit" ? (
                 inlineConfirmation ? (
@@ -2822,7 +2826,11 @@ function KnowledgeRecordStory({
                     {...scopedNavigation}
                     phone={phone}
                     formId={formId}
-
+                    hue={
+                      levelsAt(projected, draft.folderPath ?? location.path).at(
+                        -1,
+                      )?.hue
+                    }
                     spaceName={spaceName}
                     base={base}
                     draft={draft}
@@ -2872,6 +2880,15 @@ function KnowledgeRecordStory({
                       approver: (chosen ?? versions[0])?.relayApproval,
                     }}
                     versions={versions}
+                    currentVersion={
+                      versions.find(
+                        ({ kind }) =>
+                          kind !== "erased" &&
+                          (active.removed
+                            ? kind === "removed"
+                            : kind !== "removed"),
+                      )?.n
+                    }
                     selected={selected}
                     phone={phone}
                     canRestore={canEdit}
@@ -2898,6 +2915,7 @@ function KnowledgeRecordStory({
             query={query}
             search={{
               state: "ready",
+              words: query.trim(),
               page: 1,
               hits: searchSample(
                 levelsAt(projected, location.path).at(-1) ?? projected,
@@ -2931,13 +2949,10 @@ function KnowledgeRecordStory({
             spaceName={spaceName}
             waiting={waiting}
             changeLink={
-              viewer
+              viewer || contributor || addressedProposal?.group === "agents"
                 ? undefined
                 : {
-                    label:
-                      contributor || addressedProposal?.group === "agents"
-                        ? "See your change"
-                        : "Review",
+                    label: "Review",
                     href: "#change",
                     open: openReview,
                   }
@@ -3068,6 +3083,7 @@ function KnowledgeRecordStory({
 
       spacePageLayout
       scrollPhoneWorkspace
+      phonePage="full"
       phoneWorkspaceFooter={
         historyActions && (
           <EntryHistoryActions

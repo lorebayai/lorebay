@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::change::goal_key;
+use super::change::{goal_key, require_revision as require_goal_revision};
 use super::confirmation::{self, ConfirmEvidence, ConfirmationColumns, StandingCheck, Touched};
 use super::findings::{FindingInput, insert_findings};
 use super::finish::{
@@ -83,6 +83,10 @@ pub struct GoalNotYetAnswer {
     pub from_step_up_page: bool,
     /// The Achievement request that carries the answer, by ID or key.
     pub request: Option<String>,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub revision: Option<i64>,
     /// A nonempty, one-line reason.
     pub reason: String,
     /// The owner's own words, when an agent relays a Not yet answer.
@@ -185,6 +189,9 @@ pub async fn not_yet_goal(
         write.state().settings().core.texts.reason,
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
+    if input.request.is_none() {
+        require_goal_revision(&row, input.revision)?;
+    }
     let answer = Answer::NotYet(&input.reason);
     let ctx = resolve_goal_request(
         write,
@@ -194,6 +201,9 @@ pub async fn not_yet_goal(
         (input.request.as_deref(), answer),
     )
     .await?;
+    if !ctx.repeated {
+        require_goal_revision(ctx.goal, input.revision)?;
+    }
     if ctx.request.is_none() && caller.channel != Some(ActorChannel::Web) {
         return wait_on_claims(write, caller, &ctx, None).await;
     }
@@ -284,17 +294,7 @@ pub(crate) async fn authorize_decision_repeat(
     operation: WriteOperation,
     target: CallTarget<'_>,
 ) -> Result<(), SpaceError> {
-    if matches!(
-        operation,
-        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal
-    ) && caller.is_agent()
-        && !state
-            .settings()
-            .released
-            .contains(ACHIEVEMENT_REQUESTS_SURFACE)
-    {
-        return Err(CallerError::PersonRequired.into());
-    }
+    require_achievement_surface(state, caller, operation)?;
     let CallTarget::Object(TargetKind::Goal, id) = target else {
         return Err(SpaceAccessError::NotFound.into());
     };
@@ -308,8 +308,14 @@ pub(crate) async fn authorize_decision_repeat(
     let access = OperationAccess::Read(handle);
     let space = row.space_id.to_string();
     let authorized = check_space(access, caller, &space, READ_ROLES).await?;
-    if operation == WriteOperation::AnswerGoal {
-        return authorize_answer_repeat(state, handle, caller, &row).await;
+    if matches!(
+        operation,
+        WriteOperation::AnswerGoal | WriteOperation::AcceptGoal
+    ) {
+        return authorize_request_repeat(state, handle, caller, (&row, operation)).await;
+    }
+    if authorize_offer_repeat(state, handle, caller, (&row, &authorized, operation)).await? {
+        return Ok(());
     }
     require_decider(handle, caller, operation, &authorized, &row).await?;
     if caller.is_agent() {
@@ -343,16 +349,81 @@ pub(crate) async fn authorize_decision_repeat(
     Ok(())
 }
 
-async fn authorize_answer_repeat(
+fn require_achievement_surface(
+    state: &LibraryState,
+    caller: &Caller,
+    operation: WriteOperation,
+) -> Result<(), CallerError> {
+    if matches!(
+        operation,
+        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal
+    ) && caller.is_agent()
+        && !state
+            .settings()
+            .released
+            .contains(ACHIEVEMENT_REQUESTS_SURFACE)
+    {
+        return Err(CallerError::PersonRequired);
+    }
+    Ok(())
+}
+
+async fn authorize_offer_repeat(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    row: &space_goal::Model,
+    (row, authorized, operation): (&space_goal::Model, &AuthorizedSpace, WriteOperation),
+) -> Result<bool, SpaceError> {
+    if operation == WriteOperation::DeclineGoal {
+        let request = PersonRequestRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .decision_for_goal(
+                row.id,
+                require_stored_id(caller.person_id())?,
+                &["goal_proposal", "goal_change", "ownership"],
+            )
+            .await?;
+        if request.is_none_or(|request| request.kind == "ownership") {
+            authorize_request_repeat(state, handle, caller, (row, operation)).await?;
+            return Ok(true);
+        }
+    }
+    if operation == WriteOperation::OfferGoal {
+        if !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin) {
+            require_decider(handle, caller, operation, authorized, row).await?;
+        }
+        relay_gate_at(
+            (state, handle.transaction()),
+            caller,
+            RelayTarget::Goal {
+                goal: row,
+                request: None,
+            },
+            (false, RelayAct::OfferGoal),
+        )
+        .await
+        .map_err(repeat_relay_error)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+async fn authorize_request_repeat(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (row, operation): (&space_goal::Model, WriteOperation),
 ) -> Result<(), SpaceError> {
+    let (kinds, act): (&[&str], _) = match operation {
+        WriteOperation::AcceptGoal => (&["ownership"], RelayAct::AcceptGoal),
+        WriteOperation::DeclineGoal => (&["ownership"], RelayAct::DeclineGoal),
+        _ => (&["blocked_goal"], RelayAct::AnswerGoal),
+    };
     let request = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .answered_block_for(row.id, require_stored_id(caller.person_id())?)
+        .decision_for_goal(row.id, require_stored_id(caller.person_id())?, kinds)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     relay_gate_at(
@@ -362,7 +433,7 @@ async fn authorize_answer_repeat(
             goal: row,
             request: Some(&request),
         },
-        (false, RelayAct::AnswerGoal),
+        (false, act),
     )
     .await
     .map_err(repeat_relay_error)?;
@@ -724,18 +795,7 @@ pub(super) async fn lock_decided_goal(
     write
         .begin_operation(caller, operation, target.into())
         .await??;
-    if matches!(
-        operation,
-        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal
-    ) && caller.is_agent()
-        && !write
-            .state()
-            .settings()
-            .released
-            .contains(ACHIEVEMENT_REQUESTS_SURFACE)
-    {
-        return Err(CallerError::PersonRequired.into());
-    }
+    require_achievement_surface(write.state(), caller, operation)?;
     let space = match target.path_space {
         Some(space) => space.to_owned(),
         None => GoalRepository::builder()
@@ -759,29 +819,38 @@ pub(super) async fn lock_decided_goal(
         .await?;
     let mut authorized =
         check_space_membership(write.access(), caller, &space_id, READ_ROLES, false).await?;
-    let row = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_in_space(authorized.space.id, target.goal_id)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    if !matches!(
-        operation,
-        WriteOperation::AnswerGoal | WriteOperation::BlockGoal | WriteOperation::ProposeGoalChange
-    ) {
+    let row = if operation == WriteOperation::ConfirmGoal {
+        super::finish::lock_ending_goal(write, authorized.space.id, target.goal_id).await?
+    } else {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_in_space(authorized.space.id, target.goal_id)
+            .await?
+            .ok_or(GoalError::NotFound)?
+    };
+    if owner_decision(operation) {
         require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     }
     super::periods::hold_after_close(write, &[row.id]).await?;
-    authorized.space = open_space(
-        write,
-        authorized.space.id,
-        SpaceEntry::Target(authorized.role),
-    )
-    .await?;
+    let entry = SpaceEntry::Target(authorized.role);
+    authorized.space = open_space(write, authorized.space.id, entry).await?;
     Ok((authorized, row))
 }
 
-async fn require_decider(
+fn owner_decision(operation: WriteOperation) -> bool {
+    !matches!(
+        operation,
+        WriteOperation::AnswerGoal
+            | WriteOperation::BlockGoal
+            | WriteOperation::ProposeGoalChange
+            | WriteOperation::OfferGoal
+            | WriteOperation::AcceptGoal
+            | WriteOperation::DeclineGoal
+    )
+}
+
+pub(super) async fn require_decider(
     handle: OperationHandle<'_>,
     caller: &Caller,
     operation: WriteOperation,
@@ -966,6 +1035,7 @@ pub(super) async fn decided(
 ) -> Result<GoalError, GoalError> {
     let answer = MessageValue::Text(
         match row.resolution_decision.as_deref() {
+            Some("accept_goal") => "accepted",
             Some("approve_goal") => "approved",
             Some("decline_goal") if row.reverses_decision.is_some() => "dismissed",
             Some("decline_goal") => "declined",

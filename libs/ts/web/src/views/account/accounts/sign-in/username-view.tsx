@@ -57,6 +57,7 @@ export function UsernameView({
   const rule = t(validation.usernameRule);
   return (
     <AccountFocused
+      align="center"
       title={t("web.account.username.title")}
       primaryAction={
         <Button
@@ -106,11 +107,12 @@ export function UsernameView({
               }}
             />
           )}
-          <FieldDescription>
-            {!suggestion
-              ? t("web.account.username.emptyPrompt", { rule })
-              : rule}
-          </FieldDescription>
+          {!suggestion && !refusal && (
+            <FieldDescription>
+              {t("web.account.username.emptyPrompt")}
+            </FieldDescription>
+          )}
+          {refusal && <FieldDescription>{rule}</FieldDescription>}
         </Field>
       </AccountForm>
     </AccountFocused>

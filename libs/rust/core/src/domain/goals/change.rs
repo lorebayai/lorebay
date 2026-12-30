@@ -145,12 +145,21 @@ pub(super) async fn lock_owned_goal(
         .await??;
     let mut authorized =
         check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
-    let row = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_in_space(authorized.space.id, goal)
-        .await?
-        .ok_or(GoalError::NotFound)?;
+    let row = if operation == WriteOperation::DropGoal {
+        crate::repository::MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&authorized.space.id.to_string())
+            .await?;
+        super::finish::lock_ending_goal(write, authorized.space.id, goal).await?
+    } else {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_in_space(authorized.space.id, goal)
+            .await?
+            .ok_or(GoalError::NotFound)?
+    };
     require_owner(write.handle(), caller, &row).await?;
     super::periods::hold_after_close(write, &[row.id]).await?;
     authorized.space = open_space(
@@ -213,6 +222,22 @@ async fn require_owner(
 
 pub(super) fn goal_key(row: &space_goal::Model) -> String {
     format_key(KeyKind::Goal, row.number)
+}
+
+pub(super) fn require_revision(
+    row: &space_goal::Model,
+    given: Option<i64>,
+) -> Result<(), GoalError> {
+    if let Some(given) = given
+        && given != row.revision
+    {
+        return Err(GoalError::RevisionChanged {
+            goal: goal_key(row),
+            current: row.revision,
+            given,
+        });
+    }
+    Ok(())
 }
 
 pub(super) async fn require_state(

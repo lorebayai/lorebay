@@ -55,6 +55,21 @@
   padding-inline: var(--space-md);
 }
 
+.page:has([data-request-pane][data-wide-card]) {
+  inline-size: min(var(--page-column-task-width) + 2 * var(--space-md), 100%);
+}
+
+@media (width > 640px) {
+  .page:not([data-phone]):has([data-request-pane][data-wide-card]) {
+    min-block-size: max(100%, 100dvh);
+    align-content: center;
+  }
+}
+
+.failed[data-phone] {
+  text-align: center;
+}
+
 .page[data-phone] {
   display: flex;
   flex: 1;
@@ -188,6 +203,10 @@
 
 .pageCard {
   min-inline-size: 0;
+}
+
+.pageCard > section {
+  max-block-size: calc(100dvh - 6rem);
 }
 
 .page[data-phone] .pageCard {

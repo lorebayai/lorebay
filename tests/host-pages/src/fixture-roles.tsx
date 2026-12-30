@@ -30,6 +30,7 @@ export function FixtureRoles({
         released={released}
         members={[]}
         phone={phone}
+        hostOrdered
         filters={filters}
         onFiltersChange={setFilters}
         page={{ number: 1, size: 20, total: 0 }}

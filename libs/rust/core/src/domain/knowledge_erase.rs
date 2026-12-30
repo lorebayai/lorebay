@@ -20,13 +20,19 @@ use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::KnowledgeRepository;
 use crate::{
-    CallTarget, Caller, KnowledgeError, KnowledgeTarget, StoredReason, Write, WriteOperation,
+    CallTarget, Caller, KnowledgeError, KnowledgeTarget, StoredReason, TargetKind, Write,
+    WriteOperation,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EraseKnowledgeInput {
-    pub target: KnowledgeTarget,
+    #[builder(default = None)]
+    pub version: Option<i64>,
+    #[builder(default = None)]
+    pub target: Option<KnowledgeTarget>,
+    #[builder(default = None)]
+    pub proposal: Option<String>,
     pub confirm: bool,
     pub name: Option<String>,
 }
@@ -34,6 +40,13 @@ pub struct EraseKnowledgeInput {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EraseKnowledgePreview {
+    pub target: TargetKind,
+    pub version: Option<i64>,
+    pub erases_entry: bool,
+    #[builder(default = false)]
+    pub withdraws_reopened: bool,
+    #[builder(default = false)]
+    pub closes_reopened: bool,
     pub versions: u64,
     pub proposals: u64,
     pub comments: u64,
@@ -41,14 +54,17 @@ pub struct EraseKnowledgePreview {
 }
 
 impl EraseKnowledgePreview {
+    pub(super) fn confirm_message(&self) -> Message {
+        if self.target == TargetKind::KnowledgeProposal {
+            message!(messages, "knowledge-erase-proposal-confirm")
+        } else {
+            message!(messages, "knowledge-erase-confirm")
+        }
+    }
+
     pub fn words(&self) -> Vec<Message> {
         let count = |n| Value::Count(i64::try_from(n).unwrap_or(i64::MAX));
-        vec![
-            message!(
-                messages,
-                "knowledge-erase-versions",
-                count = count(self.versions)
-            ),
+        let mut words = vec![
             message!(
                 messages,
                 "knowledge-erase-proposals",
@@ -60,18 +76,58 @@ impl EraseKnowledgePreview {
                 count = count(self.comments)
             ),
             message!(messages, "knowledge-erase-pins", count = count(self.pins)),
-            message!(messages, "knowledge-erase-copies"),
-        ]
+            if self.target == TargetKind::KnowledgeProposal {
+                message!(messages, "knowledge-erase-proposal-copies")
+            } else if self.version.is_some() && !self.erases_entry {
+                message!(messages, "knowledge-erase-version-copies")
+            } else {
+                message!(messages, "knowledge-erase-copies")
+            },
+        ];
+        if self.target != TargetKind::KnowledgeProposal {
+            words.insert(
+                0,
+                match self.version {
+                    Some(number) if !self.erases_entry => message!(
+                        messages,
+                        "knowledge-erase-version",
+                        version = Value::Count(number)
+                    ),
+                    _ => message!(
+                        messages,
+                        "knowledge-erase-versions",
+                        count = count(self.versions)
+                    ),
+                },
+            );
+            if self.version.is_some() && self.erases_entry {
+                words.push(message!(messages, "knowledge-erase-only-version"));
+            } else if self.version.is_some() && self.withdraws_reopened {
+                words.push(if self.closes_reopened {
+                    message!(messages, "knowledge-erase-reopened-closes")
+                } else {
+                    message!(messages, "knowledge-erase-reopened")
+                });
+            }
+        }
+        words
     }
 }
 
-/// Permanently erases a published or removed entry after an Owner confirms its exact name.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct EraseKnowledgeResult {
+    pub entry_id: Uuid,
+    pub notice: Option<Message>,
+}
+
+/// Permanently erases a published or removed entry, one version, or a decided proposal's text after Owner confirmation.
 pub async fn erase_knowledge(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     input: EraseKnowledgeInput,
-) -> Result<Uuid, KnowledgeError> {
+) -> Result<EraseKnowledgeResult, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -83,16 +139,53 @@ pub async fn erase_knowledge(
     caller.person()?;
     let found = check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
     require_erase_owner(&found.space, found.role)?;
-    let (space, id, role) =
-        lock_knowledge_space(write, caller, space, SpaceWriteLock::SharePins).await?;
+    let (space, id, role) = lock_knowledge_space(
+        write,
+        caller,
+        space,
+        if input.proposal.is_some() {
+            SpaceWriteLock::Share
+        } else if input.version.is_some() {
+            SpaceWriteLock::ExclusivePins
+        } else {
+            SpaceWriteLock::SharePins
+        },
+    )
+    .await?;
     require_erase_owner(&space, role)?;
-    let entry = lock_erase_entry(write, caller, &id, &input.target).await?;
+    if input.proposal.is_some() {
+        let locked = super::knowledge_proposal_erase::lock_proposal(write, &id, &input)
+            .await
+            .map_err(super::person_requests::knowledge_error)?;
+        crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
+        write
+            .allow_write(caller, WriteOperation::EraseKnowledge, Some(&id), None)
+            .await??;
+        let entry_id =
+            super::knowledge_proposal_erase::erase_proposal(write, caller, locked, &input)
+                .await
+                .map_err(super::person_requests::knowledge_error)?;
+        return Ok(EraseKnowledgeResult {
+            entry_id,
+            notice: None,
+        });
+    }
+    let entry = lock_erase_entry(
+        write,
+        caller,
+        &id,
+        input
+            .target
+            .as_ref()
+            .ok_or(crate::KnowledgeInputError::InvalidTarget)?,
+    )
+    .await?;
     crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
     confirm_erase(write.transaction(), &entry, &input).await?;
     write
         .allow_write(caller, WriteOperation::EraseKnowledge, Some(&id), None)
         .await??;
-    erase_entry(write, caller, entry).await
+    erase_selected(write, caller, entry, input.version).await
 }
 
 pub(super) async fn erase_knowledge_locked(
@@ -100,11 +193,32 @@ pub(super) async fn erase_knowledge_locked(
     caller: &Caller,
     space: &str,
     input: EraseKnowledgeInput,
-) -> Result<(), KnowledgeError> {
-    let entry = lock_erase_entry(write, caller, space, &input.target).await?;
+) -> Result<EraseKnowledgeResult, KnowledgeError> {
+    if input.proposal.is_some() {
+        let locked = super::knowledge_proposal_erase::lock_proposal(write, space, &input)
+            .await
+            .map_err(super::person_requests::knowledge_error)?;
+        let entry_id =
+            super::knowledge_proposal_erase::erase_proposal(write, caller, locked, &input)
+                .await
+                .map_err(super::person_requests::knowledge_error)?;
+        return Ok(EraseKnowledgeResult {
+            entry_id,
+            notice: None,
+        });
+    }
+    let entry = lock_erase_entry(
+        write,
+        caller,
+        space,
+        input
+            .target
+            .as_ref()
+            .ok_or(crate::KnowledgeInputError::InvalidTarget)?,
+    )
+    .await?;
     confirm_erase(write.transaction(), &entry, &input).await?;
-    erase_entry(write, caller, entry).await?;
-    Ok(())
+    erase_selected(write, caller, entry, input.version).await
 }
 
 pub(super) fn require_erase_owner(
@@ -136,6 +250,17 @@ pub(super) fn erased_reason() -> StoredReason {
 pub(super) async fn erase_preview(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
+    number: Option<i64>,
+) -> Result<EraseKnowledgePreview, KnowledgeError> {
+    match number {
+        Some(number) => super::knowledge_erase_version::preview_version(tx, entry, number).await,
+        None => entry_preview(tx, entry).await,
+    }
+}
+
+pub(super) async fn entry_preview(
+    tx: &DatabaseTransaction,
+    entry: &entry::Model,
 ) -> Result<EraseKnowledgePreview, KnowledgeError> {
     let proposals = proposal::Entity::find()
         .filter(proposal::Column::TenantId.eq(entry.tenant_id))
@@ -151,6 +276,11 @@ pub(super) async fn erase_preview(
         .chain([entry.id])
         .collect::<Vec<_>>();
     Ok(EraseKnowledgePreview {
+        target: TargetKind::KnowledgeEntry,
+        version: None,
+        erases_entry: true,
+        withdraws_reopened: false,
+        closes_reopened: false,
         versions: version::Entity::find()
             .filter(version::Column::TenantId.eq(entry.tenant_id))
             .filter(version::Column::KnowledgeId.eq(entry.id))
@@ -194,15 +324,16 @@ async fn confirm_erase(
     entry: &entry::Model,
     input: &EraseKnowledgeInput,
 ) -> Result<(), KnowledgeError> {
+    super::knowledge_erase_version::selected_version(tx, entry, input.version).await?;
     if !input.confirm {
         return Err(KnowledgeError::EraseConfirm(
-            erase_preview(tx, entry).await?,
+            erase_preview(tx, entry, input.version).await?,
         ));
     }
     confirm_name(entry, input.name.as_deref())
 }
 
-async fn erase_entry(
+pub(super) async fn erase_entry(
     write: &mut Write<'_>,
     caller: &Caller,
     entry: entry::Model,
@@ -215,6 +346,8 @@ async fn erase_entry(
             &entry,
             ProposalEnd::Withdrawn {
                 cause: "knowledge_erased",
+                version: None,
+                matched: &[],
             },
         ),
         None,
@@ -231,4 +364,19 @@ async fn erase_entry(
         [("short_link".into(), serde_json::json!(entry.link_token))].into(),
     );
     Ok(entry_id)
+}
+
+async fn erase_selected(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+    number: Option<i64>,
+) -> Result<EraseKnowledgeResult, KnowledgeError> {
+    if let Some(number) = number {
+        return super::knowledge_erase_version::erase_version(write, caller, entry, number).await;
+    }
+    Ok(EraseKnowledgeResult {
+        entry_id: erase_entry(write, caller, entry).await?,
+        notice: None,
+    })
 }

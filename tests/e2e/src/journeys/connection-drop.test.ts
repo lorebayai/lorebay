@@ -104,7 +104,6 @@ for (const [size, viewport] of Object.entries(sizes)) {
         confirm.getByRole("button", { name: "Check again" }),
       ).toBeVisible();
       await confirm.getByRole("button", { name: "Cancel" }).click();
-      await knowledge.write();
       await expect(body).toHaveValue(written);
 
       await createEntry(session, space, "away.md", "Away", "Added meanwhile.");

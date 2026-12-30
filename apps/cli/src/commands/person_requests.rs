@@ -65,6 +65,11 @@ pub(super) async fn run(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::Accept {
+            space,
+            person_request,
+            quote,
+        } => accept_asked(store, space.as_deref(), &person_request, quote).await,
         PersonRequestCommand::Answer {
             space,
             person_request,
@@ -113,12 +118,6 @@ pub(super) async fn run(
             ..
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
-        PersonRequestCommand::NotMe {
-            space,
-            person_request,
-            decision,
-            yes,
-        } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         other => run_rest(other, store, mode).await,
     }
 }
@@ -129,6 +128,12 @@ async fn run_rest(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::NotMe {
+            space,
+            person_request,
+            decision,
+            yes,
+        } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         PersonRequestCommand::Confirm {
             space,
             person_request,
@@ -149,11 +154,12 @@ async fn run_rest(
             person_request,
             reason,
             quote,
+            revision,
         } => {
             answer_not_yet(
                 store,
                 (space.as_deref(), &person_request),
-                (&reason, quote.as_deref()),
+                (&reason, quote.as_deref(), revision),
             )
             .await
         }
@@ -297,10 +303,26 @@ pub(super) async fn placed(
 }
 
 /// The goal an Achievement request asks about, with its space and the request's ID.
+async fn accept_asked(
+    store: &Store,
+    space: Option<&str>,
+    person_request: &str,
+    quote: Option<String>,
+) -> Result<Outcome> {
+    let (space, goal, id) =
+        asked_goal(store, space, person_request, ("ownership", "accept")).await?;
+    goals::block_action(
+        (&space, &goal),
+        "accept",
+        json!({"request":id,"quote":quote}),
+    )
+    .await
+}
+
 async fn decline(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    input: Value,
+    mut input: Value,
 ) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
     let store = &named.store;
@@ -309,6 +331,32 @@ async fn decline(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    if current["target"]["kind"] == "goal" && current["kind"] == "ownership" {
+        let goal = current["target"]["id"]
+            .as_str()
+            .ok_or_else(invalid_response)?;
+        let RequestPlace::Space(space) = place else {
+            return Err(invalid_response());
+        };
+        let reason = input["text"]
+            .as_str()
+            .or_else(|| input["reason"].as_str())
+            .unwrap_or_default();
+        return goals::block_action(
+            (&space, goal),
+            "decline",
+            json!({"request":current["id"],"reason":reason}),
+        )
+        .await;
+    }
+    if let (RequestPlace::Space(space), Some(duplicate_of)) =
+        (&place, input["duplicate_of"].as_str().map(str::to_owned))
+    {
+        let resolved =
+            records::same_space_item(space, &duplicate_of, RecordKind::Entry, "--duplicate-of")
+                .await?;
+        input["duplicate_of"] = json!(resolved);
+    }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]
             .as_str()
@@ -350,25 +398,40 @@ async fn confirm_asked(
 async fn answer_not_yet(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    (reason, quote): (&str, Option<&str>),
+    (reason, quote, revision): (&str, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
+    let named = records::named(store, space, person_request, RecordKind::Request).await?;
+    let (place, key, current) = placed(&named.store, named.space.as_deref(), &named.item).await?;
+    if let Some(target) =
+        WriteKey::saved_target(&place.session().store, &place.session().sign_in).await?
+        && target.path.is_some()
+    {
+        return goals::not_yet_saved(place.session(), target, (reason, quote)).await;
+    }
     let (space, goal, id) =
-        asked_goal(store, space, person_request, ("achievement", "confirm")).await?;
-    goals::not_yet((&space, &goal), Some(&id), (reason, quote)).await
+        asked_goal_from((place, &key, current), ("achievement", "confirm")).await?;
+    goals::not_yet((&space, &goal), Some(&id), (reason, quote, revision)).await
 }
 
 async fn asked_goal(
     store: &Store,
     supplied: Option<&str>,
     reference: &str,
-    (kind, verb): (&str, &str),
+    asked: (&str, &str),
 ) -> Result<(Space, String, String)> {
     let named = records::named(store, supplied, reference, RecordKind::Request).await?;
     let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+    asked_goal_from((place, &key, current), asked).await
+}
+
+async fn asked_goal_from(
+    (place, key, current): (RequestPlace, &str, Option<Value>),
+    (kind, verb): (&str, &str),
+) -> Result<(Space, String, String)> {
     let current = match current {
         Some(current) => current,
-        None => place.read(&key).await?,
+        None => place.read(key).await?,
     };
     let goal = current["target"]["id"]
         .as_str()
@@ -461,11 +524,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
 fn show_request_field(body: &Value, field: &str) -> bool {
     match field {
         "decisions" => body["proposals"][0].is_null(),
-        "waits_on" => {
-            !(body["status"] == "stale"
-                && body["target"]["kind"] == "goal"
-                && body["waits_on"].is_null())
-        }
+        "waits_on" => body["status"] == "pending",
         _ => true,
     }
 }
@@ -1015,6 +1074,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])
         ),
+        "waits_on" if request["status"] != "pending" => "Nobody".to_owned(),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
         // Core records an agent's revision under its sponsor too.
@@ -1074,6 +1134,9 @@ fn ask_text(request: &Value) -> String {
     let words = &request["words"];
     let proposals = listed_proposals(request)
         .map(|proposal| {
+            if proposal["erased"].is_object() {
+                return erased_proposal(proposal);
+            }
             format!(
                 "{} {}",
                 display_value(&proposal["action"]),
@@ -2081,6 +2144,9 @@ fn utc_clock(timestamp: &str) -> Option<String> {
 }
 
 fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {
+    if proposal["erased"].is_object() {
+        return erased_proposal_fields(proposal);
+    }
     [
         ("Proposal", "id"),
         ("Action", "action"),
@@ -2133,4 +2199,27 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     })
     .flatten()
     .collect()
+}
+
+fn erased_proposal(proposal: &Value) -> String {
+    output::safe(proposal["erased"]["line"].as_str().unwrap_or_default())
+}
+
+fn erased_proposal_fields(proposal: &Value) -> Vec<Field> {
+    let mut fields = vec![
+        Field::SingleLine("Proposal", display_value(&proposal["id"])),
+        Field::SingleLine("Change", erased_proposal(proposal)),
+    ];
+    fields.extend(
+        [
+            ("Action", "action"),
+            ("Status", "status"),
+            ("Submitting agent", "requester_agent_name"),
+            ("Decided by", "decided_by"),
+            ("Decided at", "decided_at"),
+            ("Decline reason", "reject_reason"),
+        ]
+        .map(|(label, field)| Field::SingleLine(label, person_request_field(proposal, field))),
+    );
+    fields
 }
