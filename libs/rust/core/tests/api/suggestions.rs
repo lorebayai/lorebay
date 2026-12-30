@@ -2169,7 +2169,7 @@ async fn assert_goal_takeover_suggestion_decline(
 #[tokio::test]
 async fn goal_suggestion_unpicked_after_pursuit_ends_never_revives() {
     databases(async |f| {
-        let (state, harbor, _, _, _) = setup_goal_suggestion_fixture(f).await;
+        let (state, _, _, _, _) = setup_goal_suggestion_fixture(f).await;
         let sent = state
             .run_write(async |write| {
                 suggest_goal(
@@ -2198,10 +2198,10 @@ async fn goal_suggestion_unpicked_after_pursuit_ends_never_revives() {
         assert!(waiting.contains("stopped pursuing G-1"), "{waiting}");
 
         state
-            .run_write(async |write| pursue_goal(write, &harbor, goal_at("G-1")).await)
+            .run_write(async |write| pursue_goal(write, &f.agent, goal_at("G-1")).await)
             .await
             .unwrap();
-        let arrived = deliver_ordinary_arrivals(&state, &harbor).await.unwrap();
+        let arrived = deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
         assert!(
             !arrived.items.iter().any(|item| item.kind == "suggestion"),
             "{:?}",

@@ -996,6 +996,16 @@ async fn seed_daemon_goal_for_suggestions(
         .await
         .unwrap();
     let goal_id = goal["id"].as_str().unwrap().to_owned();
+    let initial = call(server, agent, "get_goal", json!({"goal_id": &goal_id})).await;
+    assert_eq!(initial["suggestions"], json!([]));
+    let unpursued = call_error(
+        server,
+        agent,
+        "suggest_goal",
+        json!({"goal_id": &goal_id, "words": "Check readiness"}),
+    )
+    .await;
+    assert_eq!(unpursued["code"], "goal.state_invalid");
     assert_eq!(
         call(server, agent, "pursue_goal", json!({"goal_id": &goal_id})).await["outcome"],
         "done"
