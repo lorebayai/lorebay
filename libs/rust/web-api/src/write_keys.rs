@@ -37,6 +37,7 @@ pub(crate) enum WriteKeyState {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WriteKeyOutcomeResponse {
     outcome: WriteOutcome,
+    namespace_id: String,
     key: String,
     state: WriteKeyState,
 }
@@ -105,6 +106,7 @@ pub(crate) async fn outcome<S: WebApiState>(
     Ok(Json(
         WriteKeyOutcomeResponse::builder()
             .outcome(WriteOutcome::Done)
+            .namespace_id(caller.tenant_id.clone())
             .key(key.get().to_string())
             .state(state)
             .build(),

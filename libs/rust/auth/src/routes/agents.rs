@@ -23,7 +23,9 @@ use lorebay_http::{
     ApiQuery, ApiTime, HttpLimits, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
     malformed, payload_too_large, present, server_internal,
 };
-use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
+use lorebay_http::{
+    Claim, IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, claim_write, find_outcome,
+};
 use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
@@ -1301,7 +1303,7 @@ fn no_store_header() -> [(header::HeaderName, &'static str); 1] {
         (status = 202, body = OkAgentWaitingResponse),
         (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "agent.not_waiting; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting; idempotency.not_recorded; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
@@ -1354,7 +1356,7 @@ pub(crate) async fn approve(
         (status = 200, body = DecidedAgentResponse),
         (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "agent.not_waiting; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting; idempotency.not_recorded; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
@@ -2259,11 +2261,24 @@ async fn ok_recorded(
     else {
         return Err(named_problem(first_err.into()));
     };
-    if let Some(key) = key
-        && let Some(agent_id) =
-            ok_replay(state, caller, &target, (key, input.space.is_some())).await?
+    let ok_keyed = if let Some(key) = key {
+        decision_key(
+            state,
+            caller,
+            Some(key),
+            (
+                "/v1/namespaces/{namespace}/agents/{agent}/ok",
+                (&target.agent_id, &target.space_id),
+                input.space.is_some(),
+            ),
+        )?
+    } else {
+        None
+    };
+    if let Some(keyed) = &ok_keyed
+        && let Some(outcome) = find_outcome(state.database.connection(), keyed).await?
     {
-        return Ok(agent_id);
+        return replay_ok_outcome(state, &library, &outcome).await;
     }
     if may_check_active {
         let admission = read_join_admission(
@@ -2274,34 +2289,40 @@ async fn ok_recorded(
         )
         .await?;
         if admission.state == "active" {
+            if let Some(keyed) = &ok_keyed {
+                record_active_join_ok(state, keyed, &target).await?;
+            }
             return Ok(admission.agent_id);
         }
     }
-    Err(named_problem(first_err.into()))
+    let problem = named_problem(first_err.into());
+    keep_join_refusal(&state.library, &library, ok_keyed.as_ref(), &problem).await;
+    Err(problem)
 }
 
-async fn ok_replay(
+async fn record_active_join_ok(
     state: &AuthState,
-    caller: &VerifiedCaller,
+    keyed: &KeyedWrite,
     target: &lorebay_core::AgentJoinReplayTarget,
-    (key, scoped): (IdempotencyKey, bool),
-) -> Result<Option<String>, AuthProblem> {
-    let library = caller.library_caller();
-    let keyed = decision_key(
-        state,
-        caller,
-        Some(key),
-        (
-            "/v1/namespaces/{namespace}/agents/{agent}/ok",
-            (&target.agent_id, &target.space_id),
-            scoped,
-        ),
-    )?
-    .ok_or_else(|| anyhow::anyhow!("Missing ok claim"))?;
-    let Some(outcome) = find_outcome(state.database.connection(), &keyed).await? else {
-        return Ok(None);
-    };
-    Ok(Some(replay_ok_outcome(state, &library, &outcome).await?))
+) -> Result<(), AuthProblem> {
+    let agent_id = Uuid::parse_str(&target.agent_id).map_err(anyhow::Error::from)?;
+    let space_id = Uuid::parse_str(&target.space_id).map_err(anyhow::Error::from)?;
+    let outcome = RecordedOutcome::builder()
+        .status(200_u16)
+        .result_ids(vec![agent_id, space_id])
+        .build();
+    state
+        .library
+        .run_write(async |context| {
+            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
+            if let Claim::Fresh(run) = claim_write(context.transaction(), keyed).await? {
+                run.record(context.transaction(), &outcome).await?;
+            }
+            context.finish_without_record();
+            Ok::<_, AuthProblem>(())
+        })
+        .await?;
+    Ok(())
 }
 
 async fn replay_ok_outcome(
@@ -2309,13 +2330,9 @@ async fn replay_ok_outcome(
     library: &lorebay_core::Caller,
     outcome: &RecordedOutcome,
 ) -> Result<String, AuthProblem> {
-    authorize_decision_replay(
-        state,
-        library,
-        WriteOperation::OkAgent,
-        outcome.result_ids[2],
-    )
-    .await?;
+    if let Some(request_id) = outcome.result_ids.get(2) {
+        authorize_decision_replay(state, library, WriteOperation::OkAgent, *request_id).await?;
+    }
     Ok(outcome.result_ids[0].to_string())
 }
 
@@ -2431,7 +2448,15 @@ async fn decline_recorded(
     .ok_or_else(|| anyhow::anyhow!("Missing decline claim"))?;
     let outcome = find_outcome(state.database.connection(), &keyed).await?;
     let Some(outcome) = outcome else {
-        return Err(named_problem(first_err.into()));
+        let problem = named_problem(first_err.into());
+        keep_join_refusal(
+            &state.library,
+            &caller.library_caller(),
+            Some(&keyed),
+            &problem,
+        )
+        .await;
+        return Err(problem);
     };
     authorize_decision_replay(
         state,

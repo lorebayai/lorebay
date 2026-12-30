@@ -30,6 +30,14 @@ const RECORDED_REFUSALS: &[&str] = &[
     "task.state_invalid",
 ];
 
+/// Returns the HTTP status to record if a decision refusal is terminal, or `None` if retryable.
+pub(crate) fn recorded_refusal_status(problem: &ApiProblem) -> Option<u16> {
+    let code = problem.problem().code;
+    RECORDED_REFUSALS
+        .contains(&code.code)
+        .then_some(code.status)
+}
+
 /// Records a decision refusal for a person's key so a later outcome ask reports `refused`.
 /// Errors are logged and never replace the caller's original refusal.
 pub(crate) async fn keep_refusal(
@@ -44,12 +52,12 @@ pub(crate) async fn keep_refusal(
     let Some(keyed) = keyed else {
         return;
     };
-    let code = problem.problem().code;
-    if !RECORDED_REFUSALS.contains(&code.code) {
+    let Some(status) = recorded_refusal_status(problem) else {
         return;
-    }
-    if let Err(error) = record_write_refusal(state, keyed, code.status).await {
-        tracing::warn!(%error, code = code.code, "could not record decision refusal");
+    };
+    if let Err(error) = record_write_refusal(state, keyed, status).await {
+        let code = problem.problem().code.code;
+        tracing::warn!(%error, code, "could not record decision refusal");
     }
 }
 
