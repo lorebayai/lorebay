@@ -77,10 +77,36 @@ pub(super) async fn load_with_terms(
     terms: &[space_goal_terms::Model],
     now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
+    load_with_readers((tx, state, caller, caller), goals, inputs, terms, now).await
+}
+
+pub(super) async fn load_for_text(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goals: &[space_goal::Model],
+    inputs: &RuleInputs,
+    terms: &[space_goal_terms::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
+    load_with_readers((tx, state, Some(caller), None), goals, inputs, terms, now).await
+}
+
+async fn load_with_readers(
+    (tx, state, caller, name_reader): (
+        &DatabaseTransaction,
+        &LibraryState,
+        Option<&Caller>,
+        Option<&Caller>,
+    ),
+    goals: &[space_goal::Model],
+    inputs: &RuleInputs,
+    terms: &[space_goal_terms::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
     let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
     let periods = super::periods::health_rows(tx, &ids, now).await?;
     let pursuits = super::pursuit::latest_at(tx, &ids, now).await?;
-    let (agents, people) = reason_names((tx, state, caller), goals, (&pursuits, inputs)).await?;
+    let (agents, people) =
+        reason_names((tx, state, name_reader), goals, (&pursuits, inputs)).await?;
     let redacted = match caller {
         Some(caller) => conceals_request_details(state, tx, caller).await?,
         None => true,

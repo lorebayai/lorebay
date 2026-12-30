@@ -272,18 +272,23 @@ async fn canonical_header(
             .filter(|_| read.goal.state == "achieved")
             .map(|f| f.words.clone()),
     };
-    let terms = records
-        .terms
-        .iter()
-        .find(|t| t.version == read.goal.terms_version)
-        .ok_or(GoalError::NotFound)?;
+    let inputs =
+        super::super::health_inputs::RuleInputs::load((tx, c.state), from_ref(read.goal)).await?;
+    let health_reads = super::super::health_reads::load_for_text(
+        (tx, c.state, c.caller),
+        from_ref(read.goal),
+        &inputs,
+        &records.terms,
+        c.state.read_time(),
+    )
+    .await?;
+    let health_read = health_reads.get(&read.goal.id).ok_or(GoalError::NotFound)?;
     rename_spend(&mut goal.spend, agents);
     let health = words::health(
         read.goal,
-        terms,
-        (c.state.read_time().date_naive(), goal.pursuer.is_some()),
+        goal.pursuer.is_some(),
         instead.clone(),
-        &goal.spend.figures,
+        health_read,
     )?;
     (goal.health, goal.next_update_due) = update_reads::read_health(
         (tx, c.state),
