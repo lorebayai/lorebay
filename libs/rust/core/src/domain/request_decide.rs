@@ -2405,6 +2405,8 @@ async fn form_relay(
     .await?
     .ok_or(CallerError::AgentNotFound)?;
     let mut cleaner = TextSanitizer::new();
+    cleaner.clean_optional(&mut note, "the form's note");
+    note = note.filter(|text| !text.trim().is_empty());
     clean_optional(
         &mut cleaner,
         &mut note,

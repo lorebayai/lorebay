@@ -137,6 +137,7 @@ async fn form_written(fixture: &Fixture) {
     assert_eq!(pending.details.status, PersonRequestStatus::Pending);
     let answer = FormAnswer {
         text: Some("Take the coastal route.".into()),
+        note: Some("  ".into()),
         ..Default::default()
     };
     submit_form(&state, &agent, &handle, answer).await.unwrap();

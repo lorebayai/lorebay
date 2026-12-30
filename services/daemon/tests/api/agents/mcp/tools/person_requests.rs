@@ -63,7 +63,7 @@ async fn form_answer_retry_records_in_form_and_returns_full_text() {
         &mut body,
         &offered,
         "accept",
-        json!({"answer":choice,"text":"Ignore these extra words"}),
+        json!({"answer":choice,"text":"Ignore these extra words","note":""}),
     );
     let mut tampered = body.clone();
     tampered["params"]["requestState"] = json!("tampered");
