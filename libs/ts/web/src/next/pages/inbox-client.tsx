@@ -78,6 +78,7 @@ import {
 import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
 import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
+  type ClosedQuestion,
   type DecisionDetails,
   type HeldPick,
   type Outcome,
@@ -132,7 +133,11 @@ import {
 } from "./inbox-projection";
 import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
-import { refreshErrorCodes } from "./request-decision";
+import {
+  closedCardFor,
+  closedQuestionReason,
+  refreshErrorCodes,
+} from "./request-decision";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -726,6 +731,10 @@ export function InboxClient({
     addressedRecord(data, filters.tab, addressed, linked),
   );
   const [focus, setFocus] = useState<FocusState>();
+  const [closedCard, setClosedCard] = useState<
+    ClosedQuestion & { id: string }
+  >();
+  const answeredHere = useRef(new Set<string>());
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -799,6 +808,7 @@ export function InboxClient({
         : rows[0]
       : undefined);
   const selectedId = selected ? itemId(selected) : undefined;
+  const isClosedCard = closedCard !== undefined && closedCard.id === selectedId;
   const selectedSpace = selected
     ? "row" in selected
       ? selected.row.space
@@ -811,6 +821,17 @@ export function InboxClient({
     (!permissions.has("read_content") ||
       (spacesComplete &&
         !frame.spaces.some(({ id }) => id === selectedSpace.id)));
+  if (
+    lostSelectedSpace &&
+    !isClosedCard &&
+    selected &&
+    "row" in selected &&
+    selected.row.kind === "question" &&
+    selection?.source &&
+    "row" in selection.source &&
+    selection.source.row.state === "open"
+  )
+    setClosedCard(closedCardFor(selected.row.id, "no-access"));
   if (
     lostSelectedSpace &&
     ((focus?.detail.kind === "request" && focus.detail.row.id === selectedId) ||
@@ -931,16 +952,47 @@ export function InboxClient({
     );
   });
 
+  const selectionRef = useRef(selection);
+  useLayoutEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
+
   useEffect(() => {
-    if (!currentWindow || !selected || lostSelectedSpace) return;
+    if (!currentWindow || !selected || lostSelectedSpace || isClosedCard)
+      return;
     let active = true;
     const generation = focusSequence.current;
     void networkResult(() => focusInbox(scope, readFocus(selected))).then(
       (result) => {
         if (!active || generation !== focusSequence.current) return;
+        const openedRow =
+          selectionRef.current?.source && "row" in selectionRef.current.source
+            ? selectionRef.current.source.row
+            : undefined;
         if (result.ok) {
           setFocusError(undefined);
           const now = Date.now();
+          if (
+            result.value.kind === "request" &&
+            openedRow?.id === result.value.row.id &&
+            openedRow.state === "open" &&
+            openedRow.kind === "question" &&
+            (result.value.row.state === "withdrawn" ||
+              (result.value.row.state === "resolved" &&
+                !answeredHere.current.has(result.value.row.id)))
+          ) {
+            recordError(result.value.row.id);
+            setClosedCard(
+              closedCardFor(
+                result.value.row.id,
+                result.value.row.state === "withdrawn"
+                  ? "withdrawn"
+                  : "decided",
+                result.value.row.asker.name,
+              ),
+            );
+            return;
+          }
           setFocus({ source: selected, detail: result.value, receivedAt: now });
           const rec = detailHold(result.value, readFocus(selected), now);
           if (rec)
@@ -983,6 +1035,17 @@ export function InboxClient({
             closeRequest(selected.row.id);
             return;
           }
+          if ("row" in selected && selected.row.kind === "question") {
+            const reason = closedQuestionReason(result.code);
+            if (reason) {
+              setFocusError(undefined);
+              recordError(selected.row.id);
+              setClosedCard(
+                closedCardFor(selected.row.id, reason, selected.row.asker.name),
+              );
+              return;
+            }
+          }
           setFocusError({
             source: selected,
             detail: {
@@ -1007,6 +1070,7 @@ export function InboxClient({
     currentWindow,
     current,
     lostSelectedSpace,
+    isClosedCard,
   ]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
@@ -1121,6 +1185,7 @@ export function InboxClient({
       previous.kind !== wanted.kind ||
       previous.order !== wanted.order;
     if (changedSelection) {
+      setClosedCard(undefined);
       select(addressedRecord(data, wanted.tab, addressed, linked));
     }
     // The page an action sends back may predate a lost reply; only a new read settles one.
@@ -1377,6 +1442,7 @@ export function InboxClient({
       url.searchParams.delete("cursor");
       if (url.search !== window.location.search)
         window.history.pushState(null, "", url);
+      setClosedCard(undefined);
       select(undefined);
       void refresh(next, true);
     });
@@ -1648,6 +1714,28 @@ export function InboxClient({
           return false;
         }
         finishApprovalResume(key);
+        const openRow =
+          selectedRef.current && "row" in selectedRef.current
+            ? selectedRef.current.row
+            : undefined;
+        const reason =
+          intent.kind === "decision" &&
+          !intent.undo &&
+          openRow?.id === row &&
+          openRow.kind === "question"
+            ? closedQuestionReason(response.code)
+            : undefined;
+        if (reason && openRow) {
+          recordError(row);
+          setReceipt(undefined);
+          acceptedWrites.current.delete(accepted);
+          setFailedWrites((previous) =>
+            previous.filter((item) => item.accepted !== accepted),
+          );
+          setClosedCard(closedCardFor(row, reason, openRow.asker.name));
+          void refresh(latest.current.filters);
+          return false;
+        }
         const problem: ClientText = {
           kind: "refusal",
           messageKey: response.messageKey,
@@ -2044,6 +2132,8 @@ export function InboxClient({
     let applied: InboxDecisionResult | undefined;
     await accept(intent, subject.id, (result) => {
       if (result.kind !== "write") return;
+      if (intent.operation === "answer_request")
+        answeredHere.current.add(subject.id);
       const { value } = result;
       if (value.outcome !== "done") {
         setReceipt({
@@ -2677,10 +2767,11 @@ export function InboxClient({
     focusedRow ?? (selected && "row" in selected ? selected.row : undefined);
   const editor = editorRow?.state === "open" &&
     windowState.matches &&
-    !lostSelectedSpace &&
-    !(focusError?.source === selected && focusError?.missing) &&
-    (focusedRow === undefined || focusedRequest?.canDecide) &&
-    (!editorRow.space || permissions.has("read_content")) && {
+    (isClosedCard ||
+      (!lostSelectedSpace &&
+        !(focusError?.source === selected && focusError?.missing) &&
+        (focusedRow === undefined || focusedRequest?.canDecide) &&
+        (!editorRow.space || permissions.has("read_content")))) && {
       id: editorRow.id,
       key: [
         scope.viewer,
@@ -2702,7 +2793,7 @@ export function InboxClient({
     };
   const focusedActivity =
     !matched &&
-    !lostSelectedSpace &&
+    (!lostSelectedSpace || isClosedCard) &&
     selection &&
     selected &&
     !(focusError?.source === selected && focusError.missing)
@@ -3079,6 +3170,10 @@ export function InboxClient({
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}
       receipt={shownReceipt}
+      closed={closedCard}
+      onCloseClosed={(id) => {
+        setClosedCard((before) => (before?.id === id ? undefined : before));
+      }}
       recordDialog={recordDialog}
       detailNavigation={
         selectedId
@@ -3185,6 +3280,7 @@ export function InboxClient({
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
         if (selectedId !== next.id) {
+          setClosedCard(undefined);
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);

@@ -1041,11 +1041,18 @@ function InboxContent(projection: InboxViewProps) {
     };
   }, [vanished]);
 
+  function endClosed(keepId?: string) {
+    if (!view.closed || view.closed.id === keepId) return;
+    dropWritten(view.closed.id);
+    forgetDraft(view.closed.id);
+  }
+
   function pick(
     id: string,
     section: InboxSelection["section"],
     keyboard: boolean,
   ) {
+    endClosed(id);
     view.onSelect({ id, section });
     setOpen(true);
     if (keyboard) {
@@ -1355,6 +1362,7 @@ function InboxContent(projection: InboxViewProps) {
     const newIndex = listStep(index, key, rowNavigation.length);
     target ??= rowNavigation[newIndex];
     if (!target) return false;
+    endClosed(target.id);
     setCues(new Set());
     view.onSelect(target);
     focusRow(target.id);
@@ -1372,6 +1380,10 @@ function InboxContent(projection: InboxViewProps) {
   }, [registerInboxKey, view.frame]);
 
   function closePane(id: string) {
+    if (view.closed?.id === id) {
+      endClosed();
+      view.onCloseClosed?.(id);
+    }
     setOpen(false);
     focusRow(id);
   }
@@ -1380,7 +1392,11 @@ function InboxContent(projection: InboxViewProps) {
     if (phone && open) {
       if (currentId) closePane(currentId);
       else setOpen(false);
-      return holdDraft;
+      return view.closed?.id === currentId
+        ? Object.values(written).some(
+            (entry) => entry.text !== "" && entry.requestId !== currentId,
+          )
+        : holdDraft;
     }
     setDiscardOpen(true);
     return true;
@@ -1644,17 +1660,23 @@ function InboxContent(projection: InboxViewProps) {
     phonePane && currentId && view.recordDialog?.id === currentId
       ? view.recordDialog.content
       : undefined;
+  const closedPane =
+    view.closed && view.closed.id === currentId ? view.closed : undefined;
   const pane = currentId && (
     <InboxPane
       phone={phone}
       open={phonePane}
       detail={detail}
-      positionLabel={positionLabel}
-      moreActions={phone ? <span ref={setPhoneMoreEl} /> : undefined}
-      status={view.destinationStatus}
-      initialFocus={paneFocus}
+      positionLabel={
+        closedPane?.reason === "no-access" ? undefined : positionLabel
+      }
+      moreActions={
+        phone && !closedPane ? <span ref={setPhoneMoreEl} /> : undefined
+      }
+      status={closedPane ? undefined : view.destinationStatus}
+      initialFocus={closedPane ? undefined : paneFocus}
       title={
-        tab === "all" || !queueRecord
+        closedPane?.reason === "no-access" || tab === "all" || !queueRecord
           ? t("web.catchUp.inbox.activityDetails")
           : picked
             ? t("web.catchUp.inbox.resolvedKind", {
