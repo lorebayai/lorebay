@@ -553,8 +553,11 @@ export default function FrameRoute({
   const hinted = useRef(false);
   const reread = useCallback(() => {
     hinted.current = false;
-    // Step-up pages refresh their own model with closed proposals kept visible.
-    if (match?.id === "request_link") return;
+    // Step-up pages revalidate themselves so closed receipts stay visible while revoked access clears.
+    if (match?.id === "request_link") {
+      window.dispatchEvent(new Event("lorebay:request-link-refresh"));
+      return;
+    }
     router.refresh();
   }, [match?.id, router]);
   const refresh = useCallback(() => {

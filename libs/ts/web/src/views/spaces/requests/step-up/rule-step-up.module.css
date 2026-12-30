@@ -39,10 +39,15 @@
   min-block-size: var(--space-target-touch);
 }
 
-.rulePage.rulePage footer button,
+.rulePage.rulePage [data-slot="dialog-footer"] button,
 .rulePage.rulePage .confirmForm button[type="submit"],
 .rulePage.rulePage .confirmForm button[type="button"] {
   font: var(--type-label-button-touch);
+}
+
+.rulePage.rulePage [data-slot="focused-page-card"] button[data-size="sm"] {
+  font: var(--type-label-button-touch);
+  font-weight: 400;
 }
 
 .change {
@@ -104,6 +109,18 @@
   .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-head"] {
     display: none;
   }
+
+  .rulePage.rulePage[data-appearance="sheet"]
+    [data-slot="dialog-footer"]:not([data-stacked]) {
+    display: flex;
+    inline-size: 100%;
+  }
+
+  .rulePage.rulePage[data-appearance="sheet"]
+    [data-slot="dialog-footer"]:not([data-stacked])
+    > button {
+    flex: 1 1 0;
+  }
 }
 
 @container (width <= 640px) {
@@ -161,8 +178,8 @@
     flex: 1 0 auto;
   }
 
-  .change:last-child > footer,
-  .change:last-child > .confirmForm > footer {
+  .change:last-child > [data-slot="dialog-footer"],
+  .change:last-child > .confirmForm > [data-slot="dialog-footer"] {
     margin-block-start: auto;
   }
 

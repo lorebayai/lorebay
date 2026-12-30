@@ -56,9 +56,9 @@
 
 .quietBand {
   display: grid;
-  gap: var(--space-xs);
+  gap: var(--space-2xs);
   min-inline-size: 0;
-  padding: var(--space-md) 18px;
+  padding: var(--space-sm) 18px;
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   overflow-wrap: anywhere;

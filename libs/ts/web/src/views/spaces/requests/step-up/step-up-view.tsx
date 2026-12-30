@@ -194,6 +194,7 @@ export function Frame({
       appearance="sheet"
       data-phone-header={inFrame ? "" : undefined}
       data-phone-no-dock={inFrame ? "" : undefined}
+      data-phone-bleed={inFrame ? "" : undefined}
       brand={hideHeader ? undefined : inFrame ? topActions : <Logo size="lg" />}
       back={hideHeader ? undefined : back}
       trust={who}
