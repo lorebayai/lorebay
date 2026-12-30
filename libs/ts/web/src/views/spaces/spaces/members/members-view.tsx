@@ -1271,7 +1271,6 @@ function Roster({
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
                   },
                 )}
-                {firstWait.since && <> · {firstWait.since}</>}
               </div>
               {firstWait.question && <p dir="auto">{firstWait.question}</p>}
             </div>

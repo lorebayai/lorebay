@@ -90,7 +90,7 @@
 
 .waitingCard p {
   margin: 0;
-  font: var(--type-body-lg);
+  font: var(--type-lead);
 }
 
 .waitingByline {
@@ -116,6 +116,16 @@
 
 .page[data-space-phone] .waitingCard > div {
   display: contents;
+}
+
+.page[data-space-phone] .waitingByline {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.page[data-space-phone] .waitingByline > div {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
 }
 
 .page[data-space-phone] .waitingCard :is(p, a) {

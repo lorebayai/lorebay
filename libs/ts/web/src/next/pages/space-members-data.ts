@@ -306,15 +306,13 @@ export function waitingItems(
     reader?: string;
     inboxHref: (requestId: string) => string;
     clock: number;
-    locale: string;
-    timeZone: string;
     project: (record: NonNullable<SpaceRequestSummary["record"]>) => {
       question: string;
       blocking?: boolean;
     };
   },
 ): WaitingMemberItem[] {
-  const { reader, inboxHref, clock, locale, timeZone, project } = options;
+  const { reader, inboxHref, clock, project } = options;
   if (!reader || !requests?.length) return [];
   const seen = new Set<string>();
   const items: { askedMs: number; item: WaitingMemberItem }[] = [];
@@ -332,7 +330,6 @@ export function waitingItems(
       (!asker && request.requester_agent_id !== null);
     const askerId = asker?.id ?? request.requester_agent_id ?? request.id;
     const name = asker?.name || request.id;
-    const since = waitSince(request.asked_at, clock, locale, timeZone);
     const parsedMs = Date.parse(request.asked_at);
     const askedMs = Number.isFinite(parsedMs) ? parsedMs : clock;
     const entry = {
@@ -349,7 +346,6 @@ export function waitingItems(
         href: inboxHref(request.id),
         blocking: request.blocking,
         ...(request.record && project(request.record)),
-        ...(since ? { since } : {}),
       },
     };
     items.push(entry);

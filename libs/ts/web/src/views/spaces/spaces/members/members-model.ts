@@ -59,7 +59,6 @@ export interface WaitingMemberItem {
   harness?: string;
   tint?: 1 | 2 | 3;
   href: string;
-  since?: string;
 }
 
 export interface RosterAgent {

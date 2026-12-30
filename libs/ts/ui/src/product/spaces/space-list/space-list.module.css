@@ -371,12 +371,14 @@
 .agentName > span {
   margin-inline-start: var(--space-2xs);
 }
-.tileHarness {
+.agentTile > .tileHarness {
   position: absolute;
-  inset-block-end: -2px;
-  inset-inline-end: -3px;
+  inset-block-end: calc(-1 * var(--space-xs));
+  inset-inline-end: calc(-1 * var(--space-xs));
+  padding: var(--space-3xs);
   background: var(--color-surface-raised);
   border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 var(--space-border) var(--color-outline-subtle);
 }
 
 .agentTile[data-tile-size="sm"] .tileHarness {

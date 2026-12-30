@@ -188,7 +188,9 @@ async function readOwnedWork(
         if (goal.state === "active" && !work.has(goal.owner.id))
           work.set(goal.owner.id, goal.title);
       }
-      cursor = page.next_cursor ?? undefined;
+      const next = page.next_cursor ?? undefined;
+      if (next === cursor) break;
+      cursor = next;
     } while (cursor);
   } catch (error) {
     endSessionOnRefusal(error, address);
@@ -359,8 +361,6 @@ async function SpaceMembersPage({
     reader: namespace.person_id,
     inboxHref: (id) => inboxAddress(namespace.id, id).href,
     clock,
-    locale,
-    timeZone,
     project: (record) => {
       const { question, blocking } = requestView(
         t,

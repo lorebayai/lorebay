@@ -218,22 +218,27 @@ span.button {
 
 /* At 200% text or narrow widths, wrap the end below the name before the name vanishes. */
 @container space-member-row (width < 18rem) {
-  :where(.group:not([data-inset])) .button {
+  .button {
     flex-wrap: wrap;
     row-gap: 2px;
   }
 
-  :where(.group:not([data-inset])) .identity {
+  .identity {
     flex-basis: calc(100% - var(--space-xl) - var(--space-sm));
     min-inline-size: 0;
   }
 
-  :where(.group:not([data-inset])) .work {
+  :where(.group[data-inset]) .name {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .work {
     flex-basis: 100%;
     padding-inline-start: calc(var(--space-lg) + var(--space-sm));
   }
 
-  :where(.group:not([data-inset])) .end {
+  .end {
     max-inline-size: calc(100% - var(--space-lg) - var(--space-sm));
     margin-inline-start: calc(var(--space-lg) + var(--space-sm));
     white-space: normal;

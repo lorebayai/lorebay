@@ -1715,7 +1715,7 @@ function MembersScenario({
               agent.join !== undefined,
           )
           .slice(0, 3)
-          .map((agent, index) => ({
+          .map((agent) => ({
             id: `wait-${agent.id}`,
             askerKind: "agent" as const,
             askerId: agent.id,
@@ -1725,7 +1725,6 @@ function MembersScenario({
             question: agent.waiting?.question ?? agent.join?.title,
             blocking: agent.waiting?.blocking,
             href: `${routePath("inbox")}?request=wait-${agent.id}`,
-            ...(index === 0 ? { since: "2 days" } : {}),
           }))
       : [];
   const selectedAgent = storyRows
