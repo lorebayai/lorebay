@@ -4,8 +4,8 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
     ActiveEnum as _, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
-    EntityTrait, FromQueryResult, NotSet, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
-    Unchanged,
+    EntityTrait, FromQueryResult, NotSet, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    RelationTrait, Select, Set, Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -44,6 +44,20 @@ pub(crate) struct AccountRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AccountRepository<'_, C> {
+    pub async fn message_recipient_ids(&self) -> Result<Vec<Uuid>, DbErr> {
+        message_recipient_query()
+            .select_only()
+            .column(Column::Id)
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn message_recipient_count(&self) -> Result<u64, DbErr> {
+        message_recipient_query().count(self.connection).await
+    }
+
     pub async fn login_row(
         &self,
         login: &Login,
@@ -397,4 +411,22 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .all(self.connection)
             .await
     }
+}
+
+fn message_recipient_query() -> Select<Entity> {
+    // An operator broadcast deliberately scans all accounts, including stopped accounts.
+    Entity::find()
+        .filter(Column::EmailVerifiedAt.is_not_null())
+        .filter(
+            Column::Id.not_in_subquery(
+                Query::select()
+                    .column(account_change::Column::AccountId)
+                    .from(account_change::Entity)
+                    .and_where(
+                        Expr::col(account_change::Column::Kind)
+                            .eq(AccountChangeKind::Deletion.to_value()),
+                    )
+                    .to_owned(),
+            ),
+        )
 }

@@ -55,6 +55,7 @@ impl DigestRow {
 #[derive(Default)]
 pub(crate) struct EmailContext<'a> {
     pub(crate) title: Option<&'a Message>,
+    pub(crate) body_paragraphs: bool,
     /// The footer's page for turning off the category the email belongs to.
     pub(crate) unsubscribe_page: Option<(Category, Url)>,
     pub(crate) settings: Option<Url>,
@@ -208,6 +209,7 @@ pub(crate) fn render_email(
 ) -> Result<RenderedEmail, Error> {
     let data = Layout {
         locale: *locale,
+        body_paragraphs: context.body_paragraphs,
         preheader: preheader(rendered, context, locale)?,
         rendered,
         title: context
@@ -324,6 +326,7 @@ struct HtmlLayout<'a> {
 
 struct Layout<'a> {
     locale: Locale,
+    body_paragraphs: bool,
     preheader: Option<String>,
     rendered: &'a RenderedText,
     title: &'a Message,
@@ -378,6 +381,20 @@ mod filters {
     use askama::filters::Safe;
     use askama::{Error, Result, Values};
     use lorebay_messages::{Locale, Message};
+
+    #[askama::filter_fn]
+    pub fn break_lines(
+        html: impl Display,
+        _: &dyn Values,
+        preserve: &bool,
+    ) -> Result<Safe<String>> {
+        let html = html.to_string();
+        Ok(Safe(if *preserve {
+            html.replace('\n', "<br>")
+        } else {
+            html
+        }))
+    }
 
     /// The words for a part askama escapes itself, or for the plain-text part.
     #[askama::filter_fn]

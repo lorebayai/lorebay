@@ -234,6 +234,7 @@ alone changes nothing:
 | `requests.advanced.reminder_factor` | `2` | `1` to `20` | Multiplier of typical waits before reminding on an open request. |
 | `requests.advanced.answered_shown_for` | `90d` | `1d` to `3650d` | How far back answered requests are listed. |
 | `requests.advanced.answered_shown` | `5` | `1` to `100` | Answered requests returned when no requests are waiting. |
+| `requests.advanced.gate_approvals_shown` | `10` | `1` to `100` | Approved asks shown under each goal gate on `get_goal`. |
 | `requests.advanced.collapse_after` | `5` | `1` to `100` | Open request count past which an agent receives only the count. |
 
 ### spaces
@@ -485,7 +486,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `core.agent_activity_saved_every` | `1m` | `1s` to `1h` | Minimum interval between saves of an agent's last call (never exceeds half of `tasks.advanced.stalled_after`). |
-| `core.check_findings_shown` | `20` | `1` or more | Goal check finding history entries shown, newest first (consecutive failures count as one). |
+| `core.check_findings_shown` | `20` | `1` or more | Goal check finding history entries shown, newest first (consecutive failures count as one). The finding that sets the check's state is also included when older. |
 | `core.export_record_kept` | `30d` | `1s` to `3650d` | How long an export record outlasts its file and index so its starter can still see its outcome. |
 | `core.subtasks_named` | `10` | `1` to `100` | Sub-tasks named in an agent's task read before counting the rest. |
 | `core.passage_lines_named` | `10` | `1` to `100` | Matching lines named in an ambiguous passage quote refusal before counting the rest. |
@@ -507,7 +508,8 @@ text is measured; lowering a limit leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by` and each `--proof` flag on operator commands. |
+| `operator.body_limit` | `100000` | `1` or more | Maximum characters accepted in the message body file. |
+| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by`, `--subject` and each `--proof` flag on operator commands. |
 | `operator.reason_limit` | `2048` | `1` to `2048` | Maximum characters accepted in `--reason` on operator commands. |
 
 ## Setup

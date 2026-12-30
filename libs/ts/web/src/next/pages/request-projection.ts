@@ -654,7 +654,7 @@ export function projectFocusedRequest(
 
   const approval =
     kind === "Approval" && words && "values" in words
-      ? { values: words.values }
+      ? { values: words.values, gate: words.gate }
       : undefined;
   const serverWorded =
     words && "values" in words

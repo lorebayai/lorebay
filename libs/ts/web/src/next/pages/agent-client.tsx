@@ -34,7 +34,6 @@ import {
 } from "../../api/agents";
 import { routePath } from "../../routes";
 import { FrameWebBase } from "../../shell/app-frame";
-import { copyText } from "../../shell/copy-text";
 import { FrameContext } from "../../shell/frame-context";
 import {
   allowedRouteHref,
@@ -91,19 +90,6 @@ function promptTitle(t: Translate, kind: AgentPromptKind): string {
       return t("web.agentPages.agent.copyRetryPrompt");
     case "rename":
       return t("web.agentPages.agent.copyRenamePrompt");
-  }
-}
-
-function promptCopiedReceipt(t: Translate, kind: AgentPromptKind): string {
-  switch (kind) {
-    case "stop":
-      return t("web.agentPages.agent.stopPromptCopied");
-    case "follow_up":
-      return t("web.agentPages.agent.followUpPromptCopied");
-    case "retry":
-      return t("web.agentPages.agent.retryPromptCopied");
-    case "rename":
-      return t("web.agentPages.agent.renamePromptCopied");
   }
 }
 
@@ -313,9 +299,19 @@ export default function AgentClient({
     [detail.id, detail.name, namespace.id, refresh, router, t, webBase],
   );
 
+  const pasteSheetTitle = detail.vendor.name.trim()
+    ? t("web.agentPages.agent.pasteIntoTool", {
+        tool: detail.vendor.name.trim(),
+      })
+    : t("web.agentPages.agent.pasteIntoToolUnknown");
+
   const openPrompt = useCallback(
     (kind: AgentPromptKind) => {
-      if (kind === "retry" || kind === "rename") {
+      if (
+        kind === "rename" ||
+        (kind === "retry" &&
+          !(detail.status === "failed" && detail.status_task))
+      ) {
         requestSeq.current += 1;
         setPromptModal({
           kind,
@@ -326,32 +322,47 @@ export default function AgentClient({
       }
 
       const seq = ++requestSeq.current;
+      const directTask =
+        kind === "retry" && detail.status === "failed" && detail.status_task
+          ? { task: detail.status_task.task_id }
+          : undefined;
       void (async () => {
-        const result = await requestPrompt(kind);
+        const result = await requestPrompt(kind, directTask);
         if (seq !== requestSeq.current) return;
         if (!result.ok) {
-          setPromptModal({
-            kind,
-            title: promptTitle(t, kind),
-            error: result.message,
-          });
+          setPromptModal(
+            kind === "retry"
+              ? {
+                  kind,
+                  title: promptTitle(t, kind),
+                  value: directTask?.task ?? "",
+                  error: result.message,
+                }
+              : {
+                  kind,
+                  title: promptTitle(t, kind),
+                  error: result.message,
+                },
+          );
           return;
         }
-        try {
-          await copyText(result.prompt);
-          if (seq !== requestSeq.current) return;
-          showReceipt(promptCopiedReceipt(t, kind));
-        } catch {
-          if (seq !== requestSeq.current) return;
-          setPromptModal({
-            kind,
-            title: promptTitle(t, kind),
-            prompt: result.prompt,
-          });
-        }
+        setPromptModal(
+          kind === "retry"
+            ? {
+                kind,
+                title: pasteSheetTitle,
+                value: directTask?.task ?? "",
+                prompt: result.prompt,
+              }
+            : {
+                kind,
+                title: pasteSheetTitle,
+                prompt: result.prompt,
+              },
+        );
       })();
     },
-    [requestPrompt, showReceipt, t],
+    [detail.status, detail.status_task, pasteSheetTitle, requestPrompt, t],
   );
 
   const submitFormPrompt = useCallback(
@@ -399,27 +410,20 @@ export default function AgentClient({
           );
           return;
         }
-        try {
-          await copyText(result.prompt);
-          if (seq !== requestSeq.current) return;
-          setPromptModal(undefined);
-          showReceipt(promptCopiedReceipt(t, currentKind));
-        } catch {
-          if (seq !== requestSeq.current) return;
-          setPromptModal((current) =>
-            current && current.kind === currentKind
-              ? {
-                  ...current,
-                  loading: false,
-                  error: undefined,
-                  prompt: result.prompt,
-                }
-              : current,
-          );
-        }
+        setPromptModal((current) =>
+          current && current.kind === currentKind
+            ? {
+                ...current,
+                title: pasteSheetTitle,
+                loading: false,
+                error: undefined,
+                prompt: result.prompt,
+              }
+            : current,
+        );
       })();
     },
-    [promptModal, requestPrompt, showReceipt, t],
+    [pasteSheetTitle, promptModal, requestPrompt, t],
   );
 
   const released = frameContext?.frame.released ?? new Set<string>();
@@ -518,6 +522,12 @@ export default function AgentClient({
           openPrompt("stop");
         }
       : undefined,
+    onRetry:
+      canAct && detail.status === "failed" && detail.status_task
+        ? () => {
+            openPrompt("retry");
+          }
+        : undefined,
     onDisconnect: canAct
       ? () => {
           void openOne({
@@ -599,8 +609,10 @@ export default function AgentClient({
       const formModal = promptModal;
       const isRetry = formModal.kind === "retry";
       return {
-        title: formModal.title,
-        body: (
+        title: formModal.prompt ? pasteSheetTitle : formModal.title,
+        body: formModal.prompt ? (
+          <p style={{ whiteSpace: "pre-line" }}>{formModal.prompt}</p>
+        ) : (
           <form id={formId} onSubmit={submitFormPrompt} noValidate>
             <Field invalid={Boolean(formModal.error)}>
               <FieldLabel htmlFor={inputId}>
@@ -644,17 +656,6 @@ export default function AgentClient({
                 </FieldDescription>
               )}
             </Field>
-            {formModal.prompt && (
-              <>
-                <p style={{ whiteSpace: "pre-line" }}>{formModal.prompt}</p>
-                <p>
-                  {t.rich("web.agentPages.agent.pastePromptIntoChat", {
-                    name: detail.name,
-                    v: (chunks) => <bdi>{chunks}</bdi>,
-                  })}
-                </p>
-              </>
-            )}
           </form>
         ),
         actions: formModal.prompt ? (
@@ -662,7 +663,7 @@ export default function AgentClient({
             size={phone ? "touch" : "page-action"}
             variant="primary"
             text={formModal.prompt}
-            label={formModal.title}
+            label={t("web.agentPages.agent.copyPromptShort")}
           />
         ) : (
           <Button
@@ -706,7 +707,7 @@ export default function AgentClient({
           size={phone ? "touch" : "page-action"}
           variant="primary"
           text={promptModal.prompt}
-          label={promptModal.title}
+          label={t("web.agentPages.agent.copyPromptShort")}
         />
       ) : (
         <Button
@@ -724,7 +725,16 @@ export default function AgentClient({
         setPromptModal(undefined);
       },
     };
-  }, [detail.name, formId, inputId, phone, promptModal, submitFormPrompt, t]);
+  }, [
+    detail.name,
+    formId,
+    inputId,
+    pasteSheetTitle,
+    phone,
+    promptModal,
+    submitFormPrompt,
+    t,
+  ]);
 
   return (
     <AgentView

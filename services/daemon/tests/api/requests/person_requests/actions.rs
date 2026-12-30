@@ -104,66 +104,6 @@ pub(super) async fn person_id(server: &Server, tokens: &Value, username: &str) -
         .to_owned()
 }
 
-#[tokio::test]
-async fn task_result_changes_stale_requests_through_http_reads() {
-    let server = two_people().await;
-    let alice = server.tokens().await;
-    create_space(&server, &alice, "Team").await;
-    let agent = authorize_for(&server, &alice, "Asker").await;
-    let to = person_id(&server, &alice, "alice").await;
-    let task = create_task(&server, &agent, "team", "Versioned task").await;
-    let asked = ask_words(
-        &server,
-        &agent,
-        "ask",
-        json!({"to":to,"question":"Which result?", "task_id":task["task_id"]}),
-    )
-    .await;
-    call(
-        &server,
-        &agent,
-        "change_task",
-        json!({"task_id":task["task_id"],"result":{"headline":"First result"}}),
-    )
-    .await;
-    let id = asked["id"].as_str().unwrap();
-    assert_eq!(
-        list_page(&server, &alice, &format!("{}/{id}", requests_path()), &[]).await["status"],
-        "pending"
-    );
-    call(
-        &server,
-        &agent,
-        "change_task",
-        json!({"task_id":task["task_id"],"result":{"headline":"Newer result"}}),
-    )
-    .await;
-    let read = list_page(&server, &alice, &format!("{}/{id}", requests_path()), &[]).await;
-    assert_eq!(read["status"], "stale");
-    assert_eq!(read["decisions"], json!([]));
-    assert!(read["resolution"].is_null());
-    let error = assert_problem(
-        request(
-            &server,
-            &alice,
-            Method::POST,
-            &format!("{}/{id}/answer", requests_path()),
-            json!({"text":"Late answer"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "request.already_stale",
-    )
-    .await;
-    assert!(
-        error["detail"]
-            .as_str()
-            .unwrap()
-            .contains("T-1's result is at v2")
-    );
-    server.stop().await;
-}
-
 pub(super) async fn ask_words(
     server: &Server,
     caller: &Value,

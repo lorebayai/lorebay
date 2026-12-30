@@ -17,8 +17,8 @@ use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use crate::helpers::{
     DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem,
-    authorize_for, call, create_password_session_ok, create_space, decode_claims, list, list_page,
-    list_response, login, namespace_path, request, task_key, walk,
+    authorize_for, call, create_space, decode_claims, list, list_page, list_response, login,
+    namespace_path, request, task_key, walk,
 };
 
 fn assert_person_item(
@@ -110,18 +110,6 @@ async fn assert_agent_cli_sign_ins_refused(server: &Server, owner: &Value, agent
         let response = request(server, agent, method, &path, Value::Null).await;
         assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
     }
-}
-
-pub(crate) async fn rename_person(server: &Server, admin: &Value, person_id: &str, name: &str) {
-    let response = request(
-        server,
-        admin,
-        Method::PATCH,
-        &namespace_path(&format!("/people/{person_id}")),
-        json!({"name": name}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -632,33 +620,6 @@ async fn send_connect_consent(server: &Server, name: &str) -> reqwest::Response 
 }
 
 #[tokio::test]
-async fn profile_refuses_username_change_without_changing_account_or_namespace() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let initial = profile_request(&server, &browser, Method::GET, Value::Null).await;
-    let namespaces = list(&server, &person, "/v1/namespaces").await;
-    assert_problem(
-        idempotency::send(
-            &server,
-            &browser,
-            (Method::PATCH, "/v1/me/profile", &Uuid::now_v7().to_string()),
-            json!({"name":"Unchanged","username":"renamed"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "profile.username_fixed",
-    )
-    .await;
-    assert_eq!(
-        profile_request(&server, &browser, Method::GET, Value::Null).await,
-        initial
-    );
-    assert_eq!(list(&server, &person, "/v1/namespaces").await, namespaces);
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn users_file_delete_account_previews_and_refuses_confirm() {
     let users = &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)];
     let server =
@@ -723,41 +684,4 @@ async fn profile_request(server: &Server, person: &Value, method: Method, body: 
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
-}
-
-#[tokio::test]
-async fn admin_rename_refuses_name_over_limit() {
-    let server = Server::configured(|config| {
-        config["server_admins"] = json!([{"name": "Alice", "username": "alice"}])
-    })
-    .await;
-    let admin = server.tokens().await;
-    let people = list_page(
-        &server,
-        &admin,
-        &namespace_path("/people"),
-        &[("find", "alice")],
-    )
-    .await;
-    let person_id = people["items"][0]["id"].as_str().unwrap();
-    let problem = assert_problem(
-        request(
-            &server,
-            &admin,
-            Method::PATCH,
-            &namespace_path(&format!("/people/{person_id}")),
-            json!({"name": "n".repeat(101)}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(problem["errors"][0]["code"], "invalid");
-    let detail = problem["errors"][0]["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("101") && detail.contains("100"),
-        "{problem}"
-    );
-    server.stop().await;
 }

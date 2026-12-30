@@ -176,16 +176,16 @@ impl Askers {
             }
         } else if let Some(task) = row.from_task_id {
             let task = self.tasks.get(&task);
-            let after_done = row.kind == "question"
+            let after_ending = row.kind == "question"
                 && task.is_some_and(|task| {
-                    task.state == "done"
+                    matches!(task.state.as_str(), "done" | "failed")
                         && (dismissed_question
                             || row
                                 .decided_at
                                 .zip(task.ended_at)
                                 .is_some_and(|(decided, ended)| decided > ended))
                 });
-            if !after_done
+            if !after_ending
                 && task.is_none_or(|task| {
                     // A returned task's new attempt did not ask what an earlier one was answered.
                     task.ended_at.is_some()
@@ -2405,6 +2405,7 @@ async fn reopen_request(
         .ok_or_else(|| anyhow::anyhow!("Not me holder name is missing"))?;
         apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
     }
+    super::goals::stale_reopened_gate(write, &mut row).await?;
     if row.kind == "question" && row.blocking {
         let finished = row.from_task_deleted
             || match row.from_task_id {

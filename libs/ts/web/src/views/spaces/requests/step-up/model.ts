@@ -214,6 +214,7 @@ type Subject =
       ends: Facts;
       successor: Person;
       succession: string;
+      /** Each row carries the space and item at the start and the new owner at the end. */
       takesOver: Facts;
     } & Decision)
   | ({
