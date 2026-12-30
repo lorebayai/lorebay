@@ -695,6 +695,7 @@
 
 .rowsTrack {
   position: relative;
+  overflow: clip;
   block-size: 56px;
   margin-inline-end: var(--space-md);
 }

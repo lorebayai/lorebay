@@ -203,8 +203,7 @@ export function TimelineRows({
             const dueX = isUndated || isRecurring ? 0 : at(due);
             const startX = validStart ? at(startDay) : dueX;
             const endAnchor = overdue ? now : dueX;
-            const flipThreshold = item.words?.length ? 0.48 : 0.65;
-            const flipBefore = endAnchor > flipThreshold;
+            const flipBefore = endAnchor > 0.72;
             const barLabel = isSpan
               ? validStart
                 ? text.fromTo(

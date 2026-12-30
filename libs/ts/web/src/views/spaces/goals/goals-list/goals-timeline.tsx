@@ -186,7 +186,7 @@ export function GoalsTimeline({
   }
 
   const windowFrom = Math.min(earliest ?? currentDay, currentDay) - 2;
-  const windowTo = Math.max(latest ?? currentDay, currentDay) + 4;
+  const windowTo = Math.max(latest ?? currentDay, currentDay) + 18;
   const from = new Date(windowFrom * dayMilliseconds)
     .toISOString()
     .slice(0, 10);
