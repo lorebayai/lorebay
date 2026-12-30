@@ -130,8 +130,9 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
         Command::List {
             space,
             folder,
+            keyword,
             page,
-        } => list(store, space.as_deref(), page, folder).await,
+        } => list(store, space.as_deref(), page, (folder, keyword)).await,
         Command::Restore {
             space,
             entry,
@@ -416,18 +417,30 @@ async fn list(
     store: &Store,
     supplied: Option<&str>,
     page: Page,
-    folder: Option<String>,
+    (folder, keyword): (Option<String>, Option<String>),
 ) -> Result<Outcome> {
     let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let mut command = "knowledge list".to_owned();
-    let query = folder
-        .into_iter()
-        .map(|folder| {
+    let mut query = Vec::new();
+    let mut columns = vec!["Path", "Name", "Key", "Summary", "Short link"];
+    let mut fields = vec!["path", "name", "key", "summary", "short_link"];
+    let target = if let Some(words) = keyword {
+        command.push_str(&format!(" --keyword={}", output::shell_word(&words)));
+        query.push(("keyword", words));
+        columns.push("Snippet");
+        fields.push("snippet");
+        match space.session.sign_in.namespace_id() {
+            Some(namespace) => output::shell_word(&format!("{namespace}/{}", space.reference())),
+            None => space.argument(),
+        }
+    } else {
+        if let Some(folder) = folder {
             command.push_str(&format!(" {}", output::shell_word(&folder)));
-            ("prefix", folder)
-        })
-        .collect::<Vec<_>>();
-    command.push_str(&format!(" --space {}", space.argument()));
+            query.push(("prefix", folder));
+        }
+        space.argument()
+    };
+    command.push_str(&format!(" --space {target}"));
     list_page(
         &space.session,
         page,
@@ -435,8 +448,8 @@ async fn list(
             .path(space.path(&[KNOWLEDGE_GROUP])?)
             .command(command)
             .query(query)
-            .columns(vec!["Path", "Name", "Key", "Summary", "Short link"])
-            .fields(vec!["path", "name", "key", "summary", "short_link"])
+            .columns(columns)
+            .fields(fields)
             .build(),
     )
     .await
