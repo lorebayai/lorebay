@@ -27,7 +27,7 @@
 .reading {
   display: grid;
   gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
+  padding-block: var(--space-md);
 }
 .overlay {
   position: absolute;
@@ -122,6 +122,61 @@
   align-items: center;
   gap: var(--space-2xs);
 }
+.checkList {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checkItem {
+  display: grid;
+  gap: 2px;
+  font: var(--type-body-sm);
+}
+
+.checkRow {
+  justify-items: start;
+  inline-size: 100%;
+  padding-inline: 0;
+  text-align: start;
+}
+
+.checkRowContent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.checkText {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.checkIconPassed {
+  flex: none;
+  color: var(--color-success);
+}
+
+.checkIconFailed {
+  flex: none;
+  color: var(--color-danger);
+}
+
+.checkIconOther {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.waitingLink {
+  justify-content: flex-start;
+  inline-size: 100%;
+  padding-inline: 0;
+  color: var(--color-on-surface-muted);
+  text-align: start;
+}
 .verdictLabel {
   color: var(--color-on-surface);
   font: var(--type-body-sm);
@@ -205,7 +260,7 @@
   font: var(--type-body-sm);
 }
 .page[data-phone] {
-  padding-block: var(--space-xs) var(--space-lg);
+  padding-block: 0 var(--space-lg);
 }
 /* First in reading order, last on screen: the bar stays within thumb reach. */
 .page[data-docked] {
@@ -218,17 +273,32 @@
   inset-block-end: 0;
   z-index: 13;
 }
-.page[data-phone] .headerRegion,
-.page[data-phone] .surface:not([data-expanded], :has(> .loading)) {
-  margin-inline: var(--space-2xs);
-}
 .page[data-phone] .surface[data-expanded] {
   padding: calc(var(--space-xs) + var(--space-2xs)) var(--space-md)
     var(--space-lg);
 }
 .page[data-phone] .reading {
-  padding: var(--space-xs) 0 0;
+  padding: 0;
 }
 .page[data-phone] .catchUp {
   display: grid;
+  padding-inline: max(var(--space-sm), env(safe-area-inset-left))
+    max(var(--space-sm), env(safe-area-inset-right));
+}
+.railSlot {
+  display: contents;
+}
+.page[data-phone] .railSlot {
+  display: block;
+  margin: var(--space-xs) max(var(--space-xs), env(safe-area-inset-right)) 0
+    max(var(--space-xs), env(safe-area-inset-left));
+}
+.page[data-phone] .railSlot:empty {
+  display: none;
+}
+.chapterNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
 }

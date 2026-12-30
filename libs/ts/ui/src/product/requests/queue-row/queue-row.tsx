@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
+import { ToolBadge } from "../../../brand/vendor-mark";
 import { Button } from "../../../primitives/button";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
@@ -15,7 +17,7 @@ import {
 import { partClassName } from "../../../styles/part-class-name";
 import { KindMark, type ActivityKind, type KindActor } from "../kind-mark";
 import { personInitials } from "../../shared/person-initials";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, ChevronRight } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { useQueuePreview } from "./queue-preview";
 import css from "./queue-row.module.css";
@@ -37,6 +39,13 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   actor: KindActor;
   phone?: boolean;
   variant?: "compact";
+  unread?: boolean;
+  /** Numeric wait age in minutes; waits under 24h hide unless showAge is on. */
+  minutes?: number;
+  space?: string;
+  showSpace?: boolean;
+  showKind?: boolean;
+  showAge?: boolean;
 };
 
 const activityKindKeys = {
@@ -55,6 +64,8 @@ const activityKindKeys = {
   Security: "ui.requests.activityKind.security",
 } as const satisfies Record<ActivityKind, string>;
 
+const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
 export function QueueRow({
   id,
   kind,
@@ -72,40 +83,133 @@ export function QueueRow({
   actor,
   phone,
   variant,
+  unread,
+  minutes,
+  space,
+  showSpace,
+  showKind,
+  showAge,
   className,
   render,
   ...props
 }: QueueRowProps) {
   const t = useTranslations();
+  const fmt = useFormats();
   const original = useRef<HTMLSpanElement>(null);
   const preview = useQueuePreview(
     original,
     words,
-    phone || variant ? undefined : waitingWords,
+    variant === "compact" ? undefined : waitingWords,
   );
+  const showWait =
+    variant === "compact"
+      ? Boolean(showAge) || minutes === undefined || minutes >= 1440
+      : true;
+  const shownWhen =
+    variant === "compact" && minutes !== undefined && minutes >= 1440
+      ? fmt.age(minutes, "words")
+      : when;
+  const tileLetter = actor.initial ?? Array.from(actor.name.trim())[0] ?? "";
   const content =
     variant === "compact" ? (
       <>
-        {actor.type === "person" ? (
-          <Avatar size="sm" aria-hidden="true">
-            <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
-          </Avatar>
-        ) : (
-          <Tile
-            size="sm"
-            tone="tint-1"
-            letter={Array.from(actor.name)[0] ?? ""}
-            aria-hidden="true"
-          />
-        )}
-        <span className={css.indexInside}>
-          <strong className={css.indexWords} dir="auto">
-            {isolateValues(words)}
-          </strong>
-          <span className={css.indexAttribution}>{detail}</span>
+        {unread && <span className={css.unreadDot} aria-hidden="true" />}
+        <span className={css.compactMark} aria-hidden="true">
+          {actor.type === "person" ? (
+            <Avatar size="md" className={css.compactTile}>
+              <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
+            </Avatar>
+          ) : (
+            <Tile
+              size="md"
+              tone={tones[actor.tint ?? 1]}
+              letter={tileLetter}
+              className={css.compactTile}
+            />
+          )}
+          {actor.type !== "person" && actor.harness && (
+            <ToolBadge
+              vendor={actor.harness}
+              className={css.compactToolBadge}
+              glyphClassName={css.compactToolGlyph}
+            />
+          )}
         </span>
-        <span className={css.indexAge}>
-          <bdi>{when}</bdi>
+        <span className={css.indexInside}>
+          <span
+            className={css.wordPreview}
+            data-shortened={preview ? "" : undefined}
+          >
+            <strong className={css.indexWords} dir="auto" ref={original}>
+              {isolateValues(words)}
+            </strong>
+            {phone && actor.name && (
+              <VisuallyHidden> · {actor.name}</VisuallyHidden>
+            )}
+            {preview && (
+              <strong
+                className={css.shortenedWords}
+                dir="auto"
+                aria-hidden="true"
+              >
+                {isolateValues(preview)}
+              </strong>
+            )}
+          </span>
+          {(!phone ||
+            detailError ||
+            outcomeCue ||
+            (showSpace && space) ||
+            showKind ||
+            showAge) && (
+            <span
+              className={css.indexAttribution}
+              data-error={detailError || undefined}
+              role={detailError ? "alert" : undefined}
+            >
+              {detailError && <Icon icon={CircleAlert} />}
+              {(!phone || detailError || outcomeCue) && <span>{detail}</span>}
+              {showSpace && space && (
+                <span className={css.quietSuffix}>
+                  {(!phone || detailError || outcomeCue) && " · "}
+                  <bdi>{space}</bdi>
+                </span>
+              )}
+              {phone && showKind && (
+                <span className={css.quietSuffix}>
+                  {(detailError || outcomeCue || (showSpace && space)) && " · "}
+                  {t(activityKindKeys[kind])}
+                </span>
+              )}
+              {phone && showAge && shownWhen && (
+                <span className={css.quietSuffix}>
+                  {(detailError ||
+                    outcomeCue ||
+                    (showSpace && space) ||
+                    showKind) &&
+                    " · "}
+                  <bdi>{shownWhen}</bdi>
+                </span>
+              )}
+            </span>
+          )}
+        </span>
+        <span className={css.compactEnd}>
+          {!phone && showKind && (
+            <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
+          )}
+          {showWait && shownWhen && !(phone && showAge) && (
+            <span className={css.indexAge}>
+              <bdi>{shownWhen}</bdi>
+            </span>
+          )}
+          {phone && (
+            <Icon
+              icon={ChevronRight}
+              size="sm"
+              className={css.compactChevron}
+            />
+          )}
         </span>
       </>
     ) : (
@@ -130,6 +234,9 @@ export function QueueRow({
             <strong className={css.indexWords} dir="auto" ref={original}>
               {isolateValues(words)}
             </strong>
+            {phone && actor.name && (
+              <VisuallyHidden> · {actor.name}</VisuallyHidden>
+            )}
             {preview && (
               <strong
                 className={css.shortenedWords}
@@ -170,6 +277,7 @@ export function QueueRow({
         "data-queue-entry": "",
         "data-has-undo": onUndo ? "" : undefined,
         "data-phone": phone || undefined,
+        "data-unread": unread || undefined,
         "data-variant": variant,
         children: (
           <>

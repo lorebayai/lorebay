@@ -46,9 +46,12 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         Command::Erase {
             space,
             entry,
+            proposal,
             name,
             yes,
-        } => super::knowledge_erase::erase(store, (space, entry), name, (yes, mode)).await,
+        } => {
+            super::knowledge_erase::erase(store, (space, entry, proposal), name, (yes, mode)).await
+        }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
         Command::Health { .. }
         | Command::NotMe { .. }
@@ -612,6 +615,12 @@ async fn decline_proposal(
     (reason, duplicate_of, text): (Option<DeclineReason>, Option<String>, Option<String>),
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP).await?;
+    let duplicate_of = match duplicate_of {
+        Some(value) => Some(
+            records::same_space_item(&space, &value, RecordKind::Entry, "--duplicate-of").await?,
+        ),
+        None => None,
+    };
     let mut body = json!({"hash":hash});
     for (field, value) in [
         ("reason", reason.map(|r| r.as_str().to_owned())),

@@ -89,7 +89,9 @@ function returnedSponsorAsk(
         ? t("web.tasks.taskReview.copyPromptForAgent", { agent })
         : t("web.tasks.taskReview.copyPromptToContinue"),
       text,
-      hint: t("web.tasks.taskPage.pasteInAgentChat"),
+      hint: agent
+        ? t("web.tasks.taskPage.pasteInNamedAgentChat", { agent })
+        : t("web.tasks.taskPage.pasteInAgentChat"),
     },
   };
 }
@@ -154,6 +156,7 @@ export interface CompletedReviewProjection {
     | "verdictDeclineReason"
     | "verdictDeclineOfKey"
     | "noReviewerReason"
+    | "settledAge"
   >;
   verdictReason?: string;
   ask?: Ask;
@@ -307,6 +310,7 @@ export function projectCompletedReview(
         why: standing
           ? `${standing.words} · ${day(standing.at, clock)}`
           : (reviewWords ?? t("web.tasks.taskReview.acceptedOn", { date: on })),
+        settledAge: age(standing?.at ?? finishedAt, clock),
         ...provenance,
         verdictState: standing ? "accepted" : undefined,
         verdictOwnParty: standing?.own_party,
@@ -347,6 +351,7 @@ export function projectCompletedReview(
               .filter(Boolean)
               .join(" · ")
           : [tagLabel, reviewWords, when].filter(Boolean).join(" · "),
+        settledAge: age(standing?.at ?? finishedAt, clock),
         ...provenance,
         verdictState: standing ? "changes_requested" : undefined,
         verdictTag: standing ? tagLabel : undefined,
@@ -378,6 +383,7 @@ export function projectCompletedReview(
             [declineLabel, t("web.tasks.taskReview.declinedOn", { date: on })]
               .filter(Boolean)
               .join(" · ")),
+        settledAge: age(standing?.at ?? finishedAt, clock),
         ...provenance,
         verdictState: standing ? "declined" : undefined,
         verdictDeclineCode: standing?.decline_reason ?? undefined,
@@ -400,8 +406,7 @@ export function projectCompletedReview(
             name: firstName(waiter.name),
           })
         : t("web.tasks.taskReview.waitingForReviewer");
-    const firstOpen = result?.open[0]?.text.trim();
-    const askText = firstOpen || result?.headline?.trim() || task.title;
+    const askText = result?.headline?.trim() || "";
     return {
       attempt,
       version,
@@ -443,7 +448,6 @@ export function projectCompletedReview(
         why: [
           waiterText,
           waitAge && t("web.tasks.taskReview.ageAgo", { age: waitAge }),
-          reviewWords,
         ]
           .filter(Boolean)
           .join(" · "),

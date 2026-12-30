@@ -64,13 +64,13 @@ pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
-pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
+pub(in crate::domain) use pursuit::{refresh_goals, refresh_request_goals, refresh_task_goals};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(in crate::domain) use requests::reopen as reopen_goal_request;
 pub use rounds::{add_round, read_round};
-pub(super) use spend::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE};
+pub(super) use spend::AMOUNT_PRECISION;
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
-pub(in crate::domain) use spend::{SpendSource, record_task_spend};
+pub(in crate::domain) use spend::{SpendSource, finish_task_spend, record_task_spend};
 pub use spend_words::amount as spend_amount;
 pub use verifying::join_goal;
 pub(super) use words::{
@@ -107,7 +107,9 @@ mod draft_serde;
 mod findings;
 mod finish;
 mod health;
+mod health_inputs;
 mod health_job;
+mod health_reads;
 mod input;
 mod not_me;
 mod not_me_change;
@@ -966,10 +968,10 @@ pub struct GoalSpend {
     pub other_units: Vec<GoalSpendWords>,
     /// The attributed figures underlying the reported spending.
     pub figures: Vec<GoalSpendFigure>,
-    /// Whether the figures cover all spending, or null when unknown.
+    /// Whether the pursuer and agents on older Working tasks have fresh budget-unit reports; null without a budget.
     #[schema(required = true)]
     pub coverage: Option<bool>,
-    /// Agents whose spending reports have stopped, with their last figures.
+    /// Agents missing from coverage who previously reported in the budget unit, with their last figures.
     pub stopped: Vec<GoalStoppedSpend>,
     /// The stated spending bounds and how to stop, or null.
     #[schema(required = true)]

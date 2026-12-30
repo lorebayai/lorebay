@@ -231,7 +231,7 @@
     "pageSearch": "Move focus to the page’s search",
     "files": "Step through files",
     "compare": "Flip between versions",
-    "answer": "Pick an option; Enter sends it",
+    "answer": "Choose an answer (Undo for 10 seconds)",
     "help": "List these shortcuts",
     "closePanel": "Close a side panel, a menu or search"
   },
@@ -250,7 +250,8 @@
     "help": "Help",
     "pluginCommands": "Plugin commands",
     "activeBrowsers": "{count, plural, one {# active browser} other {# active browsers}}",
-    "notificationSummary": "{requestEnabled, select, true {Waiting on you} other {Request emails off}} · {digestFrequency, select, off {Summary email off} weekly {weekly summary email at {time}} other {daily summary email at {time}}}"
+    "agentsWaiting": "{count, plural, one {# waiting on you} other {# waiting on you}}",
+    "notificationSummary": "{requestEnabled, select, true {Requests} other {Requests off}} · {digestFrequency, select, off {Summary email off} weekly {Weekly {time}} other {Daily {time}}}"
   },
   "pinUndo": {
     "undo": "Undo",
@@ -272,5 +273,19 @@
   },
   "agentPanelError": {
     "title": "This agent didn’t load"
+  },
+  "passesOn": {
+    "heading": "Passes on",
+    "alsoEndsHeading": "Also ends",
+    "canReadNow": "{name} (can read it now)",
+    "privateSpaceLabel": "Private space: {name}",
+    "requests": "{count, plural, one {# request} other {# requests}}",
+    "hiddenSpaces": "{count, plural, one {# private space} other {# private spaces}}",
+    "hiddenGoals": "{count, plural, one {# private goal} other {# private goals}}",
+    "hiddenRequests": "{count, plural, one {# private request} other {# private requests}}",
+    "toYou": "You",
+    "toAnOwner": "to an Owner",
+    "toSomeoneElse": "to someone else",
+    "showMore": "{count, plural, one {Show # more} other {Show # more}}"
   }
 }

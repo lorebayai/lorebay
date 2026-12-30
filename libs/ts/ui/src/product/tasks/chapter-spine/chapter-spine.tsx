@@ -368,6 +368,14 @@ function Down({ chapters }: Pick<ChapterSpineProps, "chapters">) {
                     </strong>
                   </>
                 )}
+                {state === "failed" && (
+                  <>
+                    <span className={styles.nowSeparator}> </span>
+                    <strong className={styles.failedLabel}>
+                      {t("ui.tasks.chapterSpine.failed")}
+                    </strong>
+                  </>
+                )}
               </p>
               <span className={styles.date}>{when}</span>
               {(counts || event || (timing && state === "live")) && (

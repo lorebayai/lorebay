@@ -25,6 +25,8 @@ import type { LiveViewAddress, Open } from "./address";
 export { useMedia } from "@lorebay/ui/goal-live-road";
 export type { Open } from "./address";
 
+export type OpenGoalPanel = (target: Open, origin?: HTMLElement) => void;
+
 export type Answer = Decision & {
   scope: GoalDecisionScope;
   requestId: string;

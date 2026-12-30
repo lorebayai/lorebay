@@ -578,9 +578,15 @@ export function stateRequests(
   later: boolean,
 ): readonly Request[] {
   const base = dataset(worst || state === "worst-case");
-  if (["empty", "first-run", "all-empty", "no-access"].includes(state))
+  if (
+    ["empty", "empty-resolved", "first-run", "all-empty", "no-access"].includes(
+      state,
+    )
+  )
     return [];
   if (state === "one-question") return base.filter(({ id }) => id === "R-31");
+  if (state === "two-questions")
+    return base.filter(({ id }) => id === "R-31" || id === "R-32");
   if (state === "folds" || state === "newcomer")
     return [
       {
@@ -715,7 +721,8 @@ const allServerResolved: Resolved = {
 };
 
 export function stateResolved(state: string): readonly Resolved[] {
-  if (["first-run", "all-empty", "no-access"].includes(state)) return [];
+  if (["empty", "first-run", "all-empty", "no-access"].includes(state))
+    return [];
   if (state === "all-server") return [...resolvedToday, allServerResolved];
   if (state === "not-me-effects")
     return resolvedToday.map((entry) =>
@@ -1388,6 +1395,7 @@ export function inboxPreset(state: string) {
     )[state] ?? "R-31";
   const receipt = [
     "resolved",
+    "relayed",
     "receipt",
     "taken-back",
     "not-me-effects",
@@ -1500,6 +1508,7 @@ export const askedByYou: readonly PeopleRequest[] = [
 type BaseInboxState =
   | "default"
   | "one-question"
+  | "two-questions"
   | "held"
   | "undo-offline"
   | "undo-late"
@@ -1514,6 +1523,7 @@ type BaseInboxState =
   | "filtered"
   | "no-results"
   | "empty"
+  | "empty-resolved"
   | "first-run"
   | "decision"
   | "result-review"
@@ -1523,6 +1533,8 @@ type BaseInboxState =
   | "already-holds"
   | "pick-error"
   | "resolved"
+  | "relayed"
+  | "relayed-empty"
   | "receipt"
   | "taken-back"
   | "not-me-effects"

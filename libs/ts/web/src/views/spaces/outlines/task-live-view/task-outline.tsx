@@ -2,51 +2,31 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
 import {
   GoalOutline,
   type Chapter,
+  type GoalOutlineProps,
+  type LiveNowStep,
+  type LiveQuietState,
+  type LiveStep,
   type RoadActor,
-  type ShelfFile,
-  type TaskOutlineProps,
 } from "@lorebay/ui/goal-live-road";
-import { ManualCopy } from "@lorebay/ui/manual-copy";
-import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
-import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import {
-  ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  FileText,
-  FolderOpen,
-  MessageSquarePlus,
-  StickyNote,
-} from "lucide-react";
-import { useRef, useState } from "react";
-import { copyText } from "../../../../shell/copy-text";
+import { ChevronRight, CircleCheck, CircleDashed, CircleX } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
-import { fileDownload } from "../../tasks/task-page/file-download";
-import { OutlineActionMenu, OutlineCardMenu } from "../outline-menu";
-import { ChapterBody, recordSelection } from "./chapter-body";
-import { fileAtVersion, resolveFileLinks } from "./files-panel";
+import { PromptCopyAction } from "../../prompt-copy-action";
+import { ChecksFold } from "../../tasks/task-page/checks-fold";
+import { checkedWords } from "../../tasks/task-page/use-task";
+import { TaskFold } from "../../tasks/tasks-list/task-fold";
+import { ChapterBody } from "./chapter-body";
 import {
   checkpointTally,
-  childStatusLabel,
-  evidenceFile,
-  isolateText,
   isStopped,
   type TaskLiveChapter,
-  type TaskLiveChild,
-  type TaskLiveFile,
-  type TaskLiveRecord,
   type TaskLiveScene,
 } from "./model";
-import { TaskNow, TaskShelf, type OpenTaskRecord } from "./task-now";
-import { useTaskLiveLookup } from "./task-panel";
+import { TaskShelf, type OpenTaskRecord } from "./task-now";
 import css from "./task-live-view.module.css";
 
 export function TaskOutline({
@@ -61,13 +41,11 @@ export function TaskOutline({
   onChapter,
   onOpenChapter,
   order,
-  onOrderChange,
   more,
-  spaceId,
-  webBase = "",
-  navigation,
-  onNavigate,
-  onCopyLink,
+  lead,
+  questions = 0,
+  quietPrompt,
+  askSponsor,
 }: {
   scene: TaskLiveScene;
   chapters: readonly Chapter[];
@@ -79,520 +57,133 @@ export function TaskOutline({
   atEarlier: boolean;
   onChapter: (id?: string) => void;
   onOpenChapter: (id?: string) => void;
+  lead?: ReactNode;
+  questions?: number;
+  quietPrompt?: string;
+  askSponsor?: {
+    label: string;
+    onClick: (trigger: HTMLElement) => void;
+    receipt?: string;
+  };
   spaceId?: string;
   webBase?: string;
   navigation?: SceneNavigation["navigation"];
   onNavigate?: (href: string) => void;
   onCopyLink?: (href: string) => void;
-} & Pick<TaskOutlineProps["task"], "order" | "onOrderChange" | "more">) {
+} & Pick<GoalOutlineProps, "order" | "more">) {
   const t = useTranslations();
-  const [expanded, setExpanded] = useState(true);
-  const [manualCopy, setManualCopy] = useState<{
-    chapter: string;
-    value: string;
-    attempt: number;
-  }>();
-  const [copiedAttempt, setCopiedAttempt] = useState(0);
-  const skipChapterFocusReturn = useRef(false);
+  const [nowOpen, setNowOpen] = useState(false);
   const latest = scene.chapters.at(-1);
-  // A phone reads one chapter at a time.
-  const latestOpen =
-    phone && active ? latest?.id === active : expanded || latest?.id === active;
+  const isTerminal = Boolean(scene.terminal || isStopped(scene));
   const anchor = latest?.records[0];
-  const { latest: latestRecords, files: fileIndex } = useTaskLiveLookup(scene);
+  const latestFile = scene.files.at(0);
+  const isQuiet = scene.status === "Quiet";
 
-  function copyChapterLink(chapter: TaskLiveChapter) {
-    const href = chapter.href;
-    if (!href) return;
-    const value = new URL(href, document.baseURI).href;
-    void copyText(value)
-      .then(
-        () => {
-          setManualCopy(undefined);
-          setCopiedAttempt((attempt) => attempt + 1);
-          onCopyLink?.(href);
-        },
-        () => {
-          setCopiedAttempt(0);
-          setManualCopy((current) => ({
-            chapter: chapter.id,
-            value,
-            attempt: (current?.attempt ?? 0) + 1,
-          }));
-        },
-      )
-      .catch(() => {});
-  }
-
-  function renderManualCopy(chapterId: string) {
-    if (manualCopy?.chapter !== chapterId) return null;
-    return (
-      <ManualCopy
-        key={manualCopy.attempt}
-        label={t("web.outlines.menu.chapterLinkManual")}
-        value={manualCopy.value}
-      />
-    );
-  }
-
-  function recordMenu(record: TaskLiveRecord) {
-    if (!phone) return undefined;
-    const test = scene.tested.find(
-      ({ id }) => id === (record.testId ?? record.id),
-    );
-    const request = scene.requests.find(({ id }) => id === record.id);
-    const related = record.linkTo
-      ? latestRecords.get(record.linkTo)
-      : undefined;
-    const files = [
-      ...new Map(
-        [
-          ...(record.fileId
-            ? [fileIndex.get(record.fileId)].filter(
-                (file): file is TaskLiveFile => Boolean(file),
-              )
-            : []),
-          ...[evidenceFile(fileIndex, test, test?.evidence)].filter(
-            (file): file is TaskLiveFile => Boolean(file),
-          ),
-        ].map((file) => [
-          file.id,
-          fileAtVersion(
-            file,
-            record.kind === "file" ? record.revision : undefined,
-          ),
-        ]),
-      ).values(),
-    ];
-    const canSuggest =
-      scene.canSuggest && !scene.terminal && record.kind !== "break";
-    return (
-      <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", {
-          title: isolateText(record.title),
-        })}
-        title={record.title}
-        context={[record.actor, record.when].filter(Boolean).join(" · ")}
-      >
-        {(getOrigin) => (
-          <>
-            <PhoneSheetAction
-              icon={FileText}
-              onClick={() => {
-                open(recordSelection(record), getOrigin());
-              }}
-            >
-              {t("web.outlines.menu.openRecord")}
-            </PhoneSheetAction>
-            {canSuggest && (
-              <PhoneSheetAction
-                icon={MessageSquarePlus}
-                onClick={() => {
-                  open(
-                    {
-                      kind: "suggest",
-                      id: record.id,
-                      revision: record.revision,
-                    },
-                    getOrigin(),
-                  );
-                }}
-              >
-                {t("web.outlines.menu.suggestTo", {
-                  agent: isolateText(scene.agent),
-                })}
-              </PhoneSheetAction>
-            )}
-            {files.map((file) => (
-              <PhoneSheetAction
-                key={file.id}
-                icon={FileText}
-                onClick={() => {
-                  open(
-                    { kind: "file", id: file.id, version: file.version },
-                    getOrigin(),
-                  );
-                }}
-              >
-                {t("web.outlines.menu.openNamed", {
-                  title: isolateText(file.title),
-                })}
-              </PhoneSheetAction>
-            ))}
-            {related && (
-              <PhoneSheetAction
-                icon={ArrowUpRight}
-                onClick={() => {
-                  open(recordSelection(related.record), getOrigin());
-                }}
-              >
-                {t("web.outlines.menu.openNamed", {
-                  title: isolateText(related.record.title),
-                })}
-              </PhoneSheetAction>
-            )}
-            {record.keyHref && onNavigate && (
-              <PhoneSheetAction
-                icon={ExternalLink}
-                onClick={() => {
-                  if (record.keyHref) onNavigate(record.keyHref);
-                }}
-              >
-                {t("web.outlines.menu.openRequest")}
-              </PhoneSheetAction>
-            )}
-            {!record.keyHref && request && (
-              <PhoneSheetAction
-                icon={ArrowUpRight}
-                onClick={() => {
-                  open({ kind: "request", id: request.id }, getOrigin());
-                }}
-              >
-                {t("web.outlines.menu.openRequest")}
-              </PhoneSheetAction>
-            )}
-          </>
-        )}
-      </OutlineActionMenu>
-    );
-  }
-
-  function childMenu(child: TaskLiveChild) {
-    if (!phone) return undefined;
-    return (
-      <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", {
-          title: isolateText(child.title),
-        })}
-        title={child.title}
-        context={[child.actor, childStatusLabel(t, child)]
-          .filter(Boolean)
-          .join(" · ")}
-      >
-        {(getOrigin) => (
-          <>
-            <PhoneSheetAction
-              icon={FileText}
-              onClick={() => {
-                open({ kind: "child", id: child.id }, getOrigin());
-              }}
-            >
-              {t("web.outlines.menu.openDetails")}
-            </PhoneSheetAction>
-            {child.href && onNavigate && (
-              <PhoneSheetAction
-                icon={ExternalLink}
-                onClick={() => {
-                  if (child.href) onNavigate(child.href);
-                }}
-              >
-                {t("web.outlines.menu.openLiveView")}
-              </PhoneSheetAction>
-            )}
-          </>
-        )}
-      </OutlineActionMenu>
-    );
-  }
-
-  function fileMenu(shelfFile: ShelfFile) {
-    if (!phone) return undefined;
-    const file = fileIndex.get(shelfFile.id);
-    if (!file) return undefined;
-    const links =
-      navigation && spaceId
-        ? resolveFileLinks(file, webBase, navigation, spaceId)
-        : undefined;
-    const download = file.url ? undefined : fileDownload(file);
-    return (
-      <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", {
-          title: isolateText(file.title),
-        })}
-        title={file.title}
-        context={file.summary || undefined}
-      >
-        {(getOrigin) => (
-          <>
-            <PhoneSheetAction
-              icon={FileText}
-              onClick={() => {
-                open({ kind: "file", id: file.id }, getOrigin());
-              }}
-            >
-              {t("web.outlines.menu.openDetails")}
-            </PhoneSheetAction>
-            {scene.version && (
-              <PhoneSheetAction
-                icon={ArrowUpRight}
-                onClick={() => {
-                  open({ kind: "result" }, getOrigin());
-                }}
-              >
-                {t("web.outlines.menu.viewResult")}
-              </PhoneSheetAction>
-            )}
-            <PhoneSheetAction
-              icon={FolderOpen}
-              onClick={() => {
-                open({ kind: "files" }, getOrigin());
-              }}
-            >
-              {t("web.outlines.menu.latestFiles")}
-            </PhoneSheetAction>
-            {links?.routeHref && onNavigate && (
-              <PhoneSheetAction
-                icon={ExternalLink}
-                onClick={() => {
-                  if (links.routeHref) onNavigate(links.routeHref);
-                }}
-              >
-                {t("web.outlines.menu.openFileLink")}
-              </PhoneSheetAction>
-            )}
-            {!links?.routeHref && links?.sourceHref && (
-              <PhoneSheetAction
-                icon={ExternalLink}
-                onClick={() => {
-                  if (links.sourceHref)
-                    window.open(
-                      links.sourceHref,
-                      "_blank",
-                      "noopener,noreferrer",
-                    );
-                }}
-              >
-                {t("web.outlines.menu.openFileLink")}
-              </PhoneSheetAction>
-            )}
-            {download && (
-              <PhoneSheetAction icon={Download} onClick={download}>
-                {t("web.outlines.menu.download")}
-              </PhoneSheetAction>
-            )}
-          </>
-        )}
-      </OutlineActionMenu>
-    );
-  }
-
-  function chapterMenu(chapter: TaskLiveChapter) {
-    if (!phone) return undefined;
+  const chapterActions = (chapter: TaskLiveChapter) => {
     const index = scene.chapters.findIndex(({ id }) => id === chapter.id);
     const previous = index > 0 ? scene.chapters[index - 1] : undefined;
-    const next = scene.chapters[index + 1];
-    const isLatest = chapter.id === latest?.id;
-    const isOpen = isLatest ? latestOpen : active === chapter.id;
-    const chapterAnchor = chapter.records.find(({ kind }) => kind !== "break");
+    const next =
+      index >= 0 && index < scene.chapters.length - 1
+        ? scene.chapters[index + 1]
+        : undefined;
     return (
-      <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", {
-          title: isolateText(chapter.title),
-        })}
-        title={chapter.title}
-        context={[chapter.time, checkpointTally(t, chapter)]
-          .filter(Boolean)
-          .join(" · ")}
-        skipFocusReturn={() => {
-          if (!skipChapterFocusReturn.current) return false;
-          skipChapterFocusReturn.current = false;
-          return true;
-        }}
-      >
-        {(getOrigin) => (
-          <>
-            <PhoneSheetAction
-              icon={FileText}
-              onClick={() => {
-                open({ kind: "chapter", id: chapter.id }, getOrigin());
-              }}
-            >
-              {t("web.outlines.menu.openChapter")}
-            </PhoneSheetAction>
-            <PhoneSheetAction
-              icon={isOpen ? EyeOff : Eye}
-              onClick={() => {
-                if (isLatest) {
-                  if (active === chapter.id || !latestOpen)
-                    onChapter(undefined);
-                  setExpanded(!latestOpen);
-                } else {
-                  onChapter(isOpen ? undefined : chapter.id);
-                }
-              }}
-            >
-              {t(
-                isOpen
-                  ? "web.outlines.menu.hideRecords"
-                  : "web.outlines.menu.showRecords",
-              )}
-            </PhoneSheetAction>
-            {previous && (
-              <PhoneSheetAction
-                icon={ChevronLeft}
-                onClick={() => {
-                  skipChapterFocusReturn.current = true;
-                  onOpenChapter(previous.id);
-                }}
-              >
-                {t("web.outlines.menu.previousChapter")}
-              </PhoneSheetAction>
-            )}
-            {next && (
-              <PhoneSheetAction
-                icon={ChevronRight}
-                onClick={() => {
-                  skipChapterFocusReturn.current = true;
-                  if (next.id === latest?.id) {
-                    setExpanded(true);
-                    onOpenChapter(undefined);
-                  } else {
-                    onOpenChapter(next.id);
-                  }
-                }}
-              >
-                {t("web.outlines.menu.nextChapter")}
-              </PhoneSheetAction>
-            )}
-            {chapter.href && (
-              <PhoneSheetAction
-                icon={Copy}
-                onClick={() => {
-                  copyChapterLink(chapter);
-                }}
-              >
-                {t("web.outlines.menu.copyLink")}
-              </PhoneSheetAction>
-            )}
-            {chapter.notes.length > 0 && (
-              <PhoneSheetAction
-                icon={StickyNote}
-                onClick={() => {
-                  open({ kind: "notes", id: chapter.id }, getOrigin());
-                }}
-              >
-                {t("web.outlines.menu.notes", { count: chapter.notes.length })}
-              </PhoneSheetAction>
-            )}
-            {scene.canSuggest && !isStopped(scene) && chapterAnchor && (
-              <PhoneSheetAction
-                icon={MessageSquarePlus}
-                onClick={() => {
-                  open(
-                    {
-                      kind: "suggest",
-                      id: chapterAnchor.id,
-                      revision: chapterAnchor.revision,
-                    },
-                    getOrigin(),
-                  );
-                }}
-              >
-                {t("web.outlines.menu.suggestTo", {
-                  agent: isolateText(scene.agent),
-                })}
-              </PhoneSheetAction>
-            )}
-            {scene.files.length > 0 && (
-              <PhoneSheetAction
-                icon={FolderOpen}
-                onClick={() => {
-                  open({ kind: "files" }, getOrigin());
-                }}
-              >
-                {t("web.outlines.menu.latestFiles")}
-              </PhoneSheetAction>
-            )}
-          </>
-        )}
-      </OutlineActionMenu>
-    );
-  }
-
-  const chapterBody = (chapter: TaskLiveChapter) => (
-    <ChapterBody
-      chapter={chapter}
-      actor={actor}
-      open={open}
-      recordAction={phone ? recordMenu : undefined}
-      childAction={phone ? childMenu : undefined}
-      childrenAtChapter={scene.children.filter(
-        ({ chapter: id }) => id === chapter.id,
-      )}
-    />
-  );
-
-  const proposalMenu =
-    phone && scene.proposal ? (
-      <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", {
-          title: isolateText(scene.proposal.title),
-        })}
-        title={scene.proposal.title}
-        context={scene.proposal.target}
-      >
-        {(getOrigin) => (
-          <PhoneSheetAction
-            icon={FileText}
+      <div className={css.chapterNav}>
+        <Button
+          variant="ghost"
+          size={phone ? "touch" : "page-action"}
+          onClick={() => {
+            open({ kind: "chapter", id: chapter.id });
+          }}
+        >
+          {t("web.outlines.menu.openChapter")}
+        </Button>
+        {previous && (
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "page-action"}
             onClick={() => {
-              open({ kind: "proposal" }, getOrigin());
+              onOpenChapter(previous.id);
             }}
           >
-            {t("web.outlines.menu.reviewProposal")}
-          </PhoneSheetAction>
+            {t("web.outlines.menu.previousChapter")}
+          </Button>
         )}
-      </OutlineActionMenu>
-    ) : undefined;
-
-  return (
-    <>
-      <VisuallyHidden role="status">
-        {copiedAttempt > 0 ? (
-          <span key={copiedAttempt}>{t("web.outlines.menu.copied")}</span>
-        ) : null}
-      </VisuallyHidden>
-      <GoalOutline
-        task={{
-          chapters,
-          active:
-            active && active !== latest?.id && byId.has(active)
-              ? active
-              : undefined,
-          atEarlier,
-          phone,
-          onChapter,
-          order,
-          onOrderChange,
-          more,
-          chapterAction: phone
-            ? (chapter) => {
-                const record = byId.get(chapter.id);
-                return record && chapterMenu(record);
+        {next && (
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "page-action"}
+            onClick={() => {
+              if (!isTerminal && next.id === latest?.id) {
+                setNowOpen(true);
+                onOpenChapter(undefined);
+                return;
               }
+              onOpenChapter(next.id);
+            }}
+          >
+            {t("web.outlines.menu.nextChapter")}
+          </Button>
+        )}
+      </div>
+    );
+  };
+
+  const chapterBody = (chapter: TaskLiveChapter) => (
+    <>
+      <ChapterBody
+        chapter={chapter}
+        actor={actor}
+        open={open}
+        childrenAtChapter={scene.children.filter(
+          ({ chapter: id }) => id === chapter.id,
+        )}
+      />
+      {phone && chapterActions(chapter)}
+    </>
+  );
+
+  const latestHasFailure = Boolean(
+    latest &&
+    (latest.failed ||
+      chapters.find(({ id }) => id === latest.id)?.hasFailure ||
+      scene.children.some(
+        (child) => child.chapter === latest.id && child.status === "Failed",
+      )),
+  );
+
+  const nowStep: LiveNowStep | undefined =
+    latest && !isTerminal
+      ? {
+          id: latest.id,
+          title: latest.title,
+          failed: latestHasFailure,
+          progress: scene.steps,
+          age: scene.liveAge
+            ? t("web.outlines.live.ageAgo", { age: scene.liveAge })
             : undefined,
-          chapterFooter: (chapter) => renderManualCopy(chapter.id),
-          current: latest && (
+          file:
+            !phone && latestFile
+              ? {
+                  name: latestFile.title,
+                  actionLabel: t("web.outlines.live.openAction"),
+                  onOpen: () => {
+                    open({
+                      kind: "file",
+                      id: latestFile.id,
+                      version: latestFile.version,
+                    });
+                  },
+                }
+              : undefined,
+          open: nowOpen || active === latest.id,
+          onOpenChange: (next) => {
+            setNowOpen(next);
+            if (!next && active === latest.id) onChapter(undefined);
+          },
+          body: (
             <>
-              <OutlineCardMenu menu={phone ? chapterMenu(latest) : undefined}>
-                <TaskNow
-                  scene={scene}
-                  chapter={latest}
-                  actor={actor}
-                  open={open}
-                  recordAction={phone ? recordMenu : undefined}
-                  onDetail={() => {
-                    // On a phone, opening the latest closes the earlier one.
-                    if (active === latest.id || (phone && !latestOpen))
-                      onChapter(undefined);
-                    setExpanded(!latestOpen);
-                  }}
-                  incoming={false}
-                  outline
-                />
-              </OutlineCardMenu>
-              {renderManualCopy(latest.id)}
-              {latestOpen && chapterBody(latest)}
-              {scene.canSuggest && !isStopped(scene) && anchor && (
+              {chapterBody(latest)}
+              {scene.canSuggest && anchor && (
                 <Button
                   className={css.outlineSuggest}
                   size="page-action"
@@ -612,29 +203,201 @@ export function TaskOutline({
               )}
             </>
           ),
-          renderChapter: (chapter) => {
-            const record = byId.get(chapter.id);
-            return record && chapterBody(record);
-          },
-          tally: (chapter) => {
-            const record = byId.get(chapter.id);
-            return record
-              ? checkpointTally(t, record) ||
-                  t("web.outlines.task.noRecordsYet")
-              : "";
-          },
-          shelf: (
-            <TaskShelf
-              scene={scene}
-              actor={actor(scene.agent)}
-              open={open}
-              outline
-              fileAction={phone ? fileMenu : undefined}
-              proposalAction={proposalMenu}
-            />
-          ),
-        }}
-      />
+        }
+      : undefined;
+
+  const doneChapters = isTerminal ? chapters : chapters.slice(0, -1);
+  const orderedDone =
+    order?.value === "oldest" ? doneChapters : [...doneChapters].reverse();
+  const doneSteps: LiveStep[] = orderedDone.map((chapter) => {
+    const record = byId.get(chapter.id);
+    return {
+      id: chapter.id,
+      title: chapter.name,
+      age: chapter.dates,
+      failed:
+        Boolean(record?.failed || chapter.hasFailure) ||
+        (scene.terminal === "failed" && chapter.id === latest?.id),
+      open: active === chapter.id,
+      onOpenChange: (next) => {
+        onChapter(next ? chapter.id : undefined);
+      },
+      body: record ? (
+        <>
+          {chapterBody(record)}
+          <p className={css.muted}>
+            {checkpointTally(t, record) || t("web.outlines.task.noRecordsYet")}
+          </p>
+        </>
+      ) : null,
+    };
+  });
+
+  const checksStates = scene.tested.map((item) =>
+    item.state === "claimed" ? ("says" as const) : item.state,
+  );
+  const showFilesFold = !phone && scene.files.length > 0;
+  const hasFolds =
+    scene.tested.length > 0 ||
+    showFilesFold ||
+    Boolean(scene.proposal) ||
+    questions > 0;
+  const folds = hasFolds ? (
+    <>
+      {scene.tested.length > 0 && (
+        <ChecksFold
+          states={checksStates}
+          summary={checkedWords(scene.tested, t)}
+        >
+          <ul className={css.checkList}>
+            {scene.tested.map((item) => (
+              <li key={item.id} className={css.checkItem}>
+                <Button
+                  className={css.checkRow}
+                  variant="ghost"
+                  size={phone ? "touch" : "md"}
+                  onClick={() => {
+                    open({ kind: "result" });
+                  }}
+                >
+                  <span className={css.checkRowContent}>
+                    <Icon
+                      icon={
+                        item.state === "passed"
+                          ? CircleCheck
+                          : item.state === "failed"
+                            ? CircleX
+                            : CircleDashed
+                      }
+                      className={
+                        item.state === "passed"
+                          ? css.checkIconPassed
+                          : item.state === "failed"
+                            ? css.checkIconFailed
+                            : css.checkIconOther
+                      }
+                    />
+                    <span className={css.checkText}>
+                      <strong>{item.title}</strong>
+                      {item.stateLine && (
+                        <span className={css.muted}>{item.stateLine}</span>
+                      )}
+                    </span>
+                  </span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </ChecksFold>
+      )}
+      {questions > 0 && (
+        <Button
+          className={css.waitingLink}
+          variant="ghost"
+          size={phone ? "touch" : "md"}
+          onClick={() => {
+            open({ kind: "outstanding" });
+          }}
+        >
+          {t(
+            scene.requests.every(({ options }) => options.length > 0)
+              ? "web.outlines.live.questionsWaiting"
+              : "web.outlines.live.requestsWaiting",
+            { count: questions },
+          )}
+        </Button>
+      )}
+      {showFilesFold && (
+        <TaskFold
+          label={t("web.outlines.live.filesLabel")}
+          count={scene.files.length}
+        >
+          <TaskShelf
+            scene={scene}
+            actor={actor(scene.agent)}
+            open={open}
+            outline
+          />
+        </TaskFold>
+      )}
+      {scene.proposal && (
+        <TaskFold label={t("web.outlines.live.proposalLabel")} count={1}>
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "md"}
+            onClick={() => {
+              open({ kind: "proposal" });
+            }}
+          >
+            {scene.proposal.title}
+          </Button>
+        </TaskFold>
+      )}
     </>
+  ) : undefined;
+
+  const quietAction = quietPrompt ? (
+    <PromptCopyAction
+      text={quietPrompt}
+      label={t("web.outlines.live.copyPromptFor", { agent: scene.agent })}
+      fallbackLabel={t("web.outlines.live.copyPromptFallback")}
+      variant="primary"
+      size={phone ? "touch" : "md"}
+    />
+  ) : askSponsor ? (
+    <>
+      <Button
+        variant="primary"
+        size={phone ? "touch" : "md"}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          askSponsor.onClick(event.currentTarget);
+        }}
+      >
+        {askSponsor.label}
+      </Button>
+      {askSponsor.receipt && (
+        <small role="status" className={css.muted}>
+          {askSponsor.receipt}
+        </small>
+      )}
+    </>
+  ) : undefined;
+
+  const quiet: LiveQuietState | undefined = isQuiet
+    ? {
+        actor: { ...actor(scene.agent), harness: scene.harness },
+        title: scene.quietWords ?? t("web.outlines.live.quietFallback"),
+        quote: latest
+          ? t("web.outlines.live.agentLastWrote", {
+              agent: scene.agent,
+              headline: latest.title,
+            })
+          : "",
+        primaryAction: quietAction,
+        seeStepsLabel: t("web.outlines.live.seeSteps"),
+      }
+    : undefined;
+
+  return (
+    <GoalOutline
+      label={t("web.outlines.live.taskOutlineLabel")}
+      next={
+        scene.next
+          ? t("web.outlines.live.nextStep", { step: scene.next })
+          : undefined
+      }
+      lead={lead}
+      now={nowStep}
+      done={doneSteps}
+      order={order}
+      more={more}
+      folds={folds}
+      quiet={quiet}
+      phone={phone}
+      atEarlier={atEarlier}
+      hasSelectedChapter={Boolean(active)}
+      hasFailure={checksStates.includes("failed")}
+    />
   );
 }

@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::agent_file_links::LinkAddress;
 use super::agent_names::{agent_name, agent_names_for_caller, agent_names_for_reader};
+use super::export_build::load_export_people;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key, parse_key};
 use super::people::people_names;
@@ -471,7 +472,8 @@ pub(super) async fn load_verified_for_results<C: ConnectionTrait>(
             &owned_agents
         }
     };
-    let people = load_outcome_people(connection, tenant_id, &outcome_rows).await?;
+    let people =
+        load_outcome_people(connection, tenant_id, &outcome_rows, reader.is_none()).await?;
     build_verified_map(results, item_rows, outcome_rows, agents, &people)
 }
 
@@ -825,12 +827,17 @@ async fn load_outcome_people<C: ConnectionTrait>(
     connection: &C,
     tenant_id: &str,
     outcomes: &[outcome::Model],
+    export: bool,
 ) -> Result<HashMap<String, String>, DbErr> {
-    let mut ids: Vec<String> = outcomes
+    let raw_ids: Vec<Uuid> = outcomes
         .iter()
         .filter(|row| row.agent_id.is_none())
-        .map(|row| row.person_id.to_string())
+        .map(|row| row.person_id)
         .collect();
+    if export {
+        return load_export_people(connection, tenant_id, raw_ids).await;
+    }
+    let mut ids: Vec<String> = raw_ids.into_iter().map(|id| id.to_string()).collect();
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {

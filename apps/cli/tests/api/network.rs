@@ -993,11 +993,27 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
     assert_usage(&conflict);
     for link in [
         format!("{base}/tasks/T-1#x"),
+        format!("{}/t/9kd3mx2i", proxy.url),
         "not a link".to_owned(),
         ".".to_owned(),
     ] {
         assert_usage(&proxy.server.run(&["open", &link, "--json"]).await);
     }
+    let missing_ns = proxy.server.run(&["open", "kitchen#T-1", "--json"]).await;
+    assert_usage(&missing_ns);
+    let missing_ns_detail = serde_json::from_slice::<Value>(&missing_ns.stderr).unwrap()["detail"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        missing_ns_detail,
+        "Include the namespace before '/': use namespace/space#key, or #key with --space."
+    );
+    assert_local_open_errors(proxy, &base).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "The scenario reads the refusals' JSON.")]
+async fn assert_local_open_errors(proxy: &Proxy, base: &str) {
     let mut answers = Vec::new();
     for (link, exit, code) in [
         (format!("{base}/goals/G-1"), 4, "not_found.generic"),

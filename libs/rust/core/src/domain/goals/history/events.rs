@@ -2,7 +2,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_messages::{Catalogs, Value as MessageValue, message};
-use sea_orm::DatabaseTransaction;
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, ExprTrait, JoinType, QueryFilter,
+    QuerySelect, RelationTrait,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -14,7 +19,7 @@ use crate::domain::request_reads::waiting_notice_parts;
 use crate::entity::{
     space_goal, space_goal_finding, space_goal_period, space_goal_plan, space_goal_plan_item,
     space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
-    space_goal_update, space_person_request,
+    space_goal_update, space_person_request, space_task, space_task_result,
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository, GoalPlanRepository,
@@ -36,6 +41,8 @@ pub(in crate::domain::goals) struct Records {
     pub(in crate::domain::goals) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
     blocks: Vec<space_person_request::Model>,
+    task_failures: Vec<DateTime<FixedOffset>>,
+    result_failures: Vec<DateTime<FixedOffset>>,
 }
 
 impl Records {
@@ -84,6 +91,7 @@ impl Records {
             .build()
             .block_history_through((goal.tenant_id, goal.id), through, now)
             .await?;
+        let (task_failures, result_failures) = load_failures(tx, goal).await?;
         Ok(Self {
             plans,
             items,
@@ -95,6 +103,8 @@ impl Records {
             rounds,
             checks,
             blocks,
+            task_failures,
+            result_failures,
         })
     }
 
@@ -114,6 +124,15 @@ impl Records {
             }))
             .map(|id| id.to_string())
             .collect()
+    }
+
+    pub fn has_failure(&self, chapter: &Chapter) -> bool {
+        self.findings.iter().any(|finding| {
+            chapter.contains(finding.created_at)
+                && finding.verdict == "failed"
+                && finding.sets_state
+        }) || self.task_failures.iter().any(|at| chapter.contains(*at))
+            || self.result_failures.iter().any(|at| chapter.contains(*at))
     }
 
     pub fn closing_headline(&self, period: &space_goal_period::Model) -> Option<String> {
@@ -574,6 +593,127 @@ async fn check_numbers(
         .into_iter()
         .map(|check| (check.id, check.number))
         .collect())
+}
+
+type FailureRow = (
+    Uuid,
+    String,
+    Option<DateTime<FixedOffset>>,
+    DateTime<FixedOffset>,
+    Option<i64>,
+    Option<String>,
+    Option<DateTime<FixedOffset>>,
+    Option<DateTime<FixedOffset>>,
+);
+
+async fn load_failures(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+) -> Result<(Vec<DateTime<FixedOffset>>, Vec<DateTime<FixedOffset>>), GoalError> {
+    let join = space_task::Relation::SpaceTaskResult
+        .def()
+        .on_condition(|left, right| {
+            Condition::all()
+                .add(
+                    Expr::col((left, space_task::Column::TenantId))
+                        .equals((right.clone(), space_task_result::Column::TenantId)),
+                )
+                .add(Expr::col((right.clone(), space_task_result::Column::CheckpointId)).is_null())
+                .add(Expr::col((right, space_task_result::Column::Version)).gt(0))
+        });
+    let rows: Vec<FailureRow> = space_task::Entity::find()
+        .select_only()
+        .column(space_task::Column::Id)
+        .column(space_task::Column::State)
+        .column(space_task::Column::EndedAt)
+        .column(space_task::Column::StateChangedAt)
+        .column(space_task_result::Column::Version)
+        .column(space_task_result::Column::ReviewState)
+        .column(space_task_result::Column::ReviewChangedAt)
+        .column(space_task_result::Column::CreatedAt)
+        .join(JoinType::LeftJoin, join)
+        .filter(space_task::Column::TenantId.eq(goal.tenant_id))
+        .filter(space_task::Column::SpaceId.eq(goal.space_id))
+        .filter(space_task::Column::GoalId.eq(goal.id))
+        .filter(
+            Condition::any()
+                .add(space_task::Column::State.eq("failed"))
+                .add(space_task_result::Column::ReviewState.is_in([
+                    "accepted",
+                    "changes_requested",
+                    "declined",
+                ])),
+        )
+        .into_tuple()
+        .all(tx)
+        .await?;
+    let erased = erased_task_ids(tx, &rows).await?;
+    Ok(split_failure_times(rows, &erased))
+}
+
+async fn erased_task_ids(
+    tx: &DatabaseTransaction,
+    rows: &[FailureRow],
+) -> Result<HashSet<Uuid>, GoalError> {
+    let scopes: Vec<Scope> = rows
+        .iter()
+        .map(|row| row.0)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|id| Scope {
+            kind: ScopeKind::Record,
+            id,
+        })
+        .collect();
+    if scopes.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(covering_tombstones(tx, &scopes)
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .filter(|row| row.cause != ErasureCause::Removal)
+        .map(|row| row.scope.id)
+        .collect())
+}
+
+fn split_failure_times(
+    rows: Vec<FailureRow>,
+    erased: &HashSet<Uuid>,
+) -> (Vec<DateTime<FixedOffset>>, Vec<DateTime<FixedOffset>>) {
+    let mut max_accepted: HashMap<Uuid, i64> = HashMap::new();
+    let mut failed_tasks = HashSet::new();
+    let mut task_times = Vec::new();
+    let mut pending_results = Vec::new();
+    for (task_id, state, ended_at, changed_at, version, review, review_at, created_at) in rows {
+        if erased.contains(&task_id) {
+            continue;
+        }
+        if state == "failed" && failed_tasks.insert(task_id) {
+            task_times.push(ended_at.unwrap_or(changed_at));
+        }
+        let Some(version) = version else { continue };
+        match review.as_deref() {
+            Some("accepted") => {
+                max_accepted
+                    .entry(task_id)
+                    .and_modify(|max| *max = Ord::max(*max, version))
+                    .or_insert(version);
+            }
+            Some("changes_requested" | "declined") => {
+                if let Some(at) = review_at.or(created_at) {
+                    pending_results.push((task_id, version, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    let result_times = pending_results
+        .into_iter()
+        .filter(|(task_id, version, _)| max_accepted.get(task_id).is_none_or(|a| *a < *version))
+        .map(|(_, _, at)| at)
+        .collect();
+    (task_times, result_times)
 }
 
 fn pursuit_stop_event(

@@ -29,13 +29,68 @@
   padding: var(--space-2xs) var(--menu-item-padding);
 }
 
-.sectionLabel {
+.sectionLabel.sectionLabel,
+.groupTitle {
+  padding: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }
 
 .viewControl {
+  display: flex;
+  box-sizing: border-box;
+  gap: var(--space-3xs);
   inline-size: 100%;
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--segmented-control-padding);
+  border-radius: var(--segmented-control-rounded);
+  background: var(--segmented-control-background-color);
+}
+
+.content .viewControl .viewOption.viewOption {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: var(--segmented-control-height);
+  border-radius: var(--segmented-control-item-rounded);
+  padding: var(--segmented-control-padding)
+    var(--segmented-control-item-padding);
+  background: transparent;
+  color: var(--segmented-control-text-color);
+  font: var(--segmented-control-typography);
+  text-align: center;
+  transition:
+    transform var(--duration-fast) var(--easing-out),
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out);
+}
+
+.content .viewControl .viewOption.viewOption:active:not([data-disabled]) {
+  transform: scale(var(--segmented-control-press-scale, var(--scale-press)));
+}
+
+.content .viewControl .viewOption.viewOption[data-checked] {
+  background: var(--segmented-control-selected-background-color);
+  color: var(--segmented-control-selected-text-color);
+  box-shadow: var(--shadow-control);
+}
+
+.content
+  .viewControl
+  .viewOption.viewOption[data-highlighted]:not(
+    [data-checked],
+    [data-disabled]
+  ) {
+  background: var(--menu-item-hover-background-color);
+  color: var(--color-on-surface);
+}
+
+@media (pointer: coarse) {
+  .content .viewControl .viewOption.viewOption {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .disclosureItem {
@@ -137,9 +192,125 @@
   justify-content: center;
 }
 
+.inboxTrigger {
+  position: relative;
+  min-block-size: var(--space-control-md);
+  color: var(--color-on-surface-muted);
+  white-space: nowrap;
+}
+
+.inboxTrigger[data-icon-only] {
+  min-inline-size: var(--space-control-md);
+  padding-inline: var(--space-2xs);
+}
+
+.inboxTrigger[data-changed] {
+  color: var(--color-on-surface);
+}
+
+.dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  flex: none;
+}
+
+.popover {
+  inline-size: min(
+    var(--display-menu-popover-width),
+    calc(100vw - 2 * var(--space-md))
+  );
+  padding: var(--space-sm);
+  overscroll-behavior: contain;
+}
+
+.body {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.group {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.group + .group {
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(132px, 1.2fr);
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-block-size: var(--space-control-md);
+  cursor: pointer;
+}
+
+.rowLabel {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.selectTrigger {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.reset {
+  margin-inline-start: auto;
+}
+
+.inboxSheetDone {
+  padding-block-start: var(--space-md);
+  padding-block-end: env(safe-area-inset-bottom);
+}
+
+.inboxSheetDone > button {
+  inline-size: 100%;
+}
+
 @media (pointer: coarse) {
   .sheetDone {
     min-block-size: var(--space-target-touch);
     min-inline-size: var(--space-target-touch);
+  }
+
+  .inboxTrigger::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+  }
+
+  .switchRow {
+    min-block-size: var(--space-target-touch);
   }
 }

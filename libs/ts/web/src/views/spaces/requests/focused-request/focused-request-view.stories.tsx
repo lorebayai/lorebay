@@ -603,8 +603,10 @@ export const KnowledgeReopened: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.getByText(/Taken back by/)).toBeVisible();
+    const showRest = await page.findByRole("button", { name: "Show the rest" });
+    await userEvent.click(showRest);
     await expect(
-      page.getByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve" }),
     ).toBeEnabled();
   },
 };
@@ -652,7 +654,7 @@ export const KnowledgeRevisedWhileOpen: Story = {
     });
     await expect(page.getByText(/when finance approves/)).toBeInTheDocument();
     await expect(
-      await page.findByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve" }),
     ).toBeDisabled();
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();
@@ -691,8 +693,9 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
   },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const triggers = await page.findAllByRole("button", { name: "Decline…" });
-    const batchTrigger = triggers.at(-1);
+    const batchTrigger = canvasElement.ownerDocument.querySelector<HTMLElement>(
+      "[data-decline-remaining]",
+    );
     if (!batchTrigger) throw new Error("No batch Decline button found");
     await userEvent.click(batchTrigger);
     const dialog = within(await page.findByRole("dialog"));
@@ -708,7 +711,7 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();
     await expect(
-      (await page.findAllByRole("button", { name: "Decline…" })).at(-1),
+      canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
   },
 };

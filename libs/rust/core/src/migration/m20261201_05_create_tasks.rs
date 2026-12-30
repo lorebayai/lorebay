@@ -37,6 +37,7 @@ impl MigrationTrait for Migration {
         manager.create_index(task_goal_history_index()).await?;
         result_section_indexes(manager).await?;
         goal_plan_indexes(manager).await?;
+        create_member_suggestions(manager).await?;
         Ok(())
     }
 }
@@ -72,6 +73,11 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "space_task_space_person",
             SpaceTask::Table,
             [SpaceTask::SpaceId, SpaceTask::PersonId, SpaceTask::State],
+        ),
+        index(
+            "space_checkpoint_tenant_task",
+            SpaceCheckpoint::Table,
+            [SpaceCheckpoint::TenantId, SpaceCheckpoint::TaskId],
         ),
         index(
             "space_checkpoint_task_time",
@@ -1647,5 +1653,133 @@ fn task_reason_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceTask::StateReason)
                 .is_null()
                 .or(Expr::col(SpaceTask::StateReasonCode).is_null()),
+        ));
+}
+
+async fn create_member_suggestions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceMemberSuggestion as S;
+    manager.create_table(member_suggestion()).await?;
+    manager.create_table(member_suggestion_anchor()).await?;
+    manager
+        .create_index(index(
+            "space_member_suggestion_tenant_id_space_id_task_id_number_idx",
+            S::Table,
+            [S::TenantId, S::SpaceId, S::TaskId, S::Number],
+        ))
+        .await?;
+    Ok(())
+}
+
+fn member_suggestion() -> TableCreateStatement {
+    use SpaceMemberSuggestion as S;
+    TableBuilder::create()
+        .table(S::Table)
+        .col(uuid(S::Id).primary_key())
+        .col(uuid(S::TenantId))
+        .col(uuid(S::SpaceId))
+        .col(big_integer(S::Number))
+        .col(text_uniq(S::LinkToken))
+        .col(uuid(S::TaskId))
+        .col(uuid(S::AuthorPersonId))
+        .col(uuid_null(S::RelayedByAgentId))
+        .col(uuid_null(S::RecipientAgentId))
+        .col(text(S::Words))
+        .col(timestamp_with_time_zone(S::CreatedAt))
+        .col(timestamp_with_time_zone(S::UpdatedAt))
+        .col(timestamp_with_time_zone(S::SentAt))
+        .col(timestamp_with_time_zone_null(S::PickedUpAt))
+        .check((
+            "space_member_suggestion_words_check",
+            length(S::Words).between(1, 2000),
+        ))
+        .index(
+            Index::create()
+                .name("space_member_suggestion_space_id_number_key")
+                .col(S::SpaceId)
+                .col(S::Number)
+                .unique(),
+        )
+        .index(
+            Index::create()
+                .name("space_member_suggestion_tenant_id_id_key")
+                .col(S::TenantId)
+                .col(S::Id)
+                .unique(),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_task_id_fkey",
+            S::Table,
+            (S::TenantId, S::SpaceId, S::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_author_person_id_fkey",
+            S::Table,
+            (S::TenantId, S::AuthorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
+}
+
+fn member_suggestion_anchor() -> TableCreateStatement {
+    use SpaceMemberSuggestion as S;
+    use SpaceMemberSuggestionAnchor as A;
+    let mut table = TableBuilder::create()
+        .table(A::Table)
+        .col(uuid(A::TenantId))
+        .col(uuid(A::SpaceId))
+        .col(uuid(A::SuggestionId))
+        .col(big_integer(A::Position))
+        .col(text(A::KeyKind))
+        .col(uuid_null(A::RecordId))
+        .col(big_integer_null(A::RecordNumber))
+        .col(big_integer(A::Revision))
+        .col(timestamp_with_time_zone(A::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("space_member_suggestion_anchor_pkey")
+                .col(A::SuggestionId)
+                .col(A::Position),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_anchor_suggestion_id_fkey",
+            A::Table,
+            (A::TenantId, A::SuggestionId),
+            S::Table,
+            (S::TenantId, S::Id),
+        ))
+        .to_owned();
+    member_suggestion_anchor_checks(&mut table);
+    table
+}
+
+fn member_suggestion_anchor_checks(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestionAnchor as A;
+    table
+        .check((
+            "space_member_suggestion_anchor_record_check",
+            Expr::col(A::RecordId)
+                .is_null()
+                .and(Expr::col(A::RecordNumber).is_not_null())
+                .or(Expr::col(A::RecordId)
+                    .is_not_null()
+                    .and(Expr::col(A::RecordNumber).is_null())),
+        ))
+        .check((
+            "space_member_suggestion_anchor_revision_check",
+            Expr::col(A::Revision).gte(1),
+        ))
+        .check((
+            "space_member_suggestion_anchor_key_kind_check",
+            Expr::col(A::KeyKind).is_in([
+                "task",
+                "file",
+                "checkpoint",
+                "decision",
+                "verified_item",
+                "request",
+            ]),
         ));
 }
