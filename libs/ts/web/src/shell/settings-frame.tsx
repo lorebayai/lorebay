@@ -17,13 +17,16 @@ import {
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import {
   createContext,
+  useCallback,
   useContext,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { routes, type RouteId } from "../routes";
 import type { NavEntry } from "../slots";
 import {
@@ -159,6 +162,19 @@ const namespaceSections = [
 
 export const SettingsAddressVisit = createContext(false);
 
+type SettingsHeaderActionSlot = {
+  host: HTMLSpanElement | null;
+  mount: () => () => void;
+};
+const SettingsHeaderActionContext =
+  createContext<SettingsHeaderActionSlot | null>(null);
+
+export function SettingsHeaderAction({ children }: { children: ReactNode }) {
+  const slot = useContext(SettingsHeaderActionContext);
+  useLayoutEffect(() => (slot ? slot.mount() : undefined), [slot]);
+  return slot?.host ? createPortal(children, slot.host) : null;
+}
+
 export function SettingsFrame({
   screen,
   composition = "shell",
@@ -185,6 +201,19 @@ export function SettingsFrame({
   const frameRoot = useRef<HTMLDivElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);
+  const [headerActionHost, setHeaderActionHost] =
+    useState<HTMLSpanElement | null>(null);
+  const [headerActionCount, setHeaderActionCount] = useState(0);
+  const mountHeaderAction = useCallback(() => {
+    setHeaderActionCount((current) => current + 1);
+    return () => {
+      setHeaderActionCount((current) => Math.max(0, current - 1));
+    };
+  }, []);
+  const headerActionSlot = useMemo<SettingsHeaderActionSlot>(
+    () => ({ host: headerActionHost, mount: mountHeaderAction }),
+    [headerActionHost, mountHeaderAction],
+  );
   const {
     released,
     restrictedTo,
@@ -440,7 +469,7 @@ export function SettingsFrame({
           const page =
             typeof children === "function" ? children({ compact }) : children;
           return (
-            <>
+            <SettingsHeaderActionContext.Provider value={headerActionSlot}>
               <div className={styles.pageHost} hidden={inlineMe}>
                 {controller?.pageBanner}
                 {unavailable ? (
@@ -456,11 +485,17 @@ export function SettingsFrame({
                     count={inlineIndex ? undefined : count}
                     description={inlineIndex ? undefined : description}
                     headerAction={
-                      !inlineIndex
-                        ? typeof headerAction === "function"
-                          ? headerAction({ compact })
-                          : headerAction
-                        : undefined
+                      !inlineIndex ? (
+                        headerAction !== undefined ? (
+                          typeof headerAction === "function" ? (
+                            headerAction({ compact })
+                          ) : (
+                            headerAction
+                          )
+                        ) : headerActionCount > 0 ? (
+                          <span ref={setHeaderActionHost} />
+                        ) : undefined
+                      ) : undefined
                     }
                     hideHeading={!inlineIndex && hideHeading}
                     back={
@@ -544,7 +579,7 @@ export function SettingsFrame({
                   }}
                 />
               )}
-            </>
+            </SettingsHeaderActionContext.Provider>
           );
         }}
       </AppFrame>

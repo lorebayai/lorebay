@@ -760,6 +760,8 @@ export function SecurityOverlay({
   phone,
   tokenCount,
   organizations,
+  agentsHref,
+  onNavigate,
   onClose,
   onQrOpenChange,
   onSubmit,
@@ -769,6 +771,8 @@ export function SecurityOverlay({
   phone: boolean;
   tokenCount: number;
   organizations: readonly string[];
+  agentsHref?: string;
+  onNavigate?: (href: string) => void;
   onClose: () => void;
   onQrOpenChange: (open: boolean) => void;
   onSubmit: (action: SecuritySubmission) => void;
@@ -853,52 +857,46 @@ export function SecurityOverlay({
           onOpenChange={close}
           tone="danger"
           title={t("web.account.security.signOut.title")}
-          description={t("web.account.security.signOut.description")}
-          consequences={
+          description={
             <>
-              <ConsequenceList
-                rows={[
-                  {
-                    id: "current",
-                    label: t("web.account.security.signOut.thisBrowser"),
-                    content: t("web.account.security.signOut.staysSignedIn"),
-                  },
-                  {
-                    id: "cli",
-                    label: t("web.account.security.signOut.cliSignIns"),
-                    content: t("web.account.security.signOut.endEveryDevice"),
-                  },
-                  ...(tokenCount
-                    ? [
-                        {
-                          id: "tokens",
-                          label: t(
-                            "web.account.security.signOut.personalTokens",
-                          ),
-                          content: t(
-                            "web.account.security.signOut.allTokensEnd",
-                            { count: tokenCount },
-                          ),
-                        },
-                      ]
-                    : []),
-                  {
-                    id: "agents",
-                    label: t("web.account.security.signOut.agents"),
-                    content: t("web.account.security.signOut.stayConnected"),
-                  },
-                ]}
-              />
-              {dialog.error && (
-                <Notice tone="danger" role="alert">
-                  {dialog.error}
-                </Notice>
+              {t("web.account.security.sessions.everyOtherBrowser", {
+                count: tokenCount,
+              })}{" "}
+              {t("web.account.security.sessions.agentsStayConnected")}
+              {agentsHref && (
+                <>
+                  {" "}
+                  <Link
+                    href={agentsHref}
+                    onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        !onNavigate
+                      )
+                        return;
+                      event.preventDefault();
+                      onNavigate(agentsHref);
+                    }}
+                  >
+                    {t("web.account.security.sessions.myAgents")}
+                  </Link>
+                </>
               )}
             </>
           }
+          consequences={
+            dialog.error ? (
+              <Notice tone="danger" role="alert">
+                {dialog.error}
+              </Notice>
+            ) : undefined
+          }
           confirmLoading={dialog.busy || undefined}
           confirmLoadingLabel={t("web.account.security.signOut.signingOut")}
-          cancelLabel={t("web.account.security.signOut.keepOthers")}
+          cancelLabel={t("web.account.security.signOut.cancel")}
           confirmLabel={t("web.account.security.signOut.confirm")}
           onConfirm={() => {
             onSubmit({ kind: "sign-out" });
@@ -921,7 +919,8 @@ export function SecurityOverlay({
               {t("web.account.security.signOut.browserDescription")}{" "}
               {t("web.account.security.sessions.signedInAt", {
                 date: dialog.session.lastSignIn,
-              })}
+              })}{" "}
+              {t("web.account.security.sessions.agentsStayConnected")}
             </>
           }
           consequences={
@@ -938,11 +937,6 @@ export function SecurityOverlay({
                     id: "other",
                     label: t("web.account.security.signOut.otherBrowsersCli"),
                     content: t("web.account.security.signOut.staySignedIn"),
-                  },
-                  {
-                    id: "agents",
-                    label: t("web.account.security.signOut.agents"),
-                    content: t("web.account.security.signOut.stayConnected"),
                   },
                 ]}
               />

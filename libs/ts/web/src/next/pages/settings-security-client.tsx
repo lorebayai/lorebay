@@ -532,7 +532,6 @@ export function SettingsSecurityClient({
           setupStarting={secondStep.starting}
           requiredBy={requiredBy}
           tokenCount={0}
-          showSecurityEmails={showSecurityEmails}
           dialog={renderedDialog}
           feedback={feedbackText(t, feedback)}
           onOpen={openChange}

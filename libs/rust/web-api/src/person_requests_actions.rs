@@ -13,8 +13,8 @@ use lorebay_core::{
     PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, RequestRead, StoredReason,
     TargetKind, Write, WriteCall, WriteOperation, Written, answer_request,
     answer_request_in_namespace, approve_request, approve_request_in_namespace,
-    ask_control_operation, ask_question, ask_task_sponsor, check_archive_asker, control_wait,
-    decline_request, decline_request_in_namespace, hand_off_request, offer_task,
+    ask_control_operation, ask_goal_sponsor, ask_question, ask_task_sponsor, check_archive_asker,
+    control_wait, decline_request, decline_request_in_namespace, hand_off_request, offer_task,
     prepare_control_approval, present_person_request, read_person_request,
     read_person_request_by_id, read_person_request_in_namespace, read_space, reassign_request,
     resent_approval_words, write_once_or_refuse,
@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::{
     WebApiState,
     extract::{ApiJson, ApiPath, NamespaceCaller},
+    goals::{GoalPath, keyed_goal_path},
     idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space},
     person_requests::{
         ApproveExit, ControlWaitingResponse, PersonRequestResponse, WaitingApprovalResponse,
@@ -123,6 +124,40 @@ pub(crate) struct AskSponsorBody {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     expected: Option<SponsorSnapshot>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GoalSponsorBody {
+    /// The ID of an agent pursuing the goal or holding a Working or Waiting task under it.
+    agent: String,
+    words: String,
+}
+
+impl GoalSponsorBody {
+    async fn ask(
+        self,
+        write: &mut Write<'_>,
+        caller: &Caller,
+        space: &str,
+        goal: &str,
+    ) -> Result<AskedRequest, PersonRequestError> {
+        ask_goal_sponsor(write, caller, space, goal, (&self.agent, self.words)).await
+    }
+}
+
+impl AskSponsorBody {
+    async fn ask(
+        self,
+        write: &mut Write<'_>,
+        caller: &Caller,
+        space: &str,
+        task: &Secret<String>,
+    ) -> Result<AskedRequest, PersonRequestError> {
+        let expected = self.expected.map(|ids| (ids.person_id, ids.agent_id));
+        ask_task_sponsor(write, caller, space, task, (self.words, expected)).await
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -282,6 +317,43 @@ pub(crate) async fn ask_sponsor<S: WebApiState>(
         state.library(),
         &caller,
         ((Some(space), String::new(), action), ids),
+        (WriteOperation::AskSponsor, "POST", route, key),
+        &hash_body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ask-sponsor", operation_id = "ask_goal_sponsor",
+    params(("namespace" = String, Path), ("space" = String, Path), ("goal" = String, Path, description = "Goal key or ID")),
+    request_body = GoalSponsorBody, responses(
+        (status = 201, body = ActionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
+pub(crate) async fn goal_ask_sponsor<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<GoalSponsorBody>,
+) -> Result<Response, ApiProblem> {
+    caller.person()?;
+    let (path, ids) = keyed_goal_path(&state, &caller, &path.space, &path.goal).await?;
+    let hash_body = serde_json::to_value(&body).map_err(anyhow::Error::from)?;
+    let action = Action::AskGoalSponsor(path.goal, body);
+    let route = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ask-sponsor";
+    perform_prepared(
+        state.library(),
+        &caller,
+        ((Some(path.space), String::new(), action), ids),
         (WriteOperation::AskSponsor, "POST", route, key),
         &hash_body,
     )
@@ -783,6 +855,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(ask_sponsor::<S>),
         )
         .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/ask-sponsor",
+            post(goal_ask_sponsor::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/requests/ask",
             post(ask::<S>),
         )
@@ -827,14 +903,7 @@ fn request_action_routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/requests/{request}/decline",
             post(decline_namespace::<S>),
         )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off",
-            post(hand_off::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/requests/{request}/hand-off",
-            post(hand_off_namespace::<S>),
-        )
+        .merge(hand_off_routes::<S>())
         .route(
             "/namespaces/{namespace}/spaces/{space}/requests/{request}/reassign",
             post(reassign::<S>),
@@ -848,6 +917,7 @@ enum Action {
     Ask(AskQuestion),
     AskApproval(AskApproval),
     AskControl(AskControlOperation),
+    AskGoalSponsor(String, GoalSponsorBody),
     AskSponsor(Secret<String>, AskSponsorBody),
     Decline(RequestDecline),
     HandOff(HandOff),
@@ -909,6 +979,7 @@ impl Action {
             Self::Ask(_)
             | Self::AskApproval(_)
             | Self::AskControl(_)
+            | Self::AskGoalSponsor(..)
             | Self::AskSponsor(..)
             | Self::HandOff(_)
             | Self::NotMe(_)
@@ -942,15 +1013,14 @@ impl Action {
             .await
             .map_err(ApiProblem::from)
             .map_err(ApproveExit::Problem)?,
-            (Self::NotMe(_), None) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
             (Self::Ask(input), Some(space)) => {
                 return asked(ask_question(write, caller, space, input).await);
             }
             (Self::AskSponsor(task, body), Some(space)) => {
-                let expected = body.expected.map(|ids| (ids.person_id, ids.agent_id));
-                return asked(
-                    ask_task_sponsor(write, caller, space, &task, (body.words, expected)).await,
-                );
+                return asked(body.ask(write, caller, space, &task).await);
+            }
+            (Self::AskGoalSponsor(goal, body), Some(space)) => {
+                return asked(body.ask(write, caller, space, &goal).await);
             }
             (Self::AskApproval(input), Some(space)) => {
                 return asked(lorebay_core::ask_approval(write, caller, space, input).await);
@@ -979,16 +1049,25 @@ impl Action {
             (Self::Reassign(input), Some(space)) => {
                 decided_exit(reassign_request(write, caller, space, request, input).await)?
             }
-            (Self::Reassign(_), None) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
             (Self::Offer(input), Some(space)) => {
                 return asked(offer_task(write, caller, space, input).await);
             }
-            (Self::Ask(_) | Self::AskApproval(_) | Self::AskSponsor(..) | Self::Offer(_), None) => {
-                return Err(ApproveExit::Problem(ApiProblem::not_found()));
-            }
+            (_, None) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
         };
         Ok(decided_action(decided))
     }
+}
+
+fn hand_off_routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off",
+            post(hand_off::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/requests/{request}/hand-off",
+            post(hand_off_namespace::<S>),
+        )
 }
 
 fn request_target<'a>(space: Option<&'a str>, request: &'a str) -> PersonRequestTarget<'a> {

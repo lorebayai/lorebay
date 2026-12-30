@@ -71,7 +71,7 @@ impl RuleInputs {
         let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
         let (tasks, reports) = spend_inputs_with((tx, state), goals, now, historical).await?;
         let (questions, waits, hold_due) =
-            load_questions((tx, state), goals, now, historical).await?;
+            load_questions((tx, state), goals, &tasks, (now, historical.then_some(now))).await?;
         let terms: Vec<_> = goals.iter().map(|g| (g.id, g.terms_version)).collect();
         let serving = GoalPlanRepository::builder()
             .connection(tx)
@@ -155,11 +155,7 @@ impl RuleInputs {
         let mut pending: Vec<_> = self
             .hold_due
             .iter()
-            .filter(|(id, _)| {
-                self.tasks
-                    .iter()
-                    .any(|t| t.id == *id && t.goal_id == Some(goal.id))
-            })
+            .filter(|(id, _)| *id == goal.id)
             .map(|(_, at)| *at)
             .collect();
         self.apply_span(
@@ -177,9 +173,11 @@ impl RuleInputs {
             }
         }
         for question in self.questions.iter().filter(|q| {
-            self.tasks
-                .iter()
-                .any(|t| Some(t.id) == q.from_task_id && t.goal_id == Some(goal.id))
+            q.from_task_id.is_none() && q.goal_id == Some(goal.id)
+                || self
+                    .tasks
+                    .iter()
+                    .any(|t| Some(t.id) == q.from_task_id && t.goal_id == Some(goal.id))
         }) {
             let (elapsed, typical) = self.wait(question.id);
             let threshold = (2.0 * typical).max(settings.goal_question_wait.as_millis() as f64);
@@ -443,8 +441,8 @@ fn coverage_at(
 async fn load_questions(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     goals: &[space_goal::Model],
-    now: DateTime<Utc>,
-    historical: bool,
+    tasks: &[space_task::Model],
+    (now, through): (DateTime<Utc>, Option<DateTime<Utc>>),
 ) -> Result<
     (
         Vec<space_person_request::Model>,
@@ -458,18 +456,18 @@ async fn load_questions(
     };
     let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
     let repo = PersonRequestRepository::builder().connection(tx).build();
-    if historical {
+    if let Some(at) = through {
         let questions = repo
-            .open_questions_on_tasks_at(first.tenant_id, &ids, now)
+            .open_questions_on_goals_at(first.tenant_id, &ids, at)
             .await?;
-        let waits = question_times((tx, state), goals, &questions, (now, Some(now))).await?;
+        let waits = question_times((tx, state), goals, &questions, (now, through)).await?;
         return Ok((questions, waits, Vec::new()));
     }
     let db_now = crate::live_database_now(tx).await?;
     let mut questions = repo
-        .open_questions_on_tasks(first.tenant_id, &ids, db_now)
+        .open_questions_on_goals(first.tenant_id, &ids, db_now)
         .await?;
-    let requests = repo.on_goal_tasks(first.tenant_id, &ids).await?;
+    let requests = repo.on_goals(first.tenant_id, &ids).await?;
     let holds = RequestHoldRepository::builder().connection(tx).build();
     let holds = holds
         .active_for_requests(&requests.iter().map(|r| r.id).collect::<Vec<_>>())
@@ -488,17 +486,17 @@ async fn load_questions(
             question.waits_on = question.waits_on.or(Some(pick.hold.holder_person_id));
         }
     }
-    let waits = question_times((tx, state), goals, &questions, (now, None)).await?;
+    let waits = question_times((tx, state), goals, &questions, (now, through)).await?;
     let hold_due = resolved
         .into_iter()
         .filter_map(|p| {
-            Some((
-                requests
-                    .iter()
-                    .find(|r| r.id == p.hold.request_id)?
-                    .from_task_id?,
-                state.read_time() + (p.effective.deadline() - db_now),
-            ))
+            let request = requests.iter().find(|r| r.id == p.hold.request_id)?;
+            let goal = if let Some(task) = request.from_task_id {
+                tasks.iter().find(|t| t.id == task)?.goal_id
+            } else {
+                request.goal_id
+            };
+            Some((goal?, state.read_time() + (p.effective.deadline() - db_now)))
         })
         .collect();
     Ok((questions, waits, hold_due))
