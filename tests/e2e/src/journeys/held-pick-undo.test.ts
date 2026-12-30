@@ -34,10 +34,13 @@ test("web/catch-up/inbox: a second pick right after an Undo keeps its Undo", asy
   const answer = Promise.withResolvers<undefined>();
   let undone = false;
   let listed = false;
+  let undoBody: string | undefined;
   await tab.route("**/*", async (route) => {
     const body = route.request().postData();
-    if (body?.includes('"undo":true')) undone = true;
-    else if (undone && body?.includes('"tab":')) listed = true;
+    if (body?.includes('"undo":true')) {
+      undone = true;
+      undoBody = body;
+    } else if (undone && body?.includes('"tab":')) listed = true;
     else if (listed && body?.includes('"request":{')) {
       read.resolve(undefined);
       await answer.promise;
@@ -46,6 +49,9 @@ test("web/catch-up/inbox: a second pick right after an Undo keeps its Undo", asy
   });
   await undo.click();
   await read.promise;
+  expect(undoBody).toMatch(
+    /"held":"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"/u,
+  );
   await expect(holdIt).toBeEnabled();
   answer.resolve(undefined);
   await holdIt.click();
