@@ -18,6 +18,7 @@ mod proposing;
 mod pursuit;
 mod rounds;
 mod spend;
+mod sponsor_questions;
 mod standing;
 mod tasks;
 mod updates;

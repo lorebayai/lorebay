@@ -1,93 +1,146 @@
-.column {
+.page {
   display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-  grid-area: work;
-}
-
-.facts {
-  display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-  grid-area: about;
-}
-
-.usage {
-  display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-  grid-area: usage;
-}
-
-.usageStack {
-  display: grid;
-  gap: var(--space-sm);
+  align-content: start;
+  gap: var(--space-md);
   min-inline-size: 0;
 }
 
-.stop {
-  justify-self: start;
+.page:not([data-phone]):not([data-panel]):not([data-roster]) {
+  inline-size: 100%;
+  max-inline-size: 40rem;
+  margin-inline: auto;
+  padding: var(--space-xl) var(--space-md) 0;
 }
 
-.page,
-.card,
-.work,
-.waiting,
-.roster {
-  display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
+.page[data-roster]:not([data-phone]) {
+  inline-size: 100%;
+  padding: var(--space-xl) var(--space-md) 0;
 }
 
 .page[data-phone]:not([data-panel]) {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: var(--space-sm);
 }
 
-.columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  grid-template-areas: "work about" "usage about";
+.pathLink {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-decoration: none;
+}
+
+.pathLink svg {
+  transform: scaleX(var(--inline-direction-sign));
+}
+
+.desktopHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-md);
-  align-items: start;
+  min-inline-size: 0;
 }
 
-.page:not([data-phone]):not([data-panel]) {
-  padding-block-start: var(--space-lg);
+.identityText {
+  display: grid;
+  flex: 1 1 0;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.desktopTitle {
+  margin: 0;
+  font: var(--type-page-title);
+  font-variation-settings: var(--type-page-title-variation);
+  overflow-wrap: anywhere;
+}
+
+.phoneHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+  min-inline-size: 0;
+}
+
+.phoneTitle {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.headerActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.phoneFooterAction {
+  display: grid;
+  inline-size: 100%;
+  padding: var(--space-xs) var(--space-gutter-phone);
+}
+
+.phoneFooterAction > * {
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+}
+
+.sidePanel.sidePanel[data-record-header],
+.sidePanel.sidePanel[data-variant="record"] {
+  --side-panel-width: var(--side-panel-member-width);
+}
+
+.panelTitleText {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
 }
 
 .panelMeta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm);
 }
 
 .panelMetaText {
   display: grid;
+  flex: 1 1 0;
   gap: var(--space-3xs);
   min-inline-size: 0;
-  flex: 1;
 }
 
-.note {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.pageHeader.pageHeader {
-  flex-flow: row wrap;
-  align-items: start;
-  margin-block-end: 0;
-}
-
-.spread {
-  display: flex;
+.panelIdentity {
+  display: inline-flex;
   align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metaRow {
+  display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2xs);
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-xs);
 }
 
 .line {
@@ -97,14 +150,14 @@
   gap: var(--space-2xs);
 }
 
-.identity {
-  display: inline-grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-sm);
+.note {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
-.name {
+.roster {
+  display: grid;
+  gap: var(--space-sm);
   min-inline-size: 0;
 }
 
@@ -122,15 +175,19 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.back {
-  justify-self: start;
-}
-
 .loading {
   display: grid;
   gap: var(--space-lg);
+  inline-size: 100%;
+  max-inline-size: 40rem;
+  margin-inline: auto;
   min-inline-size: 0;
-  padding-block-start: var(--space-lg);
+  padding: var(--space-xl) var(--space-md) 0;
+}
+
+.loading[data-panel] {
+  max-inline-size: none;
+  padding: 0;
 }
 
 .loadingTitle {
@@ -139,28 +196,10 @@
   inline-size: min(75%, 19rem);
 }
 
-.page[data-phone] .columns,
-.columns[data-in-pane] {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto;
-  grid-template-areas: "work" "about" "usage";
-}
-
 .loadingGroup {
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
-}
-
-.loadingGroups {
-  display: grid;
-  min-inline-size: 0;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  gap: var(--space-lg);
-}
-
-.loadingGroups[data-in-pane] {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .loadingSection {
@@ -175,7 +214,7 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: var(--space-sm);
-  min-block-size: 48px;
+  min-block-size: var(--space-2xl);
 }
 
 .loadingRule {
@@ -196,33 +235,6 @@
       var(--space-target-touch) + var(--space-sm) +
         max(var(--space-xs), env(safe-area-inset-bottom))
     );
-  }
-}
-
-@media (width < 640px),
-  (height <= 430px) and (orientation: landscape) and (pointer: coarse) {
-  .loading {
-    padding-block-start: var(--space-xs);
-  }
-
-  .loadingGroups {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.pinnedDock {
-  position: sticky;
-  z-index: 3;
-  inset-block-end: 0;
-  margin-block-start: auto;
-  margin-block-end: calc(-1 * var(--shell-inset-bottom, 0px));
-  margin-inline: calc(-1 * var(--shell-inset-left, 0px))
-    calc(-1 * var(--shell-inset-right, 0px));
-}
-
-@media (width <= 1024px) and (height <= 480px) {
-  .pinnedDock {
-    position: static;
   }
 }
 

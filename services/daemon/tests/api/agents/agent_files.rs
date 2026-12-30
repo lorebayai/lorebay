@@ -1,9 +1,13 @@
 use crate::helpers as api_helpers;
 use crate::idempotency;
 use crate::tasks::helpers as task_helpers;
-use reqwest::{Method, StatusCode};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use futures_util::{StreamExt, future::join_all, stream};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use std::{io, sync::Arc};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::Barrier;
 
 use api_helpers::{
     Server, assert_problem, held_upload, namespace_space_path, read_headers, request, upload,
@@ -191,12 +195,7 @@ async fn person_store_path(server: &Server, store: &Value) -> String {
     )
 }
 
-async fn person_report(
-    server: &Server,
-    session: &Value,
-    path: &str,
-    size: usize,
-) -> reqwest::Response {
+async fn person_report(server: &Server, session: &Value, path: &str, size: usize) -> Response {
     server
         .internal(Method::POST, &format!("{path}&sent={size}"), "127.0.0.1")
         .bearer_auth(session["access_token"].as_str().unwrap())
@@ -441,7 +440,7 @@ async fn part(
     store: &Value,
     offset: usize,
     bytes: Vec<u8>,
-) -> reqwest::Response {
+) -> Response {
     server
         .client
         .post(format!(
@@ -566,4 +565,67 @@ async fn upload_file_refuses_non_inline_start_when_uploads_are_off() {
         .unwrap();
     assert_problem(report, StatusCode::NOT_FOUND, "not_found.generic").await;
     server.stop().await;
+}
+
+#[tokio::test]
+async fn inline_uploads_share_room_across_api_and_mcp_without_length_headers() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Collect eight binary attachments").await;
+    let gate = Arc::new(Barrier::new(8));
+    let uploads = (0..8).map(|index| inline_upload(&server, &agent, &task, (index, gate.clone())));
+    for response in join_all(uploads).await {
+        assert!(response.status().is_success());
+        let stored: Value = response.json().await.unwrap();
+        if stored.get("result").is_some() {
+            assert_eq!(stored["result"]["isError"], false, "{stored}");
+        }
+    }
+    let stored = read(&server, &person, "T-1").await;
+    assert_eq!(stored["files"].as_array().unwrap().len(), 8);
+    server.stop().await;
+}
+
+async fn inline_upload(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    (index, gate): (usize, Arc<Barrier>),
+) -> Response {
+    let mut arguments = json!({"name":format!("attachment-{index}.bin"), "description":"Collected attachment", "content":BASE64_STANDARD.encode(vec![0_u8; MIB]), "encoding":"base64"});
+    let (path, body) = if index < 4 {
+        (
+            format!(
+                "/api{}/tasks/{}/upload",
+                namespace_space_path(SPACE),
+                task["task_id"].as_str().unwrap()
+            ),
+            arguments,
+        )
+    } else {
+        arguments["task_id"] = task["task_id"].clone();
+        let mut body = api_helpers::request_body("tools/call", api_helpers::NEWEST_VERSION);
+        body["params"]["name"] = json!("upload_file");
+        body["params"]["arguments"] = arguments;
+        (server.mcp_path().await, body)
+    };
+    let mut body = body.to_string();
+    let last = body.pop().unwrap().to_string();
+    let body =
+        stream::once(async move { Ok::<_, io::Error>(body) }).chain(stream::once(async move {
+            gate.wait().await;
+            Ok(last)
+        }));
+    server
+        .client
+        .post(format!("http://{}{path}", server.address))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("content-type", "application/json")
+        .header("accept", api_helpers::ACCEPT_TYPES)
+        .header(api_helpers::VERSION_HEADER, api_helpers::NEWEST_VERSION)
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "upload_file")
+        .body(reqwest::Body::wrap_stream(body))
+        .send()
+        .await
+        .unwrap()
 }

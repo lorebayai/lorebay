@@ -315,6 +315,26 @@ async fn web_task_list_pages_stable_groups_with_exact_counts() {
     world.stop().await;
 }
 #[tokio::test]
+async fn web_task_list_refuses_keyword_over_search_limit() {
+    let world = World::start(Vec::new()).await;
+    let (space, _) = world.create_space("Search", &[], "Harbor").await;
+    let long_keyword = format!("{SPACES}/{space}/tasks?keyword={}", "a".repeat(201));
+    let too_long = json_call(
+        world.internal,
+        ("GET", &long_keyword),
+        &world.alice,
+        Value::Null,
+        422,
+    )
+    .await;
+    assert_eq!(too_long["code"], "validation.failed");
+    assert_eq!(too_long["errors"][0]["field"], "keyword");
+    assert!(too_long.to_string().contains("201"), "{too_long}");
+    assert!(too_long.to_string().contains("200"), "{too_long}");
+    world.stop().await;
+}
+
+#[tokio::test]
 async fn web_task_list_prefers_readers_own_request_behind_older_one() {
     let world = World::start(Vec::new()).await;
     let members = [("bob", "contributor"), ("carol", "contributor")];

@@ -52,6 +52,7 @@ export function deadlineWord(
   locale: string,
   date: ISODate,
   today: ISODate,
+  showYear = false,
 ) {
   const preset = deadlinePresets(t, today)
     .slice(0, 3)
@@ -61,7 +62,10 @@ export function deadlineWord(
     weekday: "short",
     month: "short",
     day: "numeric",
-    year: date.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
+    year:
+      showYear || date.slice(0, 4) !== today.slice(0, 4)
+        ? "numeric"
+        : undefined,
   });
 }
 
@@ -149,7 +153,7 @@ function relativeDate(text: string, today: ISODate) {
 export function parseDateText(
   input: string,
   today: ISODate,
-  mode: "deadline" | "range",
+  mode: "deadline" | "range" | "review",
 ): ParsedDate {
   const text = input
     .normalize("NFD")
@@ -159,7 +163,7 @@ export function parseDateText(
     .trim();
   if (!text) return { status: "empty" };
 
-  if (mode === "deadline") {
+  if (mode === "deadline" || mode === "review") {
     const relative = relativeDate(text, today);
     if (relative) return { status: "valid", date: relative };
   }
@@ -170,7 +174,7 @@ export function parseDateText(
 
   const year = Number(parts.year ?? todayParts.year);
   let date = isoDate(year, parts.month, parts.day);
-  if (mode === "deadline" && !parts.year && date && date < today) {
+  if (mode !== "range" && !parts.year && date && date < today) {
     date = isoDate(year + 1, parts.month, parts.day);
   }
   if (!date) return { status: "invalid" };

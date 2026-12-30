@@ -584,6 +584,7 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::Caller(error) => error.into(),
             SpaceError::Tenant(error) => error.into(),
             SpaceError::Input(error) => error.into(),
+            SpaceError::KeywordTooLong(_) => Self::invalid("q", "invalid", detail),
             SpaceError::InvalidCursor => invalid_cursor().into(),
             SpaceError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             SpaceError::SlugTaken { ref suggestion, .. } => {
@@ -622,6 +623,7 @@ impl From<SpaceMemberError> for ApiProblem {
             SpaceMemberError::ConfirmViewerPreview(preview) => {
                 confirm_member_change(detail, render_member_effects(*preview))
             }
+            SpaceMemberError::KeywordTooLong(_) => Self::invalid("q", "invalid", detail),
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
             SpaceMemberError::InvalidInput {
                 field,
@@ -818,6 +820,7 @@ impl From<KnowledgeError> for ApiProblem {
                 error.message(),
                 preview.words().into_iter().map(PreviewItem::Line).collect(),
             ),
+            KnowledgeError::KeywordTooLong(_) => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),
@@ -907,6 +910,7 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::AmbiguousKey
             | PersonRequestError::InvalidProposal
             | PersonRequestError::InvalidFilter
+            | PersonRequestError::KeywordTooLong(_)
             | PersonRequestError::EmptyBatch
             | PersonRequestError::InvalidReason(_)
             | PersonRequestError::InvalidHash
@@ -1042,7 +1046,9 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
         PersonRequestError::Validation { field, .. } => (*field, "invalid"),
         PersonRequestError::AmbiguousKey => ("request", "ambiguous"),
         PersonRequestError::InvalidProposal => ("proposal", "invalid"),
-        PersonRequestError::InvalidFilter => ("keyword", "invalid"),
+        PersonRequestError::InvalidFilter | PersonRequestError::KeywordTooLong(_) => {
+            ("keyword", "invalid")
+        }
         PersonRequestError::EmptyBatch => ("proposals", "required"),
         _ => return ApiProblem::internal(&error),
     };

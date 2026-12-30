@@ -89,6 +89,8 @@ pub async fn list_knowledge(
     options: PageOptions,
     filters: KnowledgeFilters,
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
+    TaskKeyword::check_length(filters.keyword.as_ref(), state.settings().core.texts.search)
+        .map_err(KnowledgeError::KeywordTooLong)?;
     options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
