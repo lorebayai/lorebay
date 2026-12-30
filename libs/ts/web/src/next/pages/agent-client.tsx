@@ -225,6 +225,7 @@ export default function AgentClient({
     openSignIn,
   } = useAgentDisconnect({
     namespaceId: namespace.id,
+    namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
     viewerId,
     reloadRoster: refreshRecord,
@@ -527,6 +528,7 @@ export default function AgentClient({
       : undefined,
     spaces: mapped.record.spaces.map((space) => {
       const leads = mapped.isSponsor || managedSpaceIds.includes(space.id);
+      const sourceSpace = detail.spaces.find(({ id }) => id === space.id);
       return detail.disconnected === null &&
         (leads || permissions.includes("manage_agents"))
         ? {
@@ -536,7 +538,11 @@ export default function AgentClient({
                 id: detail.id,
                 name: detail.name,
                 isSponsor: mapped.isSponsor,
-                space,
+                space: {
+                  id: space.id,
+                  name: space.name,
+                  slug: sourceSpace?.slug ?? space.id,
+                },
                 // Anyone else who may remove the agent has to name its sponsor.
                 sponsor: leads ? undefined : detail.sponsor,
               });
