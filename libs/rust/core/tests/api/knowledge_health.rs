@@ -5,7 +5,7 @@ use lorebay_core::{
     Caller, DisplayNameChange, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode,
     KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkBatchResult, KnowledgeMarkOutcome,
     KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
-    SpaceRole, VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    SpaceRole, VersionedKnowledgeTarget, add_pin, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, mark_knowledge_up_to_date, move_knowledge_entry, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
     record_knowledge_reads, set_knowledge_review_date,
@@ -986,7 +986,7 @@ async fn removed_entry_refusals_report_removed_to_readable_person() {
 async fn assert_removed_entry_refusals(fixture: &Fixture) {
     fixture.space().await;
     let entry = seed_entry(&fixture.state, &fixture.person, "Removed guide", "Body").await;
-    let id = &entry.id;
+    let (id, key) = (&entry.id, &entry.key);
     let v1 =
         VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(id.clone())).unwrap(), 1)
             .unwrap();
@@ -1001,14 +1001,13 @@ async fn assert_removed_entry_refusals(fixture: &Fixture) {
     let edit_err = edit_removed(&fixture.state, &fixture.person, &v2).await;
     let del_err = fixture
         .state
-        .run_write(async |write| {
-            delete_knowledge_entry(write, &fixture.person, SPACE, v2.clone()).await
-        })
+        .run_write(async |w| delete_knowledge_entry(w, &fixture.person, SPACE, v2.clone()).await)
         .await
         .unwrap_err();
     let mark_err = mark_entry(fixture, &fixture.person, vec![(id, 2)])
         .await
         .unwrap_err();
+    let pin_err = pin_removed(&fixture.state, &fixture.person, key).await;
     let agent_err = mark_entry(fixture, &fixture.agent, vec![(id, 2)])
         .await
         .unwrap_err();
@@ -1021,14 +1020,30 @@ async fn assert_removed_entry_refusals(fixture: &Fixture) {
         ..Gates::default()
     });
     assert_eq!(
-        [edit_err.code(), del_err.code(), mark_err.code()],
-        ["knowledge.entry_removed"; 3]
+        [edit_err.code(), del_err.code(), mark_err.code(), &pin_err],
+        ["knowledge.entry_removed"; 4]
     );
     assert_eq!(agent_err.code(), "knowledge.not_found");
     assert_eq!(
         edit_removed(&denied, &fixture.person, &v2).await.code(),
         "knowledge.not_found"
     );
+    assert_eq!(
+        pin_removed(&denied, &fixture.person, key).await,
+        "not_found.generic"
+    );
+}
+
+async fn pin_removed(state: &LibraryState, caller: &Caller, key: &str) -> String {
+    state
+        .run_write(async |w| add_pin(w, caller, SPACE, (key, None), None).await)
+        .await
+        .unwrap_err()
+        .problem()
+        .unwrap()
+        .code
+        .code
+        .to_owned()
 }
 
 async fn edit_removed(

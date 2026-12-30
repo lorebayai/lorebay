@@ -5,13 +5,13 @@ use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentFileStore, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
-    CallerPolicy, CreatedTask, KnowledgeEntry, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, Pin, PinCallIds, PinError,
-    PinTargetKind, Refusal, RefusalKind, SpaceHoldScope, SpaceRole, VersionedKnowledgeTarget,
-    WriteCall, WriteOperation, Written, add_pin, add_space_member, archive_space,
-    change_space_hold, create_knowledge_entry, delete_knowledge_entry, file_purge_functions,
-    link_agent_file, list_pins, move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record,
-    read_space, remove_pin, replay_pin, replay_pin_remove, resolve_space, write_once,
+    CallerPolicy, CreatedTask, KnowledgeEntry, KnowledgeWriteOutcome, LibraryState, LinkAddress,
+    NewAgentFileLink, NewKnowledgeEntry, Pin, PinCallIds, PinError, PinTargetKind, Refusal,
+    RefusalKind, SpaceHoldScope, SpaceRole, WriteCall, WriteOperation, Written, add_pin,
+    add_space_member, archive_space, change_space_hold, create_knowledge_entry,
+    file_purge_functions, link_agent_file, list_pins, move_pin, pin_purge_functions,
+    prepare_pin_add, prepare_pin_record, read_space, remove_pin, replay_pin, replay_pin_remove,
+    resolve_space, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -27,7 +27,6 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::declined_duplicates::RefuseReadTarget;
 use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, new_space,
     org_member, page, register, target, uid, wait_for_events, with_postgres, with_sqlite,
@@ -1177,50 +1176,4 @@ fn pin_key(
         .call(call)
         .received_at(SystemTime::now())
         .build()
-}
-
-#[tokio::test]
-async fn add_pin_reports_removed_entry_to_readable_person() {
-    with_sqlite(async |fixture, _| assert_add_pin_removed(fixture).await).await;
-    with_postgres(assert_add_pin_removed).await;
-}
-
-async fn assert_add_pin_removed(fixture: &Fixture) {
-    fixture.space().await;
-    let entry = create_entry(fixture, "removed").await;
-    let target = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-        1,
-    )
-    .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            delete_knowledge_entry(write, &fixture.person, SPACE, target).await
-        })
-        .await
-        .unwrap();
-    let err = fixture
-        .state
-        .run_write(async |write| {
-            add_pin(write, &fixture.person, SPACE, (&entry.key, None), None).await
-        })
-        .await
-        .unwrap_err();
-    let denied = fixture.state_with(Gates {
-        caller_policy: Some(Arc::new(RefuseReadTarget {
-            operation: "get_knowledge",
-            target: entry.id,
-            agent_only: false,
-        })),
-        ..Gates::default()
-    });
-    let denied_err = denied
-        .run_write(async |write| {
-            add_pin(write, &fixture.person, SPACE, (&entry.key, None), None).await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.problem().unwrap().code.code, "knowledge.entry_removed");
-    assert_eq!(denied_err.problem().unwrap().code.code, "not_found.generic");
 }

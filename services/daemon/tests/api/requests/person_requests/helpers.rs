@@ -245,6 +245,22 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
         "knowledge.entry_removed",
     )
     .await;
+    assert_problem(
+        submit_response(
+            server,
+            agent,
+            json!({"action":"delete","version":2,"target_key":key}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let restore = read(server, owner, &request_key(1)).await;
+    assert_eq!(
+        restore["proposals"].as_array().unwrap().last().unwrap()["status"],
+        "pending"
+    );
 }
 
 pub async fn versions(server: &Server, caller: &Value, key: &str) -> Value {
