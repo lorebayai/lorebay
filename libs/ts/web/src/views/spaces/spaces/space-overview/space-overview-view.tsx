@@ -36,10 +36,17 @@ import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
-import { Tray } from "@lorebay/ui/tray";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
-import { WidgetPage, type PageWidget } from "@lorebay/ui/widget-grid";
+import {
+  CardGrid,
+  CardGridItem,
+  LayoutList,
+  templateChanges,
+  type LayoutListEntry,
+  type PageWidget,
+  type WidgetPageProps,
+} from "@lorebay/ui/widget-grid";
 import {
   useCallback,
   useContext,
@@ -50,7 +57,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Ellipsis, Tag } from "lucide-react";
+import { Ellipsis, LayoutGrid, Tag } from "lucide-react";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import css from "./space-overview-view.module.css";
 
@@ -86,7 +93,9 @@ export type SpaceOverviewViewProps = {
   notice?: SpaceNoticeData;
   layout: SpaceLayout;
   /** The sizes each widget's editor offers; every size where absent. */
-  controls?: ComponentProps<typeof WidgetPage>["controls"];
+  controls?: WidgetPageProps["controls"];
+  /** Failed task count and link for the red banner above/on At work now. */
+  failedTasks?: { count: number; href: string };
   widgets: Readonly<Record<string, OverviewWidget | undefined>>;
   setup?: Omit<
     SetupCardProps,
@@ -155,7 +164,7 @@ function OverviewHeading({
       title={
         <span className={css.title}>
           {!phone && isReleased("space_looks", navigation.released) && (
-            <Tile {...mark} size="sm" />
+            <Tile {...mark} size="lg" />
           )}
           {title}
         </span>
@@ -183,19 +192,15 @@ function LoadingOverview({
         </div>
       </div>
       <Delayed aria-hidden="true">
-        <WidgetPage
-          variant="configurable"
-          phone={phone}
-          items={loadingWidgets}
-          name={(kind) => kind}
-          header={() => null}
-          renderWidget={({ kind }) => (
-            <Tray data-section={phone ? undefined : kind}>
-              <Skeleton className={css.loadingTrayTitle} />
-              <Skeleton className={css.loadingSheet} shape="sheet" />
-            </Tray>
-          )}
-        />
+        <CardGrid count={loadingWidgets.length} phone={phone}>
+          {loadingWidgets.map(({ id, kind }) => (
+            <CardGridItem key={id}>
+              <div data-section={phone ? undefined : kind}>
+                <Skeleton className={css.loadingSheet} shape="sheet" />
+              </div>
+            </CardGridItem>
+          ))}
+        </CardGrid>
       </Delayed>
     </div>
   );
@@ -450,81 +455,231 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       navigation={navigation}
     />
   );
+  const [draft, setDraft] = useState<readonly PageWidget[]>(layout.items);
+  const [draftSession, setDraftSession] = useState<string | number | undefined>(
+    props.layout.editor?.session,
+  );
+  if (props.layout.editor && draftSession !== props.layout.editor.session) {
+    setDraftSession(props.layout.editor.session);
+    setDraft(layout.items);
+  }
+  const hasFailed = Boolean(props.failedTasks && props.failedTasks.count > 0);
+  const failedHref = props.failedTasks?.href;
+  const displayedItems = (() => {
+    const baseItems = editing ? draft : layout.items;
+    const withAgents =
+      hasFailed &&
+      widgets.agents &&
+      !baseItems.some(({ kind }) => kind === "agents")
+        ? [{ id: "agents-forced", kind: "agents", size: "M" as const }, ...baseItems]
+        : baseItems;
+    return withAgents.filter((item) => {
+      const widget = widgets[item.kind];
+      if (!widget) return false;
+      if (widget.loading || widget.retry) return true;
+      if (item.kind === "agents" && hasFailed) return true;
+      return !widget.empty;
+    });
+  })();
+  const editorData = props.layout.editor;
+  const editButton =
+    canWrite && !editing && layout.onEdit ? (
+      <Button
+        variant="ghost"
+        size="page-action"
+        leadingIcon={LayoutGrid}
+        onClick={layout.onEdit}
+      >
+        {t("web.spaceOverview.overview.editLayout")}
+      </Button>
+    ) : null;
+  const layoutEditorNode = editorData && (() => {
+    const catalog = editorData.catalog;
+    const onIds = new Set(draft.map(({ kind }) => kind));
+    const onEntries: LayoutListEntry[] = draft.map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      label: widgets[item.kind]?.title ?? item.kind,
+      on: true,
+      lockedOn: item.kind === "agents" && hasFailed,
+    }));
+    const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
+      .flatMap((group) => group.widgets)
+      .filter((item) => !onIds.has(item.id))
+      .map((item) => ({
+        id: `off:${item.id}`,
+        kind: item.id,
+        label: item.title,
+        on: false,
+      }));
+    const sets = (catalog?.templates ?? []).map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      description: entry.description,
+      active: entry.id === editorData.template,
+      changes: templateChanges(
+        draft.map((item) => ({
+          key: item.id,
+          id: item.kind,
+          size: item.size,
+        })),
+        {
+          id: entry.id,
+          name: entry.name,
+          items: entry.items.map((item) => ({
+            id: item.kind,
+            size: item.size,
+          })),
+        },
+      ),
+    }));
+    const ownTemplate = catalog?.templates.find(
+      (entry) => entry.id === editorData.template,
+    );
+    return (
+      <LayoutList
+        open
+        phone={props.phone}
+        mode="manual"
+        saving={editorData.saving}
+        saveDisabled={editorData.saveDisabled}
+        error={editorData.afterToolbar}
+        entries={[...onEntries, ...offEntries]}
+        sets={sets}
+        onOpenChange={(next) => {
+          if (!next && !editorData.saving) editorData.cancel();
+        }}
+        onToggle={(id, on) => {
+          if (on) {
+            const kind = id.replace(/^off:/u, "");
+            const next = [
+              ...draft,
+              { id: `${kind}-${crypto.randomUUID()}`, kind, size: "M" as const },
+            ];
+            setDraft(next);
+            editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
+          } else {
+            const next = draft.filter((item) => item.id !== id);
+            setDraft(next);
+            editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
+          }
+        }}
+        onReorder={(orderedIds) => {
+          const byId = new Map(draft.map((item) => [item.id, item]));
+          const next = orderedIds.flatMap((id) => {
+            const found = byId.get(id);
+            return found ? [found] : [];
+          });
+          setDraft(next);
+          editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
+        }}
+        onApplySet={(id) => {
+          const picked = catalog?.templates.find((entry) => entry.id === id);
+          if (picked) editorData.save(picked.items, picked.id, true);
+        }}
+        onReset={
+          ownTemplate
+            ? () => {
+                editorData.save(ownTemplate.items, ownTemplate.id, true);
+              }
+            : undefined
+        }
+        onVersions={
+          isReleased("layout_versions", navigation.released)
+            ? editorData.onVersions
+            : undefined
+        }
+        onCancel={editorData.cancel}
+        onSave={() => {
+          editorData.save(draft, editorData.template, false);
+        }}
+      />
+    );
+  })();
   const canvas = (
-    <WidgetPage
-      {...layout}
-      phone={props.phone}
-      variant="configurable"
-      controls={props.controls}
-      header={(editAction) => (
-        <div className={css.intro}>
-          <div className={css.identity} data-phone={props.phone || undefined}>
-            {props.phone && setupMenu ? (
-              <div className={css.titleRow}>
-                {heading}
-                <div className={css.setupMenu}>{setupMenu}</div>
-              </div>
-            ) : (
-              heading
-            )}
-            {invite && setupInvite.showInPeopleCount ? (
-              <div className={css.setupInvite}>
-                {props.counts}
-                {invite}
-              </div>
-            ) : (
-              props.counts
-            )}
-            {props.phone && editAction && (
-              <div className={css.phoneEdit}>{editAction}</div>
-            )}
-            {!props.phone && (editAction || setupMenu) && (
-              <div className={css.edit}>
-                {editAction}
-                {setupMenu}
-              </div>
-            )}
-          </div>
-          {props.spaceBanner}
-          {!props.notice && <FrameOfflineNotice />}
-          {props.headline && <p>{props.headline}</p>}
+    <div className={css.page} data-phone={props.phone || undefined}>
+      <div className={css.intro}>
+        <div className={css.identity} data-phone={props.phone || undefined}>
+          {props.phone && setupMenu ? (
+            <div className={css.titleRow}>
+              {heading}
+              <div className={css.setupMenu}>{setupMenu}</div>
+            </div>
+          ) : (
+            heading
+          )}
+          {invite && setupInvite.showInPeopleCount ? (
+            <div className={css.setupInvite}>
+              {props.counts}
+              {invite}
+            </div>
+          ) : (
+            props.counts
+          )}
+          {props.phone && editButton && (
+            <div className={css.phoneEdit}>{editButton}</div>
+          )}
+          {!props.phone && (editButton || setupMenu) && (
+            <div className={css.edit}>
+              {editButton}
+              {setupMenu}
+            </div>
+          )}
         </div>
-      )}
-      before={
-        <>
-          <SpaceNotice notice={props.notice} />
-          {lead &&
-            canWrite &&
-            isReleased("suggestions", navigation.released) &&
-            props.suggestion}
-          {props.footer}
-          {!editing &&
-            !line &&
-            waiting &&
-            !waiting.inLayout &&
-            !waiting.outcome &&
-            !props.phone && (
-              <p className={css.waitingLine}>
-                {t("web.spaceOverview.overview.waitingOnYouCount", {
-                  count: 1,
-                })}{" "}
-                ·{" "}
-                <Link
-                  render={<button type="button" />}
-                  onClick={() => {
-                    waiting.onOpenChange(true);
-                  }}
-                >
-                  {t("web.spaceOverview.overview.open")}
-                </Link>
-              </p>
-            )}
-          {!editing && setup && line && (
-            <p className={css.waitingLine} ref={keepFocus}>
-              {t("web.spaceOverview.overview.waitingOnYouCount", {
-                count: line.count,
-              })}{" "}
-              ·{" "}
+        {props.spaceBanner}
+        {!props.notice && <FrameOfflineNotice />}
+        {props.headline && <p>{props.headline}</p>}
+      </div>
+      <SpaceNotice notice={props.notice} />
+      {lead &&
+        canWrite &&
+        isReleased("suggestions", navigation.released) &&
+        props.suggestion}
+      {props.footer}
+      {!editing && (waiting || line) && (
+        <div className={css.waitingFirst} ref={keepFocus}>
+          <div className={css.waitingFirstRow}>
+            <span className={css.waitingFirstTitle}>
+              {waiting ? (
+                <>
+                  {waiting.actor}
+                  <span>{waiting.request.question}</span>
+                </>
+              ) : (
+                t("web.spaceOverview.overview.waitingOnYouCount", {
+                  count: line?.count ?? 0,
+                })
+              )}
+            </span>
+            {waiting && !waiting.outcome ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  waiting.onOpenChange(true);
+                }}
+              >
+                {waiting.request.options
+                  ? t("web.spaceOverview.overview.answer")
+                  : t("web.spaceOverview.overview.open")}
+              </Button>
+            ) : lineHref ? (
+              <Link
+                href={lineHref}
+                onClick={(event) => {
+                  followRouteLink(event, lineHref, navigation.onNavigate);
+                }}
+              >
+                {t("web.spaceOverview.overview.open")}
+              </Link>
+            ) : line ? (
+              <Link render={<button type="button" />} onClick={line.onOpen}>
+                {t("web.spaceOverview.overview.open")}
+              </Link>
+            ) : null}
+          </div>
+          {line && line.count > 1 && (
+            <p className={css.waitingFirstMore}>
               {lineHref ? (
                 <Link
                   href={lineHref}
@@ -532,82 +687,105 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                     followRouteLink(event, lineHref, navigation.onNavigate);
                   }}
                 >
-                  {t("web.spaceOverview.overview.open")}
+                  {t("web.spaceOverview.overview.moreWaitingOnYou", {
+                    count: line.count - 1,
+                  })}
                 </Link>
               ) : (
                 <Link render={<button type="button" />} onClick={line.onOpen}>
-                  {t("web.spaceOverview.overview.open")}
+                  {t("web.spaceOverview.overview.moreWaitingOnYou", {
+                    count: line.count - 1,
+                  })}
                 </Link>
               )}
             </p>
           )}
-          {!editing && setup}
-          {props.sample && (
-            <WidgetFrame
-              title={t("web.spaceOverview.overview.sampleTitle")}
-              icon={Tag}
-              size="L"
-            >
-              <Rows
-                rows={[
-                  {
-                    id: "sample-goal",
-                    title: props.sample.title,
-                    note: t("web.spaceOverview.overview.sampleGoalNote", {
-                      health: props.sample.health,
-                    }),
-                    icon: (
-                      <Avatar
-                        size="md"
-                        role="img"
-                        aria-label={props.sample.owner.name}
-                      >
-                        <AvatarFallback>
-                          {props.sample.owner.initial}
-                        </AvatarFallback>
-                      </Avatar>
-                    ),
-                    mark: (
-                      <CheckPipsTrack
-                        variant="compact"
-                        states={props.sample.checks}
-                      />
-                    ),
-                  },
-                ]}
-              />
-            </WidgetFrame>
-          )}
-          {props.receipt && <p role="status">{props.receipt}</p>}
-        </>
-      }
-      name={(kind) => widgets[kind]?.title ?? kind}
-      renderWidget={(item, isEditing) => {
-        const widget = widgets[item.kind];
-        if (!widget) return null;
-        const frame = {
-          size: props.phone ? ("phone" as const) : item.size,
-          headingLevel: 2 as const,
-        };
-        return item.kind === "waiting" && waiting?.inLayout && !isEditing ? (
-          <div ref={setWaitingAnchor}>
+        </div>
+      )}
+      {!editing && hasFailed && failedHref && props.failedTasks && (
+        <p className={css.failedLink}>
+          <Link
+            href={failedHref}
+            onClick={(event) => {
+              followRouteLink(event, failedHref, navigation.onNavigate);
+            }}
+          >
+            {props.phone
+              ? t("web.spaceOverview.overview.atWorkNowFailedPhone", {
+                  count: props.failedTasks.count,
+                })
+              : t("web.spaceOverview.overview.failedCount", {
+                  count: props.failedTasks.count,
+                })}
+          </Link>
+        </p>
+      )}
+      {!editing && setup}
+      {props.sample && (
+        <WidgetFrame
+          title={t("web.spaceOverview.overview.sampleTitle")}
+          icon={Tag}
+        >
+          <Rows
+            rows={[
+              {
+                id: "sample-goal",
+                title: props.sample.title,
+                note: t("web.spaceOverview.overview.sampleGoalNote", {
+                  health: props.sample.health,
+                }),
+                icon: (
+                  <Avatar
+                    size="md"
+                    role="img"
+                    aria-label={props.sample.owner.name}
+                  >
+                    <AvatarFallback>
+                      {props.sample.owner.initial}
+                    </AvatarFallback>
+                  </Avatar>
+                ),
+                mark: (
+                  <CheckPipsTrack
+                    variant="compact"
+                    states={props.sample.checks}
+                  />
+                ),
+              },
+            ]}
+          />
+        </WidgetFrame>
+      )}
+      {props.receipt && <p role="status">{props.receipt}</p>}
+      <CardGrid count={displayedItems.length} phone={props.phone}>
+        {displayedItems.map((item) => {
+          const widget = widgets[item.kind];
+          if (!widget) return null;
+          const frame = {
+            size: props.phone ? ("phone" as const) : undefined,
+            headingLevel: 2 as const,
+          };
+          const node = (
             <OverviewWidgetFrame
               widget={widget}
               frame={frame}
               phone={props.phone}
               navigation={navigation}
             />
-          </div>
-        ) : (
-          <OverviewWidgetFrame
-            widget={widget}
-            frame={frame}
-            phone={props.phone}
-            navigation={navigation}
-          />
-        );
-      }}
-    />
+          );
+          return (
+            <CardGridItem key={item.id}>
+              {item.kind === "waiting" && waiting?.inLayout ? (
+                <div ref={setWaitingAnchor}>{node}</div>
+              ) : (
+                node
+              )}
+            </CardGridItem>
+          );
+        })}
+      </CardGrid>
+      {layoutEditorNode}
+    </div>
   );
   const asked = props.record?.widgetKind
     ? widgets[props.record.widgetKind]

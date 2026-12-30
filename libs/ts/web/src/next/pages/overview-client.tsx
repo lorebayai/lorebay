@@ -94,7 +94,7 @@ export type OverviewClientProps = {
   requestOpen?: boolean;
 };
 
-type Panel = "waiting" | "deadlines" | "pinned";
+type Panel = "waiting" | "deadlines" | "pinned" | "spend";
 
 const verbLabelKeys = {
   answer: "web.spaceOverview.client.toAnswer",
@@ -313,8 +313,15 @@ export function OverviewClient(props: OverviewClientProps) {
   const read = editor.editing
     ? editor.draftKinds.flatMap((view) => overviewWidgetCode(view) ?? [])
     : editor.saved.widgets.map(({ kind }) => kind);
-  // The card's waiting line and its panel need requests, whatever the layout holds.
-  if (getStarted.setup || panel === "waiting") read.push("waiting_on_people");
+  // The waiting line and its panel need requests whenever released, whatever the layout holds.
+  if (
+    getStarted.setup ||
+    panel === "waiting" ||
+    navigation.released.has("space_pages")
+  )
+    read.push("waiting_on_people");
+  // Failed tasks are shown on every Overview where the reader can view tasks.
+  if (routeIsVisible(navigation, "tasks")) read.push("at_work_now");
   // The editor's Unpin list needs pins, whatever the draft layout holds.
   if (editor.editing && navigation.released.has("pins")) read.push("pinned");
   const readAt = new URL(
@@ -475,10 +482,17 @@ export function OverviewClient(props: OverviewClientProps) {
         data: {
           days: spend.days,
           records: spendRecords,
-          seeAll: { href: routePath("goals", params) },
+          seeAll: spendRecords.length
+            ? {
+                onClick: () => {
+                  setPanel("spend");
+                },
+              }
+            : undefined,
         },
       },
       empty: !spendRecords.length,
+      panel: spendRecords.length ? "spend" : undefined,
     }),
     changes: widget(["seen"], {
       title: t("web.spaceOverview.client.sinceYouLooked"),
@@ -653,6 +667,14 @@ export function OverviewClient(props: OverviewClientProps) {
         spaceBanner={props.spaceBanner}
         setupCardLine={props.setupCardLine}
         waitingLine={waitingLine}
+        failedTasks={
+          answers.tasks && answers.tasks.failedCount > 0
+            ? {
+                count: answers.tasks.failedCount,
+                href: `${routePath("tasks", params)}?state=failed`,
+              }
+            : undefined
+        }
         layout={editor.layout(unpinList)}
         controls={overviewControls}
         widgets={widgets}
