@@ -3,7 +3,10 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
-import type { KnowledgeSearchHit } from "../../../../api/knowledge-search";
+import {
+  knowledgeSearchCharacters,
+  type KnowledgeSearchHit,
+} from "../../../../api/knowledge-search";
 import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -307,6 +310,12 @@ function KnowledgeLibrary(
   const search =
     shownQuery.trim() && !props.entryEditor ? props.search : undefined;
   const searching = Boolean(search);
+  const inFolder = addressLevels.length > 1;
+  const searchCut =
+    searching && Array.from(shownQuery).length >= knowledgeSearchCharacters;
+  const searchCutText = searchCut
+    ? t("web.library.view.searchCut", { limit: knowledgeSearchCharacters })
+    : "";
   const reviewHref = `${baseHref}?view=review`;
   const personalContext =
     isReleased("space_pages", navigation.released) &&
@@ -1057,6 +1066,7 @@ function KnowledgeLibrary(
       }
     >
       <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
+      <VisuallyHidden role="status">{searchCutText}</VisuallyHidden>
       {manualCopy &&
         copiedAddress &&
         currentAddress &&
@@ -1137,11 +1147,24 @@ function KnowledgeLibrary(
         <KnowledgeResults
           search={search}
           root={root}
+          place={
+            inFolder
+              ? (addressLevels.at(-1)?.name ?? root.name)
+              : (spaceName ?? root.name)
+          }
+          folder={inFolder}
+          limit={searchCut ? knowledgeSearchCharacters : undefined}
           baseHref={baseHref}
           phone={phone}
           columnOptions={columnOptions}
           onClear={() => {
             onQuery("");
+          }}
+          onSearchAll={() => {
+            onLocation({
+              path: [],
+              entryHref: `${baseHref}?${new URLSearchParams({ q: shownQuery }).toString()}`,
+            });
           }}
           onOpen={openHit}
         />

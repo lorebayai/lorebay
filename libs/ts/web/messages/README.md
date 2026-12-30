@@ -18,7 +18,7 @@ Where two rows match one path, the `owners` order in
 | Area | Its folders and files under `src/` |
 | --- | --- |
 | `account` | `next/auth/` and by name `account*`, `auth*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
-| `accountAccess` | `views/agents/joining/{consent-view,org-pick}`, `views/account/accounts/sign-in/cli-sign-in-view.*`, and by name `cli-code*`, `consent*` |
+| `accountAccess` | `views/agents/joining/consent-view.*`, `views/account/accounts/sign-in/cli-sign-in-view.*`, and by name `cli-code*`, `consent*` |
 | `agentPages` | `views/agents/{agent-view,disconnect}/`, `views/agents/joining/connector-view.*`, `views/agents/my-agents/failed-recovery.*`, `tables/connector.*`, and by name `agent*`, `my-agents*`, `connector*`, `use-agent*`, `use-join*` |
 | `agentWidgets` | `@lorebay/ui`: `product/widgets/{agent-spend,asked-by-you}/`, `product/agents/spend-figure/` (not `cumulative-label.ts`) |
 | `agents` | `views/agents/` and by name `agent*`, `my-agents*`, `connector*`, `use-agent*`, `use-join*`; `@lorebay/ui` `product/widgets/connected-tools/` |

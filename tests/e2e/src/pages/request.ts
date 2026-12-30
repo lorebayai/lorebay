@@ -90,11 +90,11 @@ export class FocusedRequestPage {
 
   async answerInOwnWords(words: string, inDrawer = true): Promise<void> {
     const surface = this.scope(inDrawer);
-    await surface.getByRole("button", { name: /Write my own answer/i }).click();
-    await surface.getByRole("textbox").fill(words);
     await surface
-      .getByRole("button", { name: "Send answer", exact: true })
+      .getByRole("button", { name: /Write another answer/i })
       .click();
+    await surface.getByRole("textbox").fill(words);
+    await surface.getByRole("button", { name: "Send", exact: true }).click();
     await expect(surface.getByText(words)).toBeVisible();
   }
 
@@ -114,10 +114,10 @@ export class FocusedRequestPage {
       surface.getByRole("button", { name: "Approve", exact: true }),
     ).toHaveCount(0);
     await expect(
-      surface.getByRole("button", { name: "Decline…", exact: true }),
+      surface.getByRole("button", { name: "Decline", exact: true }),
     ).toHaveCount(0);
     await expect(
-      surface.getByRole("button", { name: /Write my own answer/i }),
+      surface.getByRole("button", { name: /Write another answer/i }),
     ).toHaveCount(0);
   }
 }

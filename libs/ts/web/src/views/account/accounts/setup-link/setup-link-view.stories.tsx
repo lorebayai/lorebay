@@ -82,9 +82,15 @@ export const OfferWithSpaces: Story = {
   name: "Offer with spaces",
   args: { state: "offer", offer: withSpaces, controls },
   play: async ({ canvas, userEvent }) => {
+    const choices = canvas.getByText("Open spaces 2");
     const handbookChoice = canvas.getByRole("checkbox", {
       name: /Company handbook/u,
     });
+    await expect(handbookChoice).not.toBeVisible();
+    await expect(canvas.getByText(crew.name)).toBeVisible();
+    await userEvent.tab();
+    await expect(choices).toHaveFocus();
+    await userEvent.click(choices);
     const trainingChoice = canvas.getByRole("checkbox", {
       name: /Partner training/u,
     });
@@ -97,7 +103,7 @@ export const OfferWithSpaces: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Accept" }));
     await expect(accept).toHaveBeenLastCalledWith([training.id]);
     await userEvent.click(trainingChoice);
-    await userEvent.click(canvas.getByRole("heading", { level: 1 }));
+    await userEvent.click(choices);
   },
 };
 export const OfferWithSpacesPhone: Story = {
@@ -124,6 +130,7 @@ export const OfferChanged: Story = {
     state: "offer",
     offer: { ...withSpaces, openSpaces: withSpaces.openSpaces.slice(0, 1) },
     selected: [handbook.id],
+    reviewOpenSpaces: true,
     controls,
     notice: {
       tone: "warning",

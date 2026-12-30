@@ -235,7 +235,7 @@ export const ReviewSheetRetired: Story = {
       await sheet.findByText("How many people can use Crew?", { exact: true }),
     ).toBeVisible();
     const changes = await sheet.findByRole("button", {
-      name: /Request changes/u,
+      name: /Ask for changes/u,
     });
     await userEvent.click(changes);
     await expect(await sheet.findByRole("textbox")).toBeVisible();
@@ -249,7 +249,7 @@ export const ReviewSheetRetired: Story = {
     await expect(sheet.queryByRole("textbox")).not.toBeInTheDocument();
     await expect(
       sheet.queryByRole("button", {
-        name: /Looks good|Accept version|Request changes|Decline/u,
+        name: /Looks good|Accept version|Ask for changes|Request changes|Decline/u,
       }),
     ).not.toBeInTheDocument();
     await expect(
@@ -272,7 +272,7 @@ export const AcceptedReviewSurvivesRetirement: Story = {
     );
     const accept = await waitFor(async () => {
       await readToEnd(decision);
-      return decision.getByRole("button", { name: "Accept version 2" });
+      return decision.getByRole("button", { name: "Looks good" });
     });
     await userEvent.click(accept);
     requiredFixture(retire.current ?? undefined, "Current review scope")();
@@ -298,7 +298,7 @@ export const DifferentHomeRequestRefused: Story = {
     ).not.toBeInTheDocument();
     await expect(
       sheet.queryByRole("button", {
-        name: /Looks good|Accept version|Request changes|Decline/u,
+        name: /Looks good|Accept version|Ask for changes|Request changes|Decline/u,
       }),
     ).not.toBeInTheDocument();
   },

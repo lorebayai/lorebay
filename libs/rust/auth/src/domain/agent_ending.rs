@@ -115,38 +115,11 @@ pub(super) async fn sign_in_ended_sentence(
         format!("Ask {sponsor} to reconnect it; nothing you do is recorded in Lorebay until then.");
     let reason = sign_in.end_reason.as_deref();
     match reason {
+        Some("restored") => Ok(format!(
+            "Lorebay was put back to an earlier time. Ask {sponsor} to reconnect this tool; nothing you do is recorded in Lorebay until then."
+        )),
         Some("disconnected" | "agent_disconnected") => {
-            let at = sign_in
-                .ended_at
-                .ok_or_else(|| DbErr::Type("Missing stored agent sign-in end time".into()))?;
-            let actor = person_name(transaction, &tenant, sign_in.end_actor_id, "Lorebay").await?;
-            let time = sponsor_time(transaction, sign_in.sponsor_person_id, at).await?;
-            if reason == Some("agent_disconnected")
-                && let Some(link) = AgentSignInAgentRepository::builder()
-                    .connection(transaction)
-                    .build()
-                    .history_in_connection(sign_in.tenant_id, sign_in.id)
-                    .await?
-                    .into_iter()
-                    .find(|link| link.ended_at == Some(at))
-            {
-                let agent = AgentRepository::builder()
-                    .connection(transaction)
-                    .build()
-                    .by_ids(sign_in.tenant_id, &[link.agent_id])
-                    .await?
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| DbErr::Type("Missing agent for ended sign-in link".into()))?;
-                let namespace = namespace_words(transaction, &tenant).await?;
-                return Ok(format!(
-                    "{actor} disconnected {} from {namespace} at {time}. To come back, {sponsor} reconnects Lorebay in this tool, then pastes a join prompt.",
-                    agent.name
-                ));
-            }
-            Ok(format!(
-                "{actor} disconnected this tool at {time}. {reconnect}"
-            ))
+            disconnected_sentence(transaction, sign_in, (&tenant, &sponsor, &reconnect)).await
         }
         Some("unused") => {
             let unused = Value::Duration(disconnect_after)
@@ -161,6 +134,44 @@ pub(super) async fn sign_in_ended_sentence(
         )),
         _ => Err(DbErr::Type("Invalid stored agent sign-in end reason".into()).into()),
     }
+}
+
+async fn disconnected_sentence(
+    transaction: &DatabaseTransaction,
+    sign_in: &agent_sign_in::Model,
+    (tenant, sponsor, reconnect): (&str, &str, &str),
+) -> Result<String, AccessError> {
+    let at = sign_in
+        .ended_at
+        .ok_or_else(|| DbErr::Type("Missing stored agent sign-in end time".into()))?;
+    let actor = person_name(transaction, tenant, sign_in.end_actor_id, "Lorebay").await?;
+    let time = sponsor_time(transaction, sign_in.sponsor_person_id, at).await?;
+    if sign_in.end_reason.as_deref() == Some("agent_disconnected")
+        && let Some(link) = AgentSignInAgentRepository::builder()
+            .connection(transaction)
+            .build()
+            .history_in_connection(sign_in.tenant_id, sign_in.id)
+            .await?
+            .into_iter()
+            .find(|link| link.ended_at == Some(at))
+    {
+        let agent = AgentRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_ids(sign_in.tenant_id, &[link.agent_id])
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| DbErr::Type("Missing agent for ended sign-in link".into()))?;
+        let namespace = namespace_words(transaction, tenant).await?;
+        return Ok(format!(
+            "{actor} disconnected {} from {namespace} at {time}. To come back, {sponsor} reconnects Lorebay in this tool, then pastes a join prompt.",
+            agent.name
+        ));
+    }
+    Ok(format!(
+        "{actor} disconnected this tool at {time}. {reconnect}"
+    ))
 }
 
 pub(super) async fn agent_disconnected_sentence(

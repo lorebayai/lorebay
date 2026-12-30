@@ -14,6 +14,7 @@ import type { KnowledgeSearch } from "../../views/spaces/knowledge/library/knowl
 
 interface Scope {
   base: string;
+  reader: string;
   namespaceId: string;
   spaceId: string;
   /** The folder the reader is in; empty for the whole space. */
@@ -23,9 +24,60 @@ interface Scope {
   released: boolean;
 }
 
+const pageKey = "lorebayKnowledgeSearch";
+
+function cut(text: string) {
+  return Array.from(text).slice(0, knowledgeSearchCharacters).join("");
+}
+
+function isStateRecord(state: unknown): state is Record<string, unknown> {
+  return typeof state === "object" && state !== null;
+}
+
+function sameCursors(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function readKept(state: unknown) {
+  if (!isStateRecord(state)) return undefined;
+  const kept = state[pageKey];
+  if (!isStateRecord(kept)) return undefined;
+  if (typeof kept.reader !== "string" || typeof kept.search !== "string")
+    return undefined;
+  if (
+    !Array.isArray(kept.cursors) ||
+    !kept.cursors.every((item): item is string => typeof item === "string")
+  )
+    return undefined;
+  return { reader: kept.reader, search: kept.search, cursors: kept.cursors };
+}
+
+function keptCursors(reader: string, search: string): readonly string[] {
+  if (typeof window === "undefined") return [];
+  const kept = readKept(window.history.state);
+  return kept && kept.reader === reader && kept.search === search
+    ? kept.cursors
+    : [];
+}
+
+function keepCursors(
+  reader: string,
+  search: string,
+  cursors: readonly string[],
+) {
+  const base = isStateRecord(window.history.state) ? window.history.state : {};
+  // Spread what is there: Next's own keys and other marks stay on the entry.
+  window.history.replaceState(
+    { ...base, [pageKey]: { reader, search, cursors } },
+    "",
+    window.location.href,
+  );
+}
+
 interface Answer {
   asked: string;
   where: string;
+  words: string;
   page: number;
   found?: KnowledgeSearchPage;
 }
@@ -33,6 +85,7 @@ interface Answer {
 /** The search typed on the Knowledge page, kept in its address as `?q=`. */
 export function useKnowledgeSearch({
   base,
+  reader,
   namespaceId,
   spaceId,
   folder,
@@ -40,12 +93,12 @@ export function useKnowledgeSearch({
   released,
 }: Scope) {
   const addressQuery = useSearchParams().get("q") ?? "";
-  const [query, setQuery] = useState(addressQuery);
+  const [query, setQuery] = useState(() => cut(addressQuery));
   const [seen, setSeen] = useState(addressQuery);
   // The address changes on its own on Back and from the app's search.
   if (seen !== addressQuery) {
     setSeen(addressQuery);
-    setQuery(addressQuery);
+    setQuery(cut(addressQuery));
   }
   const q = released ? query.trim() : "";
   const where = new URLSearchParams({
@@ -56,12 +109,19 @@ export function useKnowledgeSearch({
   }).toString();
   const search = `${where}&${new URLSearchParams({ q }).toString()}`;
   const [paging, setPaging] = useState({
-    search,
+    reader: "",
+    search: "",
     cursors: [] as readonly string[],
   });
   // Another search starts at its first page, also when it returns to earlier words.
-  if (paging.search !== search) setPaging({ search, cursors: [] });
-  const cursors = paging.search === search ? paging.cursors : [];
+  if (paging.reader !== reader || paging.search !== search)
+    setPaging({
+      reader,
+      search,
+      cursors: q ? keptCursors(reader, search) : [],
+    });
+  const cursors =
+    paging.reader === reader && paging.search === search ? paging.cursors : [];
   const cursor = cursors.at(-1);
   const asked = cursor
     ? `${search}&${new URLSearchParams({ cursor }).toString()}`
@@ -94,7 +154,7 @@ export function useKnowledgeSearch({
       } catch {
         if (signal.aborted) return;
       }
-      if (!signal.aborted) setAnswer({ asked, where, page, found });
+      if (!signal.aborted) setAnswer({ asked, where, words: q, page, found });
     }
     const timer = window.setTimeout(() => void read(), delayMs);
     return () => {
@@ -103,8 +163,23 @@ export function useKnowledgeSearch({
     };
   }, [base, q, asked, where, page, attempt, revision, refresh, delayMs]);
 
+  // Re-save after renders: a router refresh rewrites the history entry without custom keys.
+  useEffect(() => {
+    if (!q || cursors.length === 0) return;
+    const kept = readKept(window.history.state);
+    if (
+      kept &&
+      kept.reader === reader &&
+      kept.search === search &&
+      sameCursors(kept.cursors, cursors)
+    )
+      return;
+    keepCursors(reader, search, cursors);
+  });
+
   function onQuery(typed: string) {
-    const next = Array.from(typed).slice(0, knowledgeSearchCharacters).join("");
+    const next = cut(typed);
+    if (next === query) return;
     setQuery(next);
     const address = new URL(window.location.href);
     if (next.trim()) address.searchParams.set("q", next);
@@ -130,10 +205,13 @@ export function useKnowledgeSearch({
     const { hits, next } = answer.found;
     // The pager stays while the next answer loads, or focus would leave it.
     const turn = (to: readonly string[]) => () => {
-      if (current) setPaging({ search, cursors: to });
+      if (!current) return;
+      setPaging({ reader, search, cursors: to });
+      keepCursors(reader, search, to);
     };
     return {
       state: "ready",
+      words: answer.words,
       hits,
       busy: !current,
       page: answer.page,

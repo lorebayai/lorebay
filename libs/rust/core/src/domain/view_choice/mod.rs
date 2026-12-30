@@ -29,8 +29,8 @@ pub const LIVE_VIEW_KEY: &str = "live_view";
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveViewMode {
-    #[default]
     Canvas,
+    #[default]
     Outline,
 }
 

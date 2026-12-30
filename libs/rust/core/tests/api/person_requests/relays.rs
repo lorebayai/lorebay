@@ -1,4 +1,5 @@
 use crate::catch_up::shared_channel_state;
+use crate::knowledge::erase_proposal::erase_text;
 use crate::request_reads::RequestReadExt;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -509,7 +510,7 @@ pub(crate) async fn decline(state: &LibraryState, caller: &Caller, space: &str, 
         .unwrap();
 }
 
-pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
+pub(crate) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
     decision_nth(fixture, request, 1).await
 }
 
@@ -2067,4 +2068,53 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
+}
+
+#[tokio::test]
+async fn erased_approval_cannot_be_taken_back() {
+    with_sqlite(async |f, _| refuses_erased_approval(f).await).await;
+    with_postgres(refuses_erased_approval).await;
+}
+
+async fn refuses_erased_approval(f: &Fixture) {
+    let (state, agent) = setup(f).await;
+    let pending = super::submit(&state, &f.person, "Private guide")
+        .await
+        .unwrap()
+        .person_request;
+    let approved = relay_approval(&state, &agent, &pending, 0).await;
+    let child = &approved.details.proposals[0];
+    erase_text(&f.state, &f.person, (&child.id, &child.proposed_title))
+        .await
+        .unwrap();
+    let before = read_person_request(&state, &f.person, SPACE, &pending.details.id)
+        .await
+        .unwrap();
+    let error = state
+        .run_write(async |write| {
+            not_me_knowledge(
+                write,
+                &f.person,
+                SPACE,
+                KnowledgeTarget::from_reference(child.target.id.clone()).unwrap(),
+                NotMeKnowledgeInput {
+                    version: Some(1),
+                    mark: None,
+                    confirm: true,
+                    quote: None,
+                    preview: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "person_request.not_found");
+    let after = read_person_request(&state, &f.person, SPACE, &pending.details.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(after).unwrap()
+    );
 }

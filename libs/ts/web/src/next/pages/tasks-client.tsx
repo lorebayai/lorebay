@@ -1,9 +1,9 @@
 "use client";
 
-import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
-import { useParams, useRouter } from "next/navigation";
+import type { Translate } from "@lorebay/ui/messages";
+import { useRouter } from "next/navigation";
 import {
   startTransition,
   useOptimistic,
@@ -12,12 +12,15 @@ import {
   type ReactNode,
 } from "react";
 
+import { agentName } from "../../agent-name";
 import {
   listTasks,
   taskGroupNames,
   taskStates,
   type TaskSummary,
+  type WebTaskSummary,
 } from "../../api/tasks";
+import { useAppRefresh } from "../../shell/navigation";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -25,13 +28,12 @@ import {
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
-import { useAppRefresh } from "../../shell/navigation";
-import { useSpacePanelKept } from "../layouts/space-panel";
 import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
-import type { Translate } from "@lorebay/ui/messages";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
-import { PromptCopyAction } from "../../views/spaces/prompt-copy-action";
-import type { TaskGroup } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
+import type {
+  TaskDisplayGroup,
+  TaskGroup,
+} from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   TasksListView,
   taskFilterLabel,
@@ -45,41 +47,64 @@ import {
   type TasksQuery,
 } from "./tasks-data";
 import { findSpacePeople } from "./tasks-people";
-import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { usePhone } from "./use-phone";
 
-type Paging = { kind: "loading" | "failed" | "offline"; group: TaskGroup };
+const keywordLimit = 200;
+const keywordCharacter = /\P{White_Space}/u;
+
+type Paging = {
+  kind: "loading" | "failed" | "offline";
+  group: TaskDisplayGroup;
+};
+
 type TaskWindow = {
   source: { answer: TasksAnswer };
-  rows: TaskSummary[];
-  cursors: Partial<Record<TaskGroup, string | null>>;
+  rows: WebTaskSummary[];
+  cursors: Partial<Record<TaskDisplayGroup, string | null>>;
+  displayCounts: Partial<Record<TaskDisplayGroup, number>>;
   counts: Partial<Record<TaskGroup, number>>;
+  hasFailed: boolean;
   now: number;
   paging?: Paging;
 };
 
 function initialWindow(first: TasksAnswer, now: number): TaskWindow {
   const counts: TaskWindow["counts"] = {};
+  const displayCounts: TaskWindow["displayCounts"] = {};
   const cursors: TaskWindow["cursors"] = {};
-  for (const { group, count, next_cursor } of first.groups ?? []) {
+  let hasFailed = false;
+  for (const { group, count, next_cursor, has_failed } of first.groups ?? []) {
+    displayCounts[group] = count;
     counts[viewGroup(group)] = count;
-    cursors[viewGroup(group)] = next_cursor;
+    cursors[group] = next_cursor;
+    if (group === "needs_a_look" && has_failed) hasFailed = true;
   }
   return {
     source: { answer: first },
     rows: first.items,
     counts,
+    displayCounts,
     cursors,
+    hasFailed,
     now,
   };
 }
 
-function searchParams({ q, agent, person, state, own, group }: TasksQuery) {
+function searchParams({
+  q,
+  agent,
+  person,
+  goal,
+  state,
+  own,
+  group,
+}: TasksQuery) {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries({
     q,
     agent,
     person,
+    goal,
     state,
     own: own ? "1" : undefined,
     group,
@@ -99,6 +124,7 @@ function listAddress(query: TasksQuery): TasksListAddress {
     filters: {
       agent: selected(query.agent),
       sponsor: selected(query.person),
+      goal: selected(query.goal),
       status: selected(query.state),
       mine: selected(query.own ? "1" : undefined),
       group: selected(query.group && viewGroup(query.group)),
@@ -107,13 +133,14 @@ function listAddress(query: TasksQuery): TasksListAddress {
 }
 
 function queryFromAddress(next: TasksListAddress) {
-  const { agent, sponsor, status, mine, group } = next.filters;
+  const { agent, sponsor, goal, status, mine, group } = next.filters;
   const person = sponsor?.at(-1);
   const state = status?.at(-1);
   return tasksQuery({
     q: next.query,
     agent: agent?.at(-1),
     person,
+    goal: goal?.at(-1),
     state,
     own: mine?.includes("1") ? "1" : undefined,
     group: taskGroupNames.find((key) => viewGroup(key) === group?.at(-1)),
@@ -134,18 +161,32 @@ function taskFilters(
   rows: readonly TaskSummary[],
   person: FilterField,
   query: TasksQuery,
+  chosenGoal?: FilterOption,
   readerId?: string,
 ): FilterField[] {
   const agents = new Map<
     string,
     { name: string; sponsor?: { id: string; name: string } }
   >();
+  const goals = new Map<string, string>();
+  const keyToId = new Map<string, string>();
   for (const {
     agent_id: id,
     agent_name: name,
     agent_sponsor: sponsor,
+    goal,
   } of rows) {
     if (id && name) agents.set(id, { name, sponsor });
+    if (goal) {
+      goals.set(goal.id, goal.title);
+      keyToId.set(goal.key, goal.id);
+    }
+  }
+  const resolvedGoal = query.goal
+    ? (chosenGoal?.value ?? keyToId.get(query.goal) ?? query.goal)
+    : undefined;
+  if (chosenGoal && !goals.has(chosenGoal.value) && chosenGoal.label) {
+    goals.set(chosenGoal.value, chosenGoal.label);
   }
   return [
     {
@@ -161,6 +202,19 @@ function taskFilters(
       ),
     },
     person,
+    ...(goals.size > 0 || resolvedGoal
+      ? [
+          {
+            id: "goal",
+            label: taskFilterLabel(t, "goal"),
+            single: true,
+            options: withChosen(
+              Array.from(goals, ([value, label]) => ({ value, label })),
+              resolvedGoal,
+            ),
+          },
+        ]
+      : []),
     {
       id: "status",
       label: taskFilterLabel(t, "status"),
@@ -181,52 +235,52 @@ function taskFilters(
   ];
 }
 
-const keywordLimit = 200;
-const keywordCharacter = /\P{White_Space}/u;
-const isolate = (text: string) => `\u2068${text}\u2069`;
-const noop = () => {};
+const noop = () => undefined;
 
 export function TasksClient({
   scene,
   webBase,
+  spaceBanner,
   reader,
   readerId,
   query,
+  urlViewOverride,
   first,
   readAt,
   unopened,
   moreUnopened,
   chosenPerson,
+  chosenGoal,
   canConnect,
   readOnly,
-  spaceBanner,
 }: {
   scene: SceneNavigation;
   webBase: string;
+  spaceBanner?: ReactNode;
   reader: string;
   readerId?: string;
   query: TasksQuery;
+  urlViewOverride?: "list" | "board" | "map";
   first: TasksAnswer;
   readAt: number;
   /** Finished tasks whose result the reader hasn't opened, newest first. */
-  unopened: readonly TaskSummary[];
+  unopened: readonly WebTaskSummary[];
   moreUnopened: boolean;
-  /** The person the address filters by, as the page read it. */
   chosenPerson?: FilterOption;
+  chosenGoal?: FilterOption;
   canConnect: boolean;
   readOnly: boolean;
-  spaceBanner?: ReactNode;
 }) {
-  const locale = useLocale();
-  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const { key: openTask } = useParams<{ key?: string }>();
+  const t = useTranslations();
+  const locale = useLocale();
   const phone = usePhone();
-  const { keptRecord, clearKeptRecord, panelOpen } = useSpacePanelKept();
-  const [optimistic, showQuery] = useOptimistic(query);
-  // A new choice shows its name before the page answers.
   const [known] = useState(() => new Map<string, FilterOption>());
+  const chosen =
+    chosenPerson ?? (query.person ? known.get(query.person) : undefined);
+  if (chosen && query.person) known.set(query.person, chosen);
+  const [optimistic, showQuery] = useOptimistic(query);
   const [searchDraft, setSearchDraft] = useState({
     source: optimistic.q,
     value: optimistic.q ?? "",
@@ -239,70 +293,102 @@ export function TasksClient({
         (keywordCharacter.test(searchDraft.value) ? "" : searchDraft.value),
     });
   }
+  const address: TasksListAddress = {
+    ...listAddress({
+      ...optimistic,
+      person:
+        optimistic.person === query.person
+          ? (chosen?.value ?? optimistic.person)
+          : optimistic.person,
+      goal:
+        optimistic.goal === query.goal
+          ? (chosenGoal?.value ?? optimistic.goal)
+          : optimistic.goal,
+    }),
+    query: searchDraft.value,
+  };
   const [stored, setWindow] = useState(() => initialWindow(first, readAt));
-  const pending = useRef<TaskWindow["source"] | undefined>(undefined);
   const current =
     stored.source.answer === first ? stored : initialWindow(first, readAt);
   if (current !== stored) setWindow(current);
-  // The page's answer wins; a choice it has yet to answer is named from what was loaded.
-  const chosen = optimistic.person
-    ? ((optimistic.person === query.person ? chosenPerson : undefined) ??
-      known.get(optimistic.person) ??
-      chosenPerson)
-    : undefined;
-  const address = {
-    // The page names an old address's person by ID, which the filter ticks.
-    ...listAddress({ ...optimistic, person: chosen?.value }),
-    query: searchDraft.value,
-    record: openTask,
-  };
+  const pending = useRef<TaskWindow["source"] | undefined>(undefined);
 
-  function onAddress(next: TasksListAddress) {
+  function pushQuery(
+    updated: TasksQuery,
+    options?: { clearUrlView?: boolean },
+  ) {
+    const params = searchParams(updated);
+    if (urlViewOverride && !options?.clearUrlView) {
+      params.set("view", urlViewOverride);
+    }
+    const currentParams = searchParams(optimistic);
+    if (urlViewOverride) currentParams.set("view", urlViewOverride);
+    if (params.toString() === currentParams.toString()) return;
+    const path = sceneRouteHref(webBase, scene, "tasks");
+    if (!path) return;
+    startTransition(() => {
+      showQuery(updated);
+      router.replace(params.size ? `${path}?${params.toString()}` : path, {
+        scroll: false,
+      });
+    });
+  }
+
+  function onAddress(
+    next: TasksListAddress,
+    options?: { clearUrlView?: boolean },
+  ) {
     const draft =
       next.query === searchDraft.value
         ? next.query
         : Array.from(next.query.replaceAll("\0", ""))
             .slice(0, keywordLimit)
             .join("");
-    if (draft !== searchDraft.value)
+    if (draft !== searchDraft.value) {
       setSearchDraft({ ...searchDraft, value: draft });
+    }
     const keyword = keywordCharacter.test(draft) ? draft : "";
-    const updated = queryFromAddress({ ...next, query: keyword });
-    const search = searchParams(updated).toString();
-    if (search === searchParams(optimistic).toString()) return;
-    clearKeptRecord();
-    const href = sceneRouteHref(webBase, scene, "tasks");
-    if (!href) return;
-    const url = new URL(href);
-    url.search = search;
-    startTransition(() => {
-      showQuery(updated);
-      router.replace(url.href, { scroll: false });
-    });
+    const target = queryFromAddress({ ...next, query: keyword });
+    pushQuery(target, options);
   }
 
-  async function onMore(group: TaskGroup) {
+  async function onMoreDisplay(group: TaskDisplayGroup) {
     const cursor = current.cursors[group];
-    const apiGroup = taskGroupNames.find((value) => viewGroup(value) === group);
     const { source } = current;
-    if (!cursor || !apiGroup || pending.current === source) return;
+    if (!cursor || pending.current === source) return;
     pending.current = source;
     setWindow({ ...current, paging: { kind: "loading", group } });
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/tasks");
-    const search = searchParams(query);
+    const search = searchParams({
+      ...query,
+      person: chosen?.value ?? query.person,
+    });
     search.set("namespace", scene.navigation.namespaceId ?? scene.namespace);
     search.set("space", scene.spaceId);
-    search.set("group", apiGroup);
+    search.set("group", group);
     search.set("cursor", cursor);
     url.search = search.toString();
     try {
       const response = await fetch(url);
-      if (!response.ok) throw new Error("Couldn’t load more tasks.");
+      if (!response.ok) throw new Error(t("web.tasks.list.failedMore"));
       const page = listTasks.answer.parse(await response.json());
       const now = Date.now();
       setWindow((value) => {
         if (value.source !== source) return value;
         const ids = new Set(value.rows.map(({ task_id }) => task_id));
+        const nextCounts = { ...value.counts };
+        const nextDisplayCounts = { ...value.displayCounts };
+        let nextHasFailed = value.hasFailed;
+        for (const entry of page.groups ?? []) {
+          nextDisplayCounts[entry.group] = entry.count;
+          nextCounts[viewGroup(entry.group)] = entry.count;
+          if (
+            entry.group === "needs_a_look" &&
+            entry.has_failed !== undefined
+          ) {
+            nextHasFailed = entry.has_failed;
+          }
+        }
         return {
           ...value,
           rows: [
@@ -310,14 +396,22 @@ export function TasksClient({
             ...page.items.filter(({ task_id }) => !ids.has(task_id)),
           ],
           cursors: { ...value.cursors, [group]: page.next_cursor },
+          counts: nextCounts,
+          displayCounts: nextDisplayCounts,
+          hasFailed: nextHasFailed,
           now,
           paging: undefined,
         };
       });
     } catch {
-      const kind = navigator.onLine ? "failed" : "offline";
+      const offline = typeof navigator !== "undefined" && !navigator.onLine;
       setWindow((value) =>
-        value.source === source ? { ...value, paging: { kind, group } } : value,
+        value.source === source
+          ? {
+              ...value,
+              paging: { kind: offline ? "offline" : "failed", group },
+            }
+          : value,
       );
     } finally {
       if (pending.current === source) pending.current = undefined;
@@ -326,14 +420,14 @@ export function TasksClient({
 
   function onOpen(key: string) {
     const href = sceneRouteHref(webBase, scene, "task", key);
-    if (!href || key === openTask) return;
-    clearKeptRecord();
-    if (panelOpen) router.replace(href, { scroll: false });
-    else router.push(href, { scroll: false });
+    if (!href) return;
+    router.push(href);
   }
 
-  const { paging, cursors, counts, rows, now } = current;
-  const loading = paging?.kind === "loading" ? paging.group : undefined;
+  const { paging, cursors, counts, displayCounts, hasFailed, rows, now } =
+    current;
+  const loadingDisplay = paging?.kind === "loading" ? paging.group : undefined;
+  const failedDisplay = paging?.kind === "failed" ? paging.group : undefined;
   const state = paging?.kind === "offline" ? "offline" : "ready";
   const personField: FilterField = {
     id: "sponsor",
@@ -342,7 +436,15 @@ export function TasksClient({
     options: chosen ? [chosen] : [],
     find: peopleFind(findSpacePeople(webBase, scene, chosen?.value, known)),
   };
-  const filtered = searchParams(query).size > 0;
+  const filtered = Boolean(
+    query.q ||
+    query.agent ||
+    query.person ||
+    query.goal ||
+    query.state ||
+    query.own ||
+    query.group,
+  );
   const fresh = new Set(unopened.map(({ task_id }) => task_id));
   const tasks = [
     ...unopened.map((summary) => ({
@@ -356,20 +458,6 @@ export function TasksClient({
         taskRow(locale, summary, scene.spaceId, now, t, readerId),
       ),
   ];
-  const summaries = new Map(
-    [...rows, ...unopened].map((task) => [task.task_id, task]),
-  );
-  const actingReader = canConnect && !readOnly ? readerId : undefined;
-  const sponsorQuestion = useTaskSponsorQuestion(
-    phone,
-    {
-      namespace: scene.navigation.namespaceId ?? scene.namespace,
-      space: scene.spaceId,
-    },
-    actingReader,
-    (id) => summaries.get(id),
-    first,
-  );
   const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
   const inbox = inboxBase
     ? allowedRouteHref(
@@ -392,13 +480,9 @@ export function TasksClient({
     !readOnly && serverPrompt?.kind === "copy"
       ? {
           kind: "copy" as const,
-          label: serverPrompt.agent
-            ? t.markup("web.tasks.copyPromptFor", {
-                agent: serverPrompt.agent.name,
-                v: isolate,
-              })
-            : t("web.tasks.copyPrompt"),
+          label: serverPrompt.label,
           text: serverPrompt.text,
+          soleAgentName: serverPrompt.agent?.name,
         }
       : serverPrompt?.kind === "connect" && agents
         ? {
@@ -410,12 +494,12 @@ export function TasksClient({
             },
           }
         : undefined;
-  const list = (
+
+  return (
     <TasksListView
       {...scene}
       webBase={webBase}
       spaceBanner={spaceBanner}
-      receipt={sponsorQuestion.receipt}
       readOnly={readOnly}
       phone={phone}
       presentation="page"
@@ -427,61 +511,55 @@ export function TasksClient({
       onFolds={noop}
       onDecision={noop}
       prompt={prompt}
+      urlViewOverride={urlViewOverride}
       tasks={tasks}
-      renderRowControls={({ id }) => {
-        const task = summaries.get(id);
-        if (!task) return undefined;
-        if (task.person_id !== actingReader)
-          return sponsorQuestion.action(task);
-        const link = allowedRouteHref(
-          webBase,
-          scene.navigation,
-          task.short_link ?? undefined,
-          "task_link",
-          { spaceId: scene.spaceId },
-        );
-        const text = sponsorQuestion.prompt(task, link);
-        if (!text || !task.agent_name) return undefined;
-        return (
-          <PromptCopyAction
-            size={phone ? "touch" : "md"}
-            label={t("web.tasks.taskReview.copyPromptForAgent", {
-              agent: task.agent_name,
-            })}
-            text={text}
-            fallbackLabel={t("web.tasks.taskPage.continuePromptCopyFallback")}
-          />
-        );
-      }}
       served={{
         counts,
+        displayCounts,
+        hasFailed,
         moreUnopened: inbox || undefined,
         more: new Set(
           taskGroupNames
             .map(viewGroup)
             .filter(
-              (group) => cursors[group] && (!loading || loading === group),
+              (group) =>
+                taskGroupNames.some(
+                  (api) => viewGroup(api) === group && cursors[api],
+                ) &&
+                (!loadingDisplay || viewGroup(loadingDisplay) === group),
             ),
         ),
+        moreByDisplay: new Set(
+          taskGroupNames.filter(
+            (group) =>
+              cursors[group] && (!loadingDisplay || loadingDisplay === group),
+          ),
+        ),
         filtered,
-        loading,
-        failed: loading ? undefined : paging?.group,
+        loading: loadingDisplay && viewGroup(loadingDisplay),
+        loadingDisplay,
+        failed: failedDisplay && viewGroup(failedDisplay),
+        failedDisplay,
         onMore: (group) => {
-          void onMore(group);
+          const api = taskGroupNames.find((key) => viewGroup(key) === group);
+          if (api) void onMoreDisplay(api);
+        },
+        onMoreDisplay: (group) => {
+          void onMoreDisplay(group);
         },
       }}
-      filterFields={taskFilters(t, rows, personField, optimistic, readerId)}
+      filterFields={taskFilters(
+        t,
+        rows,
+        personField,
+        optimistic,
+        chosenGoal,
+        readerId,
+      )}
       address={address}
-      keptTask={keptRecord}
       onAddress={onAddress}
       onOpen={onOpen}
       onRetry={refresh}
     />
-  );
-  return (
-    <>
-      {sponsorQuestion.dialog}
-      {list}
-    </>
   );
 }

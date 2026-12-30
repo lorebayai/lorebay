@@ -33,6 +33,19 @@
   font: var(--type-body-sm);
 }
 
+.noMatches [role="status"] {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.noMatchesActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-inline-start: auto;
+}
+
 @media (width <= 640px) {
   .offline {
     display: grid;
@@ -49,7 +62,7 @@
     min-block-size: var(--space-2xl);
   }
 
-  .clear.clear {
+  .noMatchesActions :is(button, a) {
     min-block-size: var(--space-target-touch);
   }
 }

@@ -38,7 +38,7 @@ export const referenceHost: Target = {
   ],
   facts: { timers: journeyTimers },
   async makeOrg(count, options) {
-    if (count !== 1 || options)
+    if (count !== 1 || options?.databaseAccounts)
       throw new Error(
         "This target supplies one fresh organization admin per account-join journey",
       );

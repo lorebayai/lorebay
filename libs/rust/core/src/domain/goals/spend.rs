@@ -27,8 +27,6 @@ use crate::{CallTarget, Caller, SPEND_REPORT_ADDED, TargetKind, Write, WriteOper
 
 // All writers compare budget amounts at six decimal places.
 pub(in crate::domain) const AMOUNT_PRECISION: f64 = 1_000_000.0;
-// Reporting status and a goal's spend coverage use the same cutoff.
-pub(in crate::domain) const SPEND_REPORT_COVERAGE: chrono::TimeDelta = chrono::TimeDelta::days(2);
 // A future figure must not mask later reports across servers with different clocks.
 const MAX_REPORT_SKEW: TimeDelta = TimeDelta::minutes(5);
 
@@ -119,6 +117,13 @@ pub async fn read_spend_report(
         .await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(in crate::domain) struct PendingSpend {
+    report: space_goal_spend_report::Model,
+    passed_budget: bool,
+}
+
 pub(super) async fn record(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -126,6 +131,28 @@ pub(super) async fn record(
     input: SpendInput,
     source: SpendSource,
 ) -> Result<(RecordedSpendReport, space_goal::Model), GoalError> {
+    let pending = add(write, caller, goal, input, source).await?;
+    let latest = latest_row(write, goal.id).await?;
+    let now = health::now(write)?;
+    let updated = match columns {
+        Some(columns) => {
+            let (facts, active) = columns.apply(goal);
+            super::pursuit::apply_health(write, (goal, active, &facts), latest.as_ref(), now)
+                .await?
+        }
+        None => update_goal(write, goal, latest.as_ref(), now).await?,
+    };
+    let report = announce(write, caller, (goal, &updated), pending)?;
+    Ok((report, updated))
+}
+
+async fn add(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    input: SpendInput,
+    source: SpendSource,
+) -> Result<PendingSpend, GoalError> {
     check_reporter(write, caller, goal).await?;
     require_state(write, goal).await?;
     let now = health::now(write)?;
@@ -144,21 +171,28 @@ pub(super) async fn record(
     .map_err(|error| prefixed(error, source))?;
     let before = budget_total(write, &terms).await?;
     let report = insert(write, caller, goal, input, source).await?;
-    let latest = latest_row(write, goal.id).await?;
-    let updated = match columns {
-        Some(columns) => {
-            let (facts, active) = columns.apply(goal);
-            super::pursuit::apply_health(write, (goal, active, &facts), latest.as_ref(), now)
-                .await?
-        }
-        None => update_goal(write, goal, latest.as_ref(), now).await?,
-    };
     let after = budget_total(write, &terms).await?;
     let passed = before
         .zip(after)
         .is_some_and(|((budget, before), (_, after))| {
             !over_budget(before, budget) && over_budget(after, budget)
         });
+    Ok(PendingSpend {
+        report,
+        passed_budget: passed,
+    })
+}
+
+pub(in crate::domain) fn announce(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (goal, updated): (&space_goal::Model, &space_goal::Model),
+    pending: PendingSpend,
+) -> Result<RecordedSpendReport, GoalError> {
+    let PendingSpend {
+        report,
+        passed_budget: passed,
+    } = pending;
     write.record_kind_metadata(
         write
             .current_operation()
@@ -177,7 +211,7 @@ pub(super) async fn record(
             ]),
         ),
     );
-    Ok((recorded(report), updated))
+    Ok(recorded(report))
 }
 
 pub(super) fn over_budget(total: f64, budget: f64) -> bool {
@@ -364,14 +398,32 @@ pub(in crate::domain) async fn record_task_spend(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: Option<&space_goal::Model>,
-    input: SpendInput,
+    input: Option<SpendInput>,
     source: SpendSource,
-) -> Result<(), crate::TaskError> {
+) -> Result<Option<PendingSpend>, crate::TaskError> {
+    let Some(input) = input else {
+        return Ok(None);
+    };
     let goal = goal.ok_or_else(|| crate::TaskError::Validation {
         field: "spend",
         code: "invalid",
         detail: message!(messages, "goal-spend-task-no-goal"),
     })?;
-    record(write, caller, (goal, None), input, source).await?;
+    Ok(Some(add(write, caller, goal, input, source).await?))
+}
+
+pub(in crate::domain) async fn finish_task_spend(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: Option<&space_goal::Model>,
+    pending: Option<PendingSpend>,
+) -> Result<(), GoalError> {
+    if let Some(goal) = goal {
+        let latest = latest_row(write, goal.id).await?;
+        let updated = update_goal(write, goal, latest.as_ref(), health::now(write)?).await?;
+        if let Some(pending) = pending {
+            announce(write, caller, (goal, &updated), pending)?;
+        }
+    }
     Ok(())
 }

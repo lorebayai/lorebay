@@ -94,6 +94,8 @@ export type InboxViewProps = InboxContentProps & (FramedInbox | UnframedInbox);
 
 interface InboxContentProps {
   namespaceId: string;
+  /** Immutable viewer ID used to isolate saved Display preferences. */
+  viewerId?: string;
   inboxBanner?: ReactNode;
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
   hasBanner?: boolean;
@@ -121,6 +123,12 @@ interface InboxContentProps {
   addressedActivity?: Activity;
   focusedActivity?: Activity;
   resolved: readonly Activity[];
+  resolvedFilter?: "recent" | "relayed";
+  onResolvedFilterChange?: (next: "recent" | "relayed") => void;
+  relayed?: readonly Activity[];
+  relayedTotal?: number;
+  relayedOlder?: OlderStatus;
+  onLoadRelayed?: () => void;
   unread: ReadonlySet<string>;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   actors: Readonly<Record<string, KindActor>>;
@@ -199,6 +207,8 @@ interface InboxContentProps {
   onTabChange: (tab: InboxTab) => void;
   onFiltersChange: (filters: FilterSelections) => void;
   onOrderChange: (order: InboxOrder) => void;
+  /** Clears filters, unread and order in one state transition. */
+  onReset?: () => void;
   onSelect: (selection: InboxSelection) => void;
   onDecision: (
     subject: InboxRequestSubject,
@@ -322,9 +332,7 @@ export function requestWords(
       count: request.changes.length,
       viewed,
     });
-  return t("web.catchUp.inbox.quoted", {
-    text: `\u2068${request.question}\u2069`,
-  });
+  return request.question;
 }
 
 export const verbMessageKeys = {

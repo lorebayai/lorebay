@@ -99,6 +99,10 @@
   overflow-wrap: anywhere;
 }
 
+.pageHost:not([hidden]) {
+  display: contents;
+}
+
 .spacePage {
   display: contents;
 }
@@ -145,6 +149,19 @@
 .phoneFooterHost [data-space-dock] {
   position: static;
   margin-inline: 0;
+}
+
+.phoneHeaderActions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.phoneHeaderActionsInline {
+  display: flex;
+  justify-content: flex-end;
+  padding-inline: var(--space-gutter-phone);
+  padding-block-start: var(--space-xs);
 }
 
 @container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {

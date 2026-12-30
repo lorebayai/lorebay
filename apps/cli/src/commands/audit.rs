@@ -223,67 +223,76 @@ fn spool_error(error: io::Error) -> Failure {
 }
 
 fn audit_field(item: &Value, field: &str) -> String {
-    let named = |value: &Value| {
-        value["name"]
-            .as_str()
-            .or_else(|| value["id"].as_str())
-            .unwrap_or("")
-            .to_owned()
-    };
-    let marked = |value: &Value, label: String| {
-        if value["former"] == true {
-            format!("{label}, former member")
-        } else {
-            label
-        }
-    };
-    let person = |value: &Value| marked(value, named(value));
     match field {
-        "actor" => {
-            let actor = &item["actor"];
-            match actor["kind"].as_str() {
-                Some("agent") => {
-                    format!("{} ({})", named(&actor["agent"]), person(&actor["sponsor"]))
-                }
-                Some("token") => format!(
-                    "{} via token {}",
-                    person(&actor["person"]),
-                    named(&actor["token"])
-                ),
-                Some("lorebay") => "Lorebay".to_owned(),
-                Some("operator") => format!(
-                    "Operator {} ({})",
-                    actor["name"].as_str().unwrap_or(""),
-                    actor["reason"].as_str().unwrap_or("")
-                ),
-                _ => person(&actor["person"]),
-            }
-        }
+        "actor" => audit_actor_field(&item["actor"]),
         "space" => ["name", "slug", "id"]
             .iter()
             .find_map(|field| item["space"][field].as_str())
             .unwrap_or("")
             .to_owned(),
-        "target" if item["target"].is_object() => {
-            let target = &item["target"];
-            let text = ["key", "name", "short_link"]
-                .iter()
-                .filter_map(|field| target[field].as_str().filter(|value| !value.is_empty()))
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let label = if text.is_empty() {
-                format!(
-                    "{}:{}",
-                    display_value(&target["kind"]),
-                    display_value(&target["id"])
-                )
-            } else {
-                text
-            };
-            marked(target, label)
-        }
+        "target" if item["target"].is_object() => audit_target_field(&item["target"]),
         "occurred_at" => display_time(&item[field]),
         "target" => String::new(),
         _ => display_field(item, field),
     }
+}
+
+fn named_field(value: &Value) -> String {
+    value["name"]
+        .as_str()
+        .or_else(|| value["id"].as_str())
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn mark_former(value: &Value, label: String) -> String {
+    if value["former"] == true {
+        format!("{label}, former member")
+    } else {
+        label
+    }
+}
+
+fn person_field(value: &Value) -> String {
+    mark_former(value, named_field(value))
+}
+
+fn audit_actor_field(actor: &Value) -> String {
+    match actor["kind"].as_str() {
+        Some("agent") => format!(
+            "{} ({})",
+            named_field(&actor["agent"]),
+            person_field(&actor["sponsor"])
+        ),
+        Some("token") => format!(
+            "{} via token {}",
+            person_field(&actor["person"]),
+            named_field(&actor["token"])
+        ),
+        Some("lorebay") => "Lorebay".to_owned(),
+        Some("operator") => format!(
+            "Operator {} ({})",
+            actor["name"].as_str().unwrap_or(""),
+            actor["reason"].as_str().unwrap_or("")
+        ),
+        _ => person_field(&actor["person"]),
+    }
+}
+
+fn audit_target_field(target: &Value) -> String {
+    let text = ["key", "name", "short_link"]
+        .iter()
+        .filter_map(|field| target[field].as_str().filter(|value| !value.is_empty()))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let label = if text.is_empty() {
+        format!(
+            "{}:{}",
+            display_value(&target["kind"]),
+            display_value(&target["id"])
+        )
+    } else {
+        text
+    };
+    mark_former(target, label)
 }

@@ -30,9 +30,9 @@
     "keepGoalOpen": "Keep goal open",
     "notYetHint": "Your reason goes to {agent} at its next call.",
     "reviewTitle": "Review checks & confirm",
-    "title": "Confirm achieved",
+    "title": "Confirm",
     "remainingToCheck": "{count, plural, other {# to check}}",
-    "notYetAction": "Not yet…",
+    "notYetAction": "Not yet",
     "goalChanged": "The goal changed. Read the current checks before deciding.",
     "goalChecksLabel": "Goal checks",
     "reportedSpendLabel": "Reported spend"

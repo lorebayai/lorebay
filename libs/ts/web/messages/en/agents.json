@@ -167,6 +167,8 @@
     "vendor": "Vendor",
     "aboutVendor": "About {vendor}",
     "sponsor": "Sponsor",
+    "decisions": "Decisions",
+    "recordedBy": "Recorded by <v>{name}</v>",
     "today": "Today",
     "spendToday": "Spend today",
     "nothingReportedYet": "Nothing reported yet",

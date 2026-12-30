@@ -4,9 +4,9 @@ use std::slice::from_ref;
 use anyhow::{Context, Result};
 use futures_util::stream::{self, StreamExt};
 use lorebay_core::{
-    OperationWriteRecord, PersonDetails, Tenant, TenantError, change_person,
+    OperationWriteRecord, PersonDetails, Tenant, TenantError, change_person, leave_person,
     lock_tenant_for_person_change, lock_tenant_for_rename, person_by_id, release_tenant_slug,
-    remove_person, tenants_by_id, unjournaled_person_personal_context_erasures,
+    tenants_by_id, unjournaled_person_personal_context_erasures,
 };
 use lorebay_jobs::JobContext;
 use lorebay_types::now_millis;
@@ -411,7 +411,7 @@ async fn run_tenant_write(
                     AgentTenantEnding::Retain(ending),
                 )
                 .await?;
-                remove_person(write, tenant_id, &person_id_str).await?;
+                leave_person(write, tenant_id, &person_id_str).await?;
             }
             Ok::<_, anyhow::Error>(())
         })

@@ -6,8 +6,9 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::begin_read;
 use lorebay_types::{Parts, Secret, unix_millis};
-use sea_orm::TransactionTrait;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
 use crate::domain::access::{
@@ -146,6 +147,36 @@ impl TokenVerifier for ServerTokenVerifier {
     }
 }
 
+async fn record_session_use(
+    parts: &VerifierParts,
+    account_id: Uuid,
+    needs_close_use: bool,
+    touch: Option<(Uuid, i64)>,
+) {
+    if !needs_close_use && touch.is_none() {
+        return;
+    }
+    let now_sys = parts.clock.now();
+    save_use(&parts.database, async |write| {
+        if needs_close_use
+            && AccountRepository::builder()
+                .connection(write)
+                .build()
+                .lock_key_share(account_id)
+                .await?
+                .is_some()
+        {
+            mark_waiting_close_used_in(write, account_id, now_sys).await?;
+        }
+        if let Some((session_id, current)) = touch {
+            let sessions = SessionRepository::builder().connection(write).build();
+            sessions.touch(session_id, stored_time(current)?).await?;
+        }
+        Ok(())
+    })
+    .await;
+}
+
 async fn verify_outside_session(
     parts: &VerifierParts,
     token: OutsideToken,
@@ -160,12 +191,7 @@ async fn verify_outside_session(
         .by_pair(&token.issuer, &token.subject)
         .await?
     else {
-        if let Err(error) =
-            refuse_deleted_identity(&transaction, &token.issuer, &token.subject).await
-        {
-            return map_verification_refusal(error);
-        }
-        return Ok(None);
+        return refuse_missing_outside_identity(&transaction, &token).await;
     };
     let account = identity.account_id;
     if let Err(error) = refuse_inactive_account(&transaction, account).await {
@@ -181,35 +207,15 @@ async fn verify_outside_session(
     };
     let needs_close_use = has_unmarked_waiting_close_in(&transaction, account).await?;
     transaction.commit().await?;
-    let now_sys = parts.clock.now();
-    let now = unix_millis(now_sys)?;
+    let now = unix_millis(parts.clock.now())?;
     let settings = &parts.identity.settings;
     if !session_is_live(&session, now, settings.browser_idle)? {
         return map_verification_refusal(LoginError::SessionEnded);
     }
     let current = settings.browser_use_at(now);
-    let needs_hour = settings.browser_use_at(wire_time(session.last_used_at)) < current;
-    if needs_hour || needs_close_use {
-        save_use(&parts.database, async |write| {
-            if needs_close_use
-                && AccountRepository::builder()
-                    .connection(write)
-                    .build()
-                    .lock_key_share(account)
-                    .await?
-                    .is_some()
-            {
-                mark_waiting_close_used_in(write, account, now_sys).await?;
-            }
-            if needs_hour {
-                let sessions = SessionRepository::builder().connection(write).build();
-                let used_at = stored_time(current)?;
-                sessions.touch(session.id, used_at).await?;
-            }
-            Ok(())
-        })
-        .await;
-    }
+    let touch = (settings.browser_use_at(wire_time(session.last_used_at)) < current)
+        .then_some((session.id, current));
+    record_session_use(parts, account, needs_close_use, touch).await;
     Ok(Some(
         Verified::builder()
             .expires_at(Some(token.expires_at))
@@ -221,6 +227,16 @@ async fn verify_outside_session(
             .tenant(None)
             .build(),
     ))
+}
+
+async fn refuse_missing_outside_identity(
+    transaction: &DatabaseTransaction,
+    token: &OutsideToken,
+) -> Result<Option<Verified>> {
+    if let Err(error) = refuse_deleted_identity(transaction, &token.issuer, &token.subject).await {
+        return map_verification_refusal(error);
+    }
+    Ok(None)
 }
 
 async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
@@ -345,21 +361,7 @@ async fn verify_browser_session(
     };
     let needs_close_use = has_unmarked_waiting_close_in(&transaction, account_id).await?;
     transaction.commit().await?;
-    if needs_close_use {
-        save_use(&parts.database, async |write| {
-            if AccountRepository::builder()
-                .connection(write)
-                .build()
-                .lock_key_share(account_id)
-                .await?
-                .is_some()
-            {
-                mark_waiting_close_used_in(write, account_id, now_sys).await?;
-            }
-            Ok(())
-        })
-        .await;
-    }
+    record_session_use(parts, account_id, needs_close_use, None).await;
     Ok(Verified::builder()
         .expires_at(
             i64::try_from(claims.exp)

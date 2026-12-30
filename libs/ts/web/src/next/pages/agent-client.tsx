@@ -40,6 +40,7 @@ import {
   allowedRouteHref,
   basedRouteHref,
   connectToolAddress,
+  relayedDecisionsHref,
 } from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
@@ -452,6 +453,9 @@ export default function AgentClient({
   );
   const record = {
     ...mapped.record,
+    relayedHref: mapped.isSponsor
+      ? relayedDecisionsHref(webBase, navigation, detail.id)
+      : undefined,
     onReturn:
       mapped.isSponsor &&
       detail.disconnected !== null &&
@@ -498,7 +502,11 @@ export default function AgentClient({
               name: `\u2068${detail.name}\u2069`,
             }),
             onOpen: () => {
-              void openOne({ id: detail.id, name: detail.name });
+              void openOne({
+                id: detail.id,
+                name: detail.name,
+                isSponsor: mapped.isSponsor,
+              });
             },
           },
         ]
@@ -510,7 +518,11 @@ export default function AgentClient({
       : undefined,
     onDisconnect: canAct
       ? () => {
-          void openOne({ id: detail.id, name: detail.name });
+          void openOne({
+            id: detail.id,
+            name: detail.name,
+            isSponsor: mapped.isSponsor,
+          });
         }
       : undefined,
     spaces: mapped.record.spaces.map((space) => {
@@ -523,6 +535,7 @@ export default function AgentClient({
               void openOne({
                 id: detail.id,
                 name: detail.name,
+                isSponsor: mapped.isSponsor,
                 space,
                 // Anyone else who may remove the agent has to name its sponsor.
                 sponsor: leads ? undefined : detail.sponsor,

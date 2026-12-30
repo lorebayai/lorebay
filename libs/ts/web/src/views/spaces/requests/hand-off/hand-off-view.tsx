@@ -165,6 +165,8 @@ export type RequestManagementProps = {
   onTransfer: (person: string, reason: string) => void;
   onLater: (day: string) => void;
   suspended?: boolean;
+  onDismiss?: () => void;
+  dismissLabel?: string;
 };
 
 export function RequestManagementMenu({
@@ -175,11 +177,13 @@ export function RequestManagementMenu({
   openInitially,
   mode,
   onMode,
+  onDismiss,
+  dismissLabel,
 }: RequestManagementProps) {
   const t = useTranslations();
   const [open, setOpen] = useState(openInitially ?? false);
 
-  if (!transfer?.eligible.length && !days.length) return null;
+  if (!transfer?.eligible.length && !days.length && !onDismiss) return null;
   const moreActions = t("web.requestPages.handOff.moreActions");
   return (
     <span
@@ -225,6 +229,17 @@ export function RequestManagementMenu({
               }}
             >
               {t("web.requestPages.handOff.menuAnswerLater")}
+            </MenuItem>
+          )}
+          {onDismiss && dismissLabel && (
+            <MenuItem
+              value="dismiss"
+              onSelect={() => {
+                setOpen(false);
+                onDismiss();
+              }}
+            >
+              {dismissLabel}
             </MenuItem>
           )}
         </MenuContent>

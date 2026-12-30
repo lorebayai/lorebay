@@ -36,6 +36,9 @@ mod agents;
 mod history;
 mod sign_in;
 
+/// Default rows read per previous-email clean-up step (`capacity.advanced.batches.previous_email_clean_up`).
+pub const DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH: u64 = 250;
+
 /// The server config's `identity` section, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -60,6 +63,7 @@ pub struct Config {
 #[non_exhaustive]
 pub struct Settings {
     pub accounts_batch: u64,
+    pub previous_email_clean_up_batch: u64,
     pub device_code_tries: usize,
     pub key_rotation_tries: u32,
 
@@ -117,6 +121,7 @@ pub struct Settings {
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
     pub accounts_batch: Option<i64>,
+    pub previous_email_clean_up_batch: Option<i64>,
     pub device_code_tries: Option<i64>,
     pub key_rotation_tries: Option<i64>,
 
@@ -237,6 +242,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             accounts_batch: 100,
+            previous_email_clean_up_batch: DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH,
             device_code_tries: 5,
             key_rotation_tries: 5,
 
@@ -422,12 +428,20 @@ impl CapacityConfig {
 impl CapacityConfig {
     fn check_batches(&self, group: &mut Group<'_>, settings: &mut Settings) {
         let mut advanced = group.group("advanced");
-        advanced.group("batches").counts([(
-            "accounts",
-            self.accounts_batch,
-            &mut settings.accounts_batch,
-            1..=1000,
-        )]);
+        advanced.group("batches").counts([
+            (
+                "accounts",
+                self.accounts_batch,
+                &mut settings.accounts_batch,
+                1..=1000,
+            ),
+            (
+                "previous_email_clean_up",
+                self.previous_email_clean_up_batch,
+                &mut settings.previous_email_clean_up_batch,
+                10..=1000,
+            ),
+        ]);
         advanced.group("tries").counts([(
             "key_rotation",
             self.key_rotation_tries,

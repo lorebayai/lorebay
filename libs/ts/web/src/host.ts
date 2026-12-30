@@ -11,6 +11,7 @@ import type { Slots } from "./slots";
 export type {
   AddPeopleForm,
   InboxKindChoice,
+  MemberDisplayColumn,
   NavEntry,
   NotificationGroup,
   SlotAgent,
@@ -37,6 +38,7 @@ export interface Brand {
 
 /** An org role as the host presents it in the role picker. */
 export interface HostRole {
+  readonly badge?: string;
   readonly id: string;
   readonly label: string;
   readonly description: string;
@@ -193,6 +195,8 @@ export interface Host {
   readonly secondStepCodeRules?: (locale: string) => {
     readonly authenticator: string;
     readonly backup: string;
+    /** Opt into the six-cell digit input only when the account store enforces exactly six digits. */
+    readonly authenticatorFormat?: "six-digits";
   };
   /** The org roles the role picker lists, in order, worded in `locale`. */
   readonly roles: (locale: string) => readonly HostRole[];

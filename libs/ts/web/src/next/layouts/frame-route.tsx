@@ -1266,6 +1266,11 @@ export default function FrameRoute({
   const frameProps: Omit<AppFrameProps, "children"> = {
     ...frame,
     area,
+    settingsNamespace: {
+      slug: namespace.slug,
+      kind: namespace.kind === "org" ? "org" : "personal",
+      permissions: namespace.permissions,
+    },
     spaceId,
     section,
     pageNav,
@@ -1319,7 +1324,14 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
-    phonePage: match?.id === "task" ? "full" : undefined,
+    phonePage:
+      match?.id === "task" ||
+      match?.id === "file" ||
+      match?.id === "task_live" ||
+      match?.id === "goal_live" ||
+      match?.id === "goal_history"
+        ? "full"
+        : undefined,
     scrollPhoneWorkspace: true,
     onCreateSpace: canCreateSpace
       ? () => {
