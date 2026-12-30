@@ -221,6 +221,8 @@ fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> 
         | "goal.reopened" => {}
         "goal.update_missed" => {}
         "goal.not_yet"
+        | "goal.offered"
+        | "goal.offer_declined"
         | "goal.owner_changed"
         | "goal.verifier_joined"
         | "goal.health_changed"

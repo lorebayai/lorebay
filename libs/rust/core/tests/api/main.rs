@@ -808,7 +808,7 @@ async fn saved_outline(
     clippy::panic,
     reason = "the scenario reports the missing outline change on timeout"
 )]
-async fn wait_for_outline<T>(expected: &str, read: impl AsyncFn() -> Option<T>) -> T {
+pub(crate) async fn wait_for_outline<T>(expected: &str, read: impl AsyncFn() -> Option<T>) -> T {
     timeout(events::WAIT, async {
         loop {
             if let Some(value) = read().await {

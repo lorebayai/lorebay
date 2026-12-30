@@ -99,13 +99,22 @@ async fn outline_hides_block_words_when_request_read_is_refused() {
         let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         let hidden = format!("{hidden:?}");
         assert!(!hidden.contains("Vendor login") && !hidden.contains("Use the team vault"), "{hidden}");
+        let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         let offer = GoalOffer { to: t.dana.person_id().into(), quote: None };
         t.state.run_write(async |w| offer_goal(w, &f.person, at("G-1"), offer.clone()).await).await.unwrap();
+        let offered = crate::wait_for_outline("offered request in outline", async || {
+            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
+            page.objects.iter().any(|o| matches!(&o.content, Content::Request(_))).then_some(page)
+        }).await;
         let decline = GoalDecline {
             from_step_up_page: false, request: None, version: None,
             reason: "Capacity this week".into(), quote: None,
         };
         t.state.run_write(async |w| decline_goal(w, &t.dana, at("G-1"), decline).await).await.unwrap();
+        crate::wait_for_outline("declined offer outcome in outline", async || {
+            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(offered.revision.clone()))).build()).await.unwrap();
+            page.objects.iter().any(|o| matches!(&o.content, Content::Outcome(_))).then_some(())
+        }).await;
         t.state.run_write(async |w| offer_goal(w, &f.person, at("G-1"), offer).await).await.unwrap();
         let accept = GoalAccept { request: None, quote: None };
         t.state.run_write(async |w| accept_goal(w, &t.dana, at("G-1"), accept).await).await.unwrap();
