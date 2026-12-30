@@ -373,10 +373,11 @@ async fn load_mark_for_take_back(
         .await?;
     let relay_row = match relay_row {
         Some(relay)
-            if relay.operation == "up_to_date_knowledge"
-                && relay.person_id == person_id
-                && relay.voided_at.is_none() =>
+            if relay.operation == "up_to_date_knowledge" && relay.person_id == person_id =>
         {
+            if relay.voided_at.is_some() {
+                return Err(PersonRequestError::AlreadyVoided);
+            }
             relay
         }
         None if mark_row.marked_by == person_id => {

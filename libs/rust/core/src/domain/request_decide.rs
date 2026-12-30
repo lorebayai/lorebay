@@ -1061,6 +1061,7 @@ pub(super) fn settle_or_take_back_hold_with<'a>(
         hold.deadline_at = ends_at.fixed_offset();
         if hold.state != "held" {
             hold.updated_at = now.fixed_offset();
+            write.mark_mutated();
             RequestHoldRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -2143,6 +2144,10 @@ async fn decide(
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
+    if input.undo == Some(true) && row.status == "pending" {
+        validate_decider(write, caller, &row, operation).await?;
+        check_version(write, &row, input.version).await?;
+    }
     check_active_pick_before_settle(write, caller, &row, &input).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {

@@ -1863,6 +1863,7 @@ pub struct Write<'a> {
     opened_spaces: Mutex<BTreeSet<Uuid>>,
     created_tenants: HashSet<String>,
     progress: WriteProgress,
+    mutated: bool,
     erasure_records: Vec<ErasureRecord>,
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
@@ -2068,6 +2069,7 @@ impl<'a> Write<'a> {
             pick_clock: OnceCell::new(),
             first_authorized_caller: None,
             records: Vec::new(),
+            mutated: false,
             erasure_records: Vec::new(),
             rate_limit_reservation: None,
             rate_limit_savepoint: None,
@@ -2812,8 +2814,13 @@ impl<'a> Write<'a> {
         self.begin(None)
     }
 
+    pub(crate) fn mark_mutated(&mut self) {
+        self.mutated = true;
+    }
+
     pub(crate) fn is_clean_refusal(&self) -> bool {
         self.operations == 1
+            && !self.mutated
             && self.records.is_empty()
             && self.erasure_records.is_empty()
             && self.created_spaces.is_empty()

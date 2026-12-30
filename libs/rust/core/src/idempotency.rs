@@ -198,6 +198,27 @@ where
     .await
 }
 
+/// Claims before any operation; commits `Record`, releases on `Release`, or converts the claim to
+/// `refused` in the same transaction when `refusal_status` returns `Some(status)` and no side
+/// effects were written. Any other error rolls back so retryable failures release the claim.
+pub async fn write_once_or_release_or_refuse<T, E>(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    refusal_status: impl Fn(&E) -> Option<u16> + Clone,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<OnceOutcome<T>, E> + Clone,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
+    let keyed = call.keyed;
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(state.run_retrying_write(async move |context| {
+        claim_and_write_outcome(context, keyed, refusal_status, write).await
+    }))
+    .await;
+    finish_refusable(state, &call, result).await
+}
+
 /// Claims before any operation; commits `Record`, or converts the claim to `refused` in the same
 /// transaction when `refusal_status` returns `Some(status)` and no side effects were queued.
 /// Any other error rolls back so retryable failures release the claim.
@@ -210,12 +231,22 @@ pub async fn write_once_or_refuse<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
-    let keyed = call.keyed;
-    // Keep the transaction future off the stack of routes that await this helper.
-    let result = Box::pin(state.run_retrying_write(async move |context| {
-        claim_and_write_or_refuse(context, keyed, refusal_status, write).await
-    }))
-    .await;
+    write_once_or_release_or_refuse(state, call, refusal_status, async move |context| {
+        write(context)
+            .await
+            .map(|(value, outcome)| OnceOutcome::Record(value, outcome))
+    })
+    .await
+}
+
+async fn finish_refusable<T, E>(
+    state: &LibraryState,
+    call: &WriteCall<'_>,
+    result: Result<RefusableOutcome<T, E>, Exit<E>>,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
     match result {
         Ok(RefusableOutcome::Done(value)) => Ok(Written::First(value)),
         Ok(RefusableOutcome::Refused(error)) => Err(error),
@@ -236,11 +267,11 @@ enum RefusableOutcome<T, E> {
     Refused(E),
 }
 
-async fn claim_and_write_or_refuse<T, E>(
+async fn claim_and_write_outcome<T, E>(
     context: &mut Write<'_>,
     keyed: Option<&KeyedWrite>,
     refusal_status: impl Fn(&E) -> Option<u16>,
-    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E>,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<OnceOutcome<T>, E>,
 ) -> Result<RefusableOutcome<T, E>, Exit<E>>
 where
     E: From<IdempotencyError> + From<anyhow::Error>,
@@ -261,9 +292,18 @@ where
     };
     // Boxed once: inline, a large write overflows a debug worker's stack.
     match Box::pin(write(context)).await {
-        Ok((value, outcome)) => {
+        Ok(OnceOutcome::Record(value, outcome)) => {
             if let Some(run) = run {
                 run.record(context.transaction(), &outcome)
+                    .await
+                    .map_err(E::from)
+                    .map_err(Exit::Failed)?;
+            }
+            Ok(RefusableOutcome::Done(value))
+        }
+        Ok(OnceOutcome::Release(value)) => {
+            if let Some(run) = run {
+                run.release(context.transaction())
                     .await
                     .map_err(E::from)
                     .map_err(Exit::Failed)?;

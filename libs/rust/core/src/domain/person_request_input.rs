@@ -249,6 +249,8 @@ pub enum PersonRequestError {
     #[error("{}", self.message().english())]
     AlreadyStale(Message),
     #[error("{}", self.message().english())]
+    AlreadyVoided,
+    #[error("{}", self.message().english())]
     AmbiguousKey,
     #[error("{}", self.message().english())]
     BrowserOnly,
@@ -398,7 +400,7 @@ impl PersonRequestError {
             Self::Knowledge(error) => error.code(),
             Self::Member(error) => error.code(),
             Self::NameTaken => "knowledge.name_taken",
-            Self::NotFound => "person_request.not_found",
+            Self::NotFound | Self::AlreadyVoided => "person_request.not_found",
             Self::Outdated { .. } | Self::RevisionNeedsContent { .. } => {
                 "knowledge.proposal_out_of_date"
             }
@@ -465,7 +467,7 @@ impl PersonRequestError {
             Self::Member(error) => error.message(),
             Self::NameTaken => message!(messages, "knowledge-name-taken"),
             Self::NeedsClick(wait) => wait.detail.clone(),
-            Self::NotFound => message!(messages, "person-request-not-found"),
+            Self::NotFound | Self::AlreadyVoided => message!(messages, "person-request-not-found"),
             Self::Outdated { written_for: None } => {
                 message!(messages, "knowledge-proposal-out-of-date")
             }
