@@ -60,10 +60,11 @@ A configuration file with no number keys runs with every default below.
 - Give Lorebay a Postgres server of its own, because one long write delays
   everyone's updates.
 - `texts.rules` costs every agent's context: every agent reads a space's rules.
-- A changed password cost (`sign_in.advanced.password_hash.*`) applies to an
-  account at its next sign-in; until then, response time can show whether a
-  name exists and its old hash still takes its old memory, so lowering `memory`
-  can let password checks pass `2GiB`.
+- A changed password cost (`sign_in.advanced.password_hash.*`) applies to
+  database accounts at their next sign-in (users-file passwords and
+  `lorebayd hash-password` do not follow it); until then, response time can
+  show whether a name exists and its old hash still takes its old memory, so
+  lowering `memory` can let password checks pass `2GiB`.
 
 ## What nginx decides first
 
