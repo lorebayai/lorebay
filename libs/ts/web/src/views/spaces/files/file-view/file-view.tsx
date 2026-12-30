@@ -2,7 +2,10 @@
 
 import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   allowedSourceHref,
@@ -25,6 +28,7 @@ import {
 import { personLabel } from "@lorebay/ui/person-label";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { FoldRow } from "@lorebay/ui/fold-row";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { LimitLine } from "@lorebay/ui/limit-line";
@@ -33,11 +37,12 @@ import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
-  PinIconButton,
+  PinMenuItems,
   PinMoreSheet,
   type RecordPinControls,
   readerPin,
 } from "@lorebay/ui/pin-button";
+import { useSidePanelClose } from "@lorebay/ui/side-panel";
 import { Paper } from "@lorebay/ui/result-reader";
 import { ScanNotice } from "@lorebay/ui/scan-notice";
 import {
@@ -46,7 +51,6 @@ import {
   Dock,
   Dot,
   Face,
-  Header,
   Modal,
   Row,
   RowGroup,
@@ -66,13 +70,13 @@ import { usePinUndoOrigin } from "../../../../shell/pin-undo";
 import { PageListState, OfflineNotice } from "../../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowUp,
   Copy,
   Download,
   Ellipsis,
   GitCompareArrows,
+  History,
+  MessageSquare,
   FileX2,
   LoaderCircle,
 } from "lucide-react";
@@ -197,14 +201,6 @@ export type FileDialog = Readonly<{
 function repeatsFileAction(kind: FileAction["kind"] | undefined) {
   return kind === "correct";
 }
-
-const verdictKeys = {
-  "to review": "web.files.fileView.verdictToReview",
-  delivered: "web.files.fileView.verdictDelivered",
-  returned: "web.files.fileView.verdictReturned",
-  accepted: "web.files.fileView.verdictAccepted",
-  declined: "web.files.fileView.verdictDeclined",
-} as const;
 
 const verdictLowerKeys = {
   "to review": "web.files.fileView.verdictLowerToReview",
@@ -842,8 +838,15 @@ function FileRecordView({
   const [sideBySide, setSideBySide] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const [announcement, setAnnouncement] = useState<string>();
+  const [imageFailedSrc, setImageFailedSrc] = useState<string>();
+  const rootRef = useRef<HTMLElement>(null);
+  const [wide, setWide] = useState(false);
+  const versionsRef = useRef<HTMLDivElement>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const closePanel = useSidePanelClose();
   const fileId = useId();
   const fileMenu = useRef<HTMLButtonElement>(null);
+  const commentsButton = useRef<HTMLButtonElement>(null);
   const restoreOrigin = useRef<HTMLElement>(null);
   const withPinOrigin = usePinUndoOrigin(fileMenu);
   const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
@@ -871,6 +874,36 @@ function FileRecordView({
       ? versions.find(({ number }) => number === address.compare?.[1])
       : undefined;
   const comparing = !!first && !!last && first.number !== last.number;
+  const [versionsOpen, setVersionsOpen] = useState(comparing);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [scrollSection, setScrollSection] = useState<{
+    section: "versions" | "details";
+    count: number;
+  }>();
+  useEffect(() => {
+    if (!scrollSection) return;
+    const node =
+      scrollSection.section === "versions"
+        ? versionsRef.current
+        : detailsRef.current;
+    node?.scrollIntoView({ block: "nearest" });
+  }, [scrollSection]);
+  useLayoutEffect(() => {
+    const element = rootRef.current;
+    if (!element || phone || panel) {
+      setWide(false);
+      return;
+    }
+    const measure = () => {
+      setWide(element.clientWidth >= 1000);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [phone, panel]);
   const copy = address.compare
     ? comparing
       ? last
@@ -961,11 +994,17 @@ function FileRecordView({
     if (repeatOfferId !== undefined)
       admitRepeatOffer(operationKey, repeatOfferId);
   }, [admitRepeatOffer, operationKey, repeatOfferId]);
-  const reviewing =
+  const reviewing = Boolean(
     !inactive &&
-    (copy?.verdict === "to review" || copy?.verdict === "delivered") &&
     permissions.review &&
-    Boolean(reviewAddress);
+    reviewAddress &&
+    (copy?.verdict === "to review" ||
+      copy?.verdict === "delivered" ||
+      file?.versions.some(
+        (version) =>
+          version.verdict === "to review" || version.verdict === "delivered",
+      )),
+  );
   const size = phone ? "touch" : "lg";
 
   function change(next: FileAddress, source?: "keyboard") {
@@ -1397,43 +1436,60 @@ function FileRecordView({
       </Button>
     );
   }
-  const rail = (
-    <>
-      <FactList
-        variant="detail"
-        className={css.facts}
-        facts={facts.map(({ detail, value, ...fact }) => ({
-          ...fact,
-          value: detail ? (
-            <span className={css.inlineFact}>
-              {value} <span>· {detail}</span>
-            </span>
-          ) : (
-            value
-          ),
-        }))}
-      />
-      {showVersions && (
-        <section
-          className={css.versions}
-          aria-label={t("web.files.fileView.versionsLabel")}
-        >
-          <div className={css.sectionHead}>
-            <h2>
-              {t("web.files.fileView.versionsLabel")}{" "}
-              <span>{file.versions.length}</span>
-            </h2>
-            {canCompare && previews && !comparing && versions.length >= 2 && (
-              <Button
-                size={size}
-                variant="ghost"
-                leadingIcon={GitCompareArrows}
-                onClick={openCompare}
-              >
-                {t("web.files.fileView.compare")}
-              </Button>
+  const hasWaitingVersion = file.versions.some(
+    (version) =>
+      !version.deleted && !version.tombstone && version.verdict === "to review",
+  );
+  function openSection(section: "versions" | "details") {
+    if (section === "versions") {
+      setVersionsOpen(true);
+      setScrollSection((prev) => ({
+        section: "versions",
+        count: (prev?.count ?? 0) + 1,
+      }));
+    } else if (!wide) {
+      setDetailsOpen(true);
+      setScrollSection((prev) => ({
+        section: "details",
+        count: (prev?.count ?? 0) + 1,
+      }));
+    }
+  }
+  const versionsList = showVersions && (
+    <div ref={versionsRef} className={css.versions}>
+      <FoldRow
+        open={versionsOpen}
+        onOpenChange={setVersionsOpen}
+        label={
+          <span className={css.foldLabel}>
+            <span>{t("web.files.fileView.versionsLabel")}</span>
+            <span className={css.foldCount}>{file.versions.length}</span>
+            {!versionsOpen && hasWaitingVersion && (
+              <Dot
+                word={t("web.files.fileView.verdictToReview")}
+                tone={reviewing ? "attention" : "quiet"}
+              />
             )}
-          </div>
+          </span>
+        }
+        action={
+          versionsOpen &&
+          canCompare &&
+          previews &&
+          !comparing &&
+          versions.length >= 2 ? (
+            <Button
+              size={size}
+              variant="ghost"
+              leadingIcon={GitCompareArrows}
+              onClick={openCompare}
+            >
+              {t("web.files.fileView.compare")}
+            </Button>
+          ) : undefined
+        }
+      >
+        <section aria-label={t("web.files.fileView.versionsLabel")}>
           <RowGroup>
             {file.versions.map((version) => (
               <Row
@@ -1456,14 +1512,19 @@ function FileRecordView({
                             version: version.number,
                             result: version.result,
                           })
-                      : version.state
+                      : version.verdict
                         ? t("web.files.fileView.versionWithState", {
                             version: version.number,
-                            state: fileStateLabel(t, version.state),
+                            state: t(verdictLowerKeys[version.verdict]),
                           })
-                        : t("web.files.fileView.fileVersion", {
-                            version: version.number,
-                          })
+                        : version.state
+                          ? t("web.files.fileView.versionWithState", {
+                              version: version.number,
+                              state: fileStateLabel(t, version.state),
+                            })
+                          : t("web.files.fileView.fileVersion", {
+                              version: version.number,
+                            })
                 }
                 reason={
                   <span className={css.versionFacts}>
@@ -1522,9 +1583,27 @@ function FileRecordView({
             </FoldRow>
           )}
         </section>
-      )}
+      </FoldRow>
+    </div>
+  );
+  const detailsBody = (
+    <>
+      <FactList
+        variant="detail"
+        className={css.facts}
+        facts={facts.map(({ detail, value, ...fact }) => ({
+          ...fact,
+          value: detail ? (
+            <span className={css.inlineFact}>
+              {value} <span>· {detail}</span>
+            </span>
+          ) : (
+            value
+          ),
+        }))}
+      />
       {pinned && (
-        <p className={css.note} data-in-header={!phone && pin ? "" : undefined}>
+        <p className={css.note}>
           <span>
             {t.rich("web.files.fileView.pinnedNote", {
               place: pinned.place,
@@ -1607,9 +1686,19 @@ function FileRecordView({
     onDownload?.(file, copy);
     setAnnouncement(file.filename);
   };
+  const downloadButton = opening && onDownload && (
+    <Button
+      size={phone ? "page-action" : "sm"}
+      variant={reviewing ? "secondary" : phone ? "primary" : "secondary"}
+      leadingIcon={Download}
+      onClick={download}
+    >
+      {t("web.files.fileView.download")}
+    </Button>
+  );
   const primary = opening && (reviewing || onDownload) && (
     <Button
-      size={phone ? "page-action" : size}
+      size={phone ? "page-action" : "sm"}
       variant="primary"
       leadingIcon={reviewing ? undefined : Download}
       render={
@@ -1632,6 +1721,7 @@ function FileRecordView({
   const sourceText = (revision: FileCopy) => revision.source ?? "";
   const comparingImages = first?.picture && last?.picture;
   let preview: ReactNode;
+  let isNoPreview = false;
   const previewMoment = (
     title: string,
     description: ReactNode,
@@ -1651,13 +1741,30 @@ function FileRecordView({
     );
   };
   const extension = file.filename.match(/\.[^.]+$/u)?.[0];
-  const noPreview = previewMoment(
-    t("web.files.fileView.noPreviewTitle"),
+  const noPreviewLine = (text: ReactNode, action?: ReactNode) => (
+    <div className={css.noPreviewLine}>
+      <span>{text}</span>
+      {action}
+    </div>
+  );
+  const phoneNoPreviewDownload =
+    phone && reviewing && opening && onDownload ? (
+      <Button
+        size="touch"
+        variant="secondary"
+        leadingIcon={Download}
+        onClick={download}
+      >
+        {t("web.files.fileView.download")}
+      </Button>
+    ) : undefined;
+  const noPreview = noPreviewLine(
     t("web.files.fileView.noPreviewDescription", {
       kind: file.kind,
       extra: extension ?? file.detail ?? file.filename,
       size: copy.size,
     }),
+    phoneNoPreviewDownload,
   );
   if (commentRecord?.unavailableLink) {
     return (
@@ -1670,14 +1777,13 @@ function FileRecordView({
     );
   }
 
-  const textDir =
+  const isCodeText =
     file.kindCode === "code" ||
     file.kindCode === "json" ||
-    file.kindCode === "csv"
-      ? "ltr"
-      : "auto";
+    file.kindCode === "csv";
+  const textDir = isCodeText ? "ltr" : "auto";
   const textPreview = (text: string) => (
-    <div className={css.sourceText}>
+    <div className={css.sourceText} data-code={isCodeText || undefined}>
       <pre dir={textDir}>{text}</pre>
     </div>
   );
@@ -1707,40 +1813,42 @@ function FileRecordView({
       />
     );
   } else if (!previews) {
-    preview =
-      file.text !== undefined ? (
-        textPreview(file.text)
-      ) : (
-        <div
-          className={[css.previewMoment, css.previewUnsupported]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          <CapabilityLine cause="unsupported">
-            {t("web.files.fileView.previewsUnsupported", {
-              brand: t("brand"),
-            })}
-          </CapabilityLine>
-        </div>
+    if (file.text !== undefined) {
+      preview = textPreview(file.text);
+    } else {
+      isNoPreview = true;
+      preview = noPreviewLine(
+        <CapabilityLine cause="unsupported">
+          {t("web.files.fileView.previewsUnsupported", {
+            brand: t("brand"),
+          })}
+        </CapabilityLine>,
+        phoneNoPreviewDownload,
       );
+    }
   } else if (file.preview === "preparing") {
-    preview = previewMoment(
+    isNoPreview = true;
+    preview = noPreviewLine(
       t("web.files.fileView.preparingTitle"),
-      t("web.files.fileView.preparingDescription"),
-      onPreviewReady && (
-        <Button
-          variant="secondary"
-          size={size}
-          onClick={() => {
-            onPreviewReady(file);
-          }}
-        >
-          {t("web.files.fileView.refreshPreview")}
-        </Button>
-      ),
-      true,
+      onPreviewReady || phoneNoPreviewDownload ? (
+        <span className={css.noPreviewActions}>
+          {onPreviewReady && (
+            <Button
+              variant="secondary"
+              size={phone ? "touch" : "sm"}
+              onClick={() => {
+                onPreviewReady(file);
+              }}
+            >
+              {t("web.files.fileView.refreshPreview")}
+            </Button>
+          )}
+          {phoneNoPreviewDownload}
+        </span>
+      ) : undefined,
     );
   } else if (file.preview === "unsupported") {
+    isNoPreview = true;
     preview = noPreview;
   } else if (comparing && comparingImages)
     preview = sideBySide ? (
@@ -1767,22 +1875,32 @@ function FileRecordView({
         )}
       />
     );
-  else if (comparing)
-    preview = previewMoment(
-      t("web.files.fileView.noPreviewTitle"),
-      t("web.files.fileView.noComparisonDescription"),
-    );
-  else if (source)
-    preview = (
-      <div className={css.sourceText}>
-        <pre dir={textDir}>{sourceText(copy)}</pre>
-      </div>
-    );
+  else if (comparing) {
+    isNoPreview = true;
+    preview = noPreviewLine(t("web.files.fileView.noComparisonDescription"));
+  } else if (source) preview = textPreview(sourceText(copy));
   else if (copy.picture)
     preview = (
       <Picture picture={copy.picture} label={pictureLabel(copy.picture)} />
     );
-  else if (copy.preview)
+  else if (copy.preview?.kind === "image" && "src" in copy.preview) {
+    const src = copy.preview.src;
+    if (imageFailedSrc === src) {
+      isNoPreview = true;
+      preview = noPreview;
+    } else {
+      preview = (
+        <img
+          className={css.realImage}
+          src={src}
+          alt={description ?? file.title}
+          onError={() => {
+            setImageFailedSrc(src);
+          }}
+        />
+      );
+    }
+  } else if (copy.preview)
     preview = <FileThumbnail preview={copy.preview} fit="wide" />;
   else if (doc)
     preview = (
@@ -1802,7 +1920,10 @@ function FileRecordView({
       />
     );
   else if (file.text !== undefined) preview = textPreview(file.text);
-  else preview = noPreview;
+  else {
+    isNoPreview = true;
+    preview = noPreview;
+  }
 
   const taskBackHref = routeHref(tasksHref, "tasks") ?? taskHref;
   const backHref =
@@ -1861,7 +1982,7 @@ function FileRecordView({
   }
   type FileMenuAction = { label: string; run: () => void; disabled?: boolean };
   const previewActions: FileMenuAction[] = [];
-  if (opening && reviewing && onDownload)
+  if (phone && opening && reviewing && onDownload && !isNoPreview)
     previewActions.push({
       label: t("web.files.fileView.download"),
       run: download,
@@ -1886,13 +2007,41 @@ function FileRecordView({
     });
   }
   const fileActions: FileMenuAction[] = [];
-  if (commentRecord)
+  if (phone && commentRecord)
     fileActions.push({
       label: commentCount(commentRecord)
         ? commentLauncher(t, commentRecord)
         : t("web.files.fileView.comments"),
       run: () => {
         offer({ kind: "comments" });
+      },
+    });
+  if (at > 0)
+    fileActions.push({
+      label: t("web.files.fileView.previousFile"),
+      run: () => {
+        move(-1);
+      },
+    });
+  if (at + 1 < files.length)
+    fileActions.push({
+      label: t("web.files.fileView.nextFile"),
+      run: () => {
+        move(1);
+      },
+    });
+  if (showVersions)
+    fileActions.push({
+      label: t("web.files.fileView.versionsLabel"),
+      run: () => {
+        openSection("versions");
+      },
+    });
+  if (!wide)
+    fileActions.push({
+      label: t("web.files.fileView.detailsLabel"),
+      run: () => {
+        openSection("details");
       },
     });
   if (opening && !phone && canRestore(copy.number))
@@ -1935,10 +2084,16 @@ function FileRecordView({
     />
   );
   const changePin = pinMore?.onTargetChange;
+  const phoneCommentsAction =
+    phone && commentRecord ? fileActions[0] : undefined;
+  const restFileActions = phoneCommentsAction
+    ? fileActions.slice(1)
+    : fileActions;
   const more = pinMore ? (
     <PinMoreSheet
       key={`${file.id}:${String(copy.number)}`}
       {...pinMore}
+      actionsFirst
       onTargetChange={
         changePin
           ? (...change) => withPinOrigin(() => changePin(...change))
@@ -1947,10 +2102,18 @@ function FileRecordView({
       trigger={moreTrigger}
       actions={
         <>
+          {phoneCommentsAction && (
+            <PhoneSheetAction
+              key={phoneCommentsAction.label}
+              onClick={phoneCommentsAction.run}
+            >
+              {phoneCommentsAction.label}
+            </PhoneSheetAction>
+          )}
           <PhoneSheetAction icon={Copy} onClick={copyLink}>
             {t("web.files.fileView.copyLink")}
           </PhoneSheetAction>
-          {[...previewActions, ...fileActions].map(
+          {[...restFileActions, ...previewActions].map(
             ({ label, run, disabled }) => (
               <PhoneSheetAction key={label} disabled={disabled} onClick={run}>
                 {label}
@@ -1964,11 +2127,27 @@ function FileRecordView({
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger render={moreTrigger} />
       <MenuContent aria-label={t("web.files.fileView.fileActions")}>
-        {[
-          ...previewActions,
-          { label: t("web.files.fileView.copyLink"), run: copyLink },
-          ...fileActions,
-        ].map(({ label, run, disabled }) => (
+        {fileActions.map(({ label, run, disabled }) => (
+          <MenuItem key={label} disabled={disabled} onSelect={run}>
+            {label}
+          </MenuItem>
+        ))}
+        {!phone && pin && (
+          <PinMenuItems
+            targets={pin.targets}
+            origin={fileMenu}
+            onTargetChange={
+              pin.onTargetChange
+                ? (...change) =>
+                    withPinOrigin(() => pin.onTargetChange?.(...change))
+                : undefined
+            }
+          />
+        )}
+        <MenuItem onSelect={copyLink}>
+          {t("web.files.fileView.copyLink")}
+        </MenuItem>
+        {previewActions.map(({ label, run, disabled }) => (
           <MenuItem key={label} disabled={disabled} onSelect={run}>
             {label}
           </MenuItem>
@@ -1976,134 +2155,22 @@ function FileRecordView({
       </MenuContent>
     </Menu>
   );
-  return (
-    <article
-      className={css.root}
-      data-phone={phone || undefined}
-      data-panel={panel || undefined}
-      aria-labelledby={fileId}
-    >
-      {blockedReason &&
-        !offline &&
-        (readOnlyNotice ?? (
-          <CapabilityLine cause="read-only">{blockedReason}</CapabilityLine>
-        ))}
-      {paneHeader ? (
-        <>
-          <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
-          {scanNotice}
-        </>
-      ) : (
-        <Header
-          reflowTitle={phone}
-          headingLevel={headingLevel}
-          title={<span id={fileId}>{file.title}</span>}
-          actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
-          menu={more}
-          detail={(() => {
-            const distinctFilename =
-              file.filename && file.filename.trim() !== file.title.trim()
-                ? file.filename
-                : undefined;
-            const showVerdict = !comparing && opening && copy.verdict;
-            if (
-              !distinctFilename &&
-              !comparing &&
-              !showVersions &&
-              !showVerdict &&
-              !scanNotice
-            ) {
-              return undefined;
-            }
-            return (
-              <span className={css.fileDetails}>
-                {distinctFilename && (
-                  <span className={css.filename}>{distinctFilename}</span>
-                )}
-                {(comparing ? !comparison : showVersions) && (
-                  <span className={css.version}>
-                    {comparing
-                      ? t("web.files.fileView.compareRange", {
-                          from: first.number,
-                          to: last.number,
-                        })
-                      : t("web.files.fileView.fileVersion", {
-                          version: copy.number,
-                        })}
-                  </span>
-                )}
-                {showVerdict && copy.verdict && (
-                  <Dot
-                    word={t(verdictKeys[copy.verdict])}
-                    tone={copy.verdict === "to review" ? "attention" : "quiet"}
-                  />
-                )}
-                {showVersions && !comparing && copy.state && (
-                  <Dot word={fileStateLabel(t, copy.state)} />
-                )}
-                {scanNotice}
-              </span>
-            );
-          })()}
-        />
-      )}
-      {!paneHeader && spaceBanner}
-      {offline ? (
-        <OfflineNotice onRetry={onRetry} />
-      ) : (
-        !paneHeader && !(panel && !phone) && <FrameOfflineNotice />
-      )}
-      {receipt && (
-        <Notice tone="success" role="status">
-          {receipt}
-        </Notice>
-      )}
-      <VisuallyHidden role="status">
-        {announcement
-          ? t("web.files.fileView.downloading", {
-              filename: `\u2068${announcement}\u2069`,
-            })
-          : ""}
-      </VisuallyHidden>
-      {copyTarget === copyState.target && (
-        <>
-          <VisuallyHidden role="status">
-            {copyState.copied ? t("web.files.fileView.linkCopied") : ""}
-          </VisuallyHidden>
-          {copyState.fallback && (
-            <ManualCopy
-              key={copyState.generation}
-              className={css.manualCopy}
-              value={copyState.fallback}
-              label={t("web.files.fileView.manualCopyLabel")}
-            />
-          )}
-        </>
-      )}
-      {!comparing && opening && newest && newest.number > copy.number && (
-        <div className={css.versionLine}>
-          <p role="status">
-            {t("web.files.fileView.newerVersion", { version: newest.number })}
-          </p>
-          <div className={css.versionAction}>
-            <Link
-              render={<button type="button" />}
-              onClick={() => {
-                change({ record: file.id, version: newest.number });
-              }}
-            >
-              {t("web.files.fileView.openVersion", {
-                version: newest.number,
-              })}
-            </Link>
-          </div>
-        </div>
-      )}
-      <div className={css.toolbar}>
-        {(!hideBack || comparing) && (
+  const commentsCount = commentRecord ? (commentCount(commentRecord) ?? 0) : 0;
+  const backLabel = comparing
+    ? t("web.files.fileView.backToFile")
+    : (origin?.label ??
+      (libraryHref
+        ? t("web.files.fileView.allFiles")
+        : taskBackHref
+          ? t("web.files.fileView.backToTasks")
+          : t("web.files.fileView.goBack")));
+  const desktopBar = !paneHeader && !phone && (
+    <div className={css.topBar}>
+      {(!hideBack || comparing) && (
+        <div>
           <Button
             className={css.back}
-            size={size}
+            size="sm"
             variant="ghost"
             leadingIcon={ArrowLeft}
             onClick={backHref ? undefined : back}
@@ -2118,197 +2185,364 @@ function FileRecordView({
               ) : undefined
             }
           >
-            {comparing
-              ? t("web.files.fileView.backToFile")
-              : (origin?.label ??
-                (libraryHref
-                  ? t("web.files.fileView.allFiles")
-                  : taskBackHref
-                    ? t("web.files.fileView.backToTasks")
-                    : t("web.files.fileView.goBack")))}
+            {backLabel}
           </Button>
+        </div>
+      )}
+      <div className={css.barRow}>
+        {headingLevel === 2 ? (
+          <h2 id={fileId} className={css.pageTitle}>
+            {file.title}
+          </h2>
+        ) : (
+          <h1 id={fileId} className={css.pageTitle}>
+            {file.title}
+          </h1>
         )}
-        <div className={css.toolActions}>
-          <span className={css.steppers}>
-            <IconButton
-              className={css.phoneControl}
-              label={t("web.files.fileView.previousFile")}
-              icon={ArrowUp}
-              disabled={at <= 0}
+        <div className={css.barActions}>
+          {commentRecord && (
+            <Button
+              ref={commentsButton}
+              size="sm"
+              variant="ghost"
+              className={css.countButton}
+              leadingIcon={MessageSquare}
+              aria-label={
+                commentsCount > 0
+                  ? `${t("web.files.fileView.comments")} ${String(commentsCount)}`
+                  : t("web.files.fileView.comments")
+              }
               onClick={() => {
-                move(-1);
+                offer({ kind: "comments" });
               }}
-            />
-            <IconButton
-              className={css.phoneControl}
-              label={t("web.files.fileView.nextFile")}
-              icon={ArrowDown}
-              disabled={at >= files.length - 1}
+            >
+              {commentsCount > 0 ? commentsCount : undefined}
+            </Button>
+          )}
+          {showVersions && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={css.countButton}
+              leadingIcon={History}
+              aria-label={`${t("web.files.fileView.versionsLabel")} ${String(file.versions.length)}`}
               onClick={() => {
-                move(1);
+                openSection("versions");
               }}
-            />
-          </span>
-          {!phone && primary}
-          {paneHeader && more}
+            >
+              {file.versions.length}
+            </Button>
+          )}
+          {more}
+          {opening && onDownload && downloadButton}
+          {reviewing && primary}
         </div>
       </div>
-      {comparison && address.compare && comparing && (
-        <FileComparisonControls
-          versions={versions}
-          pair={address.compare}
-          markdown={renderedComparison}
-          source={source}
-          phone={phone}
-          onPair={(compare) => {
-            change({ record: file.id, compare });
+    </div>
+  );
+  const phoneHeader = phone && !paneHeader && (
+    <div className={css.phoneHeaderRow} data-phone-header="">
+      {closePanel && !comparing ? (
+        <button
+          type="button"
+          className={css.phoneBack}
+          aria-label={backLabel}
+          onClick={closePanel}
+        >
+          <Icon icon={ArrowLeft} />
+        </button>
+      ) : backHref ? (
+        <a
+          className={css.phoneBack}
+          href={backHref}
+          aria-label={backLabel}
+          onClick={(event) => {
+            followRouteLink(event, backHref, onNavigate);
           }}
-          onSource={() => {
-            setSource((shown) => !shown);
-          }}
-        />
+        >
+          <Icon icon={ArrowLeft} />
+        </a>
+      ) : (
+        <button
+          type="button"
+          className={css.phoneBack}
+          aria-label={backLabel}
+          onClick={back}
+        >
+          <Icon icon={ArrowLeft} />
+        </button>
       )}
-      {comparing && comparingImages && (
-        <div className={css.compareTools}>
-          <Button
-            size={size}
-            aria-pressed={!sideBySide}
-            onClick={() => {
-              setSideBySide(false);
-              setFlipped((value) => !value);
-            }}
-          >
-            {t("web.files.fileView.flip")}
-          </Button>
-          <Button
-            size={size}
-            aria-pressed={sideBySide}
-            onClick={() => {
-              setSideBySide(!sideBySide);
-            }}
-          >
-            {t("web.files.fileView.sideBySide")}
-          </Button>
-          <span className={css.pictureLegend} aria-live="polite">
-            {sideBySide
-              ? t("web.files.fileView.bothVersions")
-              : t("web.files.fileView.showingVersion", {
-                  version: flipped ? first.number : last.number,
-                })}
-          </span>
-        </div>
+      {headingLevel === 2 ? (
+        <h2 id={fileId} className={css.phoneHeaderTitle}>
+          {file.title}
+        </h2>
+      ) : (
+        <h1 id={fileId} className={css.phoneHeaderTitle}>
+          {file.title}
+        </h1>
       )}
-      <div className={css.layout}>
-        <div className={css.previewColumn}>
-          {opening &&
-            !comparing &&
-            file.text !== undefined &&
-            (Boolean(file.hiddenRuns) || file.textCut) && (
-              <Notice>
-                {file.hiddenRuns
-                  ? `${t("web.files.fileView.hiddenRunsLeftOut", {
-                      count: file.hiddenRuns,
-                    })} `
-                  : ""}
-                {file.textCut}
-              </Notice>
+      {more}
+    </div>
+  );
+  return (
+    <article
+      ref={rootRef}
+      className={css.root}
+      data-phone={phone || undefined}
+      data-panel={panel || undefined}
+      data-wide={wide || undefined}
+      aria-labelledby={fileId}
+    >
+      <div className={css.inner}>
+        {blockedReason &&
+          !offline &&
+          (readOnlyNotice ?? (
+            <CapabilityLine cause="read-only">{blockedReason}</CapabilityLine>
+          ))}
+        {paneHeader ? (
+          <div className={css.barRow}>
+            <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
+            {scanNotice}
+            <div className={css.barActions}>{more}</div>
+          </div>
+        ) : (
+          <>
+            {phoneHeader}
+            {desktopBar}
+          </>
+        )}
+        {!paneHeader && spaceBanner}
+        {offline ? (
+          <OfflineNotice onRetry={onRetry} />
+        ) : (
+          !paneHeader && !(panel && !phone) && <FrameOfflineNotice />
+        )}
+        {receipt && (
+          <Notice tone="success" role="status">
+            {receipt}
+          </Notice>
+        )}
+        <VisuallyHidden role="status">
+          {announcement
+            ? t("web.files.fileView.downloading", {
+                filename: `\u2068${announcement}\u2069`,
+              })
+            : ""}
+        </VisuallyHidden>
+        {copyTarget === copyState.target && (
+          <>
+            <VisuallyHidden role="status">
+              {copyState.copied ? t("web.files.fileView.linkCopied") : ""}
+            </VisuallyHidden>
+            {copyState.fallback && (
+              <ManualCopy
+                key={copyState.generation}
+                className={css.manualCopy}
+                value={copyState.fallback}
+                label={t("web.files.fileView.manualCopyLabel")}
+              />
             )}
-          <section
-            className={css.preview}
-            aria-label={t("web.files.fileView.filePreviewLabel")}
-          >
-            {preview}
-          </section>
-          {opening && description && (
-            <div className={css.description}>
-              <div className={css.descriptionByline}>
-                {file.correctedDescription ? (
-                  <>
-                    <Face name={file.correctedDescription.by} size="sm" />
-                    {original.agent || original.harness ? (
-                      t.rich("web.files.fileView.correctedBylineAgent", {
-                        name: file.correctedDescription.by,
-                        original: original.name,
-                        v: (chunks) => <bdi>{chunks}</bdi>,
-                        by: (chunks) => <span>{chunks}</span>,
-                        who: (chunks) => (
-                          <AgentName
-                            name={original.name}
-                            harness={original.harness}
-                          >
-                            {chunks}
-                          </AgentName>
-                        ),
-                        agent: (chunks) => (
-                          <Agent
-                            {...original}
-                            small
-                            label
-                            labelContent={chunks}
-                          />
-                        ),
-                      })
-                    ) : (
-                      <span>
-                        {t.rich("web.files.fileView.correctedBylinePerson", {
+          </>
+        )}
+        {scanNotice && !paneHeader && scanNotice}
+        {!comparing && opening && newest && newest.number > copy.number && (
+          <div className={css.versionLine}>
+            <p role="status">
+              {t("web.files.fileView.newerVersion", { version: newest.number })}
+            </p>
+            <div className={css.versionAction}>
+              <Link
+                render={<button type="button" />}
+                onClick={() => {
+                  change({ record: file.id, version: newest.number });
+                }}
+              >
+                {t("web.files.fileView.openVersion", {
+                  version: newest.number,
+                })}
+              </Link>
+            </div>
+          </div>
+        )}
+        {comparison && address.compare && comparing && (
+          <FileComparisonControls
+            versions={versions}
+            pair={address.compare}
+            markdown={renderedComparison}
+            source={source}
+            phone={phone}
+            onPair={(compare) => {
+              change({ record: file.id, compare });
+            }}
+            onSource={() => {
+              setSource((shown) => !shown);
+            }}
+          />
+        )}
+        {comparing && comparingImages && (
+          <div className={css.compareTools}>
+            <Button
+              size={size}
+              aria-pressed={!sideBySide}
+              onClick={() => {
+                setSideBySide(false);
+                setFlipped((value) => !value);
+              }}
+            >
+              {t("web.files.fileView.flip")}
+            </Button>
+            <Button
+              size={size}
+              aria-pressed={sideBySide}
+              onClick={() => {
+                setSideBySide(!sideBySide);
+              }}
+            >
+              {t("web.files.fileView.sideBySide")}
+            </Button>
+            <span className={css.pictureLegend} aria-live="polite">
+              {sideBySide
+                ? t("web.files.fileView.bothVersions")
+                : t("web.files.fileView.showingVersion", {
+                    version: flipped ? first.number : last.number,
+                  })}
+            </span>
+          </div>
+        )}
+        <div className={css.layout}>
+          <div className={css.previewColumn}>
+            {opening &&
+              !comparing &&
+              file.text !== undefined &&
+              (Boolean(file.hiddenRuns) || file.textCut) && (
+                <Notice>
+                  {file.hiddenRuns
+                    ? `${t("web.files.fileView.hiddenRunsLeftOut", {
+                        count: file.hiddenRuns,
+                      })} `
+                    : ""}
+                  {file.textCut}
+                </Notice>
+              )}
+            <section
+              className={isNoPreview ? undefined : css.tray}
+              aria-label={t("web.files.fileView.filePreviewLabel")}
+            >
+              {preview}
+            </section>
+            {opening && description && (
+              <div className={css.description}>
+                <div className={css.descriptionByline}>
+                  {file.correctedDescription ? (
+                    <>
+                      <Face name={file.correctedDescription.by} size="sm" />
+                      {original.agent || original.harness ? (
+                        t.rich("web.files.fileView.correctedBylineAgent", {
                           name: file.correctedDescription.by,
-                          original: personLabel(t, original),
+                          original: original.name,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                          by: (chunks) => <span>{chunks}</span>,
+                          who: (chunks) => (
+                            <AgentName
+                              name={original.name}
+                              harness={original.harness}
+                            >
+                              {chunks}
+                            </AgentName>
+                          ),
+                          agent: (chunks) => (
+                            <Agent
+                              {...original}
+                              small
+                              label
+                              labelContent={chunks}
+                            />
+                          ),
+                        })
+                      ) : (
+                        <span>
+                          {t.rich("web.files.fileView.correctedBylinePerson", {
+                            name: file.correctedDescription.by,
+                            original: personLabel(t, original),
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
+                        </span>
+                      )}
+                    </>
+                  ) : copy.author.agent || copy.author.harness ? (
+                    t.rich("web.files.fileView.descriptionByAgent", {
+                      name: copy.author.name,
+                      who: (chunks) => (
+                        <AgentName
+                          name={copy.author.name}
+                          bareName={copy.author.bareName}
+                          harness={copy.author.harness}
+                        >
+                          {chunks}
+                        </AgentName>
+                      ),
+                      agent: (chunks) => (
+                        <Agent
+                          {...copy.author}
+                          small
+                          label
+                          labelContent={chunks}
+                        />
+                      ),
+                    })
+                  ) : (
+                    <>
+                      <Face size="sm" name={copy.author.name} />
+                      <span>
+                        {t.rich("web.files.fileView.descriptionBy", {
+                          name: personLabel(t, copy.author),
                           v: (chunks) => <bdi>{chunks}</bdi>,
                         })}
                       </span>
-                    )}
-                  </>
-                ) : copy.author.agent || copy.author.harness ? (
-                  t.rich("web.files.fileView.descriptionByAgent", {
-                    name: copy.author.name,
-                    who: (chunks) => (
-                      <AgentName
-                        name={copy.author.name}
-                        bareName={copy.author.bareName}
-                        harness={copy.author.harness}
-                      >
-                        {chunks}
-                      </AgentName>
-                    ),
-                    agent: (chunks) => (
-                      <Agent
-                        {...copy.author}
-                        small
-                        label
-                        labelContent={chunks}
-                      />
-                    ),
-                  })
-                ) : (
-                  <>
-                    <Face size="sm" name={copy.author.name} />
-                    <span>
-                      {t.rich("web.files.fileView.descriptionBy", {
-                        name: personLabel(t, copy.author),
-                        v: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                    </span>
-                  </>
-                )}
+                    </>
+                  )}
+                </div>
+                <p>{description}</p>
               </div>
-              <p>{description}</p>
-            </div>
+            )}
+            {copy.verdict === "returned" && file.earlierNote && (
+              <Notice>{file.earlierNote}</Notice>
+            )}
+            {!wide && (
+              <div className={css.folds}>
+                {versionsList}
+                <div ref={detailsRef}>
+                  <FoldRow
+                    open={detailsOpen}
+                    onOpenChange={setDetailsOpen}
+                    label={t("web.files.fileView.detailsLabel")}
+                  >
+                    {detailsBody}
+                  </FoldRow>
+                </div>
+              </div>
+            )}
+          </div>
+          {wide && (
+            <aside
+              className={css.rail}
+              aria-label={t("web.files.fileView.fileDetailsLabel")}
+            >
+              {detailsBody}
+              {versionsList}
+            </aside>
           )}
-          {copy.verdict === "returned" && file.earlierNote && (
-            <Notice>{file.earlierNote}</Notice>
-          )}
-          {phone && <div className={css.mobileRail}>{rail}</div>}
         </div>
-        {!phone && (
-          <aside
-            className={css.rail}
-            aria-label={t("web.files.fileView.fileDetailsLabel")}
-          >
-            {rail}
-          </aside>
-        )}
       </div>
-      {phone && primary && <Dock>{primary}</Dock>}
+      {phone &&
+        primary &&
+        (panel ? (
+          <Dock>{primary}</Dock>
+        ) : (
+          <PhoneWorkspaceFooter>
+            <Dock>{primary}</Dock>
+          </PhoneWorkspaceFooter>
+        ))}
       <OverlayPresence
         selectionKey={
           commentRecord
@@ -2344,7 +2578,11 @@ function FileRecordView({
                 setDismissedCommentLink(linkKey);
                 onDialog();
               }}
-              finalFocus={() => fileMenu.current}
+              finalFocus={() =>
+                !phone && commentsButton.current
+                  ? commentsButton.current
+                  : fileMenu.current
+              }
             />
           )
         }

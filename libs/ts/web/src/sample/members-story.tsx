@@ -2325,14 +2325,26 @@ export function OrgMembersStory({
             .map(({ id, name }) => ({
               id,
               name,
+              ...(id === "research" && {
+                private: true,
+                gainsAccess: true,
+                gainingOwnerIds: [elena.id],
+              }),
               owners: [
                 id === "research"
-                  ? { id: elena.id, name: elena.name }
-                  : { id: viewer.id, name: viewer.name },
+                  ? { id: elena.id, name: elena.name, username: elena.username }
+                  : {
+                      id: viewer.id,
+                      name: viewer.name,
+                      username: viewer.username,
+                    },
               ],
             }))
         : undefined;
     return {
+      access: transfersPriyaWork
+        ? `${row.name} loses access to ${namespace.name} now; their work stays as a former member’s.`
+        : undefined,
       spaceOwners,
       privateSpaceOwners: spaceOwners && { spaces: 1, yours: 1 },
       agents: row.sponsoredAgents.map((agent) => ({
@@ -2346,18 +2358,23 @@ export function OrgMembersStory({
             {
               id: "priya-launch-faq",
               name: "Launch FAQ",
+              spaceName: "Crew launch",
               recipient: recipient.name,
               recipientId: recipient.id,
+              recipientUsername: recipient.username,
             },
           ]
         : undefined,
+      privateGoals: transfersPriyaWork ? { goals: 1, spaces: 1 } : undefined,
       requests: transfersPriyaWork
         ? [
             {
-              id: "priya-crew-copy-review",
-              name: "Crew copy review",
+              id: "priya-crew-launch-requests",
+              name: "Crew launch",
+              count: 1,
               recipient: recipient.name,
               recipientId: recipient.id,
+              recipientUsername: recipient.username,
             },
           ]
         : undefined,

@@ -2541,6 +2541,9 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
+  file-upload-row: {height: 56px}
+  file-upload-glyph: {size: 36px}
+  file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}
   file-tile-supporting-fade: {size: 200ms}
@@ -3391,6 +3394,7 @@ components:
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
+  confirm-dialog-reading: {width: 560px}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}

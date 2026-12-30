@@ -254,6 +254,7 @@ pub(crate) fn render_text(
     );
     let ctx = RenderContext {
         names,
+        recipient_person_id: row.person_id,
         comment: candidate.comment,
         decision: candidate.decision,
         goal: candidate.goal,
