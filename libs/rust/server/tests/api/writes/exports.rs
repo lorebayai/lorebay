@@ -4,6 +4,7 @@ use super::*;
 use crate::auth_boundary::{
     SESSION_DEVICE, credential_body, credential_request, credential_request_with_device,
 };
+use crate::helpers::sign_in_with;
 
 #[tokio::test]
 async fn running_export_advises_polling_until_it_fails() {
@@ -65,7 +66,7 @@ async fn export_router(fixture: &mut Fixture) -> (Router, AuthState, String) {
         .await
         .unwrap();
     let auth = receive.await.unwrap();
-    let token = crate::helpers::sign_in_with(&auth, "alice").await.unwrap();
+    let token = sign_in_with(&auth, "alice").await.unwrap();
     expect_json(
         &router,
         (Method::POST, "/api/v1/namespaces/team/spaces"),
@@ -98,27 +99,7 @@ async fn fresh_export(router: &Router, auth: &AuthState, token: &str, base: &str
         StatusCode::OK,
     )
     .await;
-    let response = credential_request_with_device(auth, (Method::POST, "/me/sessions",
-        json!({"method":"password","login":"alice","password":"test-password","fresh_challenge":problem["challenge"]}), None), Some(SESSION_DEVICE)).await.unwrap();
-    let session = credential_body(response, StatusCode::CREATED)
-        .await
-        .unwrap();
-    let path = format!(
-        "/me/device-requests/{}",
-        step["user_code"].as_str().unwrap()
-    );
-    let response = credential_request(
-        auth,
-        (
-            Method::POST,
-            &path,
-            json!({"decision":"confirm"}),
-            session["access_token"].as_str(),
-        ),
-    )
-    .await
-    .unwrap();
-    credential_body(response, StatusCode::OK).await.unwrap();
+    confirm_export_step(auth, &problem["challenge"], &step).await;
     expect_json(
         router,
         (
@@ -138,4 +119,28 @@ async fn fresh_export(router: &Router, auth: &AuthState, token: &str, base: &str
         StatusCode::CREATED,
     )
     .await
+}
+
+async fn confirm_export_step(auth: &AuthState, challenge: &Value, step: &Value) {
+    let response = credential_request_with_device(auth, (Method::POST, "/me/sessions",
+        json!({"method":"password","login":"alice","password":"test-password","fresh_challenge":challenge}), None), Some(SESSION_DEVICE)).await.unwrap();
+    let session = credential_body(response, StatusCode::CREATED)
+        .await
+        .unwrap();
+    let path = format!(
+        "/me/device-requests/{}",
+        step["user_code"].as_str().unwrap()
+    );
+    let response = credential_request(
+        auth,
+        (
+            Method::POST,
+            &path,
+            json!({"decision":"confirm"}),
+            session["access_token"].as_str(),
+        ),
+    )
+    .await
+    .unwrap();
+    credential_body(response, StatusCode::OK).await.unwrap();
 }
