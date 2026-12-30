@@ -950,6 +950,7 @@ macro_rules! __archived_write_cases {
             OkAgent => Refused(Case("archived_OkAgent")),
             PassPersonRequest => Refused(Library("tenants archive scenario")),
             ProposePersonalContext => Refused(Case("archived_propose_personal_context")),
+            RecordKeyOutcome => Unscoped("operates outside a single space"),
             RecordSuggestionPickup => Allowed(Library("suggestions::suggest_task_delivers_in_order_and_records_pickup")),
             RecordRequestPickup => Refused(Library("tenants archive scenario")),
             RecordKnowledgeReads => Refused(Library("knowledge_health archive scenario")),

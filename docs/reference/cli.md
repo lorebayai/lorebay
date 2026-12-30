@@ -557,6 +557,21 @@ Usage: `lorebay goal approve [OPTIONS] <GOAL>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--title <TITLE>` | No | New title |
+| `--outcome <OUTCOME>` | No | New outcome |
+| `--constraints <CONSTRAINTS>` | No | New constraints; empty text clears them |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--cadence <CADENCE>` | No | Update interval |
+| `--budget <BUDGET>` | No | Amount and unit, such as 400 usd or $400 |
+| `--no-budget` | No | Clear the budget |
+| `--check <CHECK>` | No | Add a pass/fail check; repeat for more checks |
+| `--target <TARGET>` | No | Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check |
+| `--edit-check <edit-check>` | No | Check key or ID to edit with following flags |
+| `--wording <WORDING>` | No | New wording for the preceding --edit-check |
+| `--kind <KIND>` | No | New kind for the preceding --edit-check: pass_fail, judgment or target |
+| `--decided-by <decided-by>` | No | Person deciding the preceding check |
+| `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
+| `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--version <VERSION>` | No |  |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
@@ -1480,6 +1495,21 @@ Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
+| `--title <TITLE>` | No | New title |
+| `--outcome <OUTCOME>` | No | New outcome |
+| `--constraints <CONSTRAINTS>` | No | New constraints; empty text clears them |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--cadence <CADENCE>` | No | Update interval |
+| `--budget <BUDGET>` | No | Amount and unit, such as 400 usd or $400 |
+| `--no-budget` | No | Clear the budget |
+| `--check <CHECK>` | No | Add a pass/fail check; repeat for more checks |
+| `--target <TARGET>` | No | Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check |
+| `--edit-check <edit-check>` | No | Check key or ID to edit with following flags |
+| `--wording <WORDING>` | No | New wording for the preceding --edit-check |
+| `--kind <KIND>` | No | New kind for the preceding --edit-check: pass_fail, judgment or target |
+| `--decided-by <decided-by>` | No | Person deciding the preceding check |
+| `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
+| `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
 | `--version <VERSION>` | No | Approval version printed by request show for a Knowledge proposal |
 | `--hash <HASH>` | No | Proposal hash you read |
 | `--path <PATH>` | No | New entry path |
@@ -1616,15 +1646,30 @@ Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 
 Revise your own pending request, keeping its key
 
-Usage: `lorebay request revise [OPTIONS] --proposal-id <PROPOSAL_ID> <REQUEST>`
+Usage: `lorebay request revise [OPTIONS] <REQUEST>`
 
 Conflict: `--content` cannot be combined with `--content-file`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
+| `--title <TITLE>` | No | New title |
+| `--outcome <OUTCOME>` | No | New outcome |
+| `--constraints <CONSTRAINTS>` | No | New constraints; empty text clears them |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--cadence <CADENCE>` | No | Update interval |
+| `--budget <BUDGET>` | No | Amount and unit, such as 400 usd or $400 |
+| `--no-budget` | No | Clear the budget |
+| `--check <CHECK>` | No | Add a pass/fail check; repeat for more checks |
+| `--target <TARGET>` | No | Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check |
+| `--edit-check <edit-check>` | No | Check key or ID to edit with following flags |
+| `--wording <WORDING>` | No | New wording for the preceding --edit-check |
+| `--kind <KIND>` | No | New kind for the preceding --edit-check: pass_fail, judgment or target |
+| `--decided-by <decided-by>` | No | Person deciding the preceding check |
+| `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
+| `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
 | `--space <SPACE>` | No | Space containing the request |
-| `--proposal-id <PROPOSAL_ID>` | Yes | UUID of the proposal to revise |
+| `--proposal-id <PROPOSAL_ID>` | No | UUID of the proposal to revise |
 | `--path <PATH>` | No | New entry path |
 | `--name <NAME>` | No | New display name |
 | `--summary <SUMMARY>` | No | New summary of the entry |
@@ -2336,7 +2381,7 @@ Usage: `lorebayd act cancel [OPTIONS] --by <BY> --reason <REASON> <ACT>`
 
 #### `lorebayd act finish`
 
-Finish a waiting account close act and start account deletion
+Finish a waiting operator act after its safety checks
 
 Usage: `lorebayd act finish [OPTIONS] --by <BY> --reason <REASON> <ACT>`
 
@@ -2380,6 +2425,24 @@ Usage: `lorebayd allowlist remove [OPTIONS] <ADDRESS>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ADDRESS>` | Yes |  |
+
+### `lorebayd org`
+
+Operator commands for an organization
+
+#### `lorebayd org owner`
+
+Start a waiting act that adds or promotes a verified account to org admin
+
+Usage: `lorebayd org owner [OPTIONS] --by <BY> --reason <REASON> --proof <PROOFS> <ORG> <ACCOUNT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ORG>` | Yes | Org UUID or current or kept slug |
+| `<ACCOUNT>` | Yes | Account UUID or verified email address |
+| `--by <BY>` | Yes | Operator name; include no address or anyone's content |
+| `--reason <REASON>` | Yes | Reason; include no address or anyone's content |
+| `--proof <PROOFS>` | Yes | Give twice: one known before the request and learned without the mailbox or account; no address or content |
 
 ### `lorebayd restore`
 

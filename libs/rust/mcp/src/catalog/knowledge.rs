@@ -136,15 +136,32 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 }
 
 pub(super) fn revise_person_request(texts: &TextSettings) -> (ToolName, Tool) {
+    let mut goal = super::goals::propose_goal_change(texts)
+        .1
+        .input_schema
+        .as_ref()
+        .clone();
+    let mut goal = goal.remove("properties").unwrap_or_default();
+    if let Some(fields) = goal.as_object_mut() {
+        fields.remove("goal_id");
+        fields.remove("version");
+    }
+    let knowledge = json!({"request_id":request_id(),
+        "proposal_id":{"type":"string","format":"uuid","description":"The Knowledge child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."},
+        "name":display_name(texts),"path":write_path(texts),
+        "summary":{"type":"string","minLength":1,"maxLength":texts.about},
+        "content":{"type":"string","minLength":1,"maxLength":texts.knowledge_entry},
+        "rule":{"type":"boolean","description":"Whether the entry is a Rule; accepted only when revising a Knowledge change proposal."}});
+    if let (Some(goal), Some(knowledge)) = (goal.as_object_mut(), knowledge.as_object()) {
+        goal.extend(knowledge.clone());
+    }
+    goal["rationale"]["description"] =
+        json!("Reason for the revised proposal; use one line for Knowledge.");
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A revision that changes a proposed value drops the earlier rationale unless you give a new one. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale.",
-        json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(texts), "path":write_path(texts),
-            "summary":{"type":"string", "minLength":1, "maxLength":texts.about},
-            "content":{"type":"string", "minLength":1, "maxLength":texts.knowledge_entry},
-            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only when revising a change proposal."},
-            "rationale":{"type":"string","minLength":1,"maxLength":texts.title, "description":"One-line reason for the revised proposal."}}),
-        &["request_id", "proposal_id"],
+        "Revise your own pending goal proposal, goal change, or Knowledge proposal. Goal fields keep their marked words and omitted values; a stale goal change must be proposed again. Knowledge requires proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A Knowledge revision that changes a proposed value drops the earlier rationale unless you give a new one. A goal revision keeps its rationale unless you replace it. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale.",
+        goal,
+        &["request_id"],
         false,
     ))
 }

@@ -191,14 +191,15 @@ const answerSchema = z
     option: z.string().min(1).optional(),
     text: z.string().trim().min(1).optional(),
     undo: z.literal(true).optional(),
+    held: z.uuidv7().optional(),
     idempotencyKey: z.uuidv7(),
   })
   .refine(
-    ({ option, text, undo }) =>
+    ({ option, text, undo, held }) =>
       Number(option !== undefined) +
         Number(text !== undefined) +
         Number(!!undo) ===
-      1,
+        1 && !(option !== undefined && held !== undefined),
   );
 
 export async function answerTaskRequestAction(
@@ -216,6 +217,7 @@ const approvalSchema = z.strictObject({
   operation: z.enum(["approve_request", "decline_request"]),
   version: z.int().positive(),
   reason: z.string().optional(),
+  held: z.uuidv7().optional(),
   idempotencyKey: z.uuidv7(),
 });
 

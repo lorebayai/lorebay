@@ -507,6 +507,53 @@ async fn insert_account(
     Ok(now)
 }
 
+pub(super) async fn join_org_in_write(
+    write: &mut Write<'_>,
+    account: &account::Model,
+    org_tenant_id: &str,
+    link: Option<&account_person::Model>,
+    role: OrgRole,
+) -> Result<Uuid> {
+    let transaction = write.transaction();
+    let account_id = account.id;
+    let tenant_id = require_stored_id(org_tenant_id)?;
+    let username = read_personal_slug(transaction, account.namespace_tenant_id).await?;
+    let (id, input) = if let Some(link) = link {
+        let person = person_by_id(transaction, org_tenant_id, &link.person_id.to_string())
+            .await?
+            .context("missing linked org person")?;
+        if person.removed_at.is_none() {
+            return Ok(link.person_id);
+        }
+        // Renames skip removed people, so a returning person takes the account's current username.
+        (link.person_id, PersonDetails::new(username, person.name)?)
+    } else {
+        (
+            primary_key(),
+            PersonDetails::new(username, account.name.clone())?,
+        )
+    };
+    let join = OrgJoin::builder()
+        .account_id(account_id)
+        .tenant_id(org_tenant_id)
+        .person_id(id)
+        .details(input)
+        .new_link_role(role)
+        .caller(None)
+        .has_link(link.is_some())
+        .build();
+
+    add_linked_person(write, &join).await?;
+    if join.has_link {
+        AccountPersonRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .set_role(account_id, tenant_id, role.as_str())
+            .await?;
+    }
+    Ok(id)
+}
+
 pub(super) async fn join_org(
     state: &LibraryState,
     database: &Database,
@@ -529,38 +576,17 @@ pub(super) async fn join_org(
             .connection(&transaction)
             .build();
         let link = links.lock_no_key_update(account_id, tenant_id).await?;
-        let username = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
-        let (id, input) = if let Some(link) = &link {
+        if let Some(link) = &link {
             let person = person_by_id(&transaction, org_tenant_id, &link.person_id.to_string())
                 .await?
                 .context("missing linked org person")?;
             if person.removed_at.is_none() {
-                return Ok::<_, anyhow::Error>(PreparedWrite::empty(()));
+                return Ok(PreparedWrite::empty(()));
             }
-            // Renames skip removed people, so a returning person takes the account's current username.
-            (link.person_id, PersonDetails::new(username, person.name)?)
-        } else {
-            (primary_key(), PersonDetails::new(username, account.name)?)
-        };
-        let join = OrgJoin::builder()
-            .account_id(account_id)
-            .tenant_id(org_tenant_id)
-            .person_id(id)
-            .details(input)
-            .new_link_role(role)
-            .caller(None)
-            .has_link(link.is_some())
-            .build();
+        }
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
-                add_linked_person(write, &join).await?;
-                if join.has_link {
-                    AccountPersonRepository::builder()
-                        .connection(write.transaction())
-                        .build()
-                        .set_role(account_id, tenant_id, role.as_str())
-                        .await?;
-                }
+                join_org_in_write(write, &account, org_tenant_id, link.as_ref(), role).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
@@ -600,25 +626,15 @@ pub(super) async fn promote_configured_admin(
         if current == OrgRole::Admin {
             return Ok::<_, anyhow::Error>(PreparedWrite::empty(()));
         }
-        let person_id = link.person_id.to_string();
-        let person = person_by_id(&transaction, org_tenant_id, &person_id)
+        let person = person_by_id(&transaction, org_tenant_id, &link.person_id.to_string())
             .await?
             .context("missing linked org person")?;
         if person.removed_at.is_some() {
             return Ok(PreparedWrite::empty(()));
         }
-        let change = PersonChange::builder()
-            .details(PersonDetails::new(person.username, person.name)?)
-            .role(RoleChange::between(current, Some(OrgRole::Admin)))
-            .build();
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
-                change_person_with_role(write, org_tenant_id, &person_id, change).await?;
-                AccountPersonRepository::builder()
-                    .connection(write.transaction())
-                    .build()
-                    .set_role(account_id, tenant_id, OrgRole::Admin.as_str())
-                    .await?;
+                promote_org_admin_in_write(write, org_tenant_id, &link).await?;
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
@@ -680,4 +696,34 @@ async fn remove_member(
         "org member removal",
     )
     .await
+}
+
+pub(super) async fn promote_org_admin_in_write(
+    write: &mut Write<'_>,
+    org_tenant_id: &str,
+    link: &account_person::Model,
+) -> Result<Uuid> {
+    let current = link
+        .role
+        .as_deref()
+        .and_then(OrgRole::parse)
+        .context("missing or invalid org role")?;
+    let person_id = link.person_id.to_string();
+    let person = person_by_id(write.transaction(), org_tenant_id, &person_id)
+        .await?
+        .context("missing linked org person")?;
+    if person.removed_at.is_some() || current == OrgRole::Admin {
+        return Ok(link.person_id);
+    }
+    let change = PersonChange::builder()
+        .details(PersonDetails::new(person.username, person.name)?)
+        .role(RoleChange::between(current, Some(OrgRole::Admin)))
+        .build();
+    change_person_with_role(write, org_tenant_id, &person_id, change).await?;
+    AccountPersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .set_role(link.account_id, link.tenant_id, OrgRole::Admin.as_str())
+        .await?;
+    Ok(link.person_id)
 }

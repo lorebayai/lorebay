@@ -1,7 +1,10 @@
+use std::time::SystemTime;
+
 use lorebay_http::{
-    IdempotencyError, KeyedWrite, RecordedOutcome, RecordedRun, RunClaim, claim_write_run,
-    find_outcome, find_write_run,
+    Claim, IdempotencyError, KeyFate, KeyedWrite, RecordedOutcome, RecordedRun, RunClaim, RunKey,
+    claim_write, claim_write_run, close_key, find_outcome, find_write_run, record_refusal,
 };
+use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -24,6 +27,72 @@ pub struct WriteCall<'a> {
 pub enum Written<T> {
     First(T),
     Repeated(RecordedOutcome),
+}
+
+/// A failure closing a write key or recording its refusal.
+#[derive(Debug, Error)]
+pub enum WriteKeyError {
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+}
+
+/// Closes a caller's unclaimed write key, or reports what became of a key already seen.
+pub async fn close_write_key(
+    state: &LibraryState,
+    holder: RunKey,
+    tenant_id: Uuid,
+    received_at: SystemTime,
+) -> Result<KeyFate, WriteKeyError> {
+    let fate = state
+        .run_write(async |context| {
+            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
+            let fate = close_key(context.transaction(), holder, tenant_id, received_at).await?;
+            context.finish_without_record();
+            Ok::<_, WriteKeyError>(fate)
+        })
+        .await?;
+    if let KeyFate::Accepted(entry_ids) = &fate {
+        for id in entry_ids {
+            state.journal_replayed_erasure(Some(*id)).await?;
+        }
+    }
+    Ok(fate)
+}
+
+/// Records a decision refusal for an unclaimed write key so a later ask reports `refused`.
+pub async fn record_write_refusal(
+    state: &LibraryState,
+    keyed: &KeyedWrite,
+    status: u16,
+) -> Result<(), WriteKeyError> {
+    state
+        .run_write(async |context| {
+            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
+            record_refusal(context.transaction(), keyed, status).await?;
+            context.finish_without_record();
+            Ok(())
+        })
+        .await
+}
+
+/// Records an already-decided outcome under an unclaimed write key, leaving any existing row alone.
+pub async fn record_write_outcome(
+    state: &LibraryState,
+    keyed: &KeyedWrite,
+    outcome: &RecordedOutcome,
+) -> Result<(), WriteKeyError> {
+    state
+        .run_write(async |context| {
+            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
+            if let Claim::Fresh(run) = claim_write(context.transaction(), keyed).await? {
+                run.record(context.transaction(), outcome).await?;
+            }
+            context.finish_without_record();
+            Ok(())
+        })
+        .await
 }
 
 /// Returns the first candidate whose digest matches an already-recorded run for its key.
@@ -126,6 +195,142 @@ where
         Ok(authorize_repeat(state, call.caller, call.operation, call.target).await?)
     })
     .await
+}
+
+/// Claims before any operation; commits `Record`, releases on `Release`, or converts the claim to
+/// `refused` in the same transaction when `refusal_status` returns `Some(status)` and no side
+/// effects were written. Any other error rolls back so retryable failures release the claim.
+pub async fn write_once_or_release_or_refuse<T, E>(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    refusal_status: impl Fn(&E) -> Option<u16> + Clone,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<OnceOutcome<T>, E> + Clone,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
+    let keyed = call.keyed;
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(state.run_retrying_write(async move |context| {
+        claim_and_write_outcome(context, keyed, refusal_status, write).await
+    }))
+    .await;
+    finish_refusable(state, &call, result).await
+}
+
+/// Claims before any operation; commits `Record`, or converts the claim to `refused` in the same
+/// transaction when `refusal_status` returns `Some(status)` and no side effects were queued.
+/// Any other error rolls back so retryable failures release the claim.
+pub async fn write_once_or_refuse<T, E>(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    refusal_status: impl Fn(&E) -> Option<u16> + Clone,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E> + Clone,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
+    let keyed = call.keyed;
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(state.run_retrying_write(async move |context| {
+        let wrap = async move |context: &mut Write<'_>| {
+            write(context)
+                .await
+                .map(|(value, outcome)| OnceOutcome::Record(value, outcome))
+        };
+        claim_and_write_outcome(context, keyed, refusal_status, wrap).await
+    }))
+    .await;
+    finish_refusable(state, &call, result).await
+}
+
+async fn finish_refusable<T, E>(
+    state: &LibraryState,
+    call: &WriteCall<'_>,
+    result: Result<RefusableOutcome<T, E>, Exit<E>>,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
+    match result {
+        Ok(RefusableOutcome::Done(value)) => Ok(Written::First(value)),
+        Ok(RefusableOutcome::Refused(error)) => Err(error),
+        Err(Exit::Failed(error)) => Err(error),
+        Err(Exit::Repeated(outcome)) => {
+            authorize_repeat(state, call.caller, call.operation, call.target).await?;
+            journal_repeat(state, &outcome).await.map_err(E::from)?;
+            Ok(Written::Repeated(outcome.outcome))
+        }
+    }
+}
+
+enum RefusableOutcome<T, E> {
+    Done(T),
+    Refused(E),
+}
+
+async fn claim_and_write_outcome<T, E>(
+    context: &mut Write<'_>,
+    keyed: Option<&KeyedWrite>,
+    refusal_status: impl Fn(&E) -> Option<u16>,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<OnceOutcome<T>, E>,
+) -> Result<RefusableOutcome<T, E>, Exit<E>>
+where
+    E: From<IdempotencyError> + From<anyhow::Error>,
+{
+    let run = match keyed {
+        Some(keyed) => match claim_write_run(context.transaction(), keyed)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?
+        {
+            RunClaim::Fresh(run) => {
+                context.keyed_write = Some(keyed.clone());
+                Some(run)
+            }
+            RunClaim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+        },
+        None => None,
+    };
+    // Boxed once: inline, a large write overflows a debug worker's stack.
+    match Box::pin(write(context)).await {
+        Ok(OnceOutcome::Record(value, outcome)) => {
+            if let Some(run) = run {
+                run.record_with_erasures(
+                    context.transaction(),
+                    &outcome,
+                    context.erasure_entry_ids(),
+                )
+                .await
+                .map_err(E::from)
+                .map_err(Exit::Failed)?;
+            }
+            Ok(RefusableOutcome::Done(value))
+        }
+        Ok(OnceOutcome::Release(value)) => {
+            if let Some(run) = run {
+                run.release(context.transaction())
+                    .await
+                    .map_err(E::from)
+                    .map_err(Exit::Failed)?;
+            }
+            Ok(RefusableOutcome::Done(value))
+        }
+        Err(error) => {
+            if let Some(run) = run
+                && let Some(status) = refusal_status(&error)
+                && context.is_clean_refusal()
+            {
+                run.record_refusal_status(context.transaction(), status)
+                    .await
+                    .map_err(E::from)
+                    .map_err(Exit::Failed)?;
+                context.finish_without_record();
+                return Ok(RefusableOutcome::Refused(error));
+            }
+            Err(Exit::Failed(error))
+        }
+    }
 }
 
 /// Claims and records an addition, checking the same space and grant on replay.
@@ -250,12 +455,7 @@ where
 }
 
 async fn journal_repeat(state: &LibraryState, run: &RecordedRun) -> anyhow::Result<()> {
-    for id in run
-        .outcome
-        .erasure_entry_id
-        .into_iter()
-        .chain(run.additional_erasures.iter().copied())
-    {
+    for id in run.erasure_ids() {
         state.journal_replayed_erasure(Some(id)).await?;
     }
     Ok(())

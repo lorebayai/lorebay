@@ -48,7 +48,7 @@ pub struct CapacityConfig {
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct HttpLimits {
-    #[builder(default = Duration::from_millis(100))]
+    #[builder(default = DEFAULT_ACCEPT_RETRY)]
     pub accept_retry: Duration,
     /// The time to answer a call, counted from the end of its body.
     #[builder(default = DEFAULT_REQUEST_TIMEOUT)]
@@ -271,6 +271,7 @@ pub const DEFAULT_QUICK_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(600);
+pub(crate) const DEFAULT_ACCEPT_RETRY: Duration = Duration::from_millis(100);
 pub(crate) const DEFAULT_READINESS_TIMEOUT: Duration = Duration::from_secs(3);
 const READINESS_TIMEOUT_RANGE: RangeInclusive<Duration> =
     Duration::from_millis(500)..=Duration::from_secs(30);

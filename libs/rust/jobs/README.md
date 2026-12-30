@@ -16,7 +16,7 @@ jobs. `every` ticks immediately and then at a positive interval until
 the job stops, skipping missed ticks; `every_after` waits one interval first.
 Pass retention rules and `Arc<dyn Clock>` to `jobs` to register the leased
 `RetentionJob`, which deletes expired rows in batches, children first.
-Add the crate's `migrations()` to create `job_lease` and `job_cursor`.
+Add the crate's `migrations()` to create `job_lease`.
 
 ## Usage
 

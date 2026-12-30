@@ -1,5 +1,5 @@
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::{IntoActiveModel, Set};
+use sea_orm::IntoActiveModel;
 use serde_json::json;
 
 use super::change::{Draft, draft, goal_key};
@@ -9,7 +9,6 @@ use crate::domain::person_request_events::request_event_metadata;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::{HoldAction, queue_answer_arrival, settle_held_voids};
 use crate::domain::space_access::AuthorizedSpace;
-use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_goal_proposal_version, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{GoalProposalVersionRepository, PersonRequestRepository};
@@ -33,8 +32,9 @@ pub(super) async fn open(
     write: &mut Write<'_>,
     caller: &Caller,
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
-    (input, proposed, reversal): (&ProposedGoalChange, Draft, Option<uuid::Uuid>),
+    (input, mut proposed, reversal): (&ProposedGoalChange, Draft, Option<uuid::Uuid>),
 ) -> Result<(), GoalError> {
+    proposed.terms.edited = false;
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
     row.kind = "goal_change".into();
     row.reverses_decision = reversal;
@@ -42,12 +42,12 @@ pub(super) async fn open(
         row.requester_agent_id = None;
     }
     row.prompt = Some(format!("Proposed change: {}", goal.title));
-    let base = draft(write, goal).await?;
+    let base = draft(write.transaction(), goal).await?;
     row.values = Some(json!({
-        "lines":input.drop.as_deref().map_or_else(|| super::difference::lines(&base, &proposed), |reason| vec![drop_line(goal, reason)]),
-        "requires_step_up":input.drop.is_none() && super::difference::reworded(&base, &proposed),
+        "lines":input.fields.drop.as_deref().map_or_else(|| super::difference::lines(&base, &proposed), |reason| vec![drop_line(goal, reason)]),
+        "requires_step_up":input.fields.drop.is_none() && super::difference::reworded(&base, &proposed),
         "base_version":goal.terms_version, "rationale":input.rationale,
-        "drop_reason":input.drop,
+        "drop_reason":input.fields.drop,
     }));
     PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -169,30 +169,13 @@ pub(super) async fn detail(
     let context = (handle.transaction(), state, caller);
     if let Some(reason) = version.drop_reason {
         proposal.difference = vec![drop_line(goal, &reason)];
-        let pursuit =
-            super::pursuit::latest_pursuit((handle.transaction(), state), caller, goal.id)
-                .await?
-                .filter(|p| p.row.ended_at.is_none())
-                .map(|p| (p.addressed_name, p.row));
-        let tasks =
-            super::finish::preview_open_with_descendants(handle.transaction(), goal.id).await?;
-        proposal.effects = Some(
-            super::finish::ending_preview_lines(
-                goal,
-                pursuit.as_ref(),
-                &tasks,
-                super::finish::PreviewCase::Joined,
-            )
-            .iter()
-            .map(lorebay_messages::Message::english)
-            .collect(),
-        );
+        proposal.effects = Some(drop_effects(context, goal).await?);
     } else {
         let draft: Draft = serde_json::from_value(version.draft.ok_or(GoalError::NotFound)?)
             .map_err(anyhow::Error::from)?;
         let before = Box::pin(super::read::render(context, goal.clone(), space, None)).await?;
         let preview = Box::pin(super::read::render_draft(context, goal, (space, &draft))).await?;
-        proposal.effects = Some(check_effects(&before, &preview));
+        proposal.effects = Some(effects(&before, &preview));
         proposal.preview = Some(Box::new(preview.health.clone()));
         proposal.goal = Some(Box::new(preview));
     }
@@ -224,7 +207,42 @@ pub(super) async fn lock_requests(
     Ok(())
 }
 
-fn check_effects(before: &super::Goal, preview: &super::Goal) -> Vec<String> {
+async fn store_version(
+    write: &Write<'_>,
+    caller: &Caller,
+    (goal, row): (&space_goal::Model, &space_person_request::Model),
+    (input, mut proposed): (&ProposedGoalChange, Draft),
+) -> Result<(), GoalError> {
+    proposed.identities.retain(|id| {
+        proposed
+            .checks
+            .iter()
+            .any(|check| check.check_id == id.id && check.goal_id.is_nil())
+    });
+    super::revise::store(
+        write,
+        caller,
+        (goal, row),
+        (
+            input.fields.drop.is_none().then_some(&proposed),
+            input.fields.drop.as_deref(),
+            &input.rationale,
+        ),
+    )
+    .await
+}
+
+pub(super) fn drop_line(goal: &space_goal::Model, reason: &str) -> String {
+    message!(
+        messages,
+        "goal-change-drop",
+        goal = MessageValue::Text(goal_key(goal)),
+        reason = MessageValue::Text(reason.into())
+    )
+    .english()
+}
+
+pub(super) fn effects(before: &super::Goal, preview: &super::Goal) -> Vec<String> {
     before
         .terms
         .checks
@@ -239,52 +257,26 @@ fn check_effects(before: &super::Goal, preview: &super::Goal) -> Vec<String> {
         .collect()
 }
 
-async fn store_version(
-    write: &Write<'_>,
-    caller: &Caller,
-    (goal, row): (&space_goal::Model, &space_person_request::Model),
-    (input, mut proposed): (&ProposedGoalChange, Draft),
-) -> Result<(), GoalError> {
-    proposed.identities.retain(|id| {
-        proposed
-            .checks
-            .iter()
-            .any(|check| check.check_id == id.id && check.goal_id.is_nil())
-    });
-    GoalProposalVersionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert(space_goal_proposal_version::ActiveModel {
-            request_id: Set(row.id),
-            version: Set(1),
-            tenant_id: Set(goal.tenant_id),
-            base_terms_version: Set(goal.terms_version),
-            draft: Set(input
-                .drop
-                .is_none()
-                .then(|| serde_json::to_value(proposed))
-                .transpose()
-                .map_err(anyhow::Error::from)?),
-            drop_reason: Set(input.drop.clone()),
-            rationale: Set(input.rationale.clone()),
-            author_person_id: Set(require_stored_id(caller.person_id())?),
-            author_agent_id: Set(row
-                .reverses_decision
-                .is_none()
-                .then(|| caller.agent_id())
-                .flatten()),
-            written_at: Set(stored_time(write.now_millis()?)?),
-        })
-        .await?;
-    Ok(())
+pub(super) fn drop_lines(goal: &space_goal::Model, reason: &str) -> Vec<String> {
+    vec![drop_line(goal, reason)]
 }
 
-fn drop_line(goal: &space_goal::Model, reason: &str) -> String {
-    message!(
-        messages,
-        "goal-change-drop",
-        goal = MessageValue::Text(goal_key(goal)),
-        reason = MessageValue::Text(reason.into())
+pub(super) async fn drop_effects(
+    (tx, state, caller): (&sea_orm::DatabaseTransaction, &crate::LibraryState, &Caller),
+    goal: &space_goal::Model,
+) -> Result<Vec<String>, GoalError> {
+    let pursuit = super::pursuit::latest_pursuit((tx, state), caller, goal.id)
+        .await?
+        .filter(|p| p.row.ended_at.is_none())
+        .map(|p| (p.addressed_name, p.row));
+    let tasks = super::finish::preview_open_with_descendants(tx, goal.id).await?;
+    Ok(super::finish::ending_preview_lines(
+        goal,
+        pursuit.as_ref(),
+        &tasks,
+        super::finish::PreviewCase::Joined,
     )
-    .english()
+    .iter()
+    .map(lorebay_messages::Message::english)
+    .collect())
 }

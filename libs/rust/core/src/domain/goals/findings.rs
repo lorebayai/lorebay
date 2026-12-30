@@ -78,7 +78,7 @@ pub async fn add_finding(
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, &row, pursuer).await?;
-    let draft = draft(write, &row).await?;
+    let draft = draft(write.transaction(), &row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1386,7 +1386,7 @@ async fn validate_attach_start(
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, row, pursuer).await?;
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1819,7 +1819,7 @@ async fn check_goal_commit_ready(
     call: &StoredAttachCall,
 ) -> Result<space_goal_term_check::Model, GoalError> {
     require_state(write, row).await?;
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let worded = draft
         .checks
         .into_iter()

@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **248** (199 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **250** (201 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -24,7 +24,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [People and namespace administration](#people-and-namespace-administration) (6)
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
 - [Namespaces and spaces](#namespaces-and-spaces) (39)
-- [Goals](#goals) (32)
+- [Goals](#goals) (33)
 - [Tasks](#tasks) (24)
 - [Files and previews](#files-and-previews) (19)
 - [Knowledge](#knowledge) (23)
@@ -36,6 +36,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [Audit](#audit) (1)
 - [Exports](#exports) (4)
 - [Live updates](#live-updates) (4)
+- [Other](#other) (1)
 
 ## Server metadata
 
@@ -190,6 +191,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline` | `decline_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/done-condition` | `get_goal_done_condition` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop` | `drop_goal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review` | `review_goal_edits` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates` | `change_goal_gates` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history` | `get_goal_history` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join` | `join_goal` | Bearer | Public | 200, 401, 402, 403, 404, 409, 422, 429, 500, 501, 503 | — |
@@ -391,3 +393,9 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/changes` | `space_changes` | Bearer | Internal | 200, 400, 401, 402, 403, 404, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers` | `task_viewers` | Bearer | Internal | 200, 401, 402, 403, 404, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/viewers` | `space_viewers` | Bearer | Internal | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
+
+## Other
+
+| Method | Path | Operation | Auth | Scope | Statuses | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `POST` | `/v1/namespaces/{namespace}/write-keys/{write_key}/outcome` | `write_key_outcome` | Bearer | Public | 200, 401, 403, 404, 422, 500, 503 | — |

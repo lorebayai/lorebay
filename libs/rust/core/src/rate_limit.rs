@@ -50,6 +50,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
         | WriteOperation::HandOffRequest
+        | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened

@@ -2,6 +2,7 @@ use super::arrivals::connect_shared_agent;
 use super::helpers::*;
 
 use crate::helpers::{Server, TEST_USERNAME, assert_problem, call, login, request};
+use crate::idempotency;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -157,6 +158,30 @@ async fn knowledge_history_gives_not_me_only_to_sam() {
     assert_eq!(history[1]["taken_back"]["by"]["name"], "alice");
     assert_eq!(history[0]["taken_back"]["version"], 2);
     assert_eq!(history[0]["taken_back"]["by"]["name"], "alice");
+    let not_me_path = format!("{}/{key}/not-me", knowledge_path());
+    let repeat_key = uuid::Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            &server,
+            &sam,
+            (Method::POST, &not_me_path, &repeat_key),
+            json!({"version":2,"confirm":true}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let outcome_path = format!("/v1/namespaces/team/write-keys/{repeat_key}/outcome");
+    let outcome = server
+        .internal(Method::POST, &outcome_path, "127.0.0.1")
+        .bearer_auth(sam["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(outcome.status(), StatusCode::OK);
+    let outcome: Value = outcome.json().await.unwrap();
+    assert_eq!(outcome["state"], "refused");
 }
 
 async fn reversal(server: &Server, sam: &Value, juno: &Value, pending: &Value) -> Value {
