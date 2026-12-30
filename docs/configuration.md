@@ -461,6 +461,8 @@ measured; lowering a limit leaves already stored text whole.
 | `core.subtasks_named` | `10` | `1` to `100` | Sub-tasks named in an agent's task read before counting the rest. |
 | `core.passage_lines_named` | `10` | `1` to `100` | Matching lines named in an ambiguous passage quote refusal before counting the rest. |
 | `core.knowledge_snippet_characters` | `160` | `40` to `1000` | Context characters shown around a Knowledge or file search match. |
+| `core.knowledge_common_word_percent` | `50` | `1` to `100` | Share of readable entries searched above which a word is too common to match alone in Knowledge search (`100` turns it off). |
+| `core.knowledge_common_word_entries` | `10` | `1` or more | Fewest readable entries searched before any word counts as too common in Knowledge search. |
 | `core.knowledge_unused_days` | `90` | `1` to `3650` | Days without a person or agent read before a Knowledge entry is flagged Unused. |
 | `core.knowledge_agent_reads_days` | `14` | `1` to `365` | Days of agent reads counted for Knowledge ranking and display. |
 | `core.removed_items_named` | `10` | `1` to `100` | Removed items named when a text write is refused before counting the rest. |
