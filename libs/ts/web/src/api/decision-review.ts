@@ -45,6 +45,7 @@ const resultFile = z.object({
   kind: z.string(),
   role: z.enum(["requested", "supporting", "link"]),
   hidden: lines,
+  cant_open_notice: z.string().optional(),
   tombstone: z.string().optional(),
   tombstone_code: z.string().optional(),
   tombstone_values: z.record(z.string(), z.unknown()).optional(),
@@ -287,6 +288,111 @@ export const requestGoalChange = z.object({
     })
     .optional(),
 });
+
+export const requestClosedGoalChange = z.object({
+  id,
+  target: z.object({ kind: z.literal("goal"), id, key: z.string() }),
+  base_version: positive,
+  rationale: z.string(),
+  difference: lines,
+  effects: lines.nullish(),
+  preview: selectedGoalChange.shape.preview.omit({ checks: true }).nullish(),
+  goal: z
+    .object({
+      id,
+      terms: z.object({
+        checks: z.array(
+          selectedGoalChange.shape.preview.shape.checks.element.extend({ id }),
+        ),
+      }),
+    })
+    .optional(),
+});
+
+export const requestGoalProposal = z.object({
+  id,
+  target: z.object({ kind: z.literal("goal"), id, key: z.string() }),
+  difference: lines.default([]),
+  goal: z.object({
+    id,
+    owner: named,
+    terms: goalTerms,
+  }),
+});
+
+const newGoalBudget = z.strictObject({
+  amount: z.number(),
+  unit: z.string(),
+  words: z.string().nullable(),
+});
+
+const newGoalTarget = z.strictObject({
+  name: z.string(),
+  unit: z.string(),
+  direction: z.enum(["at_least", "at_most"]),
+  baseline: z.number(),
+  baseline_unit: z.string().nullable(),
+  target: z.number(),
+});
+
+const goalCheckChange = z.strictObject({
+  check: z.string().nullish(),
+  wording: z.string().nullish(),
+  evidence_needed: z.string().nullable().optional(),
+  kind: z.enum(["judgment", "pass_fail", "target"]).nullish(),
+  target: newGoalTarget.nullish(),
+  decider: z.string().nullish(),
+});
+
+const goalGateChanges = z.strictObject({
+  add: z.strictObject({ wording: z.string(), person: z.string() }).nullish(),
+  edit: z
+    .strictObject({
+      gate: z.string(),
+      wording: z.string().nullish(),
+      person: z.string().nullish(),
+    })
+    .nullish(),
+  remove: z.string().nullish(),
+});
+
+export const goalEdits = z.strictObject({
+  title: z.string().nullish(),
+  outcome: z.string().nullish(),
+  constraints: z.string().nullable().optional(),
+  due: z.string().nullish(),
+  cadence: z.string().nullish(),
+  budget: newGoalBudget.nullable().optional(),
+  checks: z.array(goalCheckChange).optional(),
+  remove: z.array(z.string()).optional(),
+  gates: goalGateChanges.nullish(),
+});
+
+export type GoalEdits = z.output<typeof goalEdits>;
+
+export const stepUpEditReview = z.object({
+  difference: lines,
+  effects: lines,
+  preview: selectedGoalChange.shape.preview
+    .omit({ checks: true })
+    .extend({
+      stated: z.string().nullable().optional(),
+      fired: z.array(z.unknown()).optional(),
+      history: z.array(z.unknown()).optional(),
+    })
+    .nullable(),
+  requires_step_up: z.boolean(),
+  edit_hash: z.string().min(1).nullable(),
+});
+
+export const stepUpEdit = goalEdits
+  .extend({
+    request: z.string().nullable().optional(),
+    version: positive,
+    quote: z.string().nullable().optional(),
+    review: stepUpEditReview,
+  })
+  .loose();
 
 type SelectedGoalChange = z.output<typeof selectedGoalChange>;
 type InboxGoalChange = Omit<

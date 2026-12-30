@@ -241,6 +241,7 @@
     "./file-tile": "./src/product/files/file-tile/index.ts",
     "./file-stack-card": "./src/product/files/file-stack-card/index.ts",
     "./link-card": "./src/product/files/link-card/index.ts",
+    "./link-report-format": "./src/product/files/link-card/link-report-format.ts",
     "./file-preview": "./src/product/files/file-preview/index.ts",
     "./file-tombstone": "./src/product/files/file-preview/file-tombstone.ts",
     "./cover": "./src/product/knowledge/cover/index.ts",

@@ -796,7 +796,7 @@ async fn write_goal<S: WebApiState>(
     };
     let written = match write_once_or_release_or_refuse(state.library(), call, refusal, apply).await
     {
-        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
+        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(needs_click_response(*wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
             record_cli_opener(state, &caller, &wait, edit.as_ref()).await?;
             return applied_response(state, &caller, operation, Applied::Waiting(*wait)).await;
@@ -887,6 +887,14 @@ fn waiting_response(wait: StepUpWait) -> Response {
     (
         StatusCode::ACCEPTED,
         Json(WaitingApprovalResponse::from(wait)),
+    )
+        .into_response()
+}
+
+fn needs_click_response(wait: StepUpWait) -> Response {
+    (
+        StatusCode::ACCEPTED,
+        Json(WaitingApprovalResponse::needs_click(wait)),
     )
         .into_response()
 }

@@ -591,6 +591,18 @@ const refundSteps: NowContent = {
         routePath("files", { namespace: world.org.slug, space: "ops" }) +
         "?task=T-41",
     },
+    {
+      id: "d-2-link",
+      label: "Refund rules doc",
+      kind: "link",
+      host: "docs.rowanfield.example",
+      url: "https://docs.rowanfield.example/ops/refund-rules",
+      ...(world.people[0]
+        ? {
+            cantOpenNotice: `${world.people[0].name} can’t open this · Nov 18`,
+          }
+        : {}),
+    },
   ],
 };
 

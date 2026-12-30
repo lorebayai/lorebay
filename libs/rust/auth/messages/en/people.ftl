@@ -48,6 +48,8 @@ person-remove-private-owner-other = { $count ->
     }
 person-remove-passing-goal-label = Goal in { $space }
 person-remove-passing-goal-value = { $key } ({ $title }) passes to { $name } (@{ $username }).
+person-remove-private-handoffs-label = Who takes over
+person-remove-private-handoffs-value = private spaces or goals
 person-remove-private-goals-label = Private space goals
 person-remove-private-goals-value = { $goals ->
     [one] 1 goal

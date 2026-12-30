@@ -483,6 +483,35 @@ button.nextDeadline:focus-visible {
   font: var(--type-body-xs);
 }
 
+.resultStateRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  min-inline-size: 0;
+}
+
+.resultCantOpenMark {
+  flex: none;
+}
+
+.resultCantOpenNotice {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-3xs);
+  color: var(--color-danger);
+  font: var(--type-body-xs);
+}
+
+.resultCantOpenNotice > svg {
+  flex: none;
+  margin-block-start: 0.15em;
+}
+
+.resultCantOpenWrap {
+  flex-basis: 100%;
+}
+
 .resultState {
   display: inline-flex;
   align-items: baseline;

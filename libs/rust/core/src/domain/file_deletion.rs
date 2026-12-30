@@ -12,6 +12,7 @@ use super::agent_file_stores::{check_scopes, cleanup_file_versions, refresh_curr
 use super::agent_files::{agent_file_refs, deleted_file_names};
 use super::comments::lock_task_pins_and_comments;
 use super::file_gone::FILE_GONE_DELETED;
+use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::space_access::{READ_ROLES, check_space};
 use super::space_files::space_file_at;
@@ -234,7 +235,9 @@ pub(super) async fn deletion_preview(
         .checks_for_version(row.tenant_id, row.id)
         .await?
         .into_iter()
-        .map(|(goal, check)| json!({"goal": format!("G-{goal}"), "check": format!("C-{check}")}))
+        .map(|(goal, check, id)| {
+            json!({"id": id, "goal": format!("G-{goal}"), "check": format!("C-{check}")})
+        })
         .collect();
     let results = TaskResultDeliverableRepository::builder()
         .connection(tx)
@@ -242,7 +245,10 @@ pub(super) async fn deletion_preview(
         .results_at_version(row.tenant_id, row.file_id, number)
         .await?
         .into_iter()
-        .map(|(task, version)| json!({"task": format!("T-{task}"), "version": version}))
+        .map(|(task, version, random_id)| {
+            let task_id = encode_task_id(random_id);
+            json!({"task_id": task_id, "task": format!("T-{task}"), "version": version})
+        })
         .collect();
     let pins = if write.state().settings().released.contains(PINS_SURFACE) {
         PinRepository(tx)

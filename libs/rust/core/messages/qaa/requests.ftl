@@ -1,4 +1,9 @@
 # The refusals lorebay-core words for requests.
+request-channel-form = [qaa] in a form in { $tool }
+
+core-feed-approval-decided = [qaa] { $verdict } “{ $prompt }”
+core-feed-approval-decided-words = [qaa] { $verdict } “{ $prompt }” · { $words }
+core-feed-approval-decided-plain-words = [qaa] { $verdict } a request · { $words }
 
 work-end-space-archived = [qaa] { $space } was archived
 work-end-target-gone = [qaa] The member is no longer in this space.

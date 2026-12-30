@@ -160,6 +160,25 @@
   overflow-wrap: anywhere;
 }
 
+.cantOpen {
+  display: inline-flex;
+  min-inline-size: 0;
+  align-items: flex-start;
+  gap: var(--space-3xs);
+  color: var(--color-danger);
+  font: var(--type-body-xs);
+}
+
+.cantOpen > svg {
+  flex: none;
+  margin-block-start: 0.15em;
+}
+
+.cantOpen > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 @container file-tile (max-width: 620px) {
   .root[data-variant="row"] .open {
     grid-template-columns: var(--space-target-touch) minmax(0, 1fr);
