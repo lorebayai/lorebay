@@ -895,6 +895,7 @@ impl AuthHarness {
             state,
             LibraryOverrides {
                 policy: Some(policy),
+                released: Some(state.library.settings().released.clone()),
                 ..Default::default()
             },
         )

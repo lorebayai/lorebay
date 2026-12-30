@@ -154,13 +154,16 @@ async fn revoke_personal_token_commits_without_host_adapter() -> Result<()> {
 #[tokio::test]
 async fn concurrent_personal_token_name_conflict_returns_name_taken_on_postgres() -> Result<()> {
     with_database(async |db| {
-        if db.observer.is_none() {
+        let Some(observer) = &db.observer else {
             return Ok(());
-        }
+        };
         let (harness, auth, _) = setup_personal_token(db, "seed-bot").await?;
         let auth = harness.with_policy(&auth, Arc::new(TokenRacePolicy))?;
         let browser = create_browser_session(&auth, "alice").await?;
+        // Freshness locks each session, so separate sign-ins let the inserts race.
+        let other_browser = create_browser_session(&auth, "alice").await?;
         let bearer = token(&browser)?.to_owned();
+        let other_bearer = token(&other_browser)?.to_owned();
         let (entered, resume) = harness.hold.pause_next_commit();
         let create = |auth: AuthState, bearer: String, status| {
             tokio::spawn(async move {
@@ -174,18 +177,24 @@ async fn concurrent_personal_token_name_conflict_returns_name_taken_on_postgres(
                 .await
             })
         };
-        let first = create(auth.clone(), bearer.clone(), StatusCode::CREATED);
-        entered.await?;
-        let second = create(auth.clone(), bearer.clone(), StatusCode::CONFLICT);
-        let waiting = wait_for_database_lock_waiters(db.observer.as_ref().unwrap(), 1, |queries| {
+        let mut first = create(auth.clone(), bearer.clone(), StatusCode::CREATED);
+        tokio::select! {
+            entered = entered => entered?,
+            result = &mut first => {
+                result??;
+                anyhow::bail!("token creation finished before the commit gate");
+            }
+        }
+        let second = create(auth.clone(), other_bearer, StatusCode::CONFLICT);
+        let waiting = wait_for_database_lock_waiters(observer, 1, |queries| {
             queries[0].contains("INSERT INTO \"personal_token\"")
         })
         .await;
         let _ = resume.send(());
+        let (first, refused) = tokio::join!(first, second);
+        first??;
         waiting?;
-        first.await??;
-        let refused = second.await??;
-        assert_eq!(refused["code"], "token.name_taken");
+        assert_eq!(refused??["code"], "token.name_taken");
         let listed = auth_json(
             &auth,
             (Method::GET, "/namespaces/org-a/tokens"),
@@ -194,10 +203,9 @@ async fn concurrent_personal_token_name_conflict_returns_name_taken_on_postgres(
             StatusCode::OK,
         )
         .await?;
+        let items = listed["items"].as_array().unwrap();
         assert_eq!(
-            listed["items"]
-                .as_array()
-                .unwrap()
+            items
                 .iter()
                 .filter(|item| item["name"] == "racing-bot")
                 .count(),
