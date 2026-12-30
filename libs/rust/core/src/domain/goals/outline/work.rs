@@ -117,11 +117,21 @@ pub(super) async fn tasks(
     )
     .await
     .map_err(from_task)?;
-    let audience = c
-        .state
-        .request_audience(c.handle.transaction(), c.caller)
-        .await?;
-    c.filter_summary_requests(&mut summaries, Some(audience))
+    let tx = c.handle.transaction();
+    let audience = if read_operation_allowed(
+        tx,
+        c.state,
+        c.caller,
+        CallTarget::Space(&read.goal.space_id.to_string()),
+        "get_request",
+    )
+    .await?
+    {
+        Some(c.state.request_audience(tx, c.caller).await?)
+    } else {
+        None
+    };
+    c.filter_summary_requests(&mut summaries, audience)
         .await
         .map_err(from_task)?;
     for task in summaries {

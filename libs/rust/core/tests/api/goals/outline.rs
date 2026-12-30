@@ -960,9 +960,13 @@ async fn outline_changes_refresh_parent_when_child_is_planned() {
     .await;
 }
 
-struct RefuseSpaceTaskRead;
+#[derive(Clone, Debug, typed_builder::TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RefuseSpaceRead {
+    operation: &'static str,
+}
 
-impl CallerPolicy for RefuseSpaceTaskRead {
+impl CallerPolicy for RefuseSpaceRead {
     fn permissions<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -979,7 +983,7 @@ impl CallerPolicy for RefuseSpaceTaskRead {
         Box::pin(async move {
             if matches!(call.target, CallTarget::Space(_)) {
                 RefuseRead {
-                    operation: "get_task",
+                    operation: self.operation,
                     space_id: None,
                 }
                 .allow(tx, call)
@@ -1027,7 +1031,9 @@ async fn outline_hides_tasks_results_and_requests_when_space_task_read_is_refuse
         );
         let denied = f.state_with(Gates {
             clock: Some(t.clock.clone()),
-            caller_policy: Some(Arc::new(RefuseSpaceTaskRead)),
+            caller_policy: Some(Arc::new(RefuseSpaceRead {
+                operation: "get_task",
+            })),
             ..Gates::default()
         });
         let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build())
@@ -1049,6 +1055,59 @@ async fn outline_hides_tasks_results_and_requests_when_space_task_read_is_refuse
         .await
         .unwrap_err();
         assert!(matches!(reset, GoalError::Validation { field, .. } if field == "since"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_hides_summary_requests_when_space_request_read_is_refused() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "Choose launch region").await;
+        let denied = f.state_with(Gates {
+            clock: Some(t.clock.clone()),
+            caller_policy: Some(Arc::new(RefuseSpaceRead {
+                operation: "get_request",
+            })),
+            ..Gates::default()
+        });
+        let before = outline(&denied, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let question: AskQuestion = serde_json::from_value(json!({
+            "to": t.sam.person_id(), "question": "Which region?",
+            "task_id": task.task_id.expose(), "wait": true,
+            "options": [{"label": "Europe"}, {"label": "Asia"}]
+        }))
+        .unwrap();
+        t.state
+            .run_write(async |w| ask_question(w, &t.quill, SPACE, question).await)
+            .await
+            .unwrap();
+        let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        assert!(full.objects.iter().any(|o| matches!(&o.content,
+            Content::Task(t) if t.waiting_request.is_some())));
+        for since in [None, Some(Text(before.revision.clone()))] {
+            let summary = wait_for_outline("waiting task under request policy", async || {
+                let page = outline(
+                    &denied,
+                    &t.sam,
+                    at("G-1"),
+                    Input::builder().since(since.clone()).build(),
+                )
+                .await
+                .unwrap();
+                page.objects.into_iter().find_map(|o| match o.content {
+                    Content::Task(t) if t.state == TaskState::Waiting => Some(t),
+                    _ => None,
+                })
+            })
+            .await;
+            assert!(summary.waiting_request.is_none());
+        }
     })
     .await;
 }
