@@ -14,13 +14,13 @@ import { getGoal, getKnowledge } from "../../api/objects";
 import {
   approvedRemovals,
   getInboxNamespaceRequest,
-  getLinkedInboxRequest,
   getInboxRequest,
   listAlsoDecide,
   listInboxRequests,
   listRelayedDecisions,
   listWaitingFirst,
   listWaitingNext,
+  requiresInboxHandoff,
   type InboxRequest,
   type RelayedDecisionItem,
   type RelayedDecisionsPage,
@@ -132,7 +132,9 @@ function requestTime(row: InboxRequest & { shown_at?: string }) {
   return (
     row.shown_at ??
     row.resolution?.resolved_at ??
-    (row.state === "withdrawn" ? row.decided_at : undefined) ??
+    (row.state === "withdrawn" || row.state === "stale"
+      ? row.decided_at
+      : undefined) ??
     row.asked_at
   );
 }
@@ -478,12 +480,11 @@ export async function readLinkedRequest(
 ) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getLinkedInboxRequest, {
+  return call(getInboxNamespaceRequest, {
     namespace,
     request,
     inbox: includeTitle ? true : undefined,
   }).catch((error: unknown) => {
-    // A stale link still opens the Inbox.
     if (
       error instanceof WebApiError &&
       (error.code.startsWith("not_found.") || error.code === "access.denied")
@@ -834,15 +835,19 @@ export async function readInboxReview(
   }
 
   if (target.kind === "goal") {
-    if (!words || !("proposals" in words)) return;
-    const approval = row.decisions.find(
-      (decision) => decision.operation === "approve_goal",
+    if (row.kind !== "proposal" || !words || !("proposals" in words)) return;
+    const version = target.version;
+    const decisions = row.decisions.filter(
+      ({ operation }) =>
+        operation === "approve_goal" || operation === "decline_goal",
     );
-    if (approval && approval.bound.goal !== target.id) invalidProjection();
-    const version = approval?.bound.version ?? target.version;
-    if (typeof version !== "number") invalidProjection();
+    if (
+      decisions.some(
+        ({ bound }) => bound.goal !== target.id || bound.version !== version,
+      )
+    )
+      invalidProjection();
     const exact = words.proposals.length === 1 ? words.proposals[0] : undefined;
-    const change = exact && "fields" in exact ? exact : undefined;
     const goal = await call(getGoal, { ...scope, goal: target.id });
     if (goal.id !== target.id || goal.space.id !== space.id)
       invalidProjection();
@@ -854,11 +859,55 @@ export async function readInboxReview(
     )
       return { kind: "goal-terms", terms: goal.terms, owner: goal.owner };
     if (
-      goal.state === "active" &&
-      change &&
-      goal.terms?.version === change.version
+      goal.state !== "active" ||
+      !exact ||
+      !("preview" in exact) ||
+      exact.id !== goal.id ||
+      exact.target.id !== goal.id ||
+      exact.base_version !== goal.terms?.version ||
+      (exact.preview
+        ? exact.goal?.id !== goal.id
+        : exact.goal || !exact.difference.some((line) => line.trim()))
     )
-      return { kind: "goal", change };
-    invalidProjection();
+      invalidProjection();
+    const { asker } = row;
+    return {
+      kind: "goal",
+      change: {
+        id: goal.id,
+        title: goal.title,
+        version,
+        termsVersion: exact.base_version,
+        rationale: exact.rationale,
+        difference: exact.difference,
+        effects: exact.effects,
+        preview:
+          exact.preview && exact.goal
+            ? { ...exact.preview, checks: exact.goal.terms.checks }
+            : null,
+        proposed_by:
+          asker.kind === "agent"
+            ? {
+                agent: {
+                  id: asker.id,
+                  vendor: asker.vendor,
+                  name: agentName(
+                    await getTranslations(),
+                    asker.name,
+                    asker.sponsor,
+                    viewerPersonId,
+                  ),
+                },
+                for: asker.sponsor,
+                at: row.asked_at,
+              }
+            : undefined,
+        freshSignIn: decisions.some(
+          (decision) =>
+            decision.operation === "approve_goal" &&
+            requiresInboxHandoff(decision),
+        ),
+      },
+    };
   }
 }

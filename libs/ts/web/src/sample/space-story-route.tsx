@@ -93,7 +93,6 @@ import type { Folder } from "../views/spaces/knowledge/library/model";
 import type { TaskLiveScene } from "../views/spaces/outlines/task-live-view/model";
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import type { HomeSpaceWidget } from "../views/home/home-page/home-page-view";
-import { requestHref } from "../views/spaces/requests/request";
 import { Rows } from "@lorebay/ui/widget-content";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { Button } from "@lorebay/ui/button";
@@ -3875,27 +3874,6 @@ function SpaceStoryRouteBody({
     const queue: LinkedHome["queue"] = {
       requests: namespaceScope ? [] : pending,
       pending: new Set(namespaceScope ? [] : pending.map(({ id }) => id)),
-      receipts: Object.fromEntries(
-        inbox.flatMap((request) => {
-          const held = heldPicks[request.id];
-          return held
-            ? [
-                [
-                  request.id,
-                  {
-                    id: `${request.id}:${String(held.until)}`,
-                    text: "Answered " + held.outcome.answer,
-                    onUndo: ({ namespaceId }) => {
-                      if (namespaceId !== sharedFrame.namespace.id)
-                        return false;
-                      return updateRequest(request).kind === "undone";
-                    },
-                  },
-                ],
-              ]
-            : [];
-        }),
-      ),
       onAnswer: (request, answer, _hold, optionId, scope) => {
         if (scope.namespaceId !== sharedFrame.namespace.id) return false;
         const result = updateRequest(
@@ -3904,20 +3882,6 @@ function SpaceStoryRouteBody({
           { pickedOptionId: optionId },
         );
         return result.kind === "held" || result.kind === "settled";
-      },
-      openReview: (request) => {
-        if (!inboxCanDecide(request) || !request.target.href) return;
-        if (request.kind === "Review" && request.target.section === "tasks") {
-          if (request.submittedVersion === undefined) return;
-          navigate(
-            (request.target.href ?? request.target.spaceId) +
-              "?view=review&v=" +
-              String(request.submittedVersion),
-          );
-        } else {
-          const target = requestHref(request);
-          if (target) navigate(target);
-        }
       },
     };
     const home = currentHomeRecords(

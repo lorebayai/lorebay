@@ -1,7 +1,9 @@
 .moment {
   display: grid;
+  flex: 1;
   align-content: center;
-  min-block-size: min(520px, 58dvh);
+  min-block-size: min(420px, 50dvh);
+  padding-block: var(--space-lg);
 
   @media (pointer: coarse) {
     --full-page-control-height: var(--space-2xl);

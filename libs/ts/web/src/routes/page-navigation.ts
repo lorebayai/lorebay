@@ -1,3 +1,4 @@
+import { Blocks } from "lucide-react";
 import type { NavMode } from "../host";
 import {
   allowedRouteHref,
@@ -131,7 +132,12 @@ export function pageSearchTargets(
                 id: `${id}:${href}`,
                 title,
                 href,
-                description: space.name ?? match.params.space,
+                icon: Blocks,
+                description: undefined,
+                trailing:
+                  match.params.space === params.space
+                    ? undefined
+                    : (space.name ?? match.params.space),
               },
             ]
           : [];
@@ -139,7 +145,15 @@ export function pageSearchTargets(
     }
     const href = pageAddress(base, pages, navigation, id, params);
     return href
-      ? [{ id: `${id}:${href}`, title, href, description: undefined }]
+      ? [
+          {
+            id: `${id}:${href}`,
+            title,
+            href,
+            icon: Blocks,
+            description: undefined,
+          },
+        ]
       : [];
   });
 }

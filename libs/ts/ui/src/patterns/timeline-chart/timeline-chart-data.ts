@@ -6,6 +6,14 @@ import type { FigureTableData } from "../figure";
 
 export type TimelineChartHealth = "success" | "warning" | "danger" | "neutral";
 
+export type TimelineChartWordTone = "attention" | "danger" | "quiet";
+
+export interface TimelineChartWord {
+  text: string;
+  tone?: TimelineChartWordTone;
+  dot?: boolean;
+}
+
 export interface TimelineChartPeriod {
   id: string;
   /** Period name for descriptions, such as "Week 8". */
@@ -19,6 +27,20 @@ interface TimelineChartItemBase {
   id: string;
   label: string;
   context?: string;
+  href?: string;
+  onOpen?: () => void;
+  /** True when the item is already completed; suppresses overdue styling and copy. */
+  finished?: boolean;
+  /** Optional facts toggled on via Display, shrinking/ellipsizing before required info. */
+  facts?: readonly string[];
+  /** Distinct indicator shown when a blocked state cannot occupy the primary word slot. */
+  blocked?: boolean;
+  /** Compact visual rendered beside the label (or beneath it in `dates`). */
+  beside?: ReactNode;
+  /** Short status words rendered beside the date or title in `rows`/`dates`. */
+  words?: readonly TimelineChartWord[];
+  /** Overdue wording replacing the date in `rows` and appearing on the title line in `dates`. */
+  lateText?: string;
   /** State content is a display-only label or chip. */
   state?: { label: string; content: ReactNode; health?: TimelineChartHealth };
   owner?: {
@@ -36,6 +58,7 @@ export type TimelineChartItem = TimelineChartItemBase &
     | { kind: "span"; start?: string; due: string }
     | { kind: "point"; due: string; time: string }
     | { kind: "weekly"; ends: readonly [string, ...string[]] }
+    | { kind: "undated" }
     | {
         kind: "recurring";
         /** Short id drawn before the repeat icon, such as "G-5". */
@@ -107,6 +130,9 @@ export interface TimelineChartLabels {
   ends: (dates: string) => string;
   by: (date: string, time: string) => string;
   todayBy: (time: string) => string;
+  fromTo: (start: string, due: string) => string;
+  dueOn: (due: string) => string;
+  blocked: string;
   empty: (name: string) => string;
   /** How a recurring item's period turned out, by its dot. */
   outcomes: Record<DotStripAppearance, (period: string) => string>;
@@ -153,6 +179,9 @@ export function timelineChartLabels(t: Translate): TimelineChartLabels {
     ends: (dates) => t("ui.charts.timelineChart.ends", { dates }),
     by: (date, time) => t("ui.charts.timelineChart.by", { date, time }),
     todayBy: (time) => t("ui.charts.timelineChart.todayBy", { time }),
+    fromTo: (start, due) => t("ui.charts.timelineChart.fromTo", { start, due }),
+    dueOn: (due) => t("ui.charts.timelineChart.dueOn", { due }),
+    blocked: t("ui.charts.timelineChart.blocked"),
     empty: (name) => t("ui.charts.timelineChart.empty", { name }),
     outcomes: {
       check: (period) => t("ui.charts.timelineChart.held", { period }),
@@ -201,14 +230,16 @@ export function resolveItem(
         ? item.next
           ? calendarDay(item.next)
           : today
-        : calendarDay(item.due);
+        : item.kind === "undated"
+          ? Number.POSITIVE_INFINITY
+          : calendarDay(item.due);
   const date =
     item.kind === "point"
       ? formatDayTime(due, item.time, locale)
-      : item.kind === "recurring" && !item.next
+      : (item.kind === "recurring" && !item.next) || item.kind === "undated"
         ? ""
         : formatDay(due, locale);
-  const relative = labels.relative(due - today);
+  const relative = item.kind === "undated" ? "" : labels.relative(due - today);
   const periodDescriptions =
     item.kind === "recurring"
       ? formats(locale).list(
@@ -225,7 +256,7 @@ export function resolveItem(
     relative,
     ends,
     periodDescriptions,
-    overdue: item.kind === "span" && due < today,
+    overdue: item.kind === "span" && !item.finished && due < today,
     owner: item.owner?.label ?? labels.noOwner,
   };
 }
@@ -292,7 +323,9 @@ export function timelineChartTable(
               ? [item.cadence, item.summary, entry.periodDescriptions]
                   .filter(Boolean)
                   .join(" · ")
-              : `${entry.date} · ${entry.relative}`,
+              : item.kind === "undated"
+                ? ""
+                : `${entry.date} · ${entry.relative}`,
           state: item.state?.label ?? "",
           owner: entry.owner,
         },

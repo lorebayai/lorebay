@@ -35,6 +35,10 @@
   min-block-size: var(--space-target-touch);
 }
 
+.namespaceTrigger[data-compact] > svg {
+  flex: none;
+}
+
 .namespaceTrigger:active {
   transform: scale(var(--scale-press));
 }

@@ -359,6 +359,11 @@ pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
     version: 1,
 };
+/// An Owner erased the text of one Knowledge version.
+pub const KNOWLEDGE_VERSION_ERASED: EventKind = EventKind {
+    name: "knowledge.version_erased",
+    version: 1,
+};
 /// The decided proposal keeps its decision and loses its words.
 pub const KNOWLEDGE_PROPOSAL_ERASED: EventKind = EventKind {
     name: "knowledge.proposal_erased",
@@ -695,6 +700,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
+    KNOWLEDGE_VERSION_ERASED,
     KNOWLEDGE_RULE_CHANGED,
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,

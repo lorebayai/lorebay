@@ -2,8 +2,8 @@ import { z } from "zod";
 
 import {
   goalText,
+  requestGoalChange,
   requestKnowledgeReview,
-  selectedGoalChange,
   vendor,
 } from "./decision-review";
 import type { Endpoint } from "./endpoint";
@@ -256,22 +256,19 @@ const previewOnly = notMe.refine(
   (target) =>
     target.operation === "not_me_request" && target.mode === "preview",
 );
-const askerWith = <Sponsor extends z.ZodType>(sponsor: Sponsor) =>
-  z.discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("person"),
-      id,
-      name: z.string().optional(),
-      former,
-    }),
-    named.extend({
-      kind: z.literal("agent"),
-      sponsor,
-      vendor: vendor.optional(),
-    }),
-  ]);
-// Lists drop the sponsor's flag, so they name a former member bare.
-export const asker = askerWith(named);
+export const asker = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("person"),
+    id,
+    name: z.string().optional(),
+    former,
+  }),
+  named.extend({
+    kind: z.literal("agent"),
+    sponsor: member,
+    vendor: vendor.optional(),
+  }),
+]);
 const takenBackDecisions = z
   .array(z.object({ id, outcome: z.string(), voided_by: named }))
   .optional();
@@ -354,8 +351,14 @@ const withdrawn = row.extend({
   decided_at: time.nullable().optional(),
   decided_by: z.string().nullable().optional(),
 });
+const stale = withdrawn.extend({ state: z.literal("stale") });
 const closedRow = z.union([resolved, withdrawn]);
-const requestRow = z.discriminatedUnion("state", [open, resolved, withdrawn]);
+const requestRow = z.discriminatedUnion("state", [
+  open,
+  resolved,
+  withdrawn,
+  stale,
+]);
 
 /** Leaves out a row the Inbox can't read, so the rest of its list still loads. */
 const readable = <Row extends z.ZodType>(row: Row, max?: number) => {
@@ -552,7 +555,7 @@ const detailWords = z
       z.object({
         erased_at: time.optional(),
         proposals: z.array(
-          z.union([requestKnowledgeReview, selectedGoalChange]),
+          z.union([requestKnowledgeReview, requestGoalChange]),
         ),
       }),
       words,
@@ -564,6 +567,7 @@ const detailRow = z.discriminatedUnion("state", [
   open.extend({ words: detailWords }),
   resolved.extend({ words: detailWords }),
   withdrawn.extend({ words: detailWords }),
+  stale.extend({ words: detailWords }),
 ]);
 const details = z.object({
   deciders: z.array(named).optional(),
@@ -589,12 +593,6 @@ export const getInboxNamespaceRequest = {
   ...getInboxRequest,
   path: "/v1/namespaces/{namespace}/requests/{request}",
   input: getInboxRequest.input.omit({ space: true }),
-} as const;
-
-/** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
-export const getLinkedInboxRequest = {
-  ...getInboxNamespaceRequest,
-  answer: z.union([inboxDetail, closedRequest.transform(() => undefined)]),
 } as const;
 
 export type InboxRequestDetail = z.output<typeof inboxDetail>;
@@ -728,6 +726,7 @@ export const requestDetail = z.object({
   key: z.string().nullable(),
   status: z.enum([
     "approved",
+    "dismissed",
     "pending",
     "rejected",
     "resolved",
@@ -740,7 +739,7 @@ export const requestDetail = z.object({
   requested_by: z.string(),
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
-  asker: askerWith(member).optional(),
+  asker: asker.optional(),
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),

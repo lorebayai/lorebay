@@ -567,9 +567,12 @@ async fn take_back_context(
     };
     check_take_back_waiter(write, caller, &locked, path).await?;
     let previous = if number > 1 {
-        versions
-            .find_by_number(&entry.id.to_string(), number - 1)
-            .await?
+        Some(
+            versions
+                .before(entry.id, number)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?,
+        )
     } else {
         None
     };
@@ -815,7 +818,11 @@ async fn restore_in_force(
         caller,
         locked.entry.clone(),
         changes,
-        (context.version.version, before.content.as_deref()),
+        (
+            context.version.version,
+            context.previous.as_ref().map(|version| version.version),
+            before.content.as_deref(),
+        ),
     )
     .await?;
     if context.removes_entry() {
@@ -1053,6 +1060,7 @@ async fn observed_approval(
     let version = versions
         .find_by_number(&entry.id.to_string(), number)
         .await?
+        .filter(|version| version.erased_at.is_none())
         .ok_or(PersonRequestError::NotFound)?;
     let relay = RequestRelayRepository::builder()
         .connection(write.transaction())

@@ -110,6 +110,7 @@
     "sortName": "A to Z",
     "agentCount": "{count, plural, one {# agent} other {# agents}}",
     "joinFromChat": "Join from chat",
+    "addAgent": "Add an agent",
     "waitingOnYou": "Waiting on you",
     "review": "Review",
     "copyJoinPrompt": "Copy the join prompt",
