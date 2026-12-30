@@ -29,8 +29,10 @@ pub struct Model {
     pub qualifying_signed_in_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub qualifying_method: Option<String>,
-    #[sea_orm(column_type = "Text", nullable, unique)]
+    #[sea_orm(column_type = "Text", nullable)]
     pub fresh_challenge: Option<String>,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub fresh_challenge_hash: Option<String>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub refresh_token_hash: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

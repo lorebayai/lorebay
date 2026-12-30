@@ -40,7 +40,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         ),
         offer_goal(texts),
         accept_goal(texts),
-        add_finding(),
+        add_finding(texts),
         add_round(texts),
         add_spend_report(texts),
         add_goal_update(texts),
@@ -131,7 +131,7 @@ pub(super) fn release_goal(texts: &TextSettings) -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn add_finding() -> (ToolName, Tool) {
+pub(super) fn add_finding(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddFinding,
         "Record what you found on a check of a goal you pursue or verify, by goal_id and check_id. Send verdict, pass or fail, or on a target check reading with value and unit, in the check's own unit. evidence is an http or https link; a pass without one counts as no pass. wording_version is the check's wording_version as you read it; a check reworded since is refused with goal.check_changed. Your pass is a claim until someone else checks it, unless you verify the goal and neither you nor the person you work for ever worked on it through any agent; your failure marks the check failed. Returns outcome done and the finding, the check and say, a sentence on what it means.",
@@ -140,7 +140,7 @@ pub(super) fn add_finding() -> (ToolName, Tool) {
             "check_id":{"type":"string"},
             "verdict":{"type":"string","enum":["pass","fail"]},
             "reading":{"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false},
-            "evidence":{"type":"string"},
+            "evidence":{"type":"string","maxLength":texts.link_address},
             "wording_version":{"type":"integer","minimum":1}
         }),
         &["goal_id", "check_id"],
@@ -158,8 +158,8 @@ pub(super) fn add_round(texts: &TextSettings) -> (ToolName, Tool) {
             "spend": spend_schema(texts),
             "headline":{"type":"string","minLength":1,"maxLength":texts.title},
             "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string","maxLength":texts.note},"reason":{"type":"string","maxLength":texts.note},"alternatives_ruled_out":{"type":"string","maxLength":texts.note},"dead_ends":{"type":"string","maxLength":texts.note}},"required":["choice"],"additionalProperties":false}},
-            "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string","maxLength":texts.note},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
-            "findings":{"type":"array","items":{"type":"object","properties":{"check_id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail"]},"reading":reading,"evidence":{"type":"string"},"wording_version":{"type":"integer","minimum":1}},"required":["check_id"],"additionalProperties":false}},
+            "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string","maxLength":texts.note},"evidence_link":{"type":"string","maxLength":texts.link_address}},"required":["words"],"additionalProperties":false}},
+            "findings":{"type":"array","items":{"type":"object","properties":{"check_id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail"]},"reading":reading,"evidence":{"type":"string","maxLength":texts.link_address},"wording_version":{"type":"integer","minimum":1}},"required":["check_id"],"additionalProperties":false}},
             "used":{"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}},
             "plan_read_back":{"type":"string","minLength":1,"maxLength":texts.note}
         }),

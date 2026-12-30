@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use lorebay_config::format_duration;
 use lorebay_core::{
-    AGENT_FILE_NAME_MAX_BYTES, CallOperation, CallTarget, FileSettings, KEYWORD_MAX_CHARACTERS,
-    LibrarySettings, TargetKind, TaskGroup, TextSettings, WriteOperation,
+    AGENT_FILE_NAME_MAX_BYTES, CallOperation, CallTarget, FileSettings, LibrarySettings,
+    TargetKind, TaskGroup, TextSettings, WriteOperation,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
@@ -446,22 +446,23 @@ fn size_pages(name: ToolName, tool: &mut Tool, pages: PageSizes) {
 }
 
 fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
-    let texts = &settings.core.texts;
+    let core = &settings.core;
+    let texts = &core.texts;
     let mut tools = vec![
-        list_spaces(),
+        list_spaces(texts),
         get_space(),
-        list_members(),
-        list_people(settings.core.filter_ids),
+        list_members(texts),
+        list_people(core.filter_ids),
         knowledge::ask_approval(texts),
         knowledge::ask_question(texts),
         knowledge::offer_task(texts),
         start_task(texts),
-        create_task(settings.core.tasks.links_per_task, texts),
+        create_task(core.tasks.links_per_task, texts),
         change_task(texts),
         finish_task(texts),
         cancel_task(texts),
-        list_tasks(settings.core.tasks.done_shown_for, settings.core.pages.tool),
-        get_task(settings.core.agents.checkpoint_preview),
+        list_tasks(core.tasks.done_shown_for, core.pages.tool, texts),
+        get_task(core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
         suggest_task(texts),
@@ -476,18 +477,18 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         return_task(texts),
         not_me_task(texts),
         decline_task(texts),
-        upload_agent_file(&settings.core.files, texts),
-        link_file(settings.core.files.link_people, texts),
+        upload_agent_file(&core.files, texts),
+        link_file(core.files.link_people, texts),
         list_files(),
-        get_file(settings.core.files.scanned_text),
+        get_file(core.files.scanned_text),
         get_agent_file_url(),
-        knowledge::list_knowledge(),
+        knowledge::list_knowledge(texts),
     ];
-    tools.extend(goals::tools(&settings.core.tasks, texts));
+    tools.extend(goals::tools(&core.tasks, texts));
     tools.extend([
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(texts),
-        knowledge::list_person_requests(),
+        knowledge::list_person_requests(texts),
         knowledge::get_person_request(),
         knowledge::revise_person_request(texts),
         knowledge::withdraw_request(),
@@ -542,12 +543,12 @@ const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
 pub(crate) const WORK_FILE_NOTE: &str = "A result holds no text of the work: upload standalone written work for your person with upload_file before finishing, not changes to a repository meant to be committed.";
 
-fn list_spaces() -> (ToolName, Tool) {
+fn list_spaces(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ListSpaces,
         "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID (optional to in ask_question and ask_approval, and person in list_tasks). Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id when you have more than one space (active or waiting), and caller_person_id as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
         paged(
-            json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}, "view":{"type":"string", "enum":["active","archived"]}, "visibility":{"type":"string", "enum":["open","private"]}}),
+            json!({"q":{"type":"string", "minLength":1, "maxLength":texts.search}, "view":{"type":"string", "enum":["active","archived"]}, "visibility":{"type":"string", "enum":["open","private"]}}),
         ),
         &[],
         true,
@@ -626,13 +627,13 @@ fn claim_task() -> (ToolName, Tool) {
     )
 }
 
-fn list_members() -> (ToolName, Tool) {
+fn list_members(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ListMembers,
         "List people by name with their agents, pending state and whole-space role counts. A space_role_cap below a person's role is the role they have, and the counts and role filter go by it. Leave out space_id if you have only one space (active or waiting). Filter by role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
         paged(json!({
             "space_id": space_id(), "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
-            "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":KEYWORD_MAX_CHARACTERS},
+            "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":texts.search},
             "former":{"type":"boolean","default":false}
         })),
         &[],
@@ -701,7 +702,7 @@ fn paged(properties: Value) -> Value {
     json!(properties)
 }
 
-fn task_list_properties() -> Value {
+fn task_list_properties(texts: &TextSettings) -> Value {
     paged(json!({
             "space_id":space_id(), "person":{"type":"string","description":"Person ID or username."}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
             "goal_id":{"type":"string", "description":"A goal's ID from list_goals or get_goal, or `unfiled` for tasks under no goal."},
@@ -709,7 +710,7 @@ fn task_list_properties() -> Value {
             "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
             "own":{"type":"boolean", "default":false},
             "claimable":{"type":"boolean", "default":false},
-            "keyword":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}
+            "keyword":{"type":"string", "minLength":1, "maxLength":texts.search}
     }))
 }
 
@@ -1101,14 +1102,18 @@ fn task_result_schema(texts: &TextSettings) -> Value {
     })
 }
 
-fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) {
+fn list_tasks(
+    done_shown_for: Duration,
+    default_items: u16,
+    texts: &TextSettings,
+) -> (ToolName, Tool) {
     let done = format_duration(done_shown_for);
     tool(
         ToolName::ListTasks,
         format!(
             "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to {default_items} items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks your person can claim through their agents, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
         ),
-        task_list_properties(),
+        task_list_properties(texts),
         &[],
         true,
     )

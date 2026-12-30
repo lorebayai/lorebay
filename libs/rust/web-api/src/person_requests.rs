@@ -1,5 +1,7 @@
 use lorebay_core as core_messages;
+use lorebay_core::RequestSizes;
 use lorebay_http::WriteOutcome;
+use lorebay_http::apply_body_limit;
 use std::collections::BTreeMap;
 
 use axum::extract::{Request, State};
@@ -2715,50 +2717,60 @@ impl WithdrawResponse {
     }
 }
 
-pub(crate) fn routes<S: WebApiState>() -> Router<S> {
-    Router::new()
-        .merge(person_requests_actions::routes())
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
-            post(withdraw::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/requests/{request}/withdraw",
-            post(withdraw_namespace::<S>),
-        )
-        .route("/namespaces/{namespace}/requests", get(list_namespace::<S>))
-        .route(
-            "/namespaces/{namespace}/requests/{request}",
-            get(read_namespace::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/requests",
-            get(list::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/requests/{request}",
-            get(read::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
-            get(revisions::<S>).post(revise::<S>),
-        )
-        .route(
+pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    apply_body_limit(
+        Router::new()
+            .merge(person_requests_actions::routes())
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
+                post(withdraw::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/requests/{request}/withdraw",
+                post(withdraw_namespace::<S>),
+            )
+            .route("/namespaces/{namespace}/requests", get(list_namespace::<S>))
+            .route(
+                "/namespaces/{namespace}/requests/{request}",
+                get(read_namespace::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/requests",
+                get(list::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/requests/{request}",
+                get(read::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
+                post(decline::<S>).fallback(static_method_refusal),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
+                post(dismiss::<S>).fallback(static_method_refusal),
+            ),
+        sizes.request,
+    )
+    .merge(apply_body_limit(
+        Router::new().route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/propose",
             post(submit::<S>).fallback(static_method_refusal),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
-            post(approve::<S>).fallback(static_method_refusal),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
-            post(decline::<S>).fallback(static_method_refusal),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
-            post(dismiss::<S>).fallback(static_method_refusal),
-        )
+        ),
+        sizes.knowledge,
+    ))
+    .merge(apply_body_limit(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
+                get(revisions::<S>).post(revise::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
+                post(approve::<S>).fallback(static_method_refusal),
+            ),
+        sizes.knowledge.max(sizes.request),
+    ))
 }
 
 fn required_version(value: Option<i64>) -> Result<i64, ApiProblem> {

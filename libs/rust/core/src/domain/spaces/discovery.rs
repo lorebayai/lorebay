@@ -98,6 +98,8 @@ pub async fn list_spaces_filtered(
     (view, visibility): (SpaceView, Option<SpaceVisibility>),
 ) -> Result<Page<ListedSpace>, SpaceError> {
     options.validate(state.settings().core.pages.largest)?;
+    TaskKeyword::check_length(q, state.settings().core.texts.search)
+        .map_err(SpaceError::KeywordTooLong)?;
     let hash = space_cursor_scope(caller, q, view, visibility)?;
     let member_binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let found_binding = cursor_binding(format!("spaces-outside:{hash}"), CURSOR_VERSION, caller);

@@ -1680,7 +1680,11 @@ fn test_web_api_router(
         .file_streams(file_streams)
         .build();
     apply_problems(
-        web_api_routes().with_state(state),
+        web_api_routes(&lorebay_core::RequestSizes::new(
+            &state.library().settings().core,
+            lorebay_http::HttpLimits::default().body_limit,
+        ))
+        .with_state(state),
         ProblemSettings::builder()
             .exit_codes(ExitCodes::Include)
             .host("test")
@@ -1789,6 +1793,10 @@ async fn assert_failing_mcp_caller_resolver(
 ) {
     let mut parts = Parts::default();
     let base = Url::parse("http://localhost/").unwrap();
+    parts.insert(lorebay_core::RequestSizes::new(
+        &library.settings().core,
+        lorebay_http::HttpLimits::default().body_limit,
+    ));
     parts.insert(library);
     parts.insert(database.clone());
     parts.insert(file_streams.clone());

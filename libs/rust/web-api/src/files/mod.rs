@@ -3,6 +3,8 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{delete, get, post};
+use lorebay_core::RequestSizes;
+use lorebay_http::apply_body_limit;
 use lorebay_http::{BodyWhole, RouteLimits, apply_limits, idempotency_layer};
 
 use crate::WebApiState;
@@ -39,25 +41,18 @@ pub(crate) mod start;
 pub(crate) mod trim;
 mod upload;
 
-// The extractor's bound, at the largest `inline_upload`; the route's own limit follows the setting.
-pub(crate) const INLINE_START_BODY: usize = start_body_limit(8 << 20);
-
-// JSON can escape each file byte in six bytes; metadata has its own allowance.
-pub(crate) const fn start_body_limit(inline_upload: u64) -> usize {
-    6 * inline_upload as usize + 64 * 1024
-}
-
 /// Authenticated content routes, relative to the API's `/v1` base, taking the body sizes of `state`'s settings.
-pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
+pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
     let files = state.library().settings().core.files;
     let start = apply_limits(
-        Router::new().route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
-            post(start::start::<S>),
+        apply_body_limit(
+            Router::new().route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
+                post(start::start::<S>),
+            ),
+            sizes.file_start,
         ),
-        RouteLimits::builder()
-            .body_limit(start_body_limit(files.inline_upload))
-            .build(),
+        RouteLimits::builder().body_limit(sizes.file_start).build(),
     );
     let upload = apply_limits(
         Router::new().route(
@@ -70,29 +65,37 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
             .media_types(vec!["application/octet-stream"])
             .build(),
     );
+    let changes = apply_limits(
+        apply_body_limit(
+            Router::new()
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
+                    post(link::link::<S>),
+                )
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+                    delete(delete::delete::<S>),
+                ),
+            sizes.verdict,
+        ),
+        RouteLimits::builder().body_limit(sizes.verdict).build(),
+    );
     start
         .merge(upload)
-        .merge(change_routes())
+        .merge(changes)
+        .merge(action_routes())
         .layer(idempotency_layer())
-        .merge(findings_route(files.inline_upload))
+        .merge(findings_route(sizes))
         .merge(download_routes())
         .layer(map_response(secure_response))
 }
 
-fn change_routes<S: WebApiState>() -> Router<S> {
+fn action_routes<S: WebApiState>() -> Router<S> {
     apply_limits(
         Router::new()
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files/versions",
                 delete(trim::trim::<S>),
-            )
-            .route(
-                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
-                post(link::link::<S>),
-            )
-            .route(
-                "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
-                delete(delete::delete::<S>),
             )
             .route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>))
             .route(restore::RESTORE_ROUTE, post(restore::restore::<S>))
