@@ -12,6 +12,7 @@ use super::key::{KeyKind, format_key};
 use super::live::can_read_live_task;
 use super::people::people_names;
 use super::request_decide::{end_offer_rows, pending_offers};
+use super::space_access::WRITE_ROLES;
 use super::space_state::{SpaceEntry, open_space};
 use super::task_access::{TaskAction, check_task_party, claim_state_error};
 use super::task_leases::{
@@ -29,7 +30,7 @@ use crate::operation::object_refs;
 use crate::repository::{
     MemberRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
 };
-use crate::{Caller, Write, WriteOperation, messages};
+use crate::{Caller, SpaceRole, Write, WriteOperation, messages};
 
 /// The task snapshot returned by [`renew_task_claim`] and whether the caller holds its claim.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -434,7 +435,9 @@ pub(super) async fn sponsor_can_write(
         .build()
         .by_space_and_account(space, person)
         .await?
-        .is_some_and(|row| matches!(row.role.as_str(), "contributor" | "admin" | "owner")))
+        .is_some_and(|row| {
+            SpaceRole::try_from(row.role.as_str()).is_ok_and(|role| WRITE_ROLES.contains(&role))
+        }))
 }
 
 async fn stale_open_result_request(

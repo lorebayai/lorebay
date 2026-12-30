@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::database_accounts::{join_ren, restart_on_database_accounts, sign_in_ren};
 use crate::helpers::{
     DEVICE_A, Server, TEST_USERNAME, assert_problem, authorize_for, create_space,
-    join_agent_in_space, request,
+    join_agent_in_space, namespace_space_path, request,
 };
 use crate::tasks::helpers::{SPACE, create, read, tasks_path};
 
@@ -136,7 +136,7 @@ async fn claim_returned_task_succeeds_after_sponsor_deletes_account() {
 
 async fn returned_report(server: &Server, owner: &Value, ren: &Value) -> (String, String) {
     create_space(server, owner, "Team").await;
-    let members = format!("{}/members", crate::helpers::namespace_space_path(SPACE));
+    let members = format!("{}/members", namespace_space_path(SPACE));
     let added = request(
         server,
         owner,

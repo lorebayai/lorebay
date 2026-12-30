@@ -87,8 +87,8 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings,
-    LibraryState, OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, TargetKind,
-    TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
+    LibraryState, OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, SpaceRole,
+    TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -502,7 +502,8 @@ pub struct TaskRead {
     pub results: Option<Page<TaskResultVersion>>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct TaskRework {
     /// The latest agent has write access and a live sign-in.
     pub agent_active: bool,
@@ -3610,15 +3611,18 @@ async fn task_rework(
             .is_some_and(|member| {
                 member.state == "active"
                     && member.account_id == sponsor
-                    && matches!(member.role.as_str(), "contributor" | "admin" | "owner")
+                    && SpaceRole::try_from(member.role.as_str())
+                        .is_ok_and(|role| WRITE_ROLES.contains(&role))
             })
         && state
             .agent_has_live_sign_in(tx, require_stored_id(&caller.tenant_id)?, agent)
             .await?;
-    Ok(Some(TaskRework {
-        agent_active,
-        sponsor_can_rework,
-    }))
+    Ok(Some(
+        TaskRework::builder()
+            .agent_active(agent_active)
+            .sponsor_can_rework(sponsor_can_rework)
+            .build(),
+    ))
 }
 
 // A call by task ID names no space, so a space the caller can't see answers as an unknown task.
