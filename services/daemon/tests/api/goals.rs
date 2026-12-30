@@ -949,6 +949,125 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn missing_goal_plan_admits_max_blockers_with_short_texts() {
+    let configured = Server::executable_configured(None, |config| {
+        config["texts"]["title"] = json!(20);
+        config["texts"]["advanced"]["brief"] = json!(20);
+        config["capacity"]["advanced"]["body"]["limit"] = json!("64KiB");
+    })
+    .await;
+    let (server, _, agent) = setup_on(configured).await;
+    let blockers = vec![Uuid::now_v7().to_string(); 100];
+    let item = json!({"title": "Step", "brief": "Work.", "blocked_by": blockers});
+    let body = json!({"base": 0, "reason": "R", "items": vec![item; 200]});
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-404/plan/revisions"),
+        body,
+    )
+    .await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn proposal_revision_and_edit_review_reach_web_and_mcp() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = call(&server, &agent, "propose_goal_change", json!({"goal_id":list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await["id"],"version":1,"title":"Small launch","rationale":"Keep the release focused"})).await;
+    let key = &goal["waiting"][0]["request"]["key"];
+    let path = format!(
+        "/v1/namespaces/team/spaces/team/requests/{}/revisions",
+        key.as_str().unwrap()
+    );
+    refuse_unknown_proposal_fields(&server, &person, key, &path).await;
+    let revised = request(
+        &server,
+        &agent,
+        Method::POST,
+        &path,
+        json!({"title":"Partner launch"}),
+    )
+    .await;
+    let status = revised.status();
+    let revised: Value = revised.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{revised}");
+    let revised = call(
+        &server,
+        &agent,
+        "revise_request",
+        json!({"request_id":goal["waiting"][0]["request"]["id"],"due":"2099-12-30"}),
+    )
+    .await;
+    assert_eq!(&revised["key"], key);
+    let review = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/edit-review"),
+        json!({"request":key,"version":3,"due":"2099-12-29"}),
+    )
+    .await;
+    let status = review.status();
+    let review: Value = review.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review["edit_hash"].is_string());
+    server.stop().await;
+}
+
+async fn refuse_unknown_proposal_fields(server: &Server, person: &Value, key: &Value, path: &str) {
+    for (route, body) in [
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"deadline":"2099-12-30"}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"ad":{"wording":"Ask first","person":"sam"}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"add":{"wording":"Ask first","person":"sam","typo":1}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"edit":{"gate":"1","typo":1}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"deadline":"2099-12-30"}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"budget":{"amount":400,"unit":"USD","word":"typo"}}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"checks":[{"check":"C-1","wording":"Ready","evidence":"typo"}]}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"checks":[{"target":{"name":"Latency","unit":"ms","direction":"at_most","baseline":10,"target":5,"typo":1}}]}),
+        ),
+        (
+            format!("{GOALS}/G-1/changes"),
+            json!({"version":1,"rationale":"Keep scope","deadline":"2099-12-30"}),
+        ),
+        (path.to_owned(), json!({"contents":"typo"})),
+    ] {
+        let response = request(server, person, Method::POST, &route, body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{route}");
+    }
+    let waiting = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(waiting["waiting"][0]["request"]["key"], *key);
+}
+
+#[tokio::test]
 async fn ownership_offer_and_accept_change_owner_through_web_api_and_mcp() {
     let (server, person, agent) = setup().await;
     space_member(&server, &person, Method::POST, "contributor").await;

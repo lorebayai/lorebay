@@ -44,6 +44,7 @@ use super::agent_file_stores::{content_bytes, version_location, version_scopes};
 use super::agent_names::former_person_name;
 use super::control_knowledge::{erase_entry_prompt, erase_target};
 use super::export_comments::{ExportCommentTarget, read_record_comments};
+use super::export_goals::GoalExportBatch;
 use super::export_revocation::revoke;
 use super::export_storage::{lapse_exports, location};
 use super::export_tasks::{ExportTask, read_tasks};
@@ -583,7 +584,7 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
     let mut total = if spaces.is_empty() {
         0
     } else {
-        count_entries(tx, ids).await?
+        count_entries(tx, row.tenant_id, ids).await?
     };
     if row.space_id.is_none() {
         total += namespace_requests(row.tenant_id).count(tx).await?;
@@ -639,12 +640,23 @@ async fn load_export_spaces(
     ))
 }
 
-async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Result<u64> {
+async fn count_entries(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    spaces: SelectStatement,
+) -> Result<u64> {
     let knowledge = grouped_space_counts(
         tx,
         knowledge_rows().filter(knowledge::Column::SpaceId.in_subquery(spaces.clone())),
         knowledge::Column::SpaceId,
         knowledge::Column::Id,
+    )
+    .await?;
+    let goals = grouped_space_counts(
+        tx,
+        goal_rows(tenant).filter(space_goal::Column::SpaceId.in_subquery(spaces.clone())),
+        space_goal::Column::SpaceId,
+        space_goal::Column::Id,
     )
     .await?;
     let tasks = grouped_space_counts(
@@ -668,7 +680,7 @@ async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Res
         version::Column::Id,
     )
     .await?;
-    Ok([knowledge, tasks, requests, files]
+    Ok([knowledge, goals, tasks, requests, files]
         .into_iter()
         .flat_map(HashMap::into_values)
         .sum())
@@ -1038,6 +1050,7 @@ struct ManifestSpace {
     archived_by: Option<Uuid>,
     markdown_path: String,
     entries: Vec<ManifestItem>,
+    goals: Vec<ManifestItem>,
     tasks: Vec<ManifestItem>,
     requests: Vec<ManifestItem>,
     files: Vec<ManifestItem>,
@@ -1088,6 +1101,7 @@ struct ManifestItem {
 #[derive(Clone, Copy)]
 enum Contents {
     Files,
+    Goals,
     Knowledge,
     NamespaceRequests,
     Requests,
@@ -1236,6 +1250,9 @@ impl ExportWriter<'_> {
         let files = self
             .group(archive, scope, Contents::Files, &mut targets)
             .await?;
+        let goals = self
+            .group(archive, scope, Contents::Goals, &mut targets)
+            .await?;
         let tasks = self
             .group(archive, scope, Contents::Tasks, &mut targets)
             .await?;
@@ -1256,6 +1273,7 @@ impl ExportWriter<'_> {
             archived_by,
             markdown_path,
             entries,
+            goals,
             tasks,
             requests,
             files,
@@ -1380,7 +1398,7 @@ impl ExportWriter<'_> {
                     read_batch(
                         handle,
                         self.state,
-                        (id, self.attempt.row.started_by),
+                        (self.attempt.row.tenant_id, id, self.attempt.row.started_by),
                         (contents, after),
                         &self.space_files,
                     )
@@ -1559,24 +1577,26 @@ impl ExportWriter<'_> {
 async fn read_batch(
     handle: OperationHandle<'_>,
     state: &LibraryState,
-    (scope, starter): (Uuid, Uuid),
+    (tenant, scope, starter): (Uuid, Uuid, Uuid),
     (contents, after): (Contents, Option<Uuid>),
     space_files: &SpaceFiles,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let tx = handle.transaction();
+    let limit = state.settings().core.export_batch;
     match contents {
-        Contents::Knowledge => {
-            read_knowledge(tx, scope, after, state.settings().core.export_batch).await
-        }
-        Contents::Tasks => {
-            let (rows, next) = read_tasks(
-                handle,
-                state,
-                scope,
-                after,
-                state.settings().core.export_batch,
+        Contents::Goals => {
+            let catalogs = handle.catalogs();
+            read_goals(
+                tx,
+                (tenant, scope),
+                (after, limit),
+                (&space_files.paths, catalogs),
             )
-            .await?;
+            .await
+        }
+        Contents::Knowledge => read_knowledge(tx, scope, after, limit).await,
+        Contents::Tasks => {
+            let (rows, next) = read_tasks(handle, state, scope, after, limit).await?;
             let entries = rows
                 .into_iter()
                 .map(|task| task_entry(task, space_files))
@@ -1585,14 +1605,7 @@ async fn read_batch(
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests(
-                (handle, state),
-                starter,
-                query,
-                after,
-                state.settings().core.export_batch,
-            )
-            .await
+            read_requests((handle, state), starter, query, after, limit).await
         }
         Contents::NamespaceRequests => {
             read_requests(
@@ -1600,11 +1613,11 @@ async fn read_batch(
                 starter,
                 namespace_requests(scope),
                 after,
-                state.settings().core.export_batch,
+                limit,
             )
             .await
         }
-        Contents::Files => read_files(tx, scope, after, state.settings().core.export_batch).await,
+        Contents::Files => read_files(tx, scope, after, limit).await,
     }
 }
 
@@ -1687,6 +1700,44 @@ async fn read_requests(
             request_entry(row, (&task_keys, &goals), catalogs, (proposals, &names))
         })
         .collect::<Result<_>>()?;
+    Ok((entries, next))
+}
+
+async fn read_goals(
+    tx: &DatabaseTransaction,
+    (tenant, space): (Uuid, Uuid),
+    (after, limit): (Option<Uuid>, u64),
+    (file_paths, catalogs): (&HashMap<(Uuid, u64), String>, &lorebay_messages::Catalogs),
+) -> Result<(Vec<Entry>, Option<Uuid>)> {
+    let query = goal_rows(tenant).filter(space_goal::Column::SpaceId.eq(space));
+    let rows = page(query, space_goal::Column::Id, after, limit)
+        .all(tx)
+        .await?;
+    let Some(last) = rows.last() else {
+        return Ok((Vec::new(), None));
+    };
+    let next = Some(last.id);
+    let mut batch = GoalExportBatch::load(tx, (tenant, space), &rows, file_paths).await?;
+    let mut entries = Vec::with_capacity(rows.len());
+    for goal in rows {
+        let key = format_key(KeyKind::Goal, goal.number);
+        let rendered = batch.render(&goal, &key, catalogs)?;
+        let parts = vec!["goals".to_owned(), key.clone()];
+        let mut item = manifest_item(goal.id, key, goal.title);
+        item.token = Some(goal.link_token);
+        entries.push(Entry::Text(Box::new(TextEntry {
+            scopes: once(goal.id)
+                .chain(rendered.tasks)
+                .map(|id| (ScopeKind::Record, id).into())
+                .collect(),
+            parts,
+            item,
+            data: rendered.data,
+            markdown: Some(rendered.markdown),
+            comment_target: None,
+            people: rendered.people,
+        })));
+    }
     Ok((entries, next))
 }
 
@@ -1900,7 +1951,7 @@ async fn live_goals(
         .collect())
 }
 
-async fn live_tasks(
+pub(super) async fn live_tasks(
     tx: &DatabaseTransaction,
     ids: impl Iterator<Item = Uuid>,
 ) -> Result<HashMap<Uuid, task::Model>> {
@@ -1942,6 +1993,15 @@ fn knowledge_rows() -> Select<knowledge::Entity> {
     knowledge::Entity::find()
         .filter(knowledge::Column::DeletedAt.is_null())
         .filter(knowledge::Column::LatestVersion.is_not_null())
+}
+
+fn goal_rows(tenant: Uuid) -> Select<space_goal::Entity> {
+    space_goal::Entity::find()
+        .filter(space_goal::Column::TenantId.eq(tenant))
+        .filter(exportable(
+            ScopeKind::Record,
+            Expr::col((space_goal::Entity, space_goal::Column::Id)),
+        ))
 }
 
 fn page<E: EntityTrait>(
@@ -2098,7 +2158,7 @@ fn task_state_label(task: &Task) -> String {
     }
 }
 
-fn md_code(text: &str) -> String {
+pub(super) fn md_code(text: &str) -> String {
     let (mut ticks, mut run) = (1, 0);
     for ch in text.chars() {
         run = if ch == '`' { run + 1 } else { 0 };

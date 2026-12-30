@@ -4,6 +4,7 @@ export {
   type DateRangePickerProps,
 } from "./date-range-picker";
 export {
+  rangeLabel,
   rangePresets,
   rangeStart,
   type DateRangePreset,

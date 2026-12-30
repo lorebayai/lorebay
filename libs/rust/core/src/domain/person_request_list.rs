@@ -369,6 +369,7 @@ pub struct RelayTool {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RequestHold {
+    pub id: String,
     pub kind: String,
     /// The option of a held pick.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -774,62 +775,71 @@ pub async fn list_person_requests(
     filters: PersonRequestFilters,
 ) -> Result<Page<PersonRequestListItem>, PersonRequestError> {
     options.validate(state.settings().core.pages.largest)?;
-    let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
+    TaskKeyword::check_length(filters.keyword.as_ref(), state.settings().core.texts.search)
+        .map_err(PersonRequestError::KeywordTooLong)?;
     state
         .run_read(
             caller,
             "list_requests",
             CallTarget::Space(space),
-            async |handle| {
-                let space =
-                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
-                let space_id = space.space.id.to_string();
-                let binding = request_list_binding(&space_id, &filters, caller)?;
-                let (audience, after) = request_list_position(
-                    (handle, state),
-                    caller,
-                    (&space_id, &filters),
-                    &binding,
-                    options.cursor.as_deref(),
-                )
-                .await?;
-                let now = live_database_now(handle.transaction()).await?;
-                let mut rows = PersonRequestRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .list(PersonRequestListRequest {
-                        space: &space_id,
-                        now,
-                        status: if audience == RequestAudience::SharedChannel {
-                            Some("pending")
-                        } else {
-                            filters.status.map(PersonRequestStatus::as_str)
-                        },
-                        keyword,
-                        after,
-                        limit: options.page_size + 1,
-                    })
-                    .await?;
-                let more = rows.len() > options.page_size as usize;
-                rows.truncate(options.page_size as usize);
-                let next_cursor = rows
-                    .last()
-                    .filter(|_| more)
-                    .map(|row| request_cursor(&binding, row, audience))
-                    .transpose()?;
-                let projection = (RequestProjectionMode::Summary, now);
-                let items = project_requests_at(
-                    (handle, state),
-                    &caller.tenant_id,
-                    Some(caller),
-                    &rows,
-                    projection,
-                )
-                .await?;
-                Ok(Page { items, next_cursor })
-            },
+            async |handle| request_page(state, handle, caller, space, (options, &filters)).await,
         )
         .await
+}
+
+async fn request_page(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    (options, filters): (PageOptions, &PersonRequestFilters),
+) -> Result<Page<PersonRequestListItem>, PersonRequestError> {
+    let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
+    let space = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+    let space_id = space.space.id.to_string();
+    let binding = request_list_binding(&space_id, filters, caller)?;
+    let (audience, after) = request_list_position(
+        (handle, state),
+        caller,
+        (&space_id, filters),
+        &binding,
+        options.cursor.as_deref(),
+    )
+    .await?;
+    let now = live_database_now(handle.transaction()).await?;
+    let mut rows = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .list(PersonRequestListRequest {
+            space: &space_id,
+            now,
+            status: if audience == RequestAudience::SharedChannel {
+                Some("pending")
+            } else {
+                filters.status.map(PersonRequestStatus::as_str)
+            },
+            keyword,
+            after,
+            limit: options.page_size + 1,
+        })
+        .await?;
+    let more = rows.len() > options.page_size as usize;
+    rows.truncate(options.page_size as usize);
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .map(|row| request_cursor(&binding, row, audience))
+        .transpose()?;
+    let projection = (RequestProjectionMode::Summary, now);
+    let items = project_requests_at(
+        (handle, state),
+        &caller.tenant_id,
+        Some(caller),
+        &rows,
+        projection,
+    )
+    .await?;
+    Ok(Page { items, next_cursor })
 }
 
 fn request_list_binding(
@@ -3209,6 +3219,7 @@ impl RequestProjection<'_> {
             }
         });
         Ok(Some(RequestHold {
+            id: hold.id.to_string(),
             kind: hold.kind.clone(),
             option,
             decision: hold
@@ -3725,7 +3736,9 @@ impl RequestProjection<'_> {
                         effects: None,
                         preview: None,
                         rationale: None,
-                        base_version: None,
+                        base_version: (row.kind == "goal_change")
+                            .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
+                            .flatten(),
                         target: ProposalWordTarget {
                             kind: "goal".into(),
                             id: goal.id.to_string(),

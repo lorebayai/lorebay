@@ -240,7 +240,7 @@ function Preferences({
   const zoneId = useId();
   const locale = useLocale();
   const showMuted = mutes && mutedItems.length > 0;
-  const showAlwaysSent = email && Boolean(alwaysSentText);
+  const showAlwaysSent = email && (Boolean(alwaysSentText) || compact);
   const showSecondaryCard =
     showMuted || showAlwaysSent || Boolean(activePreferences);
   const frequencyLabel = digest
@@ -249,6 +249,14 @@ function Preferences({
       : t("web.catchUp.notificationSettings.daily")
     : "";
   const alwaysSent = useRef<HTMLElement>(null);
+  const previewFinalFocus = () => {
+    const trigger = previewTriggerRef?.current;
+    if (trigger) {
+      const fold = trigger.closest("details");
+      if (!fold || fold.open) return trigger;
+    }
+    return alwaysSent.current ?? trigger ?? null;
+  };
   const noEmail = useRef<HTMLParagraphElement>(null);
   const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
   const unmuteFocus = useRef<{
@@ -376,7 +384,9 @@ function Preferences({
     >
       <SettingsTray
         description={
-          email ? t("web.catchUp.notificationSettings.description") : undefined
+          !compact && email
+            ? t("web.catchUp.notificationSettings.description")
+            : undefined
         }
       >
         {!email && (
@@ -396,9 +406,11 @@ function Preferences({
         {activePreferences && (
           <ToggleSetting
             label={t("web.catchUp.notificationSettings.requestEmailsLabel")}
-            description={t(
-              "web.catchUp.notificationSettings.requestEmailsDescription",
-            )}
+            description={
+              compact
+                ? undefined
+                : t("web.catchUp.notificationSettings.requestEmailsDescription")
+            }
             checked={requestEmails}
             disabled={disabled}
             onChange={(checked) => {
@@ -596,10 +608,34 @@ function Preferences({
               initiallyOpen={initialDisclosure === "always-sent"}
               summaryRef={alwaysSent}
             >
-              <p>{alwaysSentText}</p>
+              {alwaysSentText && <p>{alwaysSentText}</p>}
+              {compact && (
+                <>
+                  <p className={styles.foldNote}>
+                    {t("web.catchUp.notificationSettings.description")}
+                  </p>
+                  <p className={styles.foldNote}>
+                    {t("web.catchUp.notificationSettings.requestEmailsNote")}
+                  </p>
+                </>
+              )}
+              {compact && (
+                <div className={styles.foldPreview}>
+                  <Button
+                    ref={previewTriggerRef}
+                    size="touch"
+                    variant="secondary"
+                    onClick={() => {
+                      onPreviewOpenChange(true);
+                    }}
+                  >
+                    {t("web.catchUp.notificationSettings.previewEmail")}
+                  </Button>
+                </div>
+              )}
             </Fold>
           )}
-          {activePreferences && (
+          {activePreferences && (!compact || !showAlwaysSent) && (
             <div className={styles.previewRow}>
               <Button
                 ref={previewTriggerRef}
@@ -629,7 +665,7 @@ function Preferences({
           title={t("web.catchUp.notificationSettings.emailPreviewTitle")}
           open={previewOpen}
           onOpenChange={onPreviewOpenChange}
-          finalFocus={() => previewTriggerRef?.current ?? null}
+          finalFocus={previewFinalFocus}
         >
           <EmailPreview
             mode={mode}
@@ -649,7 +685,7 @@ function Preferences({
           <DialogBackdrop />
           <DialogContent
             className={styles.previewDialog}
-            finalFocus={() => previewTriggerRef?.current ?? null}
+            finalFocus={previewFinalFocus}
           >
             <DialogHeader className={styles.previewHeader}>
               <DialogTitle>

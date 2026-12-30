@@ -42,7 +42,7 @@ pub async fn make_goal_standing(
         )));
     }
     let cadence = cadence(&input.period)?;
-    let mut draft = draft(write, &row).await?;
+    let mut draft = draft(write.transaction(), &row).await?;
     let mut changes = super::GoalChanges {
         version: row.terms_version,
         cadence: Some(cadence.into()),

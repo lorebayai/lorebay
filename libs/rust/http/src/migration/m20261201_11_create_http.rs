@@ -40,6 +40,8 @@ impl MigrationTrait for Migration {
 const DIGEST_BYTES: i32 = 32;
 const SUCCESS_STATUS_MIN: i16 = 200;
 const SUCCESS_STATUS_MAX: i16 = 299;
+const CLIENT_ERROR_MIN: i16 = 400;
+const CLIENT_ERROR_MAX: i16 = 499;
 const CONFLICT_STATUS: i16 = 409;
 
 fn idempotency_run_table() -> TableCreateStatement {
@@ -79,7 +81,7 @@ fn idempotency_run_table() -> TableCreateStatement {
         ))
         .check((
             "idempotency_run_mode_check",
-            Expr::col(IdempotencyRun::Mode).is_in(["bulk", "single"]),
+            Expr::col(IdempotencyRun::Mode).is_in(["bulk", "closed", "refused", "single"]),
         ))
         .check((
             "idempotency_run_method_check",
@@ -97,7 +99,10 @@ fn idempotency_run_table() -> TableCreateStatement {
             "idempotency_run_status_check",
             Expr::col(IdempotencyRun::Status)
                 .between(SUCCESS_STATUS_MIN, SUCCESS_STATUS_MAX)
-                .or(Expr::col(IdempotencyRun::Status).eq(CONFLICT_STATUS)),
+                .or(Expr::col(IdempotencyRun::Status).eq(CONFLICT_STATUS))
+                .or(Expr::col(IdempotencyRun::Mode).eq("refused").and(
+                    Expr::col(IdempotencyRun::Status).between(CLIENT_ERROR_MIN, CLIENT_ERROR_MAX),
+                )),
         ))
         .to_owned()
 }

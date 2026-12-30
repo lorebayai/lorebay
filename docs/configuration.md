@@ -78,10 +78,11 @@ alone changes nothing:
   minute per client address with `burst=9`
   (`sign_in.advanced.device.starts_per_minute`, which both installs raise to
   `1000` so nginx decides first).
-- **Request bodies:** `7 MiB` on general locations (`capacity.advanced.body.limit`,
-  `files.advanced.inline_upload`; keep at least
-  `6 × files.advanced.inline_upload + 64 KiB`) and `9 MiB` on the upload part
-  location, which fits an `8 MiB` part (`files.advanced.part_size`).
+- **Request bodies:** `11 MiB` on general locations
+  (`capacity.advanced.body.limit`, `files.advanced.inline_upload`, `texts.*`,
+  and `tasks.advanced.goal_plan_*`; raise with text lengths or inline uploads)
+  and `9 MiB` on the upload part location, which fits an `8 MiB` part
+  (`files.advanced.part_size`).
 - **Call time:** `300s` (`proxy_read_timeout` and `proxy_send_timeout`) and
   `60s` between parts of a body (`client_body_timeout`)
   (`capacity.request_timeout`, `capacity.advanced.body.idle`).
@@ -448,12 +449,17 @@ retention setting deletes older records at the next cleanup pass.
 
 ### texts
 
-General text routes use `capacity.advanced.body.limit` (`1MiB` by default),
-while comments allow `128 KiB`, personal context allows `64 KiB`, goal plans
-allow `6 MiB`, and inline file starts, goal-finding starts, and MCP requests
-allow `6 × files.advanced.inline_upload + 64 KiB`. Handling text takes about
-six times its raw bytes. Only changed text is measured; lowering a limit
-leaves already stored text whole.
+Request body limits grow with these lengths (`12` bytes per character plus
+`64 KiB`, and space for task links and plan IDs; inline file starts allow
+`6 × files.advanced.inline_upload + 64 KiB`, and MCP uses the largest route
+limit), never below `capacity.advanced.body.limit`. Bytes above
+`capacity.advanced.body.limit` share four times the largest request limit, at
+most one share per account, until all request work ends; when no room is left,
+requests answer `503` with `Retry-After`. A release-build text parse measured
+about six times its wire bytes in memory, about `250 MB` for four default
+shares, excluding each request's ordinary allowance; a large
+`texts.advanced.brief` raises the largest request and that cost. Only changed
+text is measured; lowering a limit leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
@@ -470,6 +476,9 @@ leaves already stored text whole.
 | `texts.advanced.link.detail` | `255B` | `20B` to `1000B` | Maximum UTF-8 bytes in a stored link detail label. |
 | `texts.advanced.passage` | `300` | `20` to `1000` | Maximum characters in a quoted text passage. |
 | `texts.advanced.unit` | `32` | `8` to `100` | Maximum characters in a budget unit label. |
+| `texts.advanced.search` | `200` | `20` to `1000` | Maximum characters in search and list filter queries. |
+| `texts.advanced.cut.title` | `200` | `20` to `1000`, at most `texts.title` | Maximum characters for titles in session start texts and email subjects (unset: smaller of `200` and `texts.title`). |
+| `texts.advanced.cut.label` | `60` | `20` to `1000` | Maximum characters for link target labels in fresh sign-in prompts. |
 
 ### core
 
@@ -498,7 +507,8 @@ leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by` and each `--proof` flag on operator commands. |
+| `operator.body_limit` | `100000` | `1` or more | Maximum characters accepted in the message body file. |
+| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by`, `--subject` and each `--proof` flag on operator commands. |
 | `operator.reason_limit` | `2048` | `1` to `2048` | Maximum characters accepted in `--reason` on operator commands. |
 
 ## Setup

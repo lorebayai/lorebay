@@ -464,6 +464,7 @@ async fn revise_once(f: &Fixture, request: &str) {
     f.state
         .run_write(async |write| {
             let revision = PersonRequestRevision {
+                goal: None,
                 proposal_id: proposal,
                 changes: None,
                 rationale: None,

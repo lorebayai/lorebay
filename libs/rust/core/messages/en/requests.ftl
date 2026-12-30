@@ -59,6 +59,8 @@ core-validation-failed-future-version = The answer names a future version.
 core-validation-failed-held-decision = { $request } already has a held decision; wait for it or undo it.
 core-validation-failed-held-quote = A held Not me takes no quote.
 core-validation-failed-hold-and-undo = Send hold or undo, not both.
+core-validation-failed-hold-and-held = Send hold or held, not both.
+core-validation-failed-held-id = Provide a hold UUID.
 core-validation-failed-host-reason-code = Reason code must be 1 to 100 portable ASCII key characters.
 core-validation-failed-host-withdrawal = Host withdrawal applies only to host request kinds.
 core-validation-failed-kind-achievement = { $request } asks you to confirm a goal. Use lorebay request confirm or lorebay request not-yet.
@@ -175,7 +177,7 @@ request-decision-outcome = { $decision ->
    *[declined] Declined
 }
 request-invalid-body-empty-batch = Provide at least one proposal.
-request-invalid-query-request-filter = Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes.
+request-invalid-query-request-filter = Expected a valid status, a nonempty keyword without NUL bytes, and space and agent filters without NUL bytes.
 request-relayed-ambiguous-agent = More than one agent has this name. Use the agent ID.
 request-not-decider =
     .title = Request waits on someone else
@@ -275,6 +277,11 @@ request-unnamed-person = { $who ->
 request-version-changed =
     .title = Request version changed
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
+request-held-changed =
+    .title = Held answer changed
+request-held-changed-pick = Nothing was changed. Another answer is held on { $request }: '{ $option }'.
+request-held-changed-not-me = Nothing was changed. A Not me decision is already held on { $request }.
+request-held-changed-none = Nothing was changed. The answer this was made against is no longer held on { $request }.
 
 core-validation-failed-kind-goal-proposal = Use goal approve or goal decline with the proposal version to decide a goal proposal.
 

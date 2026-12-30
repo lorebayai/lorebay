@@ -94,15 +94,18 @@ impl<C: ConnectionTrait> GoalPlanItemRepository<'_, C> {
 
 impl<C: ConnectionTrait> GoalPlanItemRepository<'_, C> {
     pub async fn for_plans(&self, tenant: Uuid, plan_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        let plan_ids = unique_uuids(plan_ids);
-        if plan_ids.is_empty() {
-            return Ok(Vec::new());
+        let mut rows = Vec::new();
+        for batch in unique_uuids(plan_ids).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::PlanId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::PlanId)
+                    .order_by_asc(Column::Position)
+                    .all(self.connection)
+                    .await?,
+            );
         }
-        Entity::find()
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::PlanId.is_in(plan_ids))
-            .order_by_asc(Column::Position)
-            .all(self.connection)
-            .await
+        Ok(rows)
     }
 }

@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use thiserror::Error;
@@ -47,6 +48,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidReviewDate,
     #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
+    #[error("{}", self.message().english())]
     MergeAvailable(i64, String),
     #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
@@ -76,6 +79,7 @@ impl KnowledgeError {
     pub fn message(&self) -> Message {
         let count = |value: u64| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
@@ -136,6 +140,7 @@ impl KnowledgeError {
 
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KeywordTooLong(_) => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",

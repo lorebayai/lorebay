@@ -1,7 +1,9 @@
+use lorebay_core::RequestSizes;
 use lorebay_core::{
     NotMe, NotMeTaskInput, NotMeTaskOutcome, RequestRead, not_me_task as core_not_me_task,
     read_task_take_back,
 };
+use lorebay_http::apply_body_limit;
 use std::fmt::{self, Formatter};
 
 use axum::body::Bytes;
@@ -45,6 +47,7 @@ use lorebay_core::{
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
+    write_once_or_refuse,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
@@ -67,7 +70,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_items, api_page, page_argument, page_options};
 use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
@@ -104,7 +107,7 @@ pub(crate) struct CreateTaskRequest {
     )]
     #[schema(nullable = false)]
     goal: Option<String>,
-    /// One line saying what a planned task is for, at most 4,000 characters. Only with `parent`.
+    /// One line saying what a planned task is for, at most 4,000 characters by default; a server may set another. Only with `parent`.
     #[serde(
         default,
         deserialize_with = "present",
@@ -3915,26 +3918,45 @@ fn read_arguments<S: WebApiState>(
     Ok((include, opening))
 }
 
-pub(crate) fn routes<S: WebApiState>() -> Router<S> {
+pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    let task = apply_body_limit(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks",
+                get(list::<S>).post(create::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}",
+                get(read::<S>).patch(change::<S>),
+            ),
+        sizes.task,
+    );
+    let checkpoint = apply_body_limit(
+        Router::new().route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
+            post(append_checkpoint::<S>),
+        ),
+        sizes.checkpoint,
+    );
+    let finish = apply_body_limit(
+        Router::new().route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish",
+            post(finish::<S>),
+        ),
+        sizes.finish,
+    );
+
     Router::new()
+        .merge(task)
+        .merge(checkpoint)
+        .merge(finish)
+        .merge(verdict_routes(sizes.verdict))
         .merge(suggestion_routes::<S>())
         .route("/namespaces/{namespace}/tasks", get(list_namespace::<S>))
         .route("/namespaces/{namespace}/tasks/{task}", get(read_by_id::<S>))
         .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks",
-            get(list::<S>).post(create::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}",
-            get(read::<S>).patch(change::<S>),
-        )
-        .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
             post(claim::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
-            post(append_checkpoint::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/history",
@@ -3944,38 +3966,41 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
             get(outline::<S>),
         )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish",
-            post(finish::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
-            post(cancel::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",
-            post(review::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
-            post(accept::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
-            post(return_task::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
-            post(not_me_task::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
-            post(decline::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
-            post(verify::<S>),
-        )
+}
+
+fn verdict_routes<S: WebApiState>(bytes: usize) -> Router<S> {
+    apply_body_limit(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
+                post(cancel::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",
+                post(review::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+                post(accept::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
+                post(return_task::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
+                post(not_me_task::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+                post(decline::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
+                post(verify::<S>),
+            ),
+        bytes,
+    )
 }
 
 #[derive(Clone)]
@@ -4055,7 +4080,12 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &VerdictExit| match exit {
+        VerdictExit::Problem(problem) if records_refusal => recorded_refusal_status(problem),
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let outcome = match command {
             VerdictCommand::Accept(input) => accept_task(write, caller, target, input).await?,
             VerdictCommand::Return(input) => core_return_task(write, caller, target, input).await?,
@@ -4083,7 +4113,10 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
             )
                 .into_response());
         }
-        Err(VerdictExit::Problem(problem)) => return Err(problem),
+        Err(VerdictExit::Problem(problem)) => {
+            keep_refusal(state.library(), caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
     };
     let say = lorebay_core::relay_copy_say(state.library(), caller, operation, &outcome.verdict.id)
         .await?;
@@ -4105,7 +4138,7 @@ const NOT_ME_TASK_PATH: &str = "/v1/namespaces/{namespace}/spaces/{space}/tasks/
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4136,7 +4169,13 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    let outcome = match write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |problem: &ApiProblem| {
+        records_refusal
+            .then(|| recorded_refusal_status(problem))
+            .flatten()
+    };
+    let written = match write_once_or_refuse(state.library(), call, refusal, async |write| {
         let outcome = core_not_me_task(write, &caller, target, input).await?;
         let decision = Uuid::parse_str(&outcome.decision).map_err(anyhow::Error::from)?;
         let recorded = RecordedOutcome {
@@ -4146,8 +4185,15 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         };
         Ok::<_, ApiProblem>((outcome, recorded))
     })
-    .await?
+    .await
     {
+        Ok(written) => written,
+        Err(problem) => {
+            keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
+    };
+    let outcome = match written {
         Written::First(outcome) => outcome,
         Written::Repeated(recorded) => {
             let decision = recorded
@@ -4180,7 +4226,7 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4226,7 +4272,7 @@ pub(crate) async fn accept<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4272,7 +4318,7 @@ pub(crate) async fn return_task<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

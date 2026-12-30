@@ -268,6 +268,7 @@ pub(super) enum Session {
     EndReason,
     EndedAt,
     FreshChallenge,
+    FreshChallengeHash,
     Id,
     LastUsedAt,
     Method,

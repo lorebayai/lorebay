@@ -5,7 +5,7 @@ use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
 use lorebay_storage::restore_released_at;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
 use serde_json::{Map, Value};
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::operator::{
-    has_unmarked_waiting_close_in, mark_waiting_close_used_in, record_close_use,
+    has_unmarked_waiting_act_in, mark_waiting_acts_used_in, record_act_use,
 };
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
@@ -270,7 +270,7 @@ async fn find_recorded_session(
         let used = (now, state.settings.browser_idle);
         let found = recorded_session(&transaction, identity.account_id, session_key, used).await?;
         let needs_use = if found.is_some() {
-            has_unmarked_waiting_close_in(&transaction, identity.account_id).await?
+            has_unmarked_waiting_act_in(&transaction, identity.account_id).await?
         } else {
             false
         };
@@ -289,9 +289,14 @@ async fn find_recorded_session(
         return Ok(None);
     };
     if needs_close_use {
-        record_close_use(&state.database, account_id, state.clock.now())
-            .await
-            .map_err(InboundError::from)?;
+        record_act_use(
+            &state.database,
+            account_id,
+            state.clock.now(),
+            state.org_objectors.as_ref(),
+        )
+        .await
+        .map_err(InboundError::from)?;
     }
     Ok(Some(session))
 }
@@ -346,7 +351,13 @@ async fn prepare_hosted_session(
     )
     .await?
     {
-        mark_waiting_close_used_in(transaction, account.id, state.clock.now()).await?;
+        mark_waiting_acts_used_in(
+            transaction,
+            account.id,
+            state.clock.now(),
+            state.org_objectors.as_ref(),
+        )
+        .await?;
         return Ok(PreparedWrite::empty(recorded));
     }
     if account
@@ -410,7 +421,13 @@ async fn record_first_use(
         .occurred_at(sign_in.now)
         .build();
     append_account_event(&state.library, transaction, event).await?;
-    mark_waiting_close_used_in(transaction, account_id, state.clock.now()).await?;
+    mark_waiting_acts_used_in(
+        transaction,
+        account_id,
+        state.clock.now(),
+        state.org_objectors.as_ref(),
+    )
+    .await?;
 
     let record = account_scoped_record(WriteOperation::CreateSession, account_id, "session", id);
     let created = HostedSession::builder()
@@ -474,6 +491,7 @@ async fn insert_session(
             outside_session: Set(Some(sign_in.session_key.clone())),
             qualifying_signed_in_at: Set(qualifying.map(|(_, at)| at.fixed_offset())),
             qualifying_method: Set(qualifying.map(|(method, _)| method.clone())),
+            fresh_challenge_hash: Set(fresh_challenge.as_deref().map(sha256_hex)),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(None),
             recovery_hash: Set(sign_in.recovery.as_ref().map(|proof| proof.hash.clone())),

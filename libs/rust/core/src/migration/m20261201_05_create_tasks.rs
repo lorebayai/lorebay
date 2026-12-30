@@ -1580,6 +1580,50 @@ async fn goal_plan_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     ] {
         manager.create_index(definition).await?;
     }
+    goal_plan_tenant_indexes(manager).await
+}
+
+async fn goal_plan_tenant_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
+        index(
+            "space_goal_plan_tenant_id_goal_id_number_idx",
+            SpaceGoalPlan::Table,
+            [
+                SpaceGoalPlan::TenantId,
+                SpaceGoalPlan::GoalId,
+                SpaceGoalPlan::Number,
+            ],
+        ),
+        index(
+            "space_goal_plan_milestone_check_tenant_id_plan_id_number_idx",
+            SpaceGoalPlanMilestoneCheck::Table,
+            [
+                SpaceGoalPlanMilestoneCheck::TenantId,
+                SpaceGoalPlanMilestoneCheck::PlanId,
+                SpaceGoalPlanMilestoneCheck::Number,
+            ],
+        ),
+        index(
+            "space_goal_plan_item_check_tenant_id_plan_id_task_id_idx",
+            SpaceGoalPlanItemCheck::Table,
+            [
+                SpaceGoalPlanItemCheck::TenantId,
+                SpaceGoalPlanItemCheck::PlanId,
+                SpaceGoalPlanItemCheck::TaskId,
+            ],
+        ),
+        index(
+            "space_goal_plan_drop_tenant_id_plan_id_task_id_idx",
+            SpaceGoalPlanDrop::Table,
+            [
+                SpaceGoalPlanDrop::TenantId,
+                SpaceGoalPlanDrop::PlanId,
+                SpaceGoalPlanDrop::TaskId,
+            ],
+        ),
+    ] {
+        manager.create_index(definition).await?;
+    }
     Ok(())
 }
 

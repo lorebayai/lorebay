@@ -246,6 +246,7 @@ function MyAgentsClientInNamespace({
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
+  const heldDecisions = useRef(new Map<string, string>());
   const decisionKeys = useRef(new Map<string, { sig: string; key: string }>());
   const scheduledHolds = useRef(new Map<string, string>());
   useEffect(
@@ -416,8 +417,8 @@ function MyAgentsClientInNamespace({
     },
   };
 
-  const openAgentPage = (name: string) => {
-    const href = basedRouteHref(webBase, "agent", { name });
+  const openAgentPage = (id: string) => {
+    const href = basedRouteHref(webBase, "agent", { name: id });
     if (!href) return;
     const url = new URL(href, window.location.origin);
     if (preservedNamespace) {
@@ -516,7 +517,7 @@ function MyAgentsClientInNamespace({
       const found =
         liveRecords.find(({ id }) => id === next.id) ??
         historyRecords.find(({ id }) => id === next.id);
-      if (found) openAgentPage(found.name);
+      if (found) openAgentPage(found.id);
       return;
     }
     if (next?.kind === "join") {
@@ -538,6 +539,7 @@ function MyAgentsClientInNamespace({
   };
 
   const clearDecision = (id: string) => {
+    heldDecisions.current.delete(id);
     setDecisions((current) => {
       if (!current[id]) return current;
       return Object.fromEntries(
@@ -563,8 +565,14 @@ function MyAgentsClientInNamespace({
     holdTimers.current.set(id, timer);
   };
 
-  const recordDecision = (id: string, decision: AgentDecision) => {
+  const recordDecision = (
+    id: string,
+    decision: AgentDecision,
+    holdId?: string,
+  ) => {
     seededDecisions.current.delete(id);
+    if (holdId !== undefined) heldDecisions.current.set(id, holdId);
+    else heldDecisions.current.delete(id);
     setDecisions((current) => ({ ...current, [id]: decision }));
   };
 
@@ -572,8 +580,9 @@ function MyAgentsClientInNamespace({
     id: string,
     model: FocusedRequestModel,
     version: number,
+    held?: string,
   ) => {
-    const sig = JSON.stringify({ kind: "undo", version });
+    const sig = JSON.stringify({ kind: "undo", version, held });
     const previous = decisionKeys.current.get(id);
     const idempotencyKey =
       previous?.sig === sig ? previous.key : newIdempotencyKey();
@@ -581,7 +590,7 @@ function MyAgentsClientInNamespace({
     const undone = await networkResult(() =>
       sendDecision(
         model.writeTarget,
-        { kind: "undo", version },
+        { kind: "undo", version, held },
         idempotencyKey,
       ),
     );
@@ -624,13 +633,21 @@ function MyAgentsClientInNamespace({
           ? {
               outcome,
               undo: () => {
-                void undoHeldDecision(model.id, model, version);
+                void undoHeldDecision(model.id, model, version, hold?.id);
               },
             }
           : { outcome },
       );
     }
     const previousSeeded = seededDecisions.current;
+    for (const id of [...heldDecisions.current.keys()]) {
+      if (seeded.has(id) || previousSeeded.has(id) || !modelsById.has(id)) {
+        heldDecisions.current.delete(id);
+      }
+    }
+    for (const [id, hold] of held) {
+      heldDecisions.current.set(id, hold.id);
+    }
     setDecisions((current) => {
       let changed = false;
       const next: Record<string, AgentDecision> = {};
@@ -678,7 +695,13 @@ function MyAgentsClientInNamespace({
   ) => {
     const model = modelsById.get(id);
     if (!model || roster.offline) return;
-    const intent = decisionIntent(model, verb, answer, details);
+    const intent = decisionIntent(
+      model,
+      verb,
+      answer,
+      details,
+      model.status === "pending" ? heldDecisions.current.get(id) : undefined,
+    );
     if (!intent) return;
     const sig = JSON.stringify(intent);
     const previous = decisionKeys.current.get(id);
@@ -705,12 +728,16 @@ function MyAgentsClientInNamespace({
       }
       const hold = holdFromResult(result.value);
       if (hold) {
-        recordDecision(id, {
-          outcome: { verb: "Answered", answer: hold.optionLabel },
-          undo: () => {
-            void undoHeldDecision(id, model, intent.version);
+        recordDecision(
+          id,
+          {
+            outcome: { verb: "Answered", answer: hold.optionLabel },
+            undo: () => {
+              void undoHeldDecision(id, model, intent.version, hold.id);
+            },
           },
-        });
+          hold.id,
+        );
         scheduleReload(id, hold.until);
         return;
       }
@@ -750,7 +777,7 @@ function MyAgentsClientInNamespace({
   };
 
   const onOpenHistory = (record: AgentRecord) => {
-    openAgentPage(record.name);
+    openAgentPage(record.id);
   };
 
   const liveById = new Set(liveRecords.map(({ id }) => id));
@@ -918,11 +945,26 @@ function MyAgentsClientInNamespace({
       search={shownQuery.q}
       onSearch={(q) => {
         const latest = pendingQuery.current;
-        navigateQuery(agentsQuery({ ...latest, q }, memberSpaces), false);
+        navigateQuery(
+          agentsQuery(
+            {
+              status: latest.status,
+              connection: latest.connection,
+              vendor: latest.vendor,
+              space: latest.space,
+              sort: latest.sort,
+              q,
+            },
+            memberSpaces,
+          ),
+          false,
+        );
       }}
       order={shownQuery.sort}
+      sortExplicit={shownQuery.sortExplicit}
+      viewerId={viewerId}
       onOrder={(sort: AgentOrder) => {
-        navigateQuery({ ...pendingQuery.current, sort });
+        navigateQuery({ ...pendingQuery.current, sort, sortExplicit: true });
       }}
       receipt={receipt}
       onBack={() => {

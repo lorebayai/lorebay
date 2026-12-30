@@ -250,17 +250,25 @@ pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
 
 /// A Web API refusal; the server's `apply_problems` layer renders it.
 #[derive(Debug)]
-pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>);
+pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>, bool);
 
 impl ApiProblem {
     pub(crate) fn hide_not_found(self) -> Self {
-        let Self(response, stale_plan, departure) = self;
+        let Self(response, stale_plan, departure, record_refusal) = self;
         let problem = response.into_problem();
         if problem.code.status == 404 {
-            Self::not_found()
+            Self(Self::not_found().0, false, None, record_refusal)
         } else {
-            Self(problem.into(), stale_plan, departure)
+            Self(problem.into(), stale_plan, departure, record_refusal)
         }
+    }
+
+    pub(crate) fn not_found_refusal() -> Self {
+        Self(Self::not_found().0, false, None, true)
+    }
+
+    pub(crate) fn records_refusal(&self) -> bool {
+        self.3
     }
 
     pub(crate) fn is_stale_plan(&self) -> bool {
@@ -268,13 +276,13 @@ impl ApiProblem {
     }
 
     pub(crate) fn retry_smaller_batch(self, batch: &mut u64) -> Result<(), Self> {
-        let Self(response, stale_plan, departure) = self;
+        let Self(response, stale_plan, departure, record_refusal) = self;
         let problem = response.into_problem();
         if *batch > 1 && problem.code.code == server_timeout().code.code {
             *batch /= 2;
             Ok(())
         } else {
-            Err(Self(problem.into(), stale_plan, departure))
+            Err(Self(problem.into(), stale_plan, departure, record_refusal))
         }
     }
 
@@ -284,6 +292,10 @@ impl ApiProblem {
 
     pub(crate) fn into_response_inner(self) -> ProblemResponse {
         self.0
+    }
+
+    pub(crate) fn problem(&self) -> &Problem {
+        self.0.problem()
     }
 
     pub(crate) fn with_departure(mut self, notice: Option<&str>) -> Self {
@@ -329,13 +341,13 @@ impl ApiProblem {
 
 impl From<Problem> for ApiProblem {
     fn from(problem: Problem) -> Self {
-        Self(problem.into(), false, None)
+        Self(problem.into(), false, None, false)
     }
 }
 
 impl From<ProblemResponse> for ApiProblem {
     fn from(problem: ProblemResponse) -> Self {
-        Self(problem, false, None)
+        Self(problem, false, None, false)
     }
 }
 
@@ -440,6 +452,7 @@ impl From<SpaceAccessError> for ApiProblem {
                 problem.into(),
                 matches!(error, SpaceAccessError::StalePlan),
                 None,
+                false,
             );
         }
         match error {
@@ -546,6 +559,7 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::Caller(error) => error.into(),
             SpaceError::Tenant(error) => error.into(),
             SpaceError::Input(error) => error.into(),
+            SpaceError::KeywordTooLong(_) => Self::invalid("q", "invalid", detail),
             SpaceError::InvalidCursor => invalid_cursor().into(),
             SpaceError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             SpaceError::SlugTaken { ref suggestion, .. } => {
@@ -584,6 +598,7 @@ impl From<SpaceMemberError> for ApiProblem {
             SpaceMemberError::ConfirmViewerPreview(preview) => {
                 confirm_member_change(detail, render_member_effects(*preview))
             }
+            SpaceMemberError::KeywordTooLong(_) => Self::invalid("q", "invalid", detail),
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
             SpaceMemberError::InvalidInput {
                 field,
@@ -780,6 +795,7 @@ impl From<KnowledgeError> for ApiProblem {
                 error.message(),
                 preview.words().into_iter().map(PreviewItem::Line).collect(),
             ),
+            KnowledgeError::KeywordTooLong(_) => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),
@@ -852,7 +868,7 @@ impl From<PersonRequestError> for ApiProblem {
                 .unwrap_or_else(|| Self::internal(&error)),
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::AgentFile(error) => error.into(),
-            PersonRequestError::StalePlan => Self(server_timeout().into(), true, None),
+            PersonRequestError::StalePlan => Self(server_timeout().into(), true, None, false),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::Space(error) => error.into(),
@@ -869,11 +885,13 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::AmbiguousKey
             | PersonRequestError::InvalidProposal
             | PersonRequestError::InvalidFilter
+            | PersonRequestError::KeywordTooLong(_)
             | PersonRequestError::EmptyBatch
             | PersonRequestError::InvalidReason(_)
             | PersonRequestError::InvalidHash
             | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
+            PersonRequestError::AlreadyVoided => Self::not_found_refusal(),
             PersonRequestError::NotFound => Self::not_found(),
             PersonRequestError::Problem(problem) => (*problem).into(),
             PersonRequestError::Task(error) => error.into(),
@@ -888,6 +906,7 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
             REQUEST_ALREADY_DECIDED
         }
         PersonRequestError::AlreadyStale(_) => REQUEST_ALREADY_STALE,
+        PersonRequestError::HeldChanged(_) => REQUEST_HELD_CHANGED,
         PersonRequestError::Withdrawn(_) => REQUEST_ALREADY_WITHDRAWN,
         PersonRequestError::NotDecider(_) => REQUEST_NOT_DECIDER,
         PersonRequestError::RelayNotAllowed(_) => REQUEST_RELAY_NOT_ALLOWED,
@@ -936,6 +955,13 @@ const REQUEST_ALREADY_STALE: ErrorCode = ErrorCode {
     code: "request.already_stale",
     status: 409,
     title: "Request already stale",
+    exit_code: 1,
+};
+
+const REQUEST_HELD_CHANGED: ErrorCode = ErrorCode {
+    code: "request.held_changed",
+    status: 409,
+    title: "Held answer changed",
     exit_code: 1,
 };
 
@@ -994,7 +1020,9 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
         PersonRequestError::Validation { field, .. } => (*field, "invalid"),
         PersonRequestError::AmbiguousKey => ("request", "ambiguous"),
         PersonRequestError::InvalidProposal => ("proposal", "invalid"),
-        PersonRequestError::InvalidFilter => ("keyword", "invalid"),
+        PersonRequestError::InvalidFilter | PersonRequestError::KeywordTooLong(_) => {
+            ("keyword", "invalid")
+        }
         PersonRequestError::EmptyBatch => ("proposals", "required"),
         _ => return ApiProblem::internal(&error),
     };

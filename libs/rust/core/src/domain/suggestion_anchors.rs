@@ -106,14 +106,14 @@ pub(super) async fn anchor_records_for_goals(
         })
         .collect();
     let goal_ids: Vec<Uuid> = goals.iter().map(|goal| goal.id).collect();
-    add_goal_check_records(tx, goals, &goal_ids, &mut records).await?;
+    add_goal_check_records((tx, tenant_id), goals, &goal_ids, &mut records).await?;
     add_goal_plan_records(tx, tenant_id, &goal_ids, &mut records).await?;
     add_goal_round_records(tx, &goal_ids, &mut records).await?;
     Ok(records)
 }
 
 async fn add_goal_check_records(
-    tx: &impl ConnectionTrait,
+    (tx, tenant_id): (&impl ConnectionTrait, Uuid),
     goals: &[&space_goal::Model],
     goal_ids: &[Uuid],
     records: &mut HashMap<Uuid, Vec<AnchorRecord>>,
@@ -121,7 +121,7 @@ async fn add_goal_check_records(
     let identities = GoalCheckRepository::builder()
         .connection(tx)
         .build()
-        .for_goals(goal_ids)
+        .for_goals(tenant_id, goal_ids)
         .await?;
     let pairs: Vec<(Uuid, i64)> = goals
         .iter()
@@ -165,7 +165,7 @@ async fn add_goal_plan_records(
     let plans = GoalPlanRepository::builder()
         .connection(tx)
         .build()
-        .for_goals(goal_ids)
+        .for_goals(tenant_id, goal_ids)
         .await?;
     if plans.is_empty() {
         return Ok(());
@@ -185,7 +185,14 @@ async fn add_goal_plan_records(
             })
             .or_insert(plan);
     }
-    add_goal_milestone_records(tx, &plan_ids, &plan_meta, &latest_by_goal, records).await?;
+    add_goal_milestone_records(
+        (tx, tenant_id),
+        &plan_ids,
+        &plan_meta,
+        &latest_by_goal,
+        records,
+    )
+    .await?;
     add_goal_plan_item_records(
         (tx, tenant_id),
         &plan_ids,
@@ -197,7 +204,7 @@ async fn add_goal_plan_records(
 }
 
 async fn add_goal_milestone_records(
-    tx: &impl ConnectionTrait,
+    (tx, tenant_id): (&impl ConnectionTrait, Uuid),
     plan_ids: &[Uuid],
     plan_meta: &HashMap<Uuid, (Uuid, i64)>,
     latest_by_goal: &HashMap<Uuid, &space_goal_plan::Model>,
@@ -206,7 +213,7 @@ async fn add_goal_milestone_records(
     let milestones = GoalPlanMilestoneRepository::builder()
         .connection(tx)
         .build()
-        .for_plans(plan_ids)
+        .for_plans(tenant_id, plan_ids)
         .await?;
     let mut milestone_revs: HashMap<(Uuid, i64), HashSet<i64>> = HashMap::new();
     for m in milestones {

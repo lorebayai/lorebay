@@ -66,6 +66,61 @@ async fn goal_standing_and_period_spend_from_terminal() {
 }
 
 #[tokio::test]
+async fn goal_ask_sponsor_opens_question() {
+    let (server, space, agent) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let path = format!("{}/goals/G-1", space_path(&space));
+    server
+        .json(
+            Method::POST,
+            &format!("{path}/pursue"),
+            json!(null),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let id = find_agent_id(&server, "Task agent").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    let asked = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "goal",
+                "ask-sponsor",
+                "G-1",
+                "--space",
+                &space,
+                "--agent",
+                &id,
+                "--words",
+                "Can we review the release route?",
+                "--json",
+            ],
+        )
+        .await;
+    assert_success(&asked);
+    let question = body(&asked);
+    assert_eq!(question["kind"], "question");
+    assert_eq!(question["target"]["key"], "G-1");
+    assert_eq!(
+        question["words"]["question"],
+        "Can we review the release route?"
+    );
+}
+
+#[tokio::test]
 async fn goal_set_list_and_show_answer_as_the_web_api() {
     let (server, space) = knowledge_context().await;
     let empty = server.run(&["goal", "list", "--space", &space]).await;
@@ -843,11 +898,18 @@ async fn goal_proposal_waits_for_request_approval_before_pursuit() {
         "goal.state_invalid",
     );
     let key = goal["proposed"]["request"]["key"].as_str().unwrap();
-    assert_success(
-        &server
-            .run(&["request", "approve", key, "--space", &space])
-            .await,
-    );
+    let revision = ["request", "revise", key, "--outcome", "Ship v2", "--json"];
+    assert_success(&run_shell(&server, &env, &revision).await);
+    let approval = [
+        "request",
+        "approve",
+        key,
+        "--space",
+        &space,
+        "--due",
+        "2099-12-30",
+    ];
+    assert_success(&server.run(&approval).await);
     assert_proposal_decision_repeats(&server, (&space, key)).await;
     assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
 }
@@ -887,7 +949,16 @@ async fn goal_proposal_can_be_approved_after_space_restore() {
     assert_success(&server.run(&["space", "archive", &space, "--yes"]).await);
     assert_success(&server.run(&["space", "restore", &space]).await);
     let approved = server
-        .run(&["goal", "approve", "G-1", "--space", &space, "--json"])
+        .run(&[
+            "goal",
+            "approve",
+            "G-1",
+            "--space",
+            &space,
+            "--due",
+            "2099-12-30",
+            "--json",
+        ])
         .await;
     assert_success(&approved);
     assert_eq!(body(&approved)["state"], "active");

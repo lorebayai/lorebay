@@ -365,7 +365,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | MarkUnusedAgentSignIn
         | RemovePerson
         | RestoreSpace => ArchiveRule::Through,
-        DeleteSpace | RecordRequestPickup => ArchiveRule::Allowed,
+        DeleteSpace | RecordKeyOutcome | RecordRequestPickup => ArchiveRule::Allowed,
         // The tenant cap governs archived memberships because the effective Owner can restore.
         ChangeSpaceRoleCap => ArchiveRule::Allowed,
         DeleteFile | EraseKnowledge | RemoveComment => ArchiveRule::OwnerOnly,
@@ -665,6 +665,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | OkAgent
         | PassPersonRequest
         | HandOffRequest
+        | RecordKeyOutcome
         | RecordRequestPickup
         | MarkRequestOpened
         | CreateStepUp

@@ -2,7 +2,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Que
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::insert_batched;
+use super::{RESULT_BATCH, insert_batched, unique_uuids};
 use crate::entity::space_goal_plan_milestone::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -24,15 +24,19 @@ impl<C: ConnectionTrait> GoalPlanMilestoneRepository<'_, C> {
             .await
     }
 
-    pub async fn for_plans(&self, plan_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        let plan_ids = super::unique_uuids(plan_ids);
-        if plan_ids.is_empty() {
-            return Ok(Vec::new());
+    pub async fn for_plans(&self, tenant: Uuid, plan_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in unique_uuids(plan_ids).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::PlanId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::PlanId)
+                    .order_by_asc(Column::Position)
+                    .all(self.connection)
+                    .await?,
+            );
         }
-        Entity::find()
-            .filter(Column::PlanId.is_in(plan_ids))
-            .order_by_asc(Column::Position)
-            .all(self.connection)
-            .await
+        Ok(rows)
     }
 }

@@ -22,6 +22,7 @@ pub(super) async fn erase_declined(f: &Fixture, id: &str) {
                 SPACE,
                 request,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: id.into(),
                     changes: None,
                     rationale: Some("Private rationale".into()),

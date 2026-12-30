@@ -61,6 +61,19 @@ impl<C: ConnectionTrait> GoalTermsRepository<'_, C> {
 }
 
 impl<C: ConnectionTrait> GoalTermsRepository<'_, C> {
+    pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(super::unique_uuids(goals)))
+            .order_by_asc(Column::GoalId)
+            .order_by_asc(Column::Version)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn history_through(
         &self,
         tenant: Uuid,

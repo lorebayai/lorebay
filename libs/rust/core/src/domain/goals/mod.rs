@@ -34,6 +34,7 @@ pub(crate) use departure::{
     goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals, preview_passing_goals_with_targets,
 };
+pub use edit_review::{EditReview, GoalEditReviewInput, GoalEdits, review_goal_edits};
 pub use findings::{
     GoalFileCommit, add_finding, goal_check_id, read_finding, read_finding_or_store,
     start_finding_file,
@@ -61,7 +62,9 @@ pub use propose::{
     TextInputPart, propose_goal,
 };
 pub(crate) use propose_change::authorize_change_proposal_repeat;
-pub use propose_change::{ProposedGoalChange, ProposedGoalCheckChange, propose_goal_change};
+pub use propose_change::{
+    ProposedGoalChange, ProposedGoalCheckChange, ProposedGoalFields, propose_goal_change,
+};
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
@@ -86,6 +89,7 @@ pub use write::set_goal;
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries_with_updates;
+pub(in crate::domain) use revise::revise as revise_goal_request;
 
 mod bearings;
 mod block;
@@ -106,6 +110,7 @@ mod decide;
 mod departure;
 mod difference;
 mod draft_serde;
+mod edit_review;
 mod findings;
 mod finish;
 mod health;
@@ -127,6 +132,7 @@ mod pursuit;
 mod read;
 mod requests;
 mod reversing;
+mod revise;
 mod rounds;
 mod standing_reads;
 pub use standing_reads::{GoalStanding, GoalStandingPeriod};
@@ -138,6 +144,7 @@ mod update_reads;
 mod verifying;
 mod words;
 pub(in crate::domain) use update_reads::{load as load_goal_updates, missed_update_notes};
+pub(in crate::domain) use words::collect_text_ids;
 mod update_notice;
 mod update_types;
 mod updates;
@@ -175,7 +182,7 @@ pub struct GoalText {
 pub struct GoalBudget {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The human-readable statement accompanying this record.
     pub words: GoalText,
@@ -187,7 +194,7 @@ pub struct GoalBudget {
 pub struct GoalTarget {
     /// The current display name, or the name of the measured quantity.
     pub name: String,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// Whether a measurement passes at or above, or at or below, the target.
     pub direction: GoalDirection,
@@ -245,7 +252,7 @@ pub struct GoalRelayed {
 pub struct GoalTerms {
     /// The terms version, numbered from one.
     pub version: i64,
-    /// The outcome the person wants to achieve, at most 2,000 characters.
+    /// The outcome the person wants to achieve, at most 2,000 characters by default; a server may set another.
     pub outcome: GoalText,
     /// Limits on how to pursue the outcome, or null when omitted.
     #[schema(required = true)]
@@ -373,10 +380,10 @@ pub struct NewFinding {
     /// A measurement, on a target check.
     #[builder(default = None)]
     pub reading: Option<NewGoalReading>,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     #[builder(default = None)]
     pub evidence: Option<String>,
-    /// At most 2,000 characters, from a person only.
+    /// From a person only; at most 2,000 characters by default, and a server may set another.
     #[builder(default = None)]
     pub note: Option<String>,
     /// The terms version the author read; required from a person.
@@ -392,7 +399,7 @@ pub struct NewGoalReading {
     /// A finite number.
     #[builder(default = None)]
     pub value: Option<f64>,
-    /// The check's unit, at most 32 characters; nothing is converted.
+    /// The check's unit, at most 32 characters by default; a server may set another; nothing is converted.
     #[builder(default = None)]
     pub unit: Option<String>,
 }
@@ -427,7 +434,7 @@ pub struct NewRound {
     #[builder(default = None)]
     #[serde(default)]
     pub spend: Option<SpendInput>,
-    /// One line on what this round did, at most 200 characters.
+    /// One line on what this round did, at most 200 characters by default; a server may set another.
     pub headline: String,
     /// Optional one-line read-back of the goal's plan after a handover.
     #[builder(default = None)]
@@ -473,7 +480,7 @@ pub struct NewRoundReadBack {
 pub struct NewRoundFound {
     /// What was found.
     pub words: String,
-    /// Optional `http` or `https` link of at most 2,048 bytes.
+    /// Optional `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     #[builder(default = None)]
     #[serde(default)]
     pub evidence_link: Option<String>,
@@ -567,7 +574,7 @@ pub struct NewPlanItem {
     #[builder(default = None)]
     #[serde(default)]
     pub title: Option<String>,
-    /// One-line brief, at most 4,000 characters.
+    /// One-line brief, at most 4,000 characters by default; a server may set another.
     #[builder(default = None)]
     #[serde(default)]
     pub brief: Option<String>,
@@ -782,7 +789,7 @@ pub struct GoalFindingSource {
 pub struct GoalReading {
     /// The finite measured number in the accompanying unit.
     pub value: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// Whether this reading meets the check's target.
     pub meets_target: bool,
@@ -1010,7 +1017,7 @@ pub struct GoalSpend {
 pub struct GoalAmount {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
 }
 
@@ -1020,7 +1027,7 @@ pub struct GoalAmount {
 pub struct GoalSpendWords {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The human-readable statement accompanying this record.
     pub words: String,
@@ -1036,7 +1043,7 @@ pub struct GoalSpendFigure {
     pub by: PersonRef,
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The basis on which this figure was reported.
     pub basis: String,
@@ -1064,7 +1071,7 @@ pub struct GoalStoppedSpend {
 pub struct GoalLastSpend {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// When this spending figure applies, in RFC 3339 UTC.
     pub as_of: ApiTime,
@@ -1157,6 +1164,7 @@ pub struct GoalPassedOn {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalProposed {
+    pub versions: Vec<i64>,
     pub by: GoalProposedBy,
     pub at: ApiTime,
     pub words: String,
@@ -1185,7 +1193,7 @@ pub struct Goal {
     pub short_link: String,
     /// The containing space, with its current slug.
     pub space: GoalSpace,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The lifecycle or evidence state of this record.
     pub state: GoalState,
@@ -1251,7 +1259,7 @@ pub struct GoalSummary {
     pub short_link: String,
     /// The containing space, with its current slug.
     pub space: GoalSpace,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The lifecycle or evidence state of this record.
     pub state: GoalState,
@@ -1333,7 +1341,7 @@ pub struct GoalWorkQuestion {
     pub id: Uuid,
     /// The request's R key.
     pub key: String,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The request's short link; null where short links aren't released.
     pub short_link: Option<String>,
@@ -1350,7 +1358,7 @@ pub struct GoalWorkResult {
     /// The task's short link.
     #[schema(required = true)]
     pub short_link: Option<String>,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The result's review state.
     pub review: String,
@@ -1404,9 +1412,9 @@ pub struct NewGoal {
     /// A repeating day, week, two_weeks or month; the deadline must then be empty.
     #[builder(default = None)]
     pub period: Option<String>,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
-    /// The outcome the person wants to achieve, at most 2,000 characters.
+    /// The outcome the person wants to achieve, at most 2,000 characters by default; a server may set another.
     pub outcome: String,
     /// Limits on how to pursue the outcome, or null when omitted.
     #[schema(required = true)]
@@ -1452,10 +1460,11 @@ pub struct NewGoalCheck {
 /// A measured target in the requested unit.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalTarget {
     /// The current display name, or the name of the measured quantity.
     pub name: String,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// Whether a measurement passes at or above, or at or below, the target.
     pub direction: GoalDirection,
@@ -1471,10 +1480,11 @@ pub struct NewGoalTarget {
 /// A budget amount and optional words.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalBudget {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The human-readable statement accompanying this record.
     #[schema(required = true)]
@@ -1482,8 +1492,9 @@ pub struct NewGoalBudget {
 }
 
 /// Words for a gate and its deciding person.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalGate {
     /// The words describing what this check or gate requires.
     pub wording: String,
@@ -1899,15 +1910,20 @@ pub struct GoalChanges {
 }
 
 /// An edit to a current check, or a new check without a reference.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalCheckChange {
     /// A current check key or ID; omission adds a check.
     pub check: Option<String>,
     /// The replacement check words.
     pub wording: Option<String>,
     /// Omission preserves evidence wording; inner None clears it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "lorebay_http::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub evidence_needed: Option<Option<String>>,
     /// The replacement evaluation kind.
     pub kind: Option<GoalCheckKind>,
@@ -1918,8 +1934,9 @@ pub struct GoalCheckChange {
 }
 
 /// Gate changes resolved against the current terms before applying them.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateChanges {
     /// A gate to append.
     pub add: Option<NewGoalGate>,
@@ -1930,8 +1947,9 @@ pub struct GoalGateChanges {
 }
 
 /// An edit to one current ask-first gate.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateEdit {
     /// The gate ID or current one-based position.
     pub gate: String,
@@ -1945,7 +1963,7 @@ pub struct GoalGateEdit {
 #[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalDrop {
-    /// A one-line reason of at most 2,000 characters.
+    /// A one-line reason of at most 2,000 characters by default; a server may set another.
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,
@@ -2082,4 +2100,17 @@ fn drop_preview_msg(goal: &str) -> Message {
         "core-validation-failed-goal-drop-preview",
         goal = MessageValue::Text(goal.into())
     )
+}
+
+impl GoalChanges {
+    pub(super) fn has_changes(&self) -> bool {
+        self.title.is_some()
+            || self.outcome.is_some()
+            || self.constraints.is_some()
+            || self.due.is_some()
+            || self.cadence.is_some()
+            || self.budget.is_some()
+            || !self.checks.is_empty()
+            || !self.remove.is_empty()
+    }
 }

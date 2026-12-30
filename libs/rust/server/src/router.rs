@@ -18,7 +18,8 @@ use lorebay_core::{
 use lorebay_http::{
     AdmissionCount, Config, HttpSettings, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse,
     admit_requests, apply_deadlines, apply_limits, apply_listener, apply_problems,
-    count_open_answers, omit_exit_codes, openapi_route, without_exit_codes,
+    count_open_answers, mark_route, observe_requests, omit_exit_codes, openapi_route,
+    without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_messages::message;
@@ -69,22 +70,28 @@ impl Routers {
         let internal = internal_routes(&state, host_routes);
         Self {
             public: private_headers(problems(
-                finish(answers(public, ListenerKind::Public), ready.clone()),
+                finish(
+                    observe_requests(answers(public, ListenerKind::Public), ListenerKind::Public),
+                    ready.clone(),
+                ),
                 &state,
             )),
             internal: private_headers(problems(
                 finish(
-                    answers(
-                        listener(
-                            application(if roles.contains(&ProcessRole::Serve) {
-                                internal
-                            } else {
-                                Router::new()
-                            }),
+                    observe_requests(
+                        answers(
+                            listener(
+                                application(if roles.contains(&ProcessRole::Serve) {
+                                    internal
+                                } else {
+                                    Router::new()
+                                }),
+                                ListenerKind::Internal,
+                                http,
+                                None,
+                                Some(&requests),
+                            ),
                             ListenerKind::Internal,
-                            http,
-                            None,
-                            Some(&requests),
                         ),
                         ListenerKind::Internal,
                     ),
@@ -506,7 +513,10 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut bounded = lorebay_auth::routes()
-        .merge(gate_entry_comments(lorebay_web_api::routes(), state))
+        .merge(gate_entry_comments(
+            lorebay_web_api::routes(&state.request_sizes),
+            state,
+        ))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
         .merge(server_account_routes(state))
@@ -549,7 +559,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     // These set limits of their own, which the server's must not also bound.
-    let mut own_limits = gate_trim(file_routes(state), state);
+    let mut own_limits = gate_trim(file_routes(state, &state.request_sizes), state);
     if listener == Listener::Internal {
         bounded = bounded.merge(internal_web_api_routes(state));
         own_limits = own_limits.merge(live_api_routes(state));
@@ -621,7 +631,7 @@ fn server_account_routes(state: &AppState) -> Router<AppState> {
 
 fn space_page_api_routes(state: &AppState) -> Router<AppState> {
     gate(
-        lorebay_web_api::comment_routes(),
+        lorebay_web_api::comment_routes(&state.request_sizes),
         state,
         Surface("comments"),
         Some(WEB_API_SURFACE),
@@ -673,7 +683,10 @@ fn oauth(state: &AppState) -> Router<AppState> {
 fn transport(state: &AppState) -> Router<AppState> {
     apply_deadlines(
         gate(
-            lorebay_mcp::transport_routes(),
+            lorebay_http::apply_body_limit(
+                lorebay_mcp::transport_routes(),
+                state.request_sizes.mcp,
+            ),
             state,
             MCP_SURFACE,
             Some(MCP_SURFACE),
@@ -751,7 +764,7 @@ fn listener(
         ),
         None => router,
     };
-    public_web(router, proxy)
+    mark_route(public_web(router, proxy))
 }
 
 fn problems(router: Router, state: &AppState) -> Router {
@@ -949,12 +962,17 @@ fn identity_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn render_routes(state: &AppState, http: (&Config, &HttpSettings)) -> Router {
     problems(
-        listener(
-            application(without_exit_codes(render_source_routes(state)).with_state(state.clone())),
+        observe_requests(
+            listener(
+                application(
+                    without_exit_codes(render_source_routes(state)).with_state(state.clone()),
+                ),
+                ListenerKind::Render,
+                http,
+                None,
+                None,
+            ),
             ListenerKind::Render,
-            http,
-            None,
-            None,
         ),
         state,
     )

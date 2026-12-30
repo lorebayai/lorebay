@@ -1113,7 +1113,7 @@ Conflict: `--content` cannot be combined with `--content-file`.
 
 ### `lorebay knowledge erase`
 
-Erase an entry or a decided proposal's text for good, as the space's Owner
+Erase an entry, one version, or a decided proposal's text for good, as the space's Owner
 
 Usage: `lorebay knowledge erase [OPTIONS] [ENTRY]`
 
@@ -1123,6 +1123,7 @@ Requirements: requires exactly one of `<ENTRY>` or `--proposal`.
 | --- | --- | --- |
 | `[ENTRY]` | No | Entry path, key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the entry |
+| `--version <VERSION>` | No | Version to erase |
 | `--proposal <PROPOSAL>` | No | Decided proposal ID or request reference |
 | `--name <NAME>` | No | Entry's exact name |
 | `--yes` | No | Erase without prompting |
@@ -2421,6 +2422,24 @@ Usage: `lorebayd allowlist remove [OPTIONS] <ADDRESS>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ADDRESS>` | Yes |  |
+
+### `lorebayd message`
+
+Send a plain-text message to this server's verified accounts
+
+#### `lorebayd message send`
+
+Preview the recipient count, or confirm it to send or resume the same message
+
+Usage: `lorebayd message send [OPTIONS] --subject <SUBJECT> --body <BODY> --by <BY> --reason <REASON>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--subject <SUBJECT>` | Yes | One-line subject, with no control characters |
+| `--body <BODY>` | Yes | UTF-8 plain-text file, read once, limited by operator.body_limit |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the message is being sent; never include an address or anyone's content |
+| `--confirm <CONFIRM>` | No | Confirm the displayed recipient count; the same subject and text resume their fixed audience |
 
 ### `lorebayd restore`
 

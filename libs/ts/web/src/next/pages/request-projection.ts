@@ -48,12 +48,14 @@ export type RequestWriteTarget = {
 };
 
 export type FocusedRequestHold = {
+  id: string;
   optionId: string;
   optionLabel: string;
   remainingMs: number;
 };
 
 export type FocusedRequestNotMeHold = {
+  id: string;
   decisionId: string;
   remainingMs: number;
 };
@@ -458,6 +460,7 @@ function buildResolvedState(
     target?.operation === "not_me_request" &&
     target.state === "held"
       ? {
+          id: target.hold.id,
           decisionId: target.decision,
           remainingMs: Math.max(
             0,
@@ -729,6 +732,7 @@ export function projectFocusedRequest(
       Date.parse(req.hold.deadline) - Date.parse(req.hold.server_time),
     );
     hold = {
+      id: req.hold.id,
       optionId: req.hold.option.id,
       optionLabel: req.hold.option.label,
       remainingMs,

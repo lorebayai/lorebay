@@ -2031,7 +2031,7 @@ async fn load_plan_revision_targets(
     let all_plans = GoalPlanRepository::builder()
         .connection(tx)
         .build()
-        .for_goals(&goal_ids)
+        .for_goals(tenant_id, &goal_ids)
         .await?;
     let all_plan_ids: Vec<Uuid> = all_plans.iter().map(|p| p.id).collect();
     let all_items = GoalPlanItemRepository::builder()

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, Written, first_id, record_id, recorded, value, write_once};
-use crate::arguments::{id_only, task_id_only};
+use crate::arguments::{goal_field_ids, id_only, task_id_only};
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -539,8 +539,14 @@ async fn write_goal(
                 ..
             } = &error
             {
-                lorebay_core::record_step_up_opener(state, caller, *request_id, Some(tool_name))
-                    .await?;
+                lorebay_core::record_step_up_opener(
+                    state,
+                    caller,
+                    *request_id,
+                    Some(tool_name),
+                    None,
+                )
+                .await?;
             }
             return Err(error.into());
         }
@@ -712,12 +718,7 @@ pub(super) async fn propose_change(
     args: &Arguments,
 ) -> Result<Value, ToolError> {
     let mut input = args.ask_input::<lorebay_core::ProposedGoalChange>()?;
-    for check in &mut input.checks {
-        check.decider = check.decider.take().map(id_only);
-    }
-    if let Some(gate) = &mut input.gate {
-        gate.person = id_only(take(&mut gate.person));
-    }
+    goal_field_ids(&mut input.fields);
     write_goal(
         state,
         caller,

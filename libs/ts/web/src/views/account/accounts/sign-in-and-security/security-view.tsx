@@ -12,8 +12,6 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
-import { Link } from "@lorebay/ui/link";
-import { ProviderMark } from "@lorebay/ui/provider-mark";
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { Monitor, Smartphone } from "lucide-react";
@@ -50,7 +48,6 @@ export type SecurityViewProps = AccountPageProps & {
   requiredBy?: string;
   affectedOrganizations?: readonly string[];
   tokenCount: number;
-  showSecurityEmails?: boolean;
   dialog?: SecurityDialog;
   feedback?: string;
   section?: "sessions" | "two-step";
@@ -151,7 +148,6 @@ function SignInMethodRow({
       data-phone={phone || undefined}
       data-has-reason={blockedReason ? "" : undefined}
       label={label}
-      leading={<ProviderMark method={method} decorative />}
       value={reading}
       variant="sign-in"
       stackValue={phone}
@@ -173,7 +169,6 @@ export function SecurityView({
   requiredBy,
   affectedOrganizations = [],
   tokenCount,
-  showSecurityEmails = true,
   dialog,
   feedback,
   section,
@@ -255,7 +250,7 @@ export function SecurityView({
             <SettingsRows>
               <SettingsRow
                 variant="sign-in"
-                label={t("web.account.security.twoStep.authenticatorApp")}
+                label={t("web.account.security.twoStep.heading")}
                 value={
                   authenticator ? (
                     <span className={styles.onState}>
@@ -340,7 +335,7 @@ export function SecurityView({
         const ways =
           methodRows || twoStepRows ? (
             <SettingsTray>
-              {required ? (
+              {required || phone ? (
                 <>
                   {twoStepRows}
                   {methodRows}
@@ -481,49 +476,16 @@ export function SecurityView({
                 })}
               </SettingsRows>
               {otherLiveBrowsers.length > 0 && (
-                <div
-                  className={styles.sessionsFoot}
-                  data-phone={phone || undefined}
-                >
-                  <Button
-                    className={phone ? styles.sessionsFootAction : undefined}
-                    variant="secondary"
-                    size={phone ? "touch" : "page-action"}
+                <div className={styles.sessionsActionRow}>
+                  <button
+                    type="button"
+                    className={styles.sessionsAction}
                     onClick={() => {
                       openChange({ kind: "sign-out" });
                     }}
                   >
                     {t("web.account.security.sessions.signOutEverywhereMore")}
-                  </Button>
-                  <p>
-                    {t("web.account.security.sessions.everyOtherBrowser", {
-                      count: tokenCount,
-                    })}
-                  </p>
-                  <p>
-                    {t("web.account.security.sessions.agentsStayConnected")}
-                    {agentsHref && (
-                      <>
-                        {" "}
-                        <Link
-                          href={agentsHref}
-                          onClick={(event) => {
-                            if (
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              event.shiftKey ||
-                              event.altKey
-                            )
-                              return;
-                            event.preventDefault();
-                            page.frame.onNavigate(agentsHref);
-                          }}
-                        >
-                          {t("web.account.security.sessions.myAgents")}
-                        </Link>
-                      </>
-                    )}
-                  </p>
+                  </button>
                 </div>
               )}
             </SettingsTray>
@@ -556,11 +518,6 @@ export function SecurityView({
                 {ways}
                 {where}
               </>
-            )}
-            {showSecurityEmails && (
-              <p className={styles.securityEmails}>
-                {t("web.account.security.securityEmails")}
-              </p>
             )}
             <ConfirmDialogPresence
               selection={activeDialog}
@@ -599,6 +556,8 @@ export function SecurityView({
                       phone={phone}
                       tokenCount={tokenCount}
                       organizations={affectedOrganizations}
+                      agentsHref={agentsHref}
+                      onNavigate={page.frame.onNavigate}
                       onClose={onClose}
                       onQrOpenChange={(open) => {
                         if (allowed) onQrOpenChange(open);
