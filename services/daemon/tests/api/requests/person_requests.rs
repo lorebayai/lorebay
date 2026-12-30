@@ -23,7 +23,7 @@ mod people_controls;
 mod relays;
 mod revisions;
 mod step_ups;
-pub(crate) use step_ups::web_post_with;
+pub(crate) use step_ups::{create_session_with_link, link_token, web_post_with};
 mod waiting;
 
 #[tokio::test]
