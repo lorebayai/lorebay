@@ -118,12 +118,6 @@ pub(super) async fn run(
             ..
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
-        PersonRequestCommand::NotMe {
-            space,
-            person_request,
-            decision,
-            yes,
-        } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         other => run_rest(other, store, mode).await,
     }
 }
@@ -134,6 +128,12 @@ async fn run_rest(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::NotMe {
+            space,
+            person_request,
+            decision,
+            yes,
+        } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         PersonRequestCommand::Confirm {
             space,
             person_request,

@@ -247,11 +247,7 @@ pub(crate) async fn pass_ineligible_requests(
     take_back_lost_holds(write, &mut pending, person, (&rosters, &rule_requests)).await?;
     let approvals = join_approvals(write.transaction(), pending.iter()).await?;
     let goal_owners = proposal_goal_owners(write.transaction(), &pending).await?;
-    let mut holds = RequestHoldRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .active_for_requests(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
-        .await?;
+    let mut holds = active_holds(write.transaction(), &pending).await?;
     let accounts = pick_holder_accounts(write, require_stored_id(tenant)?, &holds).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     let affected_goals = pending.clone();
@@ -298,6 +294,18 @@ pub(crate) async fn pass_ineligible_requests(
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
     end_lost_keeping(write, tenant, spaces, person).await?;
     super::goals::refresh_request_goals(write, &affected_goals).await
+}
+
+async fn active_holds(
+    transaction: &DatabaseTransaction,
+    pending: &[space_person_request::Model],
+) -> anyhow::Result<BTreeMap<Uuid, space_request_hold::Model>> {
+    let ids: Vec<_> = pending.iter().map(|row| row.id).collect();
+    Ok(RequestHoldRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_for_requests(&ids)
+        .await?)
 }
 
 fn returned_offer(
