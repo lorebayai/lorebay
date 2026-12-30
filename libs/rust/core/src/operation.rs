@@ -176,6 +176,7 @@ pub struct PersonSignInLookup {
     pub channel: Option<crate::ActorChannel>,
 }
 
+/// Acting caller supplied by the Host (`org_role` is `None` for Personal namespaces; `agent` carries an `AgentIdentity` stable across connections).
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
@@ -1222,6 +1223,7 @@ impl LibraryState {
             .await
     }
 
+    /// Runs one Core write operation in a transaction and forwards its write records to `EventLog`.
     pub async fn run_write<T, E: From<anyhow::Error>>(
         &self,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,

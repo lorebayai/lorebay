@@ -122,7 +122,7 @@ alone changes nothing:
 | `capacity.requests_at_once` | `512` | `4` to `10000` | Concurrent requests answered per process before streaming begins. |
 | `capacity.database_connections` | `10` | `1` to `1000` (`1` on SQLite) | Database connection pool size (`1` on SQLite, which refuses any other value). |
 | `capacity.request_timeout` | `30s` | `1s` to `10m` | Time to answer a call once its body has arrived. |
-| `capacity.previews_at_once` | `4` | `1` to `64` | Concurrent previews or scans run by one process. |
+| `capacity.previews_at_once` | `4` | `1` to `64` | Concurrent previews or scans run by one process (allow ~200 MB for JSON parsing and ~100 MB for text per slot: ~800 MB at 4, ~12.8 GB at 64). |
 | `texts.title` | `200` | `20` to `1000` | Maximum characters for task, goal and checkpoint titles and milestone names. |
 | `texts.note` | `20000` | `20` to `100000` | Maximum characters for task notes. |
 | `texts.knowledge_entry` | `50000` | `20` to `100000` | Maximum characters in a Knowledge entry. |
