@@ -279,7 +279,9 @@ function RosterRow({
       ? record.line
         ? t("web.agents.myAgents.lastRead", { line: record.line })
         : t("web.agents.myAgents.nothingReadYet")
-      : (record.task?.title ?? record.line);
+      : record.status === "Waiting on you"
+        ? (record.task?.title ?? record.line)
+        : record.line || record.task?.title;
   const statusLabel = record.statusLabel ?? record.status;
   const connectionNote =
     record.connection !== "live" ||

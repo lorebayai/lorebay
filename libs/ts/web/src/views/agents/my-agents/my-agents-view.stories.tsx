@@ -598,9 +598,10 @@ export const HeldAnswerDeparture: Story = {
     await userEvent.click(
       await dialog.findByRole("button", { name: /Lead with what’s new/u }),
     );
-    await expect(
-      await dialog.findByRole("button", { name: "Undo" }),
-    ).toBeVisible();
+    const undo = await dialog.findByRole("button", { name: "Undo" });
+    await waitFor(async () => {
+      await expect(undo).toBeVisible();
+    });
     await expect(
       canvas.getByLabelText("Accepted answer binding"),
     ).toHaveTextContent(expectedAnswer);
@@ -609,18 +610,25 @@ export const HeldAnswerDeparture: Story = {
     ).toHaveTextContent(/^1$/u);
     const originalDeadline = deadline.textContent;
     await expect(originalDeadline).toMatch(/^\d+$/u);
+    await userEvent.keyboard("{Escape}");
     await userEvent.click(
       canvas.getByRole("button", { name: "Leave My agents" }),
     );
-    await expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+    await waitFor(async () => {
+      await expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
     await userEvent.click(
       canvas.getByRole("button", { name: "Return to My agents" }),
     );
     const reopenedDialog = within(await page.findByRole("dialog"));
-    await expect(
-      await reopenedDialog.findByRole("button", { name: "Undo" }),
-    ).toBeVisible();
+    const reopenedUndo = await reopenedDialog.findByRole("button", {
+      name: "Undo",
+    });
+    await waitFor(async () => {
+      await expect(reopenedUndo).toBeVisible();
+    });
     await expect(deadline).toHaveTextContent(originalDeadline);
+    await userEvent.keyboard("{Escape}");
     await userEvent.click(
       canvas.getByRole("button", { name: "Leave My agents" }),
     );
