@@ -3,11 +3,12 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
-    GoalHealthValue, GoalHistoryInput, GoalStandingInput, LibraryState, NewFinding, NewGoalBudget,
-    NewPlanItem, NewPlanRevision, PersonRequestTarget, SpendInput, TaskEnding, TaskFailureInput,
-    TaskFinishInput, TaskReason, TaskSettings, TaskTarget, add_finding, add_spend_report,
-    answer_goal, block_goal, change_goal, claim_task, confirm_goal, finish_task, get_goal_history,
-    make_goal_standing, revise_plan, set_goal, withdraw_person_request,
+    GoalHealthValue, GoalHistoryInput, GoalOutlineInput, GoalStandingInput, LibraryState,
+    NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PersonRequestTarget, SpendInput,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings, TaskTarget,
+    add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task, confirm_goal,
+    finish_task, get_goal_history, get_goal_outline, make_goal_standing, revise_plan, set_goal,
+    withdraw_person_request,
 };
 
 use super::findings::{fail, pass};
@@ -142,6 +143,48 @@ async fn standing_period_in_grace_ignores_next_periods_pass() {
         assert_eq!(ended.heading.ended_at, Some(ended.heading.due_at));
         assert!(ended.events.iter().any(|e| e.kind == "update"));
         assert!(ended.events.iter().any(|e| e.kind == "period_ended"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_closed_chapter_checks_ignore_earlier_period_findings() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, pass()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        assert_eq!(
+            read(&state, &f.person, "G-1").await.terms.checks[0].state,
+            "not_checked"
+        );
+        clock.advance(DAY);
+        let outline = get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        let first = outline
+            .chapters
+            .iter()
+            .find(|c| c.heading.number == 1)
+            .unwrap();
+        assert_eq!(first.checks[0].state, "passed");
+        let second = outline
+            .chapters
+            .iter()
+            .find(|c| c.heading.number == 2)
+            .unwrap();
+        assert_eq!(second.heading.state, "closed");
+        assert_eq!(second.checks[0].state, "not_checked");
+        assert!(second.checks[0].findings.is_empty());
     })
     .await;
 }

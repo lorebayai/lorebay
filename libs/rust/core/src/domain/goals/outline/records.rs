@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
+use chrono::{DateTime, FixedOffset};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -74,7 +75,14 @@ impl Checks {
     fn board_at(&self, chapter: &Chapter, records: &Records, version: i64, shown: usize) -> Board {
         chapter.end.map_or_else(
             || self.board.clone(),
-            |end| self.board.at(&records.findings, end, version, shown),
+            |end| {
+                self.board.at(
+                    &records.findings,
+                    (standing_start(chapter, records), end),
+                    version,
+                    shown,
+                )
+            },
         )
     }
 
@@ -154,6 +162,22 @@ pub(super) async fn load(
         )?;
     }
     Ok((objects, headings))
+}
+
+fn standing_start(chapter: &Chapter, records: &Records) -> Option<DateTime<FixedOffset>> {
+    let period = chapter.periods.first()?;
+    records
+        .terms
+        .iter()
+        .any(|terms| {
+            terms.period.is_some()
+                && if terms.version == 1 {
+                    period.starts_at >= terms.made_at
+                } else {
+                    period.starts_at > terms.made_at
+                }
+        })
+        .then_some(period.starts_at)
 }
 
 fn chapter_objects(

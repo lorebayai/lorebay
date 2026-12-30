@@ -135,14 +135,18 @@ impl Board {
     pub(super) fn at(
         &self,
         rows: &[space_goal_finding::Model],
-        at: DateTime<FixedOffset>,
+        (from, at): (Option<DateTime<FixedOffset>>, DateTime<FixedOffset>),
         version: i64,
         shown: usize,
     ) -> Self {
         let mut board = self.clone();
         let rows = rows
             .iter()
-            .filter(|r| r.created_at <= at && r.wording_version <= version)
+            .filter(|r| {
+                from.is_none_or(|from| r.created_at >= from)
+                    && r.created_at <= at
+                    && r.wording_version <= version
+            })
             .cloned()
             .collect::<Vec<_>>();
         let mut latest = HashMap::new();
