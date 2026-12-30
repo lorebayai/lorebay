@@ -3,6 +3,7 @@ import { getLocale } from "next-intl/server";
 import type { ReactNode } from "react";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
+import { routePath } from "../../routes";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
 import { slotContext } from "../../slots";
@@ -83,9 +84,14 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
     );
   }
   if (!hostedSignUpLink(kind.data, discovery)) {
+    const profileHref = releasedEntryAddress("settings_profile", released);
     const continueHref = access.viewer
-      ? releasedEntryAddress("settings_profile", released)
-      : signInHref;
+      ? profileHref
+      : releasedEntryAddress(
+          "sign_in",
+          released,
+          profileHref ? routePath("settings_profile") : undefined,
+        );
     return wrap(
       <AuthConfirmClient
         action={confirmAuthAction.bind(null, link)}

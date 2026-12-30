@@ -428,8 +428,10 @@ export function EmailChangeConfirmedView({
   continueHref,
 }: EmailChangeConfirmedViewProps = {}) {
   const t = useTranslations();
+  const showContinue = Boolean(!confirmBoth && continueHref);
   return (
     <AccountFocused
+      pinPhoneActions={showContinue}
       title={t(
         confirmBoth
           ? "web.account.emailLink.confirmEmailChangeTitle"
