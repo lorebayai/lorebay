@@ -133,6 +133,7 @@ use crate::{
     person_requests::dismiss,
     knowledge::list,
     knowledge::health,
+    knowledge::reads,
     knowledge::create,
     knowledge::not_me,
     knowledge::move_entry,
