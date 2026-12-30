@@ -573,6 +573,7 @@ export function FilesListView(props: FilesListViewProps) {
     if (clear) props.onSearchChange("");
   }
 
+  const showDisplay = Boolean(props.display && props.empty?.kind !== "query");
   const filterAndDisplay = (
     <>
       {props.showFilterControl && props.taskChoices && props.onSelectTask && (
@@ -583,7 +584,7 @@ export function FilesListView(props: FilesListViewProps) {
           phone={props.phone}
         />
       )}
-      {props.display && (
+      {showDisplay && props.display && (
         <DisplayControl display={props.display} phone={props.phone} />
       )}
     </>
@@ -593,7 +594,7 @@ export function FilesListView(props: FilesListViewProps) {
     <div className={css.page}>
       {props.phone &&
         !hideHeading &&
-        (props.display || props.showSearchControl || hasPhoneFilter) && (
+        (showDisplay || props.showSearchControl || hasPhoneFilter) && (
           <>
             <PhoneHeaderEnd>
               <Menu presentation="sheet">
@@ -625,7 +626,7 @@ export function FilesListView(props: FilesListViewProps) {
                       {t("web.files.filesPage.filter")}
                     </MenuItem>
                   )}
-                  {props.display && (
+                  {showDisplay && (
                     <MenuItem
                       onSelect={() => {
                         setPhoneDisplayOpen(true);
@@ -637,7 +638,7 @@ export function FilesListView(props: FilesListViewProps) {
                 </MenuContent>
               </Menu>
             </PhoneHeaderEnd>
-            {props.display && (
+            {showDisplay && props.display && (
               <DisplayMenu
                 {...props.display}
                 presentation="sheet"
@@ -728,7 +729,7 @@ export function FilesListView(props: FilesListViewProps) {
                 phone={false}
               />
             )}
-          {!props.phone && props.display && (
+          {!props.phone && showDisplay && props.display && (
             <div className={css.toolbarEnd}>
               <DisplayControl display={props.display} phone={false} />
             </div>
@@ -779,7 +780,13 @@ export function FilesListView(props: FilesListViewProps) {
           <EmptyState
             role={props.empty.kind === "error" ? "alert" : "status"}
             reason="seal"
-            sealPose={props.empty.kind === "error" ? "error" : "empty"}
+            sealPose={
+              props.empty.kind === "error"
+                ? "error"
+                : props.empty.kind === "query"
+                  ? "not-found"
+                  : "empty"
+            }
             title={
               props.empty.kind === "space"
                 ? t("web.files.filesPage.emptyTitle")
@@ -808,7 +815,9 @@ export function FilesListView(props: FilesListViewProps) {
               props.empty.actionLabel &&
               (props.empty.actionHref || props.empty.onAction) ? (
                 <Button
-                  variant="primary"
+                  variant={
+                    props.empty.kind === "query" ? "secondary" : "primary"
+                  }
                   size="lg"
                   render={
                     props.empty.actionHref ? (

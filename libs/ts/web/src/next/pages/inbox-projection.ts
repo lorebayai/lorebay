@@ -39,6 +39,7 @@ import {
   withdrawnBatchDecisions,
 } from "../../views/spaces/requests/knowledge-batch-receipt";
 import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
+import { movedReasonForRequest } from "./request-move";
 import {
   spaceOnlyTarget,
   type Outcome,
@@ -550,6 +551,7 @@ export function requestView(
       row.hold?.kind === "pick" &&
       row.hold.state === "held"
         ? {
+            id: row.hold.id,
             state: "held" as const,
             optionId: row.hold.option.id,
             optionLabel: row.hold.option.label,
@@ -580,6 +582,12 @@ export function requestView(
               : undefined,
     achievementChecks: "checks" in words ? words.checks : undefined,
     heldSpaceDetail: row.held_space_detail ?? undefined,
+    movedReason: movedReasonForRequest(
+      t,
+      row.state === "open",
+      row.hand_offs,
+      reader,
+    ),
     alreadyHolds: row.already_holds ?? undefined,
     requiresStepUp,
     stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,

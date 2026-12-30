@@ -19,10 +19,33 @@ impl<C: ConnectionTrait> GoalTermCheckRepository<'_, C> {
         super::insert_batched::<Entity, _>(self.connection, rows).await
     }
 
+    pub async fn delete_at_version(&self, goal: Uuid, version: i64) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Version.eq(version))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn at_version(&self, goal: Uuid, version: i64) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::GoalId.eq(goal))
             .filter(Column::Version.eq(version))
+            .order_by_asc(Column::Position)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(super::unique_uuids(goals)))
+            .order_by_asc(Column::GoalId)
+            .order_by_asc(Column::Version)
             .order_by_asc(Column::Position)
             .all(self.connection)
             .await

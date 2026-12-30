@@ -904,14 +904,28 @@ function Record({
         return lines.filter((line) => line !== summary);
       })
     : [];
+  const hasRoleEffects =
+    showRolePasses ||
+    Boolean(
+      showRoleReturns && roleReview && roleReview.change.preview.length > 0,
+    );
+  const accessLines = new Set(roleReview?.change.access ?? []);
   const allHostLines = roleReview
-    ? [...new Set([...roleReview.change.hostLines, ...effectLines])]
+    ? [
+        ...new Set(
+          hasRoleEffects
+            ? roleReview.change.hostLines
+            : [...roleReview.change.hostLines, ...effectLines],
+        ),
+      ].filter((line) => !accessLines.has(line))
     : [];
   const roleHostLines =
     allHostLines.length > 0 ? (
-      <p className={styles.effectLines}>
-        {peopleText(t, allHostLines.join("\n"))}
-      </p>
+      <div className={styles.effectLines}>
+        {allHostLines.map((line, index) => (
+          <p key={`${String(index)}:${line}`}>{peopleText(t, line)}</p>
+        ))}
+      </div>
     ) : undefined;
   let rolePassGoals = 0;
   let rolePassRequests = 0;

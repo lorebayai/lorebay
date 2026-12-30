@@ -1221,3 +1221,216 @@ async fn task_suggest_sends_anchors_and_prints_receipt() {
     assert!(text.contains("Start with one region"));
     assert!(text.contains("sent"));
 }
+
+#[tokio::test]
+async fn task_suggestion_withdraw_address_and_decline_print_receipts() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let agent = server.agent("Harbor").await;
+    let agent_id = super::agent_shell::find_agent_id(&server, "Harbor").await;
+    let task = create_task(&server, &space, &agent, "Review rollout options").await;
+
+    let s1 = server
+        .run(&[
+            "task",
+            "suggest",
+            "T-1",
+            "--space",
+            &space,
+            "--words",
+            "Withdrawn before pickup",
+            "--json",
+        ])
+        .await;
+    assert_success(&s1);
+    let withdrawn = server
+        .run(&["task", "withdraw", "S-1", "--space", &space])
+        .await;
+    assert_success(&withdrawn);
+    let withdrawn_text = String::from_utf8_lossy(&withdrawn.stdout);
+    assert!(withdrawn_text.contains("S-1"), "{withdrawn_text}");
+    assert!(withdrawn_text.contains("withdrawn"), "{withdrawn_text}");
+
+    for words in ["Skip canary", "Check metrics"] {
+        let sent = server
+            .run(&[
+                "task", "suggest", "T-1", "--space", &space, "--words", words, "--json",
+            ])
+            .await;
+        assert_success(&sent);
+    }
+
+    let arrivals = server
+        .json(
+            Method::GET,
+            &format!("/v1/namespaces/team/agents/{agent_id}/arrivals"),
+            Value::Null,
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert!(arrivals["items"].is_array(), "{arrivals}");
+    assert_cli_decline_and_address(&server, &agent, &agent_id, &space, &task).await;
+}
+
+async fn run_shell_text(server: &Server, env: &[(String, String)], args: &[&str]) -> String {
+    let output = super::agent_shell::run_shell(server, env, args).await;
+    assert_success(&output);
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+async fn assert_cli_decline_and_address(
+    server: &Server,
+    agent: &Value,
+    agent_id: &str,
+    space: &str,
+    task: &Value,
+) {
+    let env = super::agent_shell::agent_shell(
+        server,
+        Some(agent),
+        (Some(agent_id), Some(space)),
+        "suggest-cli",
+    )
+    .await;
+    let cp_args = [
+        "task",
+        "checkpoint",
+        task["key"].as_str().unwrap_or_default(),
+        "--headline",
+        "Checked metrics",
+        "--json",
+    ];
+    let cp = super::agent_shell::run_shell(server, &env, &cp_args).await;
+    assert_success(&cp);
+    let cp_body = body(&cp);
+    assert!(
+        cp_body["next"]
+            .as_str()
+            .is_some_and(|next| next.contains("S-2")),
+        "{cp_body}"
+    );
+    let cp_id = cp_body["checkpoint"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(!cp_id.is_empty(), "{cp_body}");
+    let decline_args = [
+        "task",
+        "decline-suggestion",
+        "S-2",
+        "--reason",
+        "Canary is required",
+    ];
+    let declined_text = run_shell_text(server, &env, &decline_args).await;
+    assert!(
+        declined_text.contains("S-2")
+            && declined_text.contains("declined")
+            && declined_text.contains("Canary is required"),
+        "{declined_text}"
+    );
+    let address_args = ["task", "address", "S-3", "--by", &cp_id];
+    let addressed_text = run_shell_text(server, &env, &address_args).await;
+    assert!(
+        addressed_text.contains("S-3")
+            && addressed_text.contains("addressed")
+            && addressed_text.contains("checkpoint 2"),
+        "{addressed_text}"
+    );
+}
+
+#[tokio::test]
+async fn task_suggestion_actions_accept_short_link_and_address() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let agent = server.agent("Harbor").await;
+    let agent_id = super::agent_shell::find_agent_id(&server, "Harbor").await;
+    create_task(&server, &space, &agent, "Resolve suggestion links").await;
+
+    let mut short_links = Vec::new();
+    for words in ["First link", "Second link", "Third link"] {
+        let sent = server
+            .run(&[
+                "task", "suggest", "T-1", "--space", &space, "--words", words, "--json",
+            ])
+            .await;
+        assert_success(&sent);
+        let link = body(&sent)["short_link"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(!link.is_empty());
+        short_links.push(link);
+    }
+
+    let withdrawn = server.run(&["task", "withdraw", &short_links[0]]).await;
+    assert_success(&withdrawn);
+    let withdrawn_text = String::from_utf8_lossy(&withdrawn.stdout);
+    assert!(
+        withdrawn_text.contains("S-1") && withdrawn_text.contains("withdrawn"),
+        "{withdrawn_text}"
+    );
+
+    let arrivals = server
+        .json(
+            Method::GET,
+            &format!("/v1/namespaces/team/agents/{agent_id}/arrivals"),
+            Value::Null,
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert!(arrivals["items"].is_array(), "{arrivals}");
+    assert_cli_link_decline_and_address(&server, &agent, &agent_id, &space, &short_links[2]).await;
+}
+
+async fn assert_cli_link_decline_and_address(
+    server: &Server,
+    agent: &Value,
+    agent_id: &str,
+    space: &str,
+    s3_short: &str,
+) {
+    let env = super::agent_shell::agent_shell(
+        server,
+        Some(agent),
+        (Some(agent_id), Some(space)),
+        "suggest-links",
+    )
+    .await;
+    let cp_args = [
+        "task",
+        "checkpoint",
+        "T-1",
+        "--headline",
+        "Checked links",
+        "--json",
+    ];
+    let cp = super::agent_shell::run_shell(server, &env, &cp_args).await;
+    assert_success(&cp);
+    let cp_id = body(&cp)["checkpoint"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let s2_address = format!("{}/team/{space}/tasks/T-1#S-2", server.url);
+    let declined_text = run_shell_text(
+        server,
+        &env,
+        &[
+            "task",
+            "decline-suggestion",
+            &s2_address,
+            "--reason",
+            "Already handled",
+        ],
+    )
+    .await;
+    assert!(
+        declined_text.contains("S-2") && declined_text.contains("declined"),
+        "{declined_text}"
+    );
+    let addressed_text =
+        run_shell_text(server, &env, &["task", "address", s3_short, "--by", &cp_id]).await;
+    assert!(
+        addressed_text.contains("S-3") && addressed_text.contains("addressed"),
+        "{addressed_text}"
+    );
+}

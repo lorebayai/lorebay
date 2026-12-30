@@ -11,7 +11,10 @@ pub(super) fn reverse(
             current.terms.$field.clone_from(&before.terms.$field);
         })* };
     }
-    fields!(title, outcome, constraints, deadline, cadence,);
+    fields!(title, outcome, constraints,);
+    if current.terms.period.is_none() {
+        fields!(deadline, cadence,);
+    }
     if before.terms.budget_amount != approved.terms.budget_amount
         || before.terms.budget_unit != approved.terms.budget_unit
         || before.terms.budget_words != approved.terms.budget_words

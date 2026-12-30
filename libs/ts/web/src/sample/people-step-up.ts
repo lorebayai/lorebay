@@ -307,11 +307,15 @@ export const stepUpRecords = {
       successor: actor("jordan"),
       succession: "Longest-serving remaining space Owner",
       takesOver: [
-        { id: "goal", label: "1 goal", value: "Launch FAQ" },
+        {
+          id: "goal",
+          label: `${world.spaces.find(({ id }) => id === "crew")?.name ?? "Crew launch"} · 1 goal (Launch FAQ)`,
+          value: actor("jordan").name,
+        },
         {
           id: "space-request",
-          label: "1 open space request",
-          value: "Crew copy review",
+          label: `${world.spaces.find(({ id }) => id === "crew")?.name ?? "Crew launch"} · 1 open space request (Crew copy review)`,
+          value: actor("jordan").name,
         },
       ],
     },

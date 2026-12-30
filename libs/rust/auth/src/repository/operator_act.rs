@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, FixedOffset};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
-    EntityTrait, EnumIter, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+    ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
+    DeriveActiveEnum, EntityTrait, EnumIter, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::account_person::active_tenants_for_account;
 use crate::entity::operator_act::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq, Serialize)]
@@ -20,6 +21,10 @@ pub enum OperatorCommand {
     AccountClose,
     #[sea_orm(string_value = "account_export")]
     AccountExport,
+    #[sea_orm(string_value = "message_send")]
+    MessageSend,
+    #[sea_orm(string_value = "org_owner")]
+    OrgOwner,
 }
 
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq, Serialize)]
@@ -56,6 +61,45 @@ pub(crate) struct OperatorActRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
+    pub async fn by_message_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Command.eq(OperatorCommand::MessageSend.to_value()))
+            .filter(Column::MessageHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn insert_if_absent(&self, model: ActiveModel) -> Result<(), DbErr> {
+        Entity::insert(model)
+            .on_conflict(OnConflict::new().do_nothing().to_owned())
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn claim_message_lease(
+        &self,
+        id: Uuid,
+        lease: Uuid,
+        times: (DateTime<FixedOffset>, DateTime<FixedOffset>),
+    ) -> Result<u64, DbErr> {
+        let (now, until) = times;
+        Ok(Entity::update_many()
+            .col_expr(Column::LeaseId, Expr::value(lease))
+            .col_expr(Column::LeaseUntil, Expr::value(until))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(id))
+            .filter(Column::Command.eq(OperatorCommand::MessageSend.to_value()))
+            .filter(
+                Condition::any()
+                    .add(Column::LeaseId.is_null())
+                    .add(Column::LeaseUntil.lte(now)),
+            )
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
@@ -157,6 +201,22 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
         decided_by: &str,
         reason: &str,
     ) -> Result<u64, DbErr> {
+        let query = Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Command.is_in([
+                OperatorCommand::AccountClose.to_value(),
+                OperatorCommand::OrgOwner.to_value(),
+            ]))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .order_by_asc(Column::Id);
+        let rows = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .all(self.connection)
+        .await?;
+        let ids = rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
         Ok(Entity::update_many()
             .col_expr(
                 Column::State,
@@ -166,12 +226,51 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .col_expr(Column::DecidedReason, Expr::value(reason))
             .col_expr(Column::DecidedAt, Expr::value(now))
             .col_expr(Column::UpdatedAt, Expr::value(now))
-            .filter(Column::AccountId.eq(account_id))
-            .filter(Column::Command.eq(OperatorCommand::AccountClose.to_value()))
+            .filter(Column::Id.is_in(ids))
             .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
             .exec(self.connection)
             .await?
             .rows_affected)
+    }
+
+    pub async fn waiting_org_owner(
+        &self,
+        tenant: Uuid,
+        account: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::Command.eq(OperatorCommand::OrgOwner.to_value()))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn unmarked_org_acts(&self, account: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.in_subquery(active_tenants_for_account(account)))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .filter(Column::UsedAt.is_null())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn mark_org_act_used(
+        &self,
+        id: Uuid,
+        now: DateTime<FixedOffset>,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::UsedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(id))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .filter(Column::UsedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn actor_rows_by_ids(&self, ids: &[Uuid]) -> Result<Vec<OperatorActActorRow>, DbErr> {

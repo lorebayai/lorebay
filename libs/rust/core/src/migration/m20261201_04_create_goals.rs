@@ -182,6 +182,7 @@ fn terms() -> TableCreateStatement {
         .col(boolean(ReopenedFromAchieved).default(false))
         .col(uuid(MadeByPersonId))
         .col(uuid_null(DecisionId))
+        .col(boolean(Edited).default(false))
         .col(uuid_null(TakesBackDecisionId))
         .col(text(MadeChannel))
         .col(timestamp_with_time_zone(MadeAt))
@@ -821,6 +822,9 @@ fn spend_report() -> TableCreateStatement {
         .col(uuid(AgentId))
         .col(uuid(SponsorPersonId))
         .col(double(Amount))
+        .col(big_integer_null(PeriodNumber))
+        .col(double_null(PeriodAmount))
+        .col(double_null(UnsplitAmount))
         .col(text(Unit))
         .col(text(UnitKey))
         .col(text(Basis))
@@ -845,6 +849,18 @@ fn spend_report() -> TableCreateStatement {
         .check((
             "space_goal_spend_report_amount_check",
             Expr::col(Amount).gte(0),
+        ))
+        .check((
+            "space_goal_spend_report_period_number_check",
+            Expr::col(PeriodNumber).gte(1),
+        ))
+        .check((
+            "space_goal_spend_report_period_amount_check",
+            Expr::col(PeriodAmount).gte(0),
+        ))
+        .check((
+            "space_goal_spend_report_unsplit_amount_check",
+            Expr::col(UnsplitAmount).gte(0),
         ))
         .check((
             "space_goal_spend_report_unit_check",
@@ -888,6 +904,7 @@ fn period() -> TableCreateStatement {
         .col(text(Zone))
         .col(integer(DueDay))
         .col(text_null(Outcome))
+        .col(text_null(Result))
         .col(timestamp_with_time_zone_null(EndedAt))
         .col(text_null(FinishState))
         .col(uuid_null(FinishedByPersonId))
@@ -902,6 +919,10 @@ fn period() -> TableCreateStatement {
                 .col(GoalId)
                 .col(Number),
         )
+        .check((
+            "space_goal_period_result_check",
+            Expr::col(Result).is_in(["held", "failed", "update_missing"]),
+        ))
         .check(("space_goal_period_number_check", Expr::col(Number).gte(1)))
         .check((
             "space_goal_period_due_day_check",
@@ -1040,6 +1061,7 @@ async fn create_goal_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             ],
         ))
         .await?;
+    create_goal_tenant_indexes(manager).await?;
     manager
         .create_index(index(
             "space_goal_round_pursuit_id_number_idx",
@@ -1066,6 +1088,43 @@ async fn create_goal_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "space_goal_health_due_at_id_idx",
             SpaceGoal::Table,
             [SpaceGoal::HealthDueAt, SpaceGoal::Id],
+        ))
+        .await?;
+    Ok(())
+}
+
+async fn create_goal_tenant_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(index(
+            "space_goal_period_tenant_id_goal_id_number_idx",
+            SpaceGoalPeriod::Table,
+            [
+                SpaceGoalPeriod::TenantId,
+                SpaceGoalPeriod::GoalId,
+                SpaceGoalPeriod::Number,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_pursuit_tenant_id_goal_id_started_at_idx",
+            SpaceGoalPursuit::Table,
+            [
+                SpaceGoalPursuit::TenantId,
+                SpaceGoalPursuit::GoalId,
+                SpaceGoalPursuit::StartedAt,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_round_tenant_id_goal_id_number_idx",
+            SpaceGoalRound::Table,
+            [
+                SpaceGoalRound::TenantId,
+                SpaceGoalRound::GoalId,
+                SpaceGoalRound::Number,
+            ],
         ))
         .await?;
     Ok(())

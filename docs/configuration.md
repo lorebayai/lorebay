@@ -78,10 +78,11 @@ alone changes nothing:
   minute per client address with `burst=9`
   (`sign_in.advanced.device.starts_per_minute`, which both installs raise to
   `1000` so nginx decides first).
-- **Request bodies:** `7 MiB` on general locations (`capacity.advanced.body.limit`,
-  `files.advanced.inline_upload`; keep at least
-  `6 × files.advanced.inline_upload + 64 KiB`) and `9 MiB` on the upload part
-  location, which fits an `8 MiB` part (`files.advanced.part_size`).
+- **Request bodies:** `11 MiB` on general locations
+  (`capacity.advanced.body.limit`, `files.advanced.inline_upload`, `texts.*`,
+  and `tasks.advanced.goal_plan_*`; raise with text lengths or inline uploads)
+  and `9 MiB` on the upload part location, which fits an `8 MiB` part
+  (`files.advanced.part_size`).
 - **Call time:** `300s` (`proxy_read_timeout` and `proxy_send_timeout`) and
   `60s` between parts of a body (`client_body_timeout`)
   (`capacity.request_timeout`, `capacity.advanced.body.idle`).
@@ -122,7 +123,7 @@ alone changes nothing:
 | `capacity.requests_at_once` | `512` | `4` to `10000` | Concurrent requests answered per process before streaming begins. |
 | `capacity.database_connections` | `10` | `1` to `1000` (`1` on SQLite) | Database connection pool size (`1` on SQLite, which refuses any other value). |
 | `capacity.request_timeout` | `30s` | `1s` to `10m` | Time to answer a call once its body has arrived. |
-| `capacity.previews_at_once` | `4` | `1` to `64` | Concurrent previews or scans run by one process. |
+| `capacity.previews_at_once` | `4` | `1` to `64` | Concurrent previews or scans run by one process (allow ~200 MB for JSON parsing and ~100 MB for text per slot: ~800 MB at 4, ~12.8 GB at 64). |
 | `texts.title` | `200` | `20` to `1000` | Maximum characters for task, goal and checkpoint titles and milestone names. |
 | `texts.note` | `20000` | `20` to `100000` | Maximum characters for task notes. |
 | `texts.knowledge_entry` | `50000` | `20` to `100000` | Maximum characters in a Knowledge entry. |
@@ -233,6 +234,7 @@ alone changes nothing:
 | `requests.advanced.reminder_factor` | `2` | `1` to `20` | Multiplier of typical waits before reminding on an open request. |
 | `requests.advanced.answered_shown_for` | `90d` | `1d` to `3650d` | How far back answered requests are listed. |
 | `requests.advanced.answered_shown` | `5` | `1` to `100` | Answered requests returned when no requests are waiting. |
+| `requests.advanced.gate_approvals_shown` | `10` | `1` to `100` | Approved asks shown under each goal gate on `get_goal`. |
 | `requests.advanced.collapse_after` | `5` | `1` to `100` | Open request count past which an agent receives only the count. |
 
 ### spaces
@@ -256,6 +258,12 @@ alone changes nothing:
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
+| `files.advanced.trim.candidates` | `100000` | `1` to `100000` | Maximum older versions one trim plan counts; lowering it leaves existing plans whole. |
+| `files.advanced.trim.page` | `1000` | `1` to `1000` | Candidates read together while counting versions for a trim. |
+| `files.advanced.trim.batch` | `200` | `1` to `200` | Counted versions rechecked per trim step; lowering it leaves existing plans whole. |
+| `files.advanced.trim.plan_lasts` | `15m` | `1s` to `24h` | How long a count remains available to start a trim run. |
+| `files.advanced.trim.claim_lasts` | `20s` | `1s` to `5m` | Time reserved between trim steps; a claim also includes the write budgets for every batch-reduction attempt. |
+| `files.advanced.trim.record_kept` | `30d` | `1s` to `3650d` | How long a finished trim run remains available to read. |
 | `files.advanced.inline_upload` | `1MiB` | `64KiB` to `8MiB`, at most `part_size` and `largest_file` | Largest file accepted inside one inline upload call (unset: smallest of `1MiB`, `part_size` and `largest_file`; keep nginx's general limit at least `6 × inline_upload + 64 KiB`). |
 | `files.advanced.part_size` | `8MiB` | `5MiB` to `64MiB`, whole `64KiB` frames | Size of one multipart upload part (raise nginx's upload location limit with it). |
 | `files.advanced.uploads_at_once` | `4` | `1` to `32` | Concurrent upload parts one caller may stream at once. |
@@ -375,6 +383,7 @@ retention setting deletes older records at the next cleanup pass.
 | `capacity.advanced.proxy.connections` | `8` | `1` to `256` | Idle upstream connections kept to the web process. |
 | `capacity.advanced.proxy.idle` | `4s` | `1s` to `10m` | How long a pooled web-process connection stays idle (above `5s`, Node may close it mid-reuse). |
 | `capacity.advanced.proxy.body` | `2MiB` | `64KiB` to `64MiB` | Largest request body buffered when proxying an unknown path to the web process. |
+| `capacity.advanced.paces.trim` | `1s` | `100ms` to `1m` | Interval between passes that continue file version trim runs. |
 | `capacity.advanced.paces.task_times` | `15s` | `1s` to `5m` | Interval between task quiet/lapse sweeps. |
 | `capacity.advanced.paces.request_reminders` | `15s` | `1s` to `5m` | Interval between open-request reminder passes. |
 | `capacity.advanced.paces.goal_health` | `15s` | `1s` to `5m` | Interval between goal health evaluation passes. |
@@ -441,12 +450,17 @@ retention setting deletes older records at the next cleanup pass.
 
 ### texts
 
-General text routes use `capacity.advanced.body.limit` (`1MiB` by default),
-while comments allow `128 KiB`, personal context allows `64 KiB`, goal plans
-allow `6 MiB`, and inline file starts, goal-finding starts, and MCP requests
-allow `6 × files.advanced.inline_upload + 64 KiB`. Handling text takes about
-six times its raw bytes. Only changed text is measured; lowering a limit
-leaves already stored text whole.
+Request body limits grow with these lengths (`12` bytes per character plus
+`64 KiB`, and space for task links and plan IDs; inline file starts allow
+`6 × files.advanced.inline_upload + 64 KiB`, and MCP uses the largest route
+limit), never below `capacity.advanced.body.limit`. Bytes above
+`capacity.advanced.body.limit` share four times the largest request limit, at
+most one share per account, until all request work ends; when no room is left,
+requests answer `503` with `Retry-After`. A release-build text parse measured
+about six times its wire bytes in memory, about `250 MB` for four default
+shares, excluding each request's ordinary allowance; a large
+`texts.advanced.brief` raises the largest request and that cost. Only changed
+text is measured; lowering a limit leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
@@ -463,13 +477,16 @@ leaves already stored text whole.
 | `texts.advanced.link.detail` | `255B` | `20B` to `1000B` | Maximum UTF-8 bytes in a stored link detail label. |
 | `texts.advanced.passage` | `300` | `20` to `1000` | Maximum characters in a quoted text passage. |
 | `texts.advanced.unit` | `32` | `8` to `100` | Maximum characters in a budget unit label. |
+| `texts.advanced.search` | `200` | `20` to `1000` | Maximum characters in search and list filter queries. |
+| `texts.advanced.cut.title` | `200` | `20` to `1000`, at most `texts.title` | Maximum characters for titles in session start texts and email subjects (unset: smaller of `200` and `texts.title`). |
+| `texts.advanced.cut.label` | `60` | `20` to `1000` | Maximum characters for link target labels in fresh sign-in prompts. |
 
 ### core
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `core.agent_activity_saved_every` | `1m` | `1s` to `1h` | Minimum interval between saves of an agent's last call (never exceeds half of `tasks.advanced.stalled_after`). |
-| `core.check_findings_shown` | `20` | `1` or more | Goal check finding history entries shown, newest first (consecutive failures count as one). |
+| `core.check_findings_shown` | `20` | `1` or more | Goal check finding history entries shown, newest first (consecutive failures count as one). The finding that sets the check's state is also included when older. |
 | `core.export_record_kept` | `30d` | `1s` to `3650d` | How long an export record outlasts its file and index so its starter can still see its outcome. |
 | `core.subtasks_named` | `10` | `1` to `100` | Sub-tasks named in an agent's task read before counting the rest. |
 | `core.passage_lines_named` | `10` | `1` to `100` | Matching lines named in an ambiguous passage quote refusal before counting the rest. |
@@ -491,7 +508,8 @@ leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by` and each `--proof` flag on operator commands. |
+| `operator.body_limit` | `100000` | `1` or more | Maximum characters accepted in the message body file. |
+| `operator.text_limit` | `1024` | `1` to `1024` | Maximum characters accepted in `--by`, `--subject` and each `--proof` flag on operator commands. |
 | `operator.reason_limit` | `2048` | `1` to `2048` | Maximum characters accepted in `--reason` on operator commands. |
 
 ## Setup

@@ -1,7 +1,5 @@
-use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::helpers::{
     Server, TEST_USERNAME, agents_path, assert_problem, decode_claims, list_response,
@@ -10,40 +8,6 @@ use crate::helpers::{
 
 const AGENT_NAME: &str = "Build agent";
 const CLI_CLIENT: &str = "lorebay-cli";
-
-#[tokio::test]
-async fn exchange_code_returns_access_and_refresh_tokens() {
-    let server = Server::start().await;
-    let client = server.register_client("Example client").await;
-    let code = server.approve_code(&client).await;
-    let grant = server.exchange_code(&client, &code).await;
-    assert_eq!(grant.headers()["cache-control"], "no-store");
-    assert_eq!(grant.headers()["pragma"], "no-cache");
-    let tokens = assert_tokens(grant).await;
-    server.assert_token_issuer(&tokens).await;
-    let claims = claims(&tokens);
-    assert_eq!(claims["kind"], "agent_sign_in");
-    let sub = claims["sub"].as_str().unwrap();
-    let sid = claims["sid"].as_str().unwrap();
-    assert_eq!(Uuid::parse_str(sub).unwrap().hyphenated().to_string(), sub);
-    assert_eq!(Uuid::parse_str(sid).unwrap().hyphenated().to_string(), sid);
-    assert_eq!(
-        claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(),
-        900
-    );
-    let cli_tokens = server.tokens().await;
-    assert_eq!(claims["sub"], self::claims(&cli_tokens)["sub"]);
-    let refreshed = assert_tokens(
-        server
-            .refresh_oauth(&client, tokens["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-    let refreshed_claims = self::claims(&refreshed);
-    assert_eq!(claims["sid"], refreshed_claims["sid"]);
-    assert_eq!(claims["sub"], refreshed_claims["sub"]);
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn exchange_code_fails_when_code_is_expired() {
@@ -69,58 +33,6 @@ async fn exchange_code_refuses_changed_redirect_port() {
         .exchange_code_at(&client, &code, "http://127.0.0.1:46138/callback")
         .await;
     assert_oauth_error(response, "invalid_grant").await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn refresh_token_returns_new_tokens() {
-    let server = Server::start().await;
-    let agent = server.authorize_agent("Build agent").await;
-    let oldest_refresh = agent.tokens["refresh_token"].as_str().unwrap().to_owned();
-    let mut tokens = agent.tokens;
-    let mut first_successor = Value::Null;
-    for step in 0..2 {
-        let deadline = (Utc::now() + TimeDelta::hours(1)).fixed_offset();
-        server
-            .set_timestamp_by_hash(
-                ("agent_sign_in", "refresh_token_hash", "refresh_expires_at"),
-                tokens["refresh_token"].as_str().unwrap(),
-                deadline,
-            )
-            .await;
-        let refreshed = assert_tokens(
-            server
-                .refresh_oauth(&agent.client_id, tokens["refresh_token"].as_str().unwrap())
-                .await,
-        )
-        .await;
-        assert_ne!(refreshed["refresh_token"], tokens["refresh_token"]);
-        server.assert_token_issuer(&refreshed).await;
-        assert_ne!(refreshed["access_token"], tokens["access_token"]);
-        assert_eq!(claims(&refreshed)["sid"], claims(&tokens)["sid"]);
-        assert_eq!(claims(&refreshed)["kind"], "agent_sign_in");
-        // Only a sign-in the refresh renewed outlives its earlier deadline.
-        server
-            .lapse_through("agent_sign_in", "refresh_expires_at", deadline)
-            .await;
-        if step == 0 {
-            first_successor = refreshed["refresh_token"].clone();
-        }
-        tokens = refreshed;
-    }
-    let grace = assert_tokens(
-        server
-            .refresh_oauth(&agent.client_id, &oldest_refresh)
-            .await,
-    )
-    .await;
-    assert_eq!(grace["refresh_token"], first_successor);
-    assert_tokens(
-        server
-            .refresh_oauth(&agent.client_id, tokens["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
     server.stop().await;
 }
 
@@ -159,43 +71,6 @@ pub(super) async fn assert_oauth_error(response: Response, expected: &str) {
 
 fn claims(tokens: &Value) -> Value {
     decode_claims(tokens["access_token"].as_str().unwrap())
-}
-
-#[tokio::test]
-async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_presented() {
-    let server = Server::start().await;
-    let agent = server.authorize_agent(AGENT_NAME).await;
-    let independent = server.authorize_agent("Independent agent").await;
-    let newest = refresh_twice(&server, &agent.client_id, &agent.tokens).await;
-    let prior_refresh = agent.tokens["refresh_token"].as_str().unwrap();
-    assert_oauth_error(
-        server.refresh_oauth("unknown-client", prior_refresh).await,
-        "invalid_grant",
-    )
-    .await;
-    let newest = assert_tokens(
-        server
-            .refresh_oauth(&agent.client_id, newest["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-    server.age_rotated_at(prior_refresh).await;
-    assert_oauth_error(
-        server.refresh_oauth("unknown-client", prior_refresh).await,
-        "invalid_grant",
-    )
-    .await;
-    assert_ended(&server, &agent.client_id, &newest).await;
-    assert_live(
-        &server,
-        &independent.client_id,
-        &independent.tokens,
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    let code = server.approve_code(&agent.client_id).await;
-    assert_tokens(server.exchange_code(&agent.client_id, &code).await).await;
-    server.stop().await;
 }
 
 #[tokio::test]

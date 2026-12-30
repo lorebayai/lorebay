@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use lorebay_messages::{Message, message};
 use lorebay_types::sha256_hex;
 use thiserror::Error;
@@ -12,6 +13,8 @@ use crate::repository::GoalFilter;
 pub enum TaskFilterError {
     #[error("{}", self.message().english())]
     ClaimableConflict,
+    #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
     #[error("{}", self.message().english())]
     NulByte(&'static str),
 }
@@ -34,6 +37,7 @@ impl TaskFilterError {
     pub fn field(&self) -> &'static str {
         match self {
             Self::ClaimableConflict => "claimable",
+            Self::KeywordTooLong(_) => "keyword",
             Self::NulByte(field) => field,
         }
     }
@@ -41,6 +45,7 @@ impl TaskFilterError {
     /// The field refusal's words.
     pub fn message(&self) -> Message {
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::ClaimableConflict => {
                 message!(messages, "core-validation-failed-task-claimable-conflict")
             }

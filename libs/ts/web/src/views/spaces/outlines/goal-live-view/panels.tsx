@@ -186,7 +186,7 @@ export function Opened({
     const tool =
       tools[pursuer.harness ?? ""] ?? t("web.goalOutlines.panel.agentTool");
     const prompt = t("web.goalOutlines.panel.stopPrompt", {
-      goal: isolateText(scene.goal),
+      goal: scene.key ?? scene.id,
     });
     return frame(
       t("web.goalOutlines.panel.stop", { agent: isolateText(scene.agent) }),

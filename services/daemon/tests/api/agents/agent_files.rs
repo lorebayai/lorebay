@@ -1,7 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::idempotency;
 use crate::tasks::helpers as task_helpers;
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
@@ -191,12 +191,7 @@ async fn person_store_path(server: &Server, store: &Value) -> String {
     )
 }
 
-async fn person_report(
-    server: &Server,
-    session: &Value,
-    path: &str,
-    size: usize,
-) -> reqwest::Response {
+async fn person_report(server: &Server, session: &Value, path: &str, size: usize) -> Response {
     server
         .internal(Method::POST, &format!("{path}&sent={size}"), "127.0.0.1")
         .bearer_auth(session["access_token"].as_str().unwrap())
@@ -441,7 +436,7 @@ async fn part(
     store: &Value,
     offset: usize,
     bytes: Vec<u8>,
-) -> reqwest::Response {
+) -> Response {
     server
         .client
         .post(format!(

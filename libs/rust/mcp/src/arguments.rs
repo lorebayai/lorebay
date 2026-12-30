@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::mem::take;
 use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool};
@@ -50,10 +51,10 @@ pub(crate) struct Arguments {
 }
 
 impl Arguments {
-    pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+    pub fn ask_input_with_goal<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
         let mut values = self.values.clone();
         values.remove("space_id");
-        values.remove("goal_id");
+        values.remove("request_id");
         values.remove("idempotency_key");
         values.remove("agent_id");
         values.remove("session_id");
@@ -87,6 +88,45 @@ impl Arguments {
         serde_json::from_value(Value::Object(values)).map_err(|error| {
             ToolError::validation_field("arguments", "invalid", &error.to_string())
         })
+    }
+
+    pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+        let mut arguments = self.clone();
+        arguments.values.remove("goal_id");
+        arguments.ask_input_with_goal()
+    }
+
+    pub fn approval_input(&self) -> Result<lorebay_core::AskApproval, ToolError> {
+        let goal = self
+            .values
+            .get("goal_id")
+            .map(|value| parse_goal_id(value, false))
+            .transpose()?;
+        let mut input: lorebay_core::AskApproval = self.ask_input()?;
+        input.goal = goal;
+        Ok(input)
+    }
+
+    pub fn goal_revision_fields(&self) -> Result<lorebay_core::ProposedGoalFields, ToolError> {
+        let mut value = self.ask_input::<Value>()?;
+        if let Some(fields) = value.as_object_mut() {
+            for name in [
+                "rationale",
+                "proposal_id",
+                "path",
+                "name",
+                "summary",
+                "content",
+                "rule",
+            ] {
+                fields.remove(name);
+            }
+        }
+        let mut fields = serde_json::from_value(value).map_err(|error| {
+            ToolError::validation_field("arguments", "invalid", &error.to_string())
+        })?;
+        goal_field_ids(&mut fields);
+        Ok(fields)
     }
 
     pub fn parse(
@@ -1367,6 +1407,15 @@ pub(crate) fn id_only(value: String) -> String {
         value
     } else {
         String::new()
+    }
+}
+
+pub(crate) fn goal_field_ids(fields: &mut lorebay_core::ProposedGoalFields) {
+    for check in &mut fields.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    if let Some(gate) = &mut fields.gate {
+        gate.person = id_only(take(&mut gate.person));
     }
 }
 

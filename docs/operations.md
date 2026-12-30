@@ -45,6 +45,11 @@ Configure structured logs in `telemetry.*` (see
 - `telemetry.log_filter` (default `info`): tracing filter for logs and spans.
 - `telemetry.log_format` (default `json`): `json` or `text`.
 
+HTTP requests, except `/healthz` and `/readyz`, emit a `request finished`
+summary with `http_request_id`, `method`, `http.route`, `status`, `duration_ms`,
+`listener`, `error_code` for problem responses, and `trace_id`/`span_id` when
+the request span has an OpenTelemetry context.
+
 Structured telemetry omits secrets, passwords, tokens and raw configs, and
 filters out `rmcp` payload fields (`result`, `request`, `message`,
 `notification`, `evt`). However, **raw stdout is not always secret-free**: on
@@ -63,10 +68,14 @@ Set `telemetry.otlp_endpoint` to a collector base URL (export is disabled when
 unset). `lorebay-telemetry` sends OTLP/HTTP binary spans to `/v1/traces` and
 metrics to `/v1/metrics` every `telemetry.export_every` (default `10s`,
 `1s`–`3650d`). Resource attributes are `service.name=lorebayd`,
-`service.version`, and `deployment.environment.name=production`.
+`service.version`, `deployment.environment.name=production`, and a per-process
+UUIDv7 `service.instance.id` shared by traces and metrics.
 
 | Metric | Type | Scope / attributes | Meaning |
 | --- | --- | --- | --- |
+| `http.server.request.duration` | Histogram (`s`) | `lorebay-http`, `http.request.method`, `http.route`, `http.response.status_code`, `listener`, `error.type` on 5xx | Time to the response head, with explicit HTTP second-based buckets. Routes use templates, `_web` for proxied pages or `_unmatched`; unknown methods use `_OTHER`. |
+| `http.server.active_requests` | UpDownCounter (`{request}`) | `lorebay-http`, `http.request.method`, `listener` | Requests waiting for response heads, excluding health probes. |
+| `lorebay.http.active_connections` | UpDownCounter (`{connection}`) | `lorebay-http`, `listener` | Accepted HTTP connections until their tasks finish. |
 | `database.write_transactions.slow` | Counter | `lorebay-database` | Write open past half of `database.write_time` (also logs warning with `open_ms`, `begin_ms`). |
 | `lorebay.storage.purge.overdue` | Counter | `lorebay-storage`, `class` | Overdue purge target (also logs error `purge target overdue` with `class`, `purge_id`, `overdue_seconds`). |
 | `notifications.deliveries.oldest_pending_age` | Gauge (`s`) | `lorebay-notifications`, priority and standard queues | Age of oldest due pending notification delivery. |

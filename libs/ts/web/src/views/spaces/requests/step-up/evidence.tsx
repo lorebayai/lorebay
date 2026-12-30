@@ -572,16 +572,8 @@ export function Evidence({
           </div>
           <div>
             <h2>{t("web.stepUpView.stepUpView.whoTakesOver")}</h2>
-            <p className={css.successor}>
-              <PersonMark person={subject.successor} />
-              <span>
-                {format.list(
-                  [subject.successor.name, subject.succession],
-                  "dot",
-                )}
-              </span>
-            </p>
             <Rows rows={subject.takesOver} />
+            <p className={css.policy}>{subject.succession}</p>
           </div>
           {last}
         </>

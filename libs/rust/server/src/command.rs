@@ -23,6 +23,16 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: AllowlistAction,
     },
+    /// Send a plain-text message to this server's verified accounts.
+    Message {
+        #[command(subcommand)]
+        action: MessageAction,
+    },
+    /// Operator commands for an organization.
+    Org {
+        #[command(subcommand)]
+        action: OrgAction,
+    },
     /// Inspect or hold a restored database.
     Restore {
         #[command(subcommand)]
@@ -71,6 +81,27 @@ pub enum AccountAction {
     },
 }
 
+/// Operator actions on one organization.
+#[derive(Clone, Debug, Subcommand)]
+pub enum OrgAction {
+    /// Start a waiting act that adds or promotes a verified account to org admin.
+    Owner {
+        /// Org UUID or current or kept slug.
+        org: String,
+        /// Account UUID or verified email address.
+        account: String,
+        /// Operator name; include no address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Reason; include no address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Give twice: one known before the request and learned without the mailbox or account; no address or content.
+        #[arg(long = "proof", required = true, num_args = 1)]
+        proofs: Vec<String>,
+    },
+}
+
 /// Actions on recorded operator acts.
 #[derive(Clone, Debug, Subcommand)]
 pub enum ActAction {
@@ -85,7 +116,7 @@ pub enum ActAction {
         #[arg(long)]
         reason: String,
     },
-    /// Finish a waiting account close act and start account deletion.
+    /// Finish a waiting operator act after its safety checks.
     Finish {
         /// Operator act UUID.
         act: String,
@@ -114,6 +145,29 @@ pub enum AllowlistAction {
     Add { address: String },
     /// Take the address off the list.
     Remove { address: String },
+}
+
+/// Messages sent directly by the server's operator.
+#[derive(Clone, Debug, Subcommand)]
+pub enum MessageAction {
+    /// Preview the recipient count, or confirm it to send or resume the same message.
+    Send {
+        /// One-line subject, with no control characters.
+        #[arg(long)]
+        subject: String,
+        /// UTF-8 plain-text file, read once, limited by operator.body_limit.
+        #[arg(long)]
+        body: PathBuf,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the message is being sent; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Confirm the displayed recipient count; the same subject and text resume their fixed audience.
+        #[arg(long)]
+        confirm: Option<u64>,
+    },
 }
 
 /// Operations available while recovering a database.

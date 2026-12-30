@@ -230,8 +230,11 @@ async fn lock_own_relay(
         )));
     }
     let relay = relay
-        .filter(|row| row.person_id == actor && row.voided_at.is_none())
+        .filter(|row| row.person_id == actor)
         .ok_or(PersonRequestError::NotFound)?;
+    if relay.voided_at.is_some() {
+        return Err(PersonRequestError::AlreadyVoided);
+    }
     if relay.request_id.is_some() {
         return Err(invalid(
             "decision",

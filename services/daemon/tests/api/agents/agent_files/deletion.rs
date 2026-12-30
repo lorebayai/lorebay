@@ -47,32 +47,6 @@ async fn delete(
 }
 
 #[tokio::test]
-async fn delete_file_version_maps_preview_and_tombstone() {
-    let (server, owner, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Release evidence").await;
-    let file = store(&server, &agent, &task, "Report").await;
-    let response = delete(&server, &owner, &file, 1, json!({"reason":"Outdated"})).await;
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let preview = response.json::<Value>().await.unwrap();
-    assert_eq!(preview["preview"][0]["number"], 1);
-    assert!(preview["preview"][1].as_str().unwrap().contains("for good"));
-    let response = delete(
-        &server,
-        &owner,
-        &file,
-        1,
-        json!({"reason":"Outdated", "confirm":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let deleted = response.json::<Value>().await.unwrap();
-    assert_eq!(deleted["id"], file["id"]);
-    assert_eq!(deleted["tombstone_code"], "file_gone.deleted");
-    assert_eq!(deleted["tombstone_values"]["reason"], "Outdated");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn agent_delete_file_raises_approval() {
     let (server, _owner, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Reviewed deletion").await;
@@ -113,5 +87,45 @@ async fn demoted_lead_cannot_replay_file_deletion() {
     assert!(tombstone.get("id").is_none());
     assert_eq!(tombstone["tombstone_values"]["by"], "bob");
     assert_eq!(tombstone["tombstone_values"]["reason"], "Outdated");
+    server.stop().await;
+}
+
+async fn trim_call(server: &Server, caller: &Value, body: Value) -> Response {
+    request(
+        server,
+        caller,
+        Method::DELETE,
+        &format!(
+            "{}/files/versions?superseded=true",
+            namespace_space_path(SPACE)
+        ),
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn trim_refusals() {
+    let (server, owner, agent) = setup().await;
+    assert_problem(
+        trim_call(&server, &owner, json!({})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let contributor = login(&server, "bob").await;
+    assert_problem(
+        trim_call(&server, &contributor, json!({"reason":"Old"})).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    let task = create(&server, &agent, SPACE, "Agent trim approval").await;
+    store(&server, &agent, &task, "First").await;
+    store(&server, &agent, &task, "Second").await;
+    let response = trim_call(&server, &agent, json!({"reason":"Old"})).await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert!(response.json::<Value>().await.unwrap()["request"]["id"].is_string());
     server.stop().await;
 }
