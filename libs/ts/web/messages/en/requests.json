@@ -20,6 +20,7 @@
     "notYetEllipsis": "Not yet",
     "whatRemains": "What remains?",
     "askerNextCall": "{asker} gets your words at its next call.",
+    "askerGone": "{asker} is disconnected. Another agent takes the next attempt.",
     "keepGoalOpen": "Keep goal open",
     "accept": "Accept",
     "decline": "Decline",

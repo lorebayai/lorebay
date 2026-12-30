@@ -1591,6 +1591,7 @@ type BaseInboxState =
   | "search-names";
 type DecisionStory = {
   base: BaseInboxState;
+  agentGone?: true;
   reason?: number;
   knowledgeDecline?: true;
   write?: true;
@@ -1657,6 +1658,11 @@ const decisionStories = {
   },
   "knowledge-change-refused": { base: "knowledge-review" },
   "requesting-result-changes": { base: "result-review", reason: 0 },
+  "requesting-result-changes-gone": {
+    base: "result-review",
+    reason: 0,
+    agentGone: true,
+  },
   "declining-result": { base: "result-review", reason: 1 },
   "result-accepted": {
     base: "result-review",

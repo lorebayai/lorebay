@@ -152,6 +152,7 @@ pub(super) fn format_handoff(
     let label = request_name(request);
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
+    let by = person_if_private(shared, assignment.by_person_id, lookups.names)?;
     let words = if shared {
         let status = crate::PersonRequestStatus::try_from(request.status.as_str())?;
         address.as_deref().map_or_else(
@@ -169,7 +170,8 @@ pub(super) fn format_handoff(
             label.as_deref().unwrap_or("The request"),
             from.as_ref(),
             waits_on.as_ref(),
-            &assignment.cause,
+            by.as_ref(),
+            (&assignment.cause, assignment.reason.as_deref()),
         )
     };
     Ok(Some(
@@ -1099,8 +1101,18 @@ pub(super) fn passing_words(
     key: &str,
     from: Option<&PersonRequestPerson>,
     to: Option<&PersonRequestPerson>,
-    cause: &str,
+    by: Option<&PersonRequestPerson>,
+    (cause, stored_reason): (&str, Option<&str>),
 ) -> String {
+    if cause == "handed_off"
+        && let Some(person) = to
+    {
+        let actor = by
+            .or(from)
+            .map_or("the previous waiter", |person| person.name.as_str());
+        let why = stored_reason.unwrap_or(cause);
+        return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
+    }
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
     let reason =
         passed_reason_message(cause).map_or_else(|| cause.to_owned(), |(_, msg)| msg.english());

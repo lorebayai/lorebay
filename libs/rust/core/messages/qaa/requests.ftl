@@ -49,6 +49,10 @@ request-passed-member-left = [qaa] they left the space
 request-passed-person-removed = [qaa] they were removed from the org
 request-passed-person-left = [qaa] they left the org
 
+core-validation-failed-hand-off-no-deciders = [qaa] Nobody else may decide this request.
+core-validation-failed-hand-off-deciders = [qaa] Choose someone who may decide this request: { $people }.
+core-validation-failed-hand-off-deciders-more = [qaa] Choose someone who may decide this request: { $people }, and { $count } more.
+
 request-decision-noun = [qaa] { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer

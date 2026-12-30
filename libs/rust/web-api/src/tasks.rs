@@ -1275,6 +1275,16 @@ pub(crate) struct TaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     hears_next_chat: Option<bool>,
+    /// Whether the Done task's agent can still rework it, on browser reads.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_active: Option<bool>,
+    /// Whether the Done task's sponsor can still write in the space, on browser reads.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor_can_rework: Option<bool>,
     #[schema(required = true)]
     offer: Option<RequestRead<TaskOfferResponse>>,
     #[builder(default = None)]
@@ -3219,14 +3229,18 @@ async fn read_response(
     let mut hears_next_chat = None;
     if caller.person().is_ok()
         && caller.person_id() == read.task.person_id
+        && read.rework.is_none_or(|facts| facts.agent_active)
         && let Some(agent_id) = read.task.agent_id.as_deref()
         && state.agent_hears_next_chat(caller, agent_id).await?
     {
         hears_next_chat = Some(true);
     }
     record_task_opening_if_needed(state.library(), caller, &read, opening).await?;
+    let rework = read.rework;
     let mut response = TaskResponse::try_from(read)?;
     response.hears_next_chat = hears_next_chat;
+    response.agent_active = rework.map(|facts| facts.agent_active);
+    response.sponsor_can_rework = rework.map(|facts| facts.sponsor_can_rework);
     Ok(Json(response))
 }
 
