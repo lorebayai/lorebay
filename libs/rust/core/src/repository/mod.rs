@@ -67,7 +67,8 @@ pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
     AgentFileRepository, RankedFileListRequest, SpaceFileAfter, SpaceFileListRequest,
-    TaskFileAfter, listed_file_condition, live_version_condition, task_file_rank,
+    TaskFileAfter, listed_file_condition, live_version_condition, published_attachment_condition,
+    readable_attachment_condition, review_attachment_condition, task_file_rank,
     visible_files_query,
 };
 pub(crate) use agent_file_report::AgentFileReportRepository;
@@ -92,7 +93,8 @@ pub(crate) use member::{
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
-    OutsideAsker, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
+    OpenGoalBlock, OutsideAsker, PersonRequestAfter, PersonRequestListRequest,
+    PersonRequestRepository,
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;

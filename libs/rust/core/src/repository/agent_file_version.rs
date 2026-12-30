@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
 use futures_util::TryStreamExt;
@@ -83,9 +83,30 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn by_id(&self, id: Uuid, lock: bool) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id(id);
-        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+        self.one_version(Entity::find_by_id(id), lock.then_some(LockType::Update))
+            .await
+    }
+
+    pub(crate) async fn in_tenant_by_id(
+        &self,
+        (tenant, id): (Uuid, Uuid),
+        lock: Option<LockType>,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(id));
+        self.one_version(query, lock).await
+    }
+
+    async fn one_version(
+        &self,
+        mut query: Select<Entity>,
+        lock: Option<LockType>,
+    ) -> Result<Option<Model>, DbErr> {
+        if let Some(lock) = lock
+            && self.connection.get_database_backend() == DbBackend::Postgres
+        {
+            query = query.lock(lock);
         }
         query.one(self.connection).await
     }
@@ -244,6 +265,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         let record_id = Func::coalesce([
             Expr::col((Entity, Column::TaskId)),
             Expr::col((Entity, Column::GoalId)),
+            Expr::col((Entity, Column::KnowledgeId)),
         ]);
         let mut query = live_versions()
             .filter(scope_has_tombstone(ScopeKind::Tenant, Column::TenantId.into_expr()).not())
@@ -272,6 +294,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query
             .join(JoinType::InnerJoin, file_rel)
             .filter(file::Column::FileName.is_not_null())
+            .filter(super::published_attachment_condition())
             .select_only()
             .columns([
                 Column::Id,
@@ -310,9 +333,18 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         file: Uuid,
         number: i64,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::FileId.eq(file))
-            .filter(Column::VersionNumber.eq(number))
+        numbered_file_version(file, number)
+            .one(self.connection)
+            .await
+    }
+
+    pub(crate) async fn in_tenant_by_file_and_number(
+        &self,
+        (tenant, file): (Uuid, Uuid),
+        number: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        numbered_file_version(file, number)
+            .filter(Column::TenantId.eq(tenant))
             .one(self.connection)
             .await
     }
@@ -356,11 +388,27 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.latest_matching(files, Entity::find()).await
     }
 
+    pub(crate) async fn lock_latest_for_files(
+        &self,
+        files: &[file::Model],
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        let mut query = Entity::find().order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        self.latest_matching(files, query).await
+    }
+
     pub async fn latest_live_for_files(
         &self,
         files: &[file::Model],
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
-        self.live_matching(files, Entity::find()).await
+        let mut found = HashMap::new();
+        for (tenant, files) in files_by_tenant(files) {
+            let query = Entity::find().filter(Column::TenantId.eq(tenant));
+            found.extend(self.live_matching(tenant, &files, query).await?);
+        }
+        Ok(found)
     }
 
     pub(crate) async fn latest_without_renditions(
@@ -406,7 +454,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .map(|file| file.id)
             .collect();
         if !missing.is_empty() {
-            self.extend_latest_fallback(&missing, without_renditions_select(), &mut current)
+            self.extend_latest_fallback(tenant, &missing, without_renditions_select(), &mut current)
                 .await?;
         }
         Ok(current)
@@ -417,40 +465,62 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         files: &[file::Model],
         query: Select<Entity>,
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
-        let latest: Vec<_> = files
+        let mut found = HashMap::new();
+        for (tenant, files) in files_by_tenant(files) {
+            let current = self
+                .latest_for_tenant(tenant, &files, query.clone())
+                .await?;
+            found.extend(current);
+        }
+        Ok(found)
+    }
+
+    async fn latest_for_tenant(
+        &self,
+        tenant: Uuid,
+        files: &[&file::Model],
+        query: Select<Entity>,
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        let query = query.filter(Column::TenantId.eq(tenant));
+        let mut latest: Vec<_> = files
             .iter()
             .filter_map(|file| Some((file.id, file.latest_version?)))
             .collect();
+        latest.sort_unstable();
+        latest.dedup();
         let mut current: HashMap<_, _> = self
             .file_number_rows(&latest, query.clone())
             .await?
             .into_values()
             .map(|row| (row.file_id, row))
             .collect();
-        current.extend(self.live_matching(files, query).await?);
+        current.extend(self.live_matching(tenant, files, query).await?);
         Ok(current)
     }
 
     async fn live_matching(
         &self,
-        files: &[file::Model],
+        tenant: Uuid,
+        files: &[&file::Model],
         query: Select<Entity>,
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
         let mut current = HashMap::new();
         let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();
-        self.extend_latest_fallback(&ids, query, &mut current)
+        self.extend_latest_fallback(tenant, &ids, query, &mut current)
             .await?;
         Ok(current)
     }
 
     async fn extend_latest_fallback(
         &self,
+        tenant: Uuid,
         ids: &[Uuid],
         query: Select<Entity>,
         current: &mut HashMap<Uuid, Model>,
     ) -> Result<(), DbErr> {
         for chunk in ids.chunks(RESULT_BATCH) {
             let newest = live_versions()
+                .filter(Column::TenantId.eq(tenant))
                 .filter(Column::FileId.is_in(chunk.iter().copied()))
                 .filter(
                     scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not(),
@@ -571,6 +641,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         if let Some(number) = previous {
             ids.extend(
                 Entity::find()
+                    .filter(Column::TenantId.eq(candidate.tenant_id))
                     .filter(Column::FileId.eq(candidate.file_id))
                     .filter(Column::VersionNumber.eq(number))
                     .filter(supersedable_versions())
@@ -582,18 +653,27 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             );
         }
         Ok(self
-            .lock_ids(ids)
+            .lock_matching(
+                Condition::all()
+                    .add(Column::TenantId.eq(candidate.tenant_id))
+                    .add(Column::Id.is_in(ids)),
+            )
             .await?
             .into_iter()
             .find(|row| row.id == candidate.id))
     }
 
-    pub async fn supersede_latest(&self, file: Uuid, number: i64) -> Result<(), DbErr> {
+    pub async fn supersede_latest(
+        &self,
+        (tenant, file): (Uuid, Uuid),
+        number: i64,
+    ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(
                 Column::State,
                 Expr::value(FileVersionState::Superseded.as_str()),
             )
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::FileId.eq(file))
             .filter(Column::VersionNumber.eq(number))
             .filter(supersedable_versions())
@@ -640,16 +720,19 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.promote_task_drafts_to_final(task, &drafts).await
     }
 
-    pub async fn latest_live_version(&self, file: Uuid) -> Result<Option<(Uuid, i64)>, DbErr> {
-        self.latest_live_version_excluding(file, &[]).await
+    pub async fn latest_live_version(
+        &self,
+        scope: (Uuid, Uuid),
+    ) -> Result<Option<(Uuid, i64)>, DbErr> {
+        self.latest_live_version_excluding(scope, &[]).await
     }
 
     pub async fn latest_live_version_excluding(
         &self,
-        file: Uuid,
+        (tenant, file): (Uuid, Uuid),
         exclude: &[Uuid],
     ) -> Result<Option<(Uuid, i64)>, DbErr> {
-        let query = live_file_versions(file);
+        let query = live_file_versions(file).filter(Column::TenantId.eq(tenant));
         let query = if exclude.is_empty() {
             query
         } else {
@@ -661,9 +744,10 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     /// Newest kept version visible to pins (which keep `Removal` tombstones until scrubbed).
     pub async fn latest_pin_visible_version(
         &self,
-        file: Uuid,
+        (tenant, file): (Uuid, Uuid),
     ) -> Result<Option<(Uuid, i64)>, DbErr> {
         let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::FileId.eq(file))
             .filter(Column::CompletedAt.is_not_null())
             .filter(Column::ErasedAt.is_null())
@@ -691,6 +775,21 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.delete_matching(Column::TaskId.eq(task)).await
     }
 
+    pub(crate) async fn lock_knowledge_versions(
+        &self,
+        tenant: Uuid,
+        entry: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.eq(entry))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.all(self.connection).await
+    }
+
     async fn delete_matching(&self, condition: Expr) -> Result<Vec<Model>, DbErr> {
         self.delete_indexed_text(condition.clone()).await?;
         Entity::delete_many()
@@ -700,7 +799,19 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
-        let condition = Column::Id.is_in(ids);
+        self.delete_rows(Column::Id.is_in(ids)).await
+    }
+
+    pub(crate) async fn delete_ids_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+    ) -> Result<(), DbErr> {
+        self.delete_rows(Column::TenantId.eq(tenant).and(Column::Id.is_in(ids)))
+            .await
+    }
+
+    async fn delete_rows(&self, condition: Expr) -> Result<(), DbErr> {
         self.delete_indexed_text(condition.clone()).await?;
         Entity::delete_many()
             .filter(condition)
@@ -712,20 +823,34 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     async fn delete_indexed_text(&self, condition: Expr) -> Result<(), DbErr> {
         let mut query = Entity::find()
             .select_only()
-            .column(Column::Id)
+            .columns([Column::TenantId, Column::Id])
             .filter(condition)
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
-        let ids = query.into_tuple::<Uuid>().all(self.connection).await?;
-        FileTextRepository(self.connection).delete(&ids).await
+        let mut tenants = BTreeMap::<Uuid, Vec<Uuid>>::new();
+        for (tenant, version) in query
+            .into_tuple::<(Uuid, Uuid)>()
+            .all(self.connection)
+            .await?
+        {
+            tenants.entry(tenant).or_default().push(version);
+        }
+        let text = FileTextRepository(self.connection);
+        for (tenant, ids) in tenants {
+            text.delete(tenant, &ids).await?;
+        }
+        Ok(())
     }
 
     pub async fn lock_ids(&self, ids: Vec<Uuid>) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::Id.is_in(ids))
-            .order_by_asc(Column::Id);
+        self.lock_matching(Condition::all().add(Column::Id.is_in(ids)))
+            .await
+    }
+
+    async fn lock_matching(&self, condition: Condition) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find().filter(condition).order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
@@ -806,7 +931,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         let deleted_by = row.deleted_by;
         let delete_reason = row.delete_reason.clone();
         FileTextRepository(self.connection)
-            .delete(&[row.id])
+            .delete(row.tenant_id, &[row.id])
             .await?;
         let mut row = row.into_active_model();
         row.deleted_by = sea_orm::Set(deleted_by);
@@ -818,13 +943,15 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
 
     pub async fn scrub_deleted(
         &self,
-        ids: &[Uuid],
+        (tenant, ids): (Uuid, &[Uuid]),
         (at, tombstone_code): (DateTime<FixedOffset>, &str),
         deleted_by: Uuid,
         reason: &str,
     ) -> Result<(), DbErr> {
         let ids = unique_uuids(ids);
-        FileTextRepository(self.connection).delete(&ids).await?;
+        FileTextRepository(self.connection)
+            .delete(tenant, &ids)
+            .await?;
         let row = ActiveModel {
             deleted_by: sea_orm::Set(Some(deleted_by)),
             delete_reason: sea_orm::Set(Some(reason.to_owned())),
@@ -834,6 +961,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         for ids in ids.chunks(RESULT_BATCH) {
             Entity::update_many()
                 .set(row.clone())
+                .filter(Column::TenantId.eq(tenant))
                 .filter(Column::Id.is_in(ids.iter().copied()))
                 .exec(self.connection)
                 .await?;
@@ -980,6 +1108,14 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 }
 
+fn files_by_tenant(files: &[file::Model]) -> BTreeMap<Uuid, Vec<&file::Model>> {
+    let mut by_tenant = BTreeMap::<_, Vec<_>>::new();
+    for file in files {
+        by_tenant.entry(file.tenant_id).or_default().push(file);
+    }
+    by_tenant
+}
+
 pub(crate) fn live_versions() -> Select<Entity> {
     Entity::find()
         .filter(Column::ErasedAt.is_null())
@@ -1057,6 +1193,12 @@ pub(crate) fn live_file_versions(file: Uuid) -> Select<Entity> {
         .filter(Column::CompletedAt.is_not_null())
         .filter(Column::ErasedAt.is_null())
         .filter(scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not())
+}
+
+fn numbered_file_version(file: Uuid, number: i64) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::FileId.eq(file))
+        .filter(Column::VersionNumber.eq(number))
 }
 
 fn trim_candidate_condition() -> Condition {

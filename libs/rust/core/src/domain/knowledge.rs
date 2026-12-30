@@ -12,6 +12,10 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_files::{
+    KnowledgeEntryFile, publish_entry_files, read_entry_files, remove_entry_files,
+    resolve_kept_files, stored_file_ids,
+};
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{
     check_knowledge_length, derive_knowledge_display_name, stored_derived_display_name,
@@ -43,11 +47,12 @@ use crate::entity::{
     space, space_knowledge as entry, space_knowledge_mark as mark,
     space_knowledge_version as version,
 };
+use crate::events::{EventKind, KNOWLEDGE_MOVED};
 use crate::messages;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    AgentFileRepository, KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
     KnowledgeVersionRepository, MemberRepository, PersonRequestRepository, RequestHoldRepository,
     SpaceRepository, TaskRepository, TenantRepository, folded_entry_name,
 };
@@ -103,6 +108,8 @@ pub struct KnowledgeEntry {
     pub state: KnowledgeEntryState,
     pub summary: Option<String>,
     pub content: Option<String>,
+    #[builder(default = Vec::new())]
+    pub files: Vec<KnowledgeEntryFile>,
     /// None for a proposed entry, which has no version in force.
     pub provenance: Option<KnowledgeProvenance>,
     /// None while the entry is in the tree.
@@ -209,7 +216,7 @@ pub async fn change_knowledge_entry(
     caller: &Caller,
     space: &str,
     target: VersionedKnowledgeTarget,
-    changes: KnowledgeChanges,
+    mut changes: KnowledgeChanges,
 ) -> Result<KnowledgeWriteOutcome<KnowledgeEntryWrite>, KnowledgeError> {
     write
         .begin_operation(
@@ -222,12 +229,7 @@ pub async fn change_knowledge_entry(
         lock_changed_entry(write, caller, space, &target.target, &changes)
             .boxed()
             .await?;
-    if changes.path.is_some() {
-        return Err(KnowledgeInputError::PathChange.into());
-    }
-    if changes.rule.is_some() {
-        return Err(KnowledgeInputError::NotAccepted("rule").into());
-    }
+    prepare_entry_changes(write.transaction(), &entry, target.version, &mut changes).await?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -283,6 +285,24 @@ async fn change_direct_entry(
         entry: result,
         removed: sanitizer.into_removals(),
     }))
+}
+
+async fn prepare_entry_changes(
+    tx: &DatabaseTransaction,
+    entry: &entry::Model,
+    version: i64,
+    changes: &mut KnowledgeChanges,
+) -> Result<(), KnowledgeError> {
+    if changes.path.is_some() {
+        return Err(KnowledgeInputError::PathChange.into());
+    }
+    if changes.rule.is_some() {
+        return Err(KnowledgeInputError::NotAccepted("rule").into());
+    }
+    if changes.files.keep.is_some() {
+        check_version(entry, version)?;
+    }
+    resolve_kept_files(tx, entry, changes).await
 }
 
 pub async fn delete_knowledge_entry(
@@ -712,18 +732,36 @@ pub(super) async fn named_entries_bulk(
         .collect();
     let provenances =
         read_provenance((state, handle), caller, (space_id, audience), &sources).await?;
+    let mut files = read_entry_files(
+        tx,
+        state.settings(),
+        items[0].0.tenant_id,
+        &items
+            .iter()
+            .map(|(entry, version)| (entry, version))
+            .collect::<Vec<_>>(),
+    )
+    .await?;
     items
         .into_iter()
         .enumerate()
         .map(|(index, (entry, version))| {
-            let provenance = provenances.get(index).cloned();
-            assemble_named_entry(
+            let provenance = provenances.get(index);
+            let attached = files.remove(&entry.id).unwrap_or_default();
+            let entry_state = projected_entry_state(
+                &entry,
+                &version,
+                open_counts.get(&entry.id).copied().unwrap_or(0),
+            );
+            let mut named = assemble_named_entry(
                 state,
                 &space,
-                &open_counts,
+                entry_state,
                 (entry, version),
-                (provenance.clone(), provenance.as_ref()),
-            )
+                (provenance.cloned(), provenance),
+            )?;
+            named.files = attached;
+            Ok(named)
         })
         .collect()
 }
@@ -731,7 +769,7 @@ pub(super) async fn named_entries_bulk(
 fn assemble_named_entry(
     state: &LibraryState,
     space: &super::SpaceIdentity,
-    open_counts: &HashMap<Uuid, u64>,
+    entry_state: KnowledgeEntryState,
     (entry, version): (entry::Model, version::Model),
     (provenance, removal_prov): (Option<KnowledgeProvenance>, Option<&KnowledgeProvenance>),
 ) -> Result<KnowledgeEntry, KnowledgeError> {
@@ -741,15 +779,6 @@ fn assemble_named_entry(
         .deleted_at
         .and(removal_prov.or(provenance.as_ref()))
         .and_then(removal_from_provenance);
-    let entry_state = if entry.deleted_at.is_some() {
-        KnowledgeEntryState::Removed
-    } else if entry.latest_version != Some(version.version)
-        || open_counts.get(&entry.id).copied().unwrap_or(0) == 0
-    {
-        KnowledgeEntryState::InForce
-    } else {
-        KnowledgeEntryState::ChangeWaiting
-    };
     Ok(KnowledgeEntry {
         space: Some(space.clone()),
         rule: effective_rule(&entry, &version),
@@ -777,6 +806,7 @@ fn assemble_named_entry(
         kind: Some(kind),
         summary: version.summary,
         content: version.content,
+        files: Vec::new(),
         provenance,
         removed,
         linked_from: None,
@@ -793,9 +823,7 @@ pub(super) async fn named_entry(
     entry: entry::Model,
     version: version::Model,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
     let space = super::space_identity(handle, &entry.space_id.to_string()).await?;
-    let rule_notice = rule_notice_for(&space.name, &entry, &version, kind);
     let audience = read_audience(state, handle, caller).await?;
     let mut sources = vec![ProvenanceSource::from(&version)];
     if entry.deleted_at.is_some() && entry.latest_version != Some(version.version) {
@@ -812,45 +840,25 @@ pub(super) async fn named_entry(
     .into_iter();
     let provenance = provenances.next();
     let removal_provenance = provenances.next();
-    let removed = entry
-        .deleted_at
-        .and(removal_provenance.as_ref().or(provenance.as_ref()))
-        .and_then(removal_from_provenance);
-    Ok(KnowledgeEntry {
-        space: Some(space),
-        rule: effective_rule(&entry, &version),
-        rule_notice,
-        not_kept_notice: None,
-        moved_notice: None,
-        effect: None,
-        id: entry.id.to_string(),
-        key: format_key(KeyKind::Knowledge, entry.number),
-        short_link: entry
-            .deleted_at
-            .is_none()
-            .then(|| {
-                super::short_links::short_link(
-                    state.settings(),
-                    LinkKind::Knowledge,
-                    &entry.link_token,
-                )
-            })
-            .flatten(),
-        state: entry_state(handle.transaction(), &entry, &version).await?,
-        name: resolved_display_name(&entry),
-        path: entry.path,
-        version: Some(version.version),
-        kind: Some(kind),
-        summary: version.summary,
-        content: version.content,
-        provenance,
-        removed,
-        linked_from: None,
-        flags: None,
-        review_date: None,
-        can_mark: None,
-        agent_reads: None,
-    })
+    let files = read_entry_files(
+        handle.transaction(),
+        state.settings(),
+        entry.tenant_id,
+        &[(&entry, &version)],
+    )
+    .await?
+    .remove(&entry.id)
+    .unwrap_or_default();
+    let entry_state = entry_state(handle.transaction(), &entry, &version).await?;
+    let mut named = assemble_named_entry(
+        state,
+        &space,
+        entry_state,
+        (entry, version),
+        (provenance, removal_provenance.as_ref()),
+    )?;
+    named.files = files;
+    Ok(named)
 }
 
 pub(super) fn redact_removed_for_agent(caller: &Caller, entry: &mut KnowledgeEntry) {
@@ -897,18 +905,26 @@ async fn entry_state(
     entry: &entry::Model,
     version: &version::Model,
 ) -> Result<KnowledgeEntryState, KnowledgeError> {
-    if entry.deleted_at.is_some() {
-        return Ok(KnowledgeEntryState::Removed);
-    }
-    if entry.latest_version != Some(version.version) {
-        return Ok(KnowledgeEntryState::InForce);
-    }
-    let count = open_proposal_count(transaction, entry.space_id, entry.id).await?;
-    Ok(if count == 0 {
-        KnowledgeEntryState::InForce
+    let count = if entry.deleted_at.is_none() && entry.latest_version == Some(version.version) {
+        open_proposal_count(transaction, entry.space_id, entry.id).await?
     } else {
+        0
+    };
+    Ok(projected_entry_state(entry, version, count))
+}
+
+fn projected_entry_state(
+    entry: &entry::Model,
+    version: &version::Model,
+    open_proposals: u64,
+) -> KnowledgeEntryState {
+    if entry.deleted_at.is_some() {
+        KnowledgeEntryState::Removed
+    } else if entry.latest_version == Some(version.version) && open_proposals > 0 {
         KnowledgeEntryState::ChangeWaiting
-    })
+    } else {
+        KnowledgeEntryState::InForce
+    }
 }
 
 async fn open_proposal_count(
@@ -1155,6 +1171,11 @@ pub(super) async fn append_version(
         None => ("deletion", None, None),
     };
     let (takes_back, restored_from) = copy.map_or((None, None), VersionCopy::columns);
+    let files = AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_knowledge_file_ids(entry.tenant_id, entry.id)
+        .await?;
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
@@ -1174,6 +1195,7 @@ pub(super) async fn append_version(
             rule: Set(entry.rule),
             content: Set(content),
             summary: Set(summary),
+            file_ids: Set(stored_file_ids(&files)),
             applied_by: Set(require_stored_id(&caller.person_id)?),
             person_request_id: Set(person_request_id
                 .map(str::to_owned)
@@ -1345,14 +1367,14 @@ async fn propose_move(
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct DirectChange {
+pub(super) struct DirectChange {
     operation: WriteOperation,
     entry: entry::Model,
     changes: KnowledgeChanges,
     copy: Option<VersionCopy>,
 }
 
-async fn apply_direct_change(
+pub(super) async fn apply_direct_change(
     write: &mut Write<'_>,
     caller: &Caller,
     change: DirectChange,
@@ -1364,6 +1386,8 @@ async fn apply_direct_change(
         copy,
     } = change;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
+    remove_entry_files(write, caller, &entry, &changes.files.remove).await?;
+    publish_entry_files(write, &entry, &changes.files.attach).await?;
     let entry = apply_changes(
         write.transaction(),
         caller,
@@ -1382,25 +1406,29 @@ async fn apply_direct_change(
         .boxed()
         .await?;
     let version = latest(write.transaction(), &entry).await?;
+    let kind = (operation == WriteOperation::ChangeKnowledgeEntry && before.path != entry.path)
+        .then_some(KNOWLEDGE_MOVED);
+    record_entry_version(write, caller, operation, (&entry, &version), kind);
+    named_entry((write.state(), caller), write.handle(), entry, version)
+        .boxed()
+        .await
+}
+
+pub(super) fn record_entry_version(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    (entry, version): (&entry::Model, &version::Model),
+    kind: Option<EventKind>,
+) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
-    let version_id = version.id;
-    let moved = operation == WriteOperation::ChangeKnowledgeEntry && before.path != entry.path;
-    let result = named_entry((write.state(), caller), write.handle(), entry, version)
-        .boxed()
-        .await?;
-    let metadata = [("version_id".into(), serde_json::json!(version_id))].into();
-    if moved {
-        write.record_kind_metadata(
-            operation,
-            crate::KNOWLEDGE_MOVED,
-            &caller.tenant_id,
-            (vec![refs], metadata),
-        );
+    let metadata = [("version_id".into(), serde_json::json!(version.id))].into();
+    if let Some(kind) = kind {
+        write.record_kind_metadata(operation, kind, &caller.tenant_id, (vec![refs], metadata));
     } else {
         write.record_metadata(operation, &caller.tenant_id, vec![refs], metadata);
     }
-    Ok(result)
 }
 
 /// Whether the write still has to lock the tasks of the batches a held Not me would reopen.
@@ -1706,8 +1734,9 @@ pub(super) async fn latest(
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
-        .by_number(
-            &entry.id.to_string(),
+        .in_tenant_by_number(
+            entry.tenant_id,
+            entry.id,
             entry.latest_version.ok_or(KnowledgeError::NotFound)?,
         )
         .await?)
@@ -1815,6 +1844,7 @@ async fn proposed_entry(
         state: KnowledgeEntryState::Proposed,
         summary: None,
         content: None,
+        files: Vec::new(),
         provenance: None,
         removed: None,
         linked_from: None,
@@ -2021,6 +2051,7 @@ async fn changed_content(
     let content = if changes.content.is_some()
         || changes.summary.is_some()
         || entry.deleted_at.is_some()
+        || changes.files.changes_files()
         || rule_changes
         || name_changes
     {
@@ -2180,12 +2211,11 @@ pub(super) fn clean_changes(
     }
     sanitizer.clean_optional(&mut changes.summary, location);
     sanitizer.clean_optional(&mut changes.content, location);
-    let changes = KnowledgeChanges::new(
-        changes.path,
-        changes.display_name,
-        changes.summary,
-        changes.content,
+    let changes = KnowledgeChanges::with_files(
+        (changes.path, changes.display_name),
+        (changes.summary, changes.content),
         changes.rule,
+        changes.files,
     )?;
     if let Some((before, texts)) = measure {
         check_changes_length(&changes, before, texts)?;

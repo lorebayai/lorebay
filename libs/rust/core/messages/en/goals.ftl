@@ -457,6 +457,9 @@ goal-history-finished = { $state ->
     }
 core-validation-failed-goal-sponsor-agent = Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
 
+goal-ack-future = Give an answer time in the future.
+goal-block-seen = Seen · by { $by }
+
 goal-outline-request-asked = { $kind ->
     [achievement] Asked the owner to confirm { $goal }
     [knowledge] Asked for knowledge { $key }

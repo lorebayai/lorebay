@@ -24,6 +24,7 @@ mod knowledge;
 pub(crate) enum ToolName {
     AcceptGoal,
     AcceptTask,
+    AckGoal,
     AddCheckpoint,
     AddFinding,
     AddGoalUpdate,
@@ -135,6 +136,7 @@ impl ToolName {
             Self::DeclineKnowledge => "decline_knowledge",
             Self::DeclineSuggestion => "decline_suggestion",
             Self::NotMeRequest => "not_me_request",
+            Self::AckGoal => "ack_goal",
             Self::AnswerGoal => "answer_goal",
             Self::AcceptGoal => "accept_goal",
             Self::OfferGoal => "offer_goal",
@@ -233,6 +235,7 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AckGoal
         | ToolName::AcceptGoal
         | ToolName::OfferGoal
         | ToolName::AnswerGoal
@@ -819,7 +822,7 @@ fn get_file(scanned_text: usize) -> (ToolName, Tool) {
     tool(
         ToolName::GetFile,
         format!(
-            "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past {cut}. A file attached to a check has task null and attached_to filled with its goal, check, attacher and time. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked."
+            "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past {cut}. An attached file has task null and attached_to giving its goal and check or its published Knowledge entry, with its attacher and time. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked."
         ),
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task, upload_file or link_file."},

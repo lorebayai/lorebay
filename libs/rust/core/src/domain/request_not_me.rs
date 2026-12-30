@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::goals::{not_me_ack, not_me_goal};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -1010,6 +1011,7 @@ fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
         || matches!(
             operation,
             "accept_task"
+                | "ack_goal"
                 | "return_task"
                 | "decline_task"
                 | "confirm_goal"
@@ -1149,14 +1151,11 @@ async fn dispatch_not_me(
         return super::verdict_not_me::not_me_verdict(write, caller, target, (relay, step, input))
             .await;
     }
+    if relay.operation == "ack_goal" {
+        return Box::pin(not_me_ack(write, caller, target, (relay, step, input))).await;
+    }
     if relay.operation == "confirm_goal" {
-        return Box::pin(super::goals::not_me_goal(
-            write,
-            caller,
-            target,
-            (relay, step, input),
-        ))
-        .await;
+        return Box::pin(not_me_goal(write, caller, target, (relay, step, input))).await;
     }
     if observed.take_option_id.is_some() {
         return not_me_offer(write, caller, target, (relay, step, input)).await;

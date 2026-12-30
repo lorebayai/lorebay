@@ -3072,6 +3072,7 @@ pub(super) fn relay_outcome(
 ) -> String {
     match relay.operation.as_str() {
         "accept_goal" | "accept_task" => "Accepted".into(),
+        "ack_goal" => message!(messages, "request-relayed-acknowledgment").english(),
         "answer_goal" => "Answered".into(),
         "answer_request"
             if relay.mapped_option_id.is_none()

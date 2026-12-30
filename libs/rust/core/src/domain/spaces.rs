@@ -2191,6 +2191,7 @@ fn repeat_roles(
         WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
         | WriteOperation::AnswerGoal
         | WriteOperation::AcceptGoal
         | WriteOperation::OfferGoal
@@ -2234,6 +2235,7 @@ fn repeat_roles(
         | AddComment
         | DismissKnowledge
         | ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent

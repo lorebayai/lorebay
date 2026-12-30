@@ -71,6 +71,9 @@ pub(super) enum SpaceAgentFile {
     FileName,
     GoalId,
     Id,
+    KnowledgeId,
+    KnowledgeName,
+    KnowledgeReservedName,
     LatestVersion,
     LinkAddress,
     LinkAudience,
@@ -83,6 +86,8 @@ pub(super) enum SpaceAgentFile {
     LinkToken,
     LinkVersion,
     Number,
+    ProposalId,
+    ProposalName,
     RecordedForPersonId,
     Role,
     SpaceId,
@@ -121,6 +126,7 @@ pub(super) enum SpaceAgentFileVersion {
     GoalId,
     HiddenRuns,
     Id,
+    KnowledgeId,
     Multipart,
     PersonId,
     PersonSignInId,
@@ -311,6 +317,7 @@ pub(super) enum SpaceKnowledgeVersion {
     DisplayName,
     ErasedAt,
     ErasedBy,
+    FileIds,
     Id,
     Kind,
     KnowledgeId,
@@ -387,6 +394,8 @@ pub(super) enum SpaceCheckpoint {
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePersonRequest {
+    AcknowledgedDecisionId,
+    AcknowledgedFor,
     Arguments,
     Blocking,
     Cause,
@@ -483,6 +492,7 @@ pub(super) enum SpaceRequestRotation {
 #[derive(DeriveIden)]
 pub(super) enum SpaceKnowledgeProposal {
     Action,
+    AttachedFileIds,
     BaseDisplayName,
     BasePath,
     BaseVersion,
@@ -510,6 +520,7 @@ pub(super) enum SpaceKnowledgeProposal {
     NewSummary,
     Rationale,
     RejectReason,
+    RemovedFileIds,
     RequestId,
     RequestedBy,
     RequesterAgentId,

@@ -199,6 +199,7 @@ fn repeats_decision(words: &str, decision: &DecisionFacts) -> bool {
         Some("decline_request" | "decline_knowledge" | "decline_task" | "decline_goal") => {
             ("decline", "declined")
         }
+        Some("ack_goal") => ("acknowledge", "acknowledged"),
         Some("offer_goal") => ("offer", "offered"),
         Some("accept_task" | "accept_goal") => ("accept", "accepted"),
         Some("return_task") => ("return", "returned"),

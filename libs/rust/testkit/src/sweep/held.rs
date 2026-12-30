@@ -154,6 +154,7 @@ fn checked_person_operation(operation: &str) -> bool {
     matches!(
         operation,
         "ChangeSpace"
+            | "AttachKnowledge"
             | "AskSponsor"
             | "RotateJoinCode"
             | "AddPin"
@@ -177,6 +178,7 @@ fn checked_person_operation(operation: &str) -> bool {
             | "ConfirmGoal"
             | "NotYetGoal"
             | "BlockGoal"
+            | "AckGoal"
             | "AnswerGoal"
             | "OfferGoal"
             | "AcceptGoal"
@@ -281,6 +283,7 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("join_goal", "JoinGoal"),
     ("not_yet_goal", "NotYetGoal"),
     ("block_goal", "BlockGoal"),
+    ("ack_goal", "AckGoal"),
     ("answer_goal", "AnswerGoal"),
     ("offer_goal", "OfferGoal"),
     ("accept_goal", "AcceptGoal"),

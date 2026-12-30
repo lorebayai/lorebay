@@ -16,9 +16,10 @@ use crate::domain::stored::stored_id;
 use crate::entity::space_person_request;
 use crate::events::{
     Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED, KNOWLEDGE_EDITED,
-    KNOWLEDGE_MOVED, KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED,
-    KNOWLEDGE_TAKEN_BACK, Position, REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD,
-    REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED, TASK_VERDICT_VOIDED, read_events,
+    KNOWLEDGE_FILE_ATTACHED, KNOWLEDGE_MOVED, KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED,
+    KNOWLEDGE_RULE_CHANGED, KNOWLEDGE_TAKEN_BACK, Position, REQUEST_ANSWER_NOT_SENT,
+    REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED,
+    TASK_VERDICT_VOIDED, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, Caller, messages};
@@ -367,6 +368,7 @@ pub(in crate::domain) fn knowledge_events<'a>(
             let k = event.kind.as_str();
             k == KNOWLEDGE_APPROVED.name
                 || k == KNOWLEDGE_EDITED.name
+                || k == KNOWLEDGE_FILE_ATTACHED.name
                 || k == KNOWLEDGE_MOVED.name
                 || k == KNOWLEDGE_REMOVED.name
                 || k == KNOWLEDGE_RESTORED.name

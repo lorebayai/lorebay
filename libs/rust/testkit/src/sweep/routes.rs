@@ -37,6 +37,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
     ),
     (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
+    ),
+    (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
     ),
@@ -492,6 +496,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/attach",
     ),
     (
         "POST",
@@ -1146,6 +1154,8 @@ fn namespace_payload(
         && (template.ends_with("/ok") || template.ends_with("/decline"))
     {
         request.json(&json!({"space":target.space["id"]}))
+    } else if template.ends_with("/knowledge/{entry}/attach") {
+        request.json(&json!({"version":1,"name":"evidence.txt","size":1}))
     } else if template.ends_with("/knowledge/{entry}/not-me") {
         request.json(&json!({"version":1}))
     } else if template.ends_with("/not-me") {
