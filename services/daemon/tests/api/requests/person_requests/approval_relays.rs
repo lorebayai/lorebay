@@ -2,6 +2,7 @@ use super::arrivals::connect_shared_agent;
 use super::helpers::*;
 
 use crate::helpers::{Server, TEST_USERNAME, assert_problem, call, login, request};
+use crate::idempotency;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -160,7 +161,7 @@ async fn knowledge_history_gives_not_me_only_to_sam() {
     let not_me_path = format!("{}/{key}/not-me", knowledge_path());
     let repeat_key = uuid::Uuid::now_v7().to_string();
     assert_problem(
-        crate::idempotency::send(
+        idempotency::send(
             &server,
             &sam,
             (Method::POST, &not_me_path, &repeat_key),
