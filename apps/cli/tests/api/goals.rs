@@ -789,19 +789,8 @@ async fn goal_proposal_waits_for_request_approval_before_pursuit() {
     let key = goal["proposed"]["request"]["key"].as_str().unwrap();
     let revision = ["request", "revise", key, "--outcome", "Ship v2", "--json"];
     assert_success(&run_shell(&server, &env, &revision).await);
-    assert_success(
-        &server
-            .run(&[
-                "request",
-                "approve",
-                key,
-                "--space",
-                &space,
-                "--due",
-                "2099-12-30",
-            ])
-            .await,
-    );
+    let approval = ["request", "approve", key, "--space", &space, "--due", "2099-12-30"];
+    assert_success(&server.run(&approval).await);
     assert_proposal_decision_repeats(&server, (&space, key)).await;
     assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
 }
