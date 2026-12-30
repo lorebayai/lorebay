@@ -542,7 +542,7 @@ async fn decision_nth(fixture: &Fixture, request: &str, minimum: usize) -> Uuid 
         .unwrap()
 }
 
-pub(super) async fn void(
+pub(crate) async fn void(
     state: &LibraryState,
     caller: &Caller,
     request: &str,
@@ -932,7 +932,7 @@ async fn approval_batch(fixture: &Fixture, state: &LibraryState) -> (PersonReque
     (request, harbor)
 }
 
-async fn relay_approval(
+pub(crate) async fn relay_approval(
     state: &LibraryState,
     caller: &Caller,
     pending: &PersonRequest,
@@ -964,7 +964,7 @@ async fn relay_approval(
     .unwrap()
 }
 
-async fn take_back_approval(
+pub(crate) async fn take_back_approval(
     state: &LibraryState,
     caller: &Caller,
     entry: &str,

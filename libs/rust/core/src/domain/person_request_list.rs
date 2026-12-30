@@ -2142,31 +2142,82 @@ pub(super) fn compose_ownership_ask(ask: OwnershipAsk<'_>) -> Message {
     }
 }
 
+pub(super) fn request_reason(
+    row: &space_person_request::Model,
+    name: impl FnOnce(Uuid) -> anyhow::Result<String>,
+) -> anyhow::Result<Option<StoredReason>> {
+    if row.reason.is_some()
+        || row.reason_code.is_some()
+        || row.status != "withdrawn"
+        || row.cause.as_deref() != Some("not_me")
+    {
+        return Ok(StoredReason::request(row));
+    }
+    let holder = row
+        .decided_by
+        .ok_or_else(|| anyhow::anyhow!("Not me withdrawal is missing its decider"))?;
+    Ok(Some(StoredReason::coded(
+        "request_withdrawn.not_me",
+        message!(
+            messages,
+            "request-withdrawn-not-me",
+            name = MessageValue::Text(name(holder)?)
+        ),
+    )))
+}
+
+pub(super) fn relay_voider(
+    relay: &relay::Model,
+    holds: &[space_request_hold::Model],
+    picks: &HashMap<Uuid, EffectivePick>,
+) -> Option<Uuid> {
+    relay.voided_by.or_else(|| {
+        expired_voids(holds, picks).find_map(|(decision, by)| (decision == relay.id).then_some(by))
+    })
+}
+
+pub(super) fn taken_back_decisions(
+    row: &space_person_request::Model,
+    relays: &HashMap<Uuid, relay::Model>,
+    (holds, picks): (&[space_request_hold::Model], &HashMap<Uuid, EffectivePick>),
+    proposal: Option<Uuid>,
+    person: impl Fn(Uuid) -> Option<PersonRequestPerson>,
+) -> Vec<TakenBackRequestDecision> {
+    let mut decisions: Vec<_> = relays
+        .values()
+        .filter_map(|relay| {
+            if relay.request_id != Some(row.id)
+                || relay.tenant_id != row.tenant_id
+                || proposal.is_some_and(|id| relay.proposal_id != Some(id))
+            {
+                return None;
+            }
+            let by = person(relay_voider(relay, holds, picks)?)?;
+            Some((
+                relay.created_at,
+                TakenBackRequestDecision {
+                    id: relay.id,
+                    outcome: relay_outcome(row, relay),
+                    voided_by: by,
+                },
+            ))
+        })
+        .collect();
+    decisions.sort_unstable_by_key(|(at, decision)| (*at, decision.id));
+    decisions
+        .into_iter()
+        .map(|(_, decision)| decision)
+        .collect()
+}
+
 impl RequestProjection<'_> {
     fn effective_reason(
         &self,
         row: &space_person_request::Model,
     ) -> Result<ReasonFields, PersonRequestError> {
-        let reason = if row.reason.is_some()
-            || row.reason_code.is_some()
-            || row.status != "withdrawn"
-            || row.cause.as_deref() != Some("not_me")
-        {
-            StoredReason::request(row)
-        } else {
-            let holder = row
-                .decided_by
-                .ok_or_else(|| anyhow::anyhow!("Not me withdrawal is missing its decider"))?;
-            let name = person_name(self.names, holder)?;
-            Some(StoredReason::coded(
-                "request_withdrawn.not_me",
-                message!(
-                    messages,
-                    "request-withdrawn-not-me",
-                    name = MessageValue::Text(name)
-                ),
-            ))
-        };
+        let reason = request_reason(row, |holder| {
+            person_name(self.names, holder).map_err(Into::into)
+        })?;
         let (_, code, values) = reason
             .as_ref()
             .map(StoredReason::columns)
@@ -2244,35 +2295,8 @@ impl RequestProjection<'_> {
         if row.kind == "knowledge" {
             return Vec::new();
         }
-        let mut decisions: Vec<_> = self
-            .relays
-            .values()
-            .filter_map(|relay| {
-                if relay.request_id != Some(row.id) || relay.tenant_id != row.tenant_id {
-                    return None;
-                }
-                let by = self.marked_person(self.relay_voider(relay)?).ok()?;
-                Some((
-                    relay.created_at,
-                    TakenBackRequestDecision {
-                        id: relay.id,
-                        outcome: relay_outcome(row, relay),
-                        voided_by: by,
-                    },
-                ))
-            })
-            .collect();
-        decisions.sort_unstable_by_key(|(at, decision)| (*at, decision.id));
-        decisions
-            .into_iter()
-            .map(|(_, decision)| decision)
-            .collect()
-    }
-
-    fn relay_voider(&self, relay: &relay::Model) -> Option<Uuid> {
-        relay.voided_by.or_else(|| {
-            expired_voids(self.holds, self.picks)
-                .find_map(|(decision, by)| (decision == relay.id).then_some(by))
+        taken_back_decisions(row, self.relays, (self.holds, self.picks), None, |id| {
+            self.marked_person(id).ok()
         })
     }
 
@@ -2893,7 +2917,7 @@ impl RequestProjection<'_> {
             .decision_id
             .and_then(|id| self.relays.get(&id))
             .filter(|relay| relay.operation == "approve_knowledge")
-            .and_then(|relay| self.relay_voider(relay));
+            .and_then(|relay| relay_voider(relay, self.holds, self.picks));
         let Some(by) = by else {
             return (outcome, bare, false, None);
         };
@@ -4559,7 +4583,7 @@ pub(super) async fn computed_requests(
 }
 
 /// The child step of a due Not me on a Knowledge batch: its declined proposal is pending again.
-fn reopen_voided_proposals(
+pub(super) fn reopen_voided_proposals(
     children: &mut [(proposal::Model, Option<entry::Model>)],
     holds: &[space_request_hold::Model],
     picks: &HashMap<Uuid, EffectivePick>,
