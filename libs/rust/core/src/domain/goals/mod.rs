@@ -20,6 +20,7 @@ pub use bearings::{
     get_goal_done_condition,
 };
 pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
+pub(in crate::domain) use change::Draft;
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
