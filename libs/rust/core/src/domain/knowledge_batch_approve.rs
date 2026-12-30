@@ -654,15 +654,7 @@ async fn apply_candidate_savepoint(
 }
 
 fn is_system_error(error: &PersonRequestError) -> bool {
-    matches!(
-        error,
-        PersonRequestError::Database(_)
-            | PersonRequestError::Internal(_)
-            | PersonRequestError::StalePlan
-            | PersonRequestError::Knowledge(
-                KnowledgeError::Database(_) | KnowledgeError::Internal(_)
-            )
-    )
+    matches!(error, PersonRequestError::StalePlan) || error.code() == "server.internal"
 }
 
 fn public_approval_refusal_code(error: &PersonRequestError) -> &'static str {
