@@ -279,6 +279,7 @@ where
                     .await
                     .map_err(E::from)
                     .map_err(Exit::Failed)?;
+                context.finish_without_record();
                 return Ok(RefusableOutcome::Refused(error));
             }
             Err(Exit::Failed(error))
