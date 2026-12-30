@@ -701,6 +701,7 @@ function KnowledgeRecordStory({
   phone = false,
   handoff,
   entryId,
+  entryNotice,
   linkedLibrary: suppliedLibrary,
   routedFiles,
 }: {
@@ -708,6 +709,7 @@ function KnowledgeRecordStory({
 
   phone?: boolean;
   entryId?: string;
+  entryNotice?: React.ReactNode;
   linkedLibrary?: LinkedKnowledgeLibrary;
   routedFiles?: AttachmentFileSession;
   handoff?: {
@@ -2809,6 +2811,7 @@ function KnowledgeRecordStory({
           )}
           <KnowledgeView
             {...scopedNavigation}
+            spaceBanner={entryNotice}
             pin={pin}
             spacePageLayout
             versionCount={versions[0]?.n}

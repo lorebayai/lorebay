@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::change::goal_key;
+use super::change::{goal_key, require_revision as require_goal_revision};
 use super::confirmation::{self, ConfirmEvidence, ConfirmationColumns, StandingCheck, Touched};
 use super::findings::{FindingInput, insert_findings};
 use super::finish::{
@@ -83,6 +83,10 @@ pub struct GoalNotYetAnswer {
     pub from_step_up_page: bool,
     /// The Achievement request that carries the answer, by ID or key.
     pub request: Option<String>,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub revision: Option<i64>,
     /// A nonempty, one-line reason.
     pub reason: String,
     /// The owner's own words, when an agent relays a Not yet answer.
@@ -185,6 +189,9 @@ pub async fn not_yet_goal(
         write.state().settings().core.texts.reason,
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
+    if input.request.is_none() {
+        require_goal_revision(&row, input.revision)?;
+    }
     let answer = Answer::NotYet(&input.reason);
     let ctx = resolve_goal_request(
         write,
@@ -194,6 +201,9 @@ pub async fn not_yet_goal(
         (input.request.as_deref(), answer),
     )
     .await?;
+    if !ctx.repeated {
+        require_goal_revision(ctx.goal, input.revision)?;
+    }
     if ctx.request.is_none() && caller.channel != Some(ActorChannel::Web) {
         return wait_on_claims(write, caller, &ctx, None).await;
     }

@@ -1672,6 +1672,12 @@ pub enum GoalError {
     RequestStale(Message),
     #[error("{}", .0.english())]
     RequestWithdrawn(Message),
+    #[error("{}", self.message().english())]
+    RevisionChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
     #[error("{}", .0.english())]
     RoleHeld(Message),
     #[error("{}", .0.english())]
@@ -1784,6 +1790,11 @@ impl GoalError {
                 current,
                 given,
             } => proposal_version_changed_msg(goal, *current, *given),
+            Self::RevisionChanged {
+                goal,
+                current,
+                given,
+            } => revision_changed_msg(goal, *current, *given),
             Self::VersionChanged {
                 goal,
                 current,
@@ -1901,6 +1912,10 @@ pub struct GoalDrop {
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub revision: Option<i64>,
 }
 
 fn not_target_msg(check: i64) -> Message {
@@ -1935,6 +1950,16 @@ fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
     message!(
         messages,
         "goal-version-changed",
+        goal = MessageValue::Text(goal.to_owned()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
+}
+
+fn revision_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-revision-changed",
         goal = MessageValue::Text(goal.to_owned()),
         current = MessageValue::Count(current),
         given = MessageValue::Count(given)

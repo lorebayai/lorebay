@@ -53,11 +53,12 @@ export interface WaitingMemberItem {
   id: string;
   askerKind: "agent" | "person";
   askerId: string;
+  question?: string;
+  blocking?: boolean;
   name: string;
   harness?: string;
   tint?: 1 | 2 | 3;
   href: string;
-  since?: string;
 }
 
 export interface RosterAgent {

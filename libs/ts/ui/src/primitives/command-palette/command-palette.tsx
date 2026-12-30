@@ -20,7 +20,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@ui-sdk/react/dialog";
-import { Keyboard, Search } from "lucide-react";
+import { ArrowLeft, ChevronRight, Keyboard, Search } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -31,14 +31,17 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { EmptyDrawing } from "../../brand/spots/empty";
 import { useFormats } from "../../format";
 import { Icon, type IconProps } from "../../icon";
 import { Button } from "../button";
-import { Kbd } from "../kbd";
 import { Tag } from "../tag";
 import { VisuallyHidden } from "../visually-hidden";
-import { searchKey, searchNames } from "./command-palette-search";
+import {
+  isPartialKey,
+  parseCompleteKey,
+  searchKey,
+  searchNames,
+} from "./command-palette-search";
 import styles from "./command-palette.module.css";
 
 export type CommandPaletteItem = {
@@ -73,8 +76,70 @@ export type CommandPalettePage = {
   emptyMessage?: string;
 };
 
-// A kind letter without its number, such as "T-" or "ops#t".
-const partialKey = /^(?:(?:[^\s#/]+\/)?[^\s#/]+#)?[gtkfr]\s*-?$/i;
+type RankedGroup = CommandPaletteGroup & {
+  originalCount?: number;
+  sourceLabel?: string;
+};
+
+function groupBestMatch(
+  groups: readonly CommandPaletteGroup[],
+  queryKey: string,
+  bestLabel: string,
+  alsoLabel: string,
+): {
+  groups: readonly RankedGroup[];
+  headingBefore?: string;
+  alsoAfterFirst?: boolean;
+} {
+  const candidates = groups.flatMap((group) =>
+    group.commands
+      ? []
+      : group.items
+          .filter((item) => !item.more)
+          .map((item) => ({ item, groupLabel: group.label })),
+  );
+  if (!candidates.length) return { groups };
+  const exactCurrent = queryKey
+    ? candidates.find(
+        ({ item }) =>
+          item.current &&
+          item.key != null &&
+          parseCompleteKey(item.key) === queryKey,
+      )
+    : undefined;
+  const exactAny = queryKey
+    ? candidates.find(
+        ({ item }) =>
+          item.key != null && parseCompleteKey(item.key) === queryKey,
+      )
+    : undefined;
+  const best =
+    exactCurrent ??
+    exactAny ??
+    candidates.find(({ item }) => item.current) ??
+    candidates[0];
+  if (!best) return { groups };
+  const rest: RankedGroup[] = groups
+    .map((group) => ({
+      ...group,
+      originalCount: group.items.filter((item) => !item.more).length,
+      items: group.items.filter((item) => item.id !== best.item.id),
+    }))
+    .filter((group) => group.items.length > 0);
+  return {
+    groups: [
+      {
+        id: "best-match",
+        label: bestLabel,
+        sourceLabel: best.groupLabel,
+        items: [best.item],
+      },
+      ...rest,
+    ],
+    headingBefore: rest.length ? alsoLabel : undefined,
+    alsoAfterFirst: rest.length > 0,
+  };
+}
 
 export interface CommandPaletteLabels {
   cancel: string;
@@ -205,7 +270,7 @@ export function CommandPalette({
       defaultOpen={defaultOpen}
       onOpenChange={onOpenChange}
       presentation="dialog"
-      modal
+      modal={layout !== "phone"}
       closeOnOutsidePress
     >
       {trigger && (
@@ -218,7 +283,7 @@ export function CommandPalette({
           }
         />
       )}
-      <DialogBackdrop className={styles.backdrop} />
+      <DialogBackdrop className={styles.backdrop} data-layout={layout} />
       <DialogContent
         className={styles.content}
         data-layout={layout}
@@ -241,7 +306,13 @@ export function CommandPalette({
           }
         }}
       >
-        <DialogTitle className={styles.title}>{resolvedLabel}</DialogTitle>
+        <DialogTitle
+          className={
+            layout === "phone" ? styles.phoneTitleHidden : styles.title
+          }
+        >
+          {resolvedLabel}
+        </DialogTitle>
         <PaletteBody
           {...body}
           label={resolvedLabel}
@@ -284,7 +355,7 @@ function PaletteBody({
   const t = useTranslations();
   const formats = useFormats();
   const resolvedRecentLabel =
-    recentLabel ?? t("ui.primitives.commandPalette.recentlyVisited");
+    recentLabel ?? t("ui.primitives.commandPalette.openedLately");
   const defaultLabels: CommandPaletteLabels = {
     cancel: t("ui.primitives.commandPalette.cancel"),
     tryAgain: t("ui.primitives.commandPalette.tryAgain"),
@@ -305,11 +376,14 @@ function PaletteBody({
   const list = useRef<HTMLDivElement>(null);
   const firstAction = useRef<HTMLButtonElement>(null);
   const keyMode = mode === "key" && !page;
-  const hasQuery = !!query.trim();
+  const trimmedQuery = query.trim();
+  const hasQuery = !!trimmedQuery;
+  const queryKey = parseCompleteKey(trimmedQuery);
+  const showKeys = !!queryKey || isPartialKey(trimmedQuery);
   const matches = keyMode && hasQuery ? searchKey(groups, query) : undefined;
   const showCounts = !keyMode && hasQuery && !page;
   const matched = hasQuery && !page ? (found ?? []) : [];
-  const visible: readonly CommandPaletteGroup[] = page
+  const rawVisible: readonly CommandPaletteGroup[] = page
     ? hasQuery
       ? searchNames(page.groups, query)
       : page.groups
@@ -321,16 +395,30 @@ function PaletteBody({
             : []),
           ...(keyMode ? [] : groups.filter((group) => group.commands)),
         ];
+  const ranked: {
+    groups: readonly RankedGroup[];
+    headingBefore?: string;
+    alsoAfterFirst?: boolean;
+  } =
+    hasQuery && !page && matched.length > 0
+      ? groupBestMatch(
+          rawVisible,
+          queryKey,
+          t("ui.primitives.commandPalette.bestMatch"),
+          t("ui.primitives.commandPalette.alsoFound"),
+        )
+      : { groups: rawVisible };
+  const visible = ranked.groups;
   const items = visible.flatMap((group) => group.items);
   const results = items.filter((item) => !item.more).length;
   const incomplete =
     keyHint &&
     (matches?.incomplete ||
-      (keyMode && found !== undefined && partialKey.test(query.trim())));
+      (keyMode && found !== undefined && isPartialKey(trimmedQuery)));
 
   // Keys alone can't find part of one, so nothing is asked until it is whole.
   const asked = (next: string) =>
-    mode === "key" && partialKey.test(next.trim()) ? "" : next.trim();
+    mode === "key" && isPartialKey(next) ? "" : next.trim();
   const reportQuery = useEffectEvent((next: string) => onQueryChange?.(next));
   const reportFirst = useEffectEvent(() => onQueryChange?.(asked(query)));
   useEffect(() => {
@@ -387,6 +475,17 @@ function PaletteBody({
         }
       }}
     >
+      {phone && (
+        <div className={styles.phoneHeader}>
+          <DialogClose
+            className={styles.back}
+            aria-label={t("ui.primitives.commandPalette.back")}
+          >
+            <Icon icon={ArrowLeft} size="md" />
+          </DialogClose>
+          <span className={styles.phoneHeading}>{label}</span>
+        </div>
+      )}
       <div className={styles.bar}>
         <label className={styles.field}>
           <Icon icon={Search} className={styles.searchIcon} />
@@ -415,11 +514,7 @@ function PaletteBody({
               }
             }}
           />
-          <Kbd className={styles.escape} aria-hidden="true">
-            {t("ui.primitives.commandPalette.escapeKey")}
-          </Kbd>
         </label>
-        <DialogClose className={styles.cancel}>{text.cancel}</DialogClose>
       </div>
       {items.length === 0 && (page || (hasQuery && !pending)) && (
         <CommandEmpty className={styles.empty}>
@@ -432,14 +527,20 @@ function PaletteBody({
             </p>
           ) : (
             <div className={styles.noMatches}>
-              <svg
-                className={styles.spot}
-                viewBox="0 0 96 96"
-                aria-hidden="true"
-              >
-                <EmptyDrawing />
-              </svg>
-              <p>{page?.emptyMessage ?? emptyMessage}</p>
+              {page || onRetry ? (
+                <p>{page?.emptyMessage ?? emptyMessage}</p>
+              ) : (
+                <>
+                  <p className={styles.noMatchesTitle}>
+                    {t("ui.primitives.commandPalette.nothingFoundFor", {
+                      query: trimmedQuery,
+                    })}
+                  </p>
+                  <p className={styles.noMatchesDetail}>
+                    {t("ui.primitives.commandPalette.tryAnotherWord")}
+                  </p>
+                </>
+              )}
               {retry}
               {!page && sectionSearch && (
                 <Button
@@ -471,92 +572,107 @@ function PaletteBody({
         aria-label={text.results}
         render={(props) => <div {...props} aria-labelledby={undefined} />}
       >
-        {visible.map((group) =>
-          group.label ? (
-            <CommandGroup key={group.id} className={styles.group}>
-              <CommandGroupLabel className={styles.groupLabel}>
-                {showCounts ? (
-                  <>
-                    <span aria-hidden="true">{group.label}</span>
-                    <span className={styles.groupCount} aria-hidden="true">
-                      {formats.number(
-                        group.items.filter((item) => !item.more).length,
-                      )}
-                    </span>
-                    <VisuallyHidden>
-                      {t("ui.primitives.commandPalette.groupResults", {
-                        label: group.label,
-                        count: text.resultCount(
-                          group.items.filter((item) => !item.more).length,
-                        ),
-                      })}
-                    </VisuallyHidden>
-                  </>
-                ) : (
-                  group.label
-                )}
-              </CommandGroupLabel>
-              {group.items.map((item) => (
+        {visible.map((group: RankedGroup, index) => (
+          <div key={group.id}>
+            {ranked.alsoAfterFirst && index === 1 && ranked.headingBefore && (
+              <div
+                className={phone ? styles.srOnly : styles.sectionHeading}
+                role="presentation"
+              >
+                {ranked.headingBefore}
+              </div>
+            )}
+            {group.label ? (
+              <CommandGroup className={styles.group}>
+                <CommandGroupLabel
+                  className={
+                    phone && hasQuery && !page
+                      ? styles.srOnly
+                      : ranked.alsoAfterFirst && group.id !== "best-match"
+                        ? styles.srOnly
+                        : styles.groupLabel
+                  }
+                >
+                  {showCounts && group.id !== "best-match" ? (
+                    <>
+                      <span aria-hidden="true">{group.label}</span>
+                      <span className={styles.groupCount} aria-hidden="true">
+                        {formats.number(
+                          group.originalCount ??
+                            group.items.filter((item) => !item.more).length,
+                        )}
+                      </span>
+                      <VisuallyHidden>
+                        {t("ui.primitives.commandPalette.groupResults", {
+                          label: group.label,
+                          count: text.resultCount(
+                            group.originalCount ??
+                              group.items.filter((item) => !item.more).length,
+                          ),
+                        })}
+                      </VisuallyHidden>
+                    </>
+                  ) : (
+                    group.label
+                  )}
+                </CommandGroupLabel>
+                {group.items.map((item) => (
+                  <PaletteItem
+                    key={item.id}
+                    item={item}
+                    sourceLabel={
+                      group.id === "best-match" ? group.sourceLabel : undefined
+                    }
+                    archivedLabel={text.archived}
+                    showKey={showKeys}
+                    phone={phone}
+                    hideDescription={phone && !page && !group.commands}
+                  />
+                ))}
+              </CommandGroup>
+            ) : (
+              group.items.map((item) => (
                 <PaletteItem
                   key={item.id}
                   item={item}
                   archivedLabel={text.archived}
+                  showKey={showKeys}
+                  phone={phone}
+                  hideDescription={phone && !page && !group.commands}
                 />
-              ))}
-            </CommandGroup>
-          ) : (
-            group.items.map((item) => (
-              <PaletteItem
-                key={item.id}
-                item={item}
-                archivedLabel={text.archived}
-              />
-            ))
-          ),
-        )}
+              ))
+            )}
+          </div>
+        ))}
       </CommandList>
-      <div className={styles.footer}>
-        <span className={styles.hints} aria-hidden="true">
-          <span>
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd>
-            {text.move}
-          </span>
-          ·
-          <span>
-            <Kbd>↵</Kbd>
-            {text.open}
-          </span>
-          ·
-          <span>
-            <Kbd>{t("ui.primitives.commandPalette.escapeKey")}</Kbd>
-            {text.close}
-          </span>
-        </span>
-        <span
-          className={styles.resultCount}
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {hasQuery && results > 0 ? text.resultCount(results) : null}
-        </span>
-      </div>
+      <VisuallyHidden aria-live="polite" aria-atomic="true">
+        {hasQuery && results > 0 ? text.resultCount(results) : null}
+      </VisuallyHidden>
     </Command>
   );
 }
 
 function PaletteItem({
   item,
+  sourceLabel,
   archivedLabel,
+  showKey,
+  phone,
+  hideDescription,
 }: {
   item: CommandPaletteItem;
+  sourceLabel?: string;
   archivedLabel: string;
+  showKey: boolean;
+  phone: boolean;
+  hideDescription?: boolean;
 }) {
   return (
     <CommandItem
       className={styles.item}
       value={item.id}
       disabled={item.disabled}
+      title={hideDescription && item.description ? item.description : undefined}
     >
       {item.leading ??
         (item.icon && (
@@ -566,23 +682,39 @@ function PaletteItem({
         ))}
       <span className={styles.text}>
         <span className={styles.titleLine}>
-          {item.key && <span className={styles.key}>{item.key}</span>}
+          {sourceLabel && <VisuallyHidden>{sourceLabel}: </VisuallyHidden>}
+          {showKey && item.key && (
+            <span className={styles.key}>{item.key}</span>
+          )}
           <span className={styles.itemTitle}>{item.title}</span>
           {item.titleEnd}
         </span>
         {item.description && (
-          <span className={styles.description}>{item.description}</span>
+          <span
+            className={hideDescription ? styles.srOnly : styles.description}
+          >
+            {item.description}
+          </span>
         )}
       </span>
       {(item.trailing || item.archived) && (
         <span className={styles.trailing}>
-          {item.trailing}
+          {item.trailing && (
+            <span
+              className={styles.trailingText}
+              title={
+                typeof item.trailing === "string" ? item.trailing : undefined
+              }
+            >
+              {item.trailing}
+            </span>
+          )}
           {item.archived && <Tag>{archivedLabel}</Tag>}
         </span>
       )}
-      <Kbd className={styles.enter} aria-hidden="true">
-        ↵
-      </Kbd>
+      {phone && (
+        <Icon icon={ChevronRight} size="sm" className={styles.phoneChevron} />
+      )}
     </CommandItem>
   );
 }

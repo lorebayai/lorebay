@@ -497,6 +497,27 @@ pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
     Err(Failure::local(CLI_USAGE, "Choose one positive version."))
 }
 
+pub(super) fn reject_short_file_version(store: &Store, input: &str, route: &str) -> Result<()> {
+    let Ok(Given::Link { raw, url }) = links::given(input) else {
+        return Ok(());
+    };
+    let (_, Link::Short(short)) = links::on_server(store, raw, &url, None)? else {
+        return Ok(());
+    };
+    if short.kind != RecordKind::File.letter() {
+        return Err(RecordKind::File.wrong_kind());
+    }
+    if let Some(version) = version_query(&short.query)? {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!(
+                "This link names version {version}; file {route} is for the whole link. Pass the file key or ID, or a link without ?v=."
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn merge_version(link: Option<i64>, flag: Option<i64>) -> Result<Option<i64>> {
     if let (Some(link), Some(flag)) = (link, flag)
         && link != flag

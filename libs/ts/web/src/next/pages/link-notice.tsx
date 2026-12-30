@@ -786,10 +786,27 @@ export default async function LinkNoticePage() {
             error instanceof WebApiError &&
             (error.status === 404 || error.status === 403)
           ) {
+            const returnUrl = new URL(
+              parsed.pathname + parsed.search,
+              host.bases.web,
+            );
+            returnUrl.searchParams.delete("resume");
+            const safeNext = returnUrl.pathname + returnUrl.search;
+            const changeAccountUrl = webAddress(
+              host.bases,
+              routePath("sign_in"),
+            );
+            changeAccountUrl.searchParams.set("next", safeNext);
             return {
               kind: "rule_step_up_lost" as const,
               viewerId: viewer.userId,
               token: match.params.token,
+              webBase: host.bases.web,
+              changeAccountHref: changeAccountUrl.href,
+              homeHref: routeIsVisible({ released }, "home")
+                ? webAddress(host.bases, routePath("home")).href
+                : undefined,
+              startHref: webAddress(host.bases, routePath("start")).href,
             };
           }
           throw error;
@@ -903,6 +920,10 @@ export default async function LinkNoticePage() {
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
+            changeAccountHref={page.value.changeAccountHref}
+            homeHref={page.value.homeHref}
+            startHref={page.value.startHref}
+            webBase={page.value.webBase}
           />
         </Messages>
       </StandaloneNoticeClient>

@@ -2,8 +2,8 @@ import { z } from "zod";
 
 import {
   goalText,
+  requestGoalChange,
   requestKnowledgeReview,
-  selectedGoalChange,
   vendor,
 } from "./decision-review";
 import type { Endpoint } from "./endpoint";
@@ -135,6 +135,7 @@ const words = z.intersection(
             key: z.string(),
           }),
           difference: z.array(z.string()),
+          base_version: positive.optional(),
           removes_rule: z.boolean().optional(),
         }),
       ),
@@ -245,6 +246,7 @@ const resolution = z.object({
   outcome_bare: z.boolean().optional(),
   outcome_names_take_back: z.boolean().optional(),
   result_decline_detail: z.string().optional(),
+  drops_goal: z.boolean().optional(),
   version: positive,
   bound: z.record(z.string(), z.unknown()),
   relay: requestRelay.nullable(),
@@ -352,8 +354,14 @@ const withdrawn = row.extend({
   decided_at: time.nullable().optional(),
   decided_by: z.string().nullable().optional(),
 });
+const stale = withdrawn.extend({ state: z.literal("stale") });
 const closedRow = z.union([resolved, withdrawn]);
-const requestRow = z.discriminatedUnion("state", [open, resolved, withdrawn]);
+const requestRow = z.discriminatedUnion("state", [
+  open,
+  resolved,
+  withdrawn,
+  stale,
+]);
 
 /** Leaves out a row the Inbox can't read, so the rest of its list still loads. */
 const readable = <Row extends z.ZodType>(row: Row, max?: number) => {
@@ -550,7 +558,7 @@ const detailWords = z
       z.object({
         erased_at: time.optional(),
         proposals: z.array(
-          z.union([requestKnowledgeReview, selectedGoalChange]),
+          z.union([requestKnowledgeReview, requestGoalChange]),
         ),
       }),
       words,
@@ -562,6 +570,7 @@ const detailRow = z.discriminatedUnion("state", [
   open.extend({ words: detailWords }),
   resolved.extend({ words: detailWords }),
   withdrawn.extend({ words: detailWords }),
+  stale.extend({ words: detailWords }),
 ]);
 const details = z.object({
   deciders: z.array(named).optional(),
@@ -587,12 +596,6 @@ export const getInboxNamespaceRequest = {
   ...getInboxRequest,
   path: "/v1/namespaces/{namespace}/requests/{request}",
   input: getInboxRequest.input.omit({ space: true }),
-} as const;
-
-/** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
-export const getLinkedInboxRequest = {
-  ...getInboxNamespaceRequest,
-  answer: z.union([inboxDetail, closedRequest.transform(() => undefined)]),
 } as const;
 
 export type InboxRequestDetail = z.output<typeof inboxDetail>;
@@ -726,6 +729,7 @@ export const requestDetail = z.object({
   key: z.string().nullable(),
   status: z.enum([
     "approved",
+    "dismissed",
     "pending",
     "rejected",
     "resolved",

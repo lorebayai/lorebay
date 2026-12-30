@@ -78,6 +78,7 @@ export type GroupedListRowProps = {
   selected?: boolean;
   kept?: boolean;
   phone?: boolean;
+  layout?: "default" | "fit";
   className?: string;
   "aria-label"?: string;
   "data-row-id"?: string;
@@ -94,6 +95,7 @@ export function GroupedListRow({
   selected,
   kept,
   phone,
+  layout,
   className,
   "aria-label": ariaLabel,
   "data-row-id": dataRowId,
@@ -121,6 +123,7 @@ export function GroupedListRow({
   const shared = {
     className: partClassName(styles.sheetRow, className),
     "data-phone": phone || undefined,
+    "data-layout": layout === "fit" ? "fit" : undefined,
     "data-selected": selected || undefined,
     "data-kept": kept || undefined,
     "data-row-id": dataRowId,
