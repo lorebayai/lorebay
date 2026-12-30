@@ -323,8 +323,8 @@ page's question, never a row of numbers.
   1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
   lists; full width Files and Knowledge (reading prose ≤680px); 400px side panel always over the
-  page. Desktop list rows: 44px by default, 50px for organization members, 52px for space members,
-  and 56px for goals, spaces and rows with a button. Phone rows are 56px. Knowledge's
+  page. List rows: 44px on desktop, 50px for People, and 56px for goals, spaces, rows with a button
+  and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
   pages: centered seal, title, one line, one button — 112px in app, 184px outside when no record's
