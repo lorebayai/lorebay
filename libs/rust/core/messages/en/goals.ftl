@@ -536,7 +536,7 @@ export-goal-spend-basis =
     { $basis ->
         [metered] Metered
         [estimated] Estimated
-        [subscription_share] Subscription share
+        [subscription_share] Share of cost
        *[other] { $basis }
     }
 export-goal-spend-checkpoint = Checkpoint: { $id }
