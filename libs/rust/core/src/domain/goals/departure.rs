@@ -93,6 +93,11 @@ async fn apply_goal_transfers(
             .pass_owner(ids, (to, person), cause, now)
             .await?;
     }
+    super::offer::withdraw_owned_offers(
+        write,
+        &transfers.iter().map(|(row, _)| row.id).collect::<Vec<_>>(),
+    )
+    .await?;
     let operation = write
         .current_operation()
         .context("Missing write operation")?;

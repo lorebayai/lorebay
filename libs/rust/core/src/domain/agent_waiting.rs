@@ -379,14 +379,15 @@ pub(super) fn worded_request(
             format!("asked by {asker}")
         };
         let blocking = if item.blocking { " · blocking" } else { "" };
+        let what = goal_decision(&item).unwrap_or_else(|| item.verb.clone());
         match (&item.space, &item.key) {
             (Some(space), Some(key)) => format!(
-                "{} · {} · {origin}{blocking} · request_id: {} · {address} · {key}",
-                space.name, item.verb, item.id
+                "{} · {what} · {origin}{blocking} · request_id: {} · {address} · {key}",
+                space.name, item.id
             ),
             _ => format!(
-                "{} · {origin}{blocking} · request_id: {} · {address}",
-                item.verb, item.id
+                "{what} · {origin}{blocking} · request_id: {} · {address}",
+                item.id
             ),
         }
     };
@@ -400,6 +401,25 @@ pub(super) fn worded_request(
         },
         line,
     )
+}
+
+/// Names the decider, so an agent that reads the line does not take the decision for its own.
+fn goal_decision(item: &PersonRequestListItem) -> Option<String> {
+    let change = item.goal_change?;
+    let owner = &item.waits_on.as_ref()?.name;
+    let goal = item.target.as_ref()?;
+    let key = goal.key.as_deref()?;
+    let named = if goal.title == key {
+        key.to_owned()
+    } else {
+        format!("{key} {}", goal.title)
+    };
+    let subject = if change {
+        "a change to"
+    } else {
+        "the proposed goal"
+    };
+    Some(format!("{owner} decides {subject} {named}"))
 }
 
 fn fill_waiting(

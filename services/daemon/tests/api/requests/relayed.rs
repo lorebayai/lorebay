@@ -120,14 +120,16 @@ async fn list_relayed_mcp_admits_omitting_space_id() -> Result<()> {
 #[tokio::test]
 async fn list_relayed_mcp_accepts_blocked_goal_filter() {
     let (server, _, juno, _, _) = setup_team().await;
-    let page = call(
-        &server,
-        &juno,
-        "list_requests",
-        json!({"view": "relayed", "kind": "blocked_goal"}),
-    )
-    .await;
-    assert_eq!(page["total"], 0, "{page}");
+    for kind in ["blocked_goal", "ownership"] {
+        let page = call(
+            &server,
+            &juno,
+            "list_requests",
+            json!({"view": "relayed", "kind": kind}),
+        )
+        .await;
+        assert_eq!(page["total"], 0, "{page}");
+    }
     server.stop().await;
 }
 

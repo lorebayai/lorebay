@@ -143,6 +143,7 @@ import { watchReadReturn } from "./use-fresh-read";
 const phoneMedia = "(width <= 760px)";
 const empty = {};
 const handOffReasonKeys = {
+  goal_accepted: "web.catchUp.inbox.reasonGoalOwnership",
   role_changed: "web.catchUp.inbox.reasonRoleChanged",
   member_removed: "web.catchUp.inbox.reasonMemberRemoved",
   member_left: "web.catchUp.inbox.reasonMemberLeft",

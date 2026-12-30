@@ -297,18 +297,18 @@ export const AcceptedReportSurvivesVersionChange: Story = {
     ).toHaveTextContent(
       `rowanfield/crew/${recorded.id} · v${String(recorded.version)} · report`,
     );
-    await expect(report()).toBeEnabled();
+    await expect(report()).not.toHaveAttribute("aria-disabled", "true");
     await userEvent.click(
       canvas.getByRole("button", { name: "Open the original link version" }),
     );
-    await expect(report()).toBeDisabled();
+    await expect(report()).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(
       canvas.getByRole("button", { name: "Open the newer link version" }),
     );
     await userEvent.click(
       canvas.getByRole("button", { name: "Settle the accepted report" }),
     );
-    await expect(report()).toBeEnabled();
+    await expect(report()).not.toHaveAttribute("aria-disabled", "true");
     await userEvent.click(
       canvas.getByRole("button", { name: "Open the original link version" }),
     );

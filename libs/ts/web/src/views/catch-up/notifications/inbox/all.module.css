@@ -314,7 +314,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.activityKindTag {
+.activityKindTag,
+.activityOutcome {
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }
@@ -539,6 +540,7 @@
   font: var(--type-headline-sm);
   font-weight: 400;
   text-wrap: balance;
+  white-space: pre-line;
 }
 
 .activityTitle strong {
@@ -550,6 +552,15 @@
 .question:focus,
 .longWords:focus {
   outline: none;
+}
+
+.approvedChanges {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
 }
 
 .objectCard {

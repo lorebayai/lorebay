@@ -579,7 +579,9 @@ export function resolutionOutcome(
       knowledgeDecisions: batch.decisions,
       closingKnowledgeDecision: batch.closing,
     };
-  const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
+  const verb = resolution.drops_goal
+    ? "Dropped"
+    : (verbForRequest(row, resolution.decision) ?? "Resolved");
   const answer = resolution.outcome_bare
     ? ""
     : (resolution.result_decline_detail ?? outcome);
@@ -809,13 +811,15 @@ export function updateActivity(
   const target = show?.not_me ?? update.not_me;
   const receipt = target && {
     verb: target.state === "voided" ? "Taken back" : "",
-    text:
+    text: "",
+    channel: "",
+    // A whole sentence, so the notice's actor isn't read as who was taken back.
+    closingDecision:
       target.state === "voided"
-        ? t("web.catchUp.inbox.takenBackByShort", {
+        ? t("web.catchUp.inbox.takenBackBy", {
             name: `\u2068${target.voided_by.name}\u2069`,
           })
-        : "",
-    channel: "",
+        : undefined,
     ...(detail && canReverseUpdate(detail) ? receiptReversal(target) : {}),
   };
   const action = show?.action;
@@ -826,6 +830,8 @@ export function updateActivity(
     text: show?.text ?? baseActivity.text,
     approvedText:
       target?.state === "available" ? detail?.approvedText : undefined,
+    approvedGoal:
+      target?.state === "available" ? detail?.approvedGoal : undefined,
     href:
       link(detail?.destination, ["task", "file", "knowledge", "request"]) ??
       link(show?.short_link, [
@@ -1021,12 +1027,7 @@ export function relayedDecisionActivity(
   const allowReverse = detail ? canReverseRelayed(detail) : canReverseList;
   const receipt = {
     verb: target?.state === "voided" ? "Taken back" : (distinctOutcome ?? ""),
-    text:
-      target?.state === "voided"
-        ? t("web.catchUp.inbox.takenBackByShort", {
-            name: `\u2068${target.voided_by.name}\u2069`,
-          })
-        : "",
+    text: "",
     closingDecision:
       target?.state === "voided"
         ? t("web.catchUp.inbox.takenBackBy", {

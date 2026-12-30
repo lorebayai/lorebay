@@ -32,6 +32,7 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
+import { GoalProposal } from "../../../spaces/requests/waiting-on-you/review-evidence";
 import {
   isTakenBack,
   kindLabel,
@@ -509,6 +510,11 @@ export function ActivityRow({
     ? [t("web.catchUp.inbox.openToUndo")]
     : [...phoneExtra, ...(takenBack && rowState ? [rowState] : [])];
   const undoName = heading.trim();
+  // Approving a goal and approving its drop read alike once the title is all a phone row holds.
+  const phoneOutcome =
+    phone && item.kind === "Goal decision" && item.receipt && !takenBack
+      ? item.outcomeVerb
+      : undefined;
   const hasContext = Boolean(context.length || rowState);
   const words = (
     <VisuallyHidden>
@@ -606,6 +612,11 @@ export function ActivityRow({
               role="img"
               aria-label={t("web.catchUp.inbox.waitingOnYou")}
             />
+          )}
+          {phoneOutcome && (
+            <span className={css.activityOutcome} aria-hidden="true">
+              {verbLabel(t, phoneOutcome)}
+            </span>
           )}
           {!phone && display.kind && item.kind && (
             <span className={css.activityKindTag}>
@@ -813,10 +824,16 @@ export function ActivityDetail({
   const href = allowedRouteHref(base, navigation, item.href, undefined, {
     spaceId: item.space,
   });
+  const opensFile = Boolean(
+    item.kind === "Task" &&
+    allowedRouteHref(base, navigation, item.href, ["file", "file_link"], {
+      spaceId: item.space,
+    }),
+  );
   const destination =
     item.kind === "Space" && item.removedFromSpace
       ? t("web.catchUp.inbox.seeYourSpaces")
-      : item.kind && item.kind in openWordKeys
+      : !opensFile && item.kind && item.kind in openWordKeys
         ? t(openWordKeys[item.kind as keyof typeof openWordKeys])
         : t("web.catchUp.inbox.open");
   const open = href && (
@@ -945,6 +962,19 @@ export function ActivityDetail({
           variant="review"
         />
       )}
+      {item.approvedGoal?.kind === "goal-terms" && (
+        <GoalProposal review={item.approvedGoal} approved />
+      )}
+      {item.approvedGoal?.kind === "goal-changes" &&
+        item.approvedGoal.lines.length > 0 && (
+          <ul className={css.approvedChanges}>
+            {item.approvedGoal.lines.map((line) => (
+              <li key={line} dir="auto">
+                {line}
+              </li>
+            ))}
+          </ul>
+        )}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {
