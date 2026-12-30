@@ -54,6 +54,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline",
+    ),
+    (
+        "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bearings",
     ),
     (

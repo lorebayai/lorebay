@@ -198,6 +198,7 @@ pub(crate) async fn leave_preview(
             request_target: resolved.requests,
             goal_default: None,
             goal_targets: &resolved.goals,
+            approval: None,
         },
     )
     .await

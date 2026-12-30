@@ -169,6 +169,8 @@ interface InboxContentProps {
   offline?: boolean;
   remoteOutcome?: string;
   errors?: Readonly<Record<string, string | undefined>>;
+  /** A phone row's shorter words for a refusal the opened card says whole. */
+  shortErrors?: Readonly<Record<string, string | undefined>>;
   unavailable?: Readonly<Record<string, Receipt | undefined>>;
   receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
   notes?: Readonly<Record<string, string | undefined>>;

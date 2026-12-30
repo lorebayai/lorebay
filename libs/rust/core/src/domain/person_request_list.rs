@@ -99,6 +99,7 @@ pub enum DecisionBound {
     GoalVersion { goal: String, version: i64 },
     Proposal { proposal: String, hash: String },
     ProposalId { proposal: String },
+    Reading { preview: String, version: i64 },
     Task { task: String, version: i64 },
     Version { version: i64 },
 }
@@ -327,7 +328,7 @@ pub struct RequestRelay {
     pub sponsor: PersonRequestPerson,
     pub vendor: crate::RelayVendor,
     pub sign_in: RelaySignInRef,
-    pub quote: String,
+    pub quote: Option<String>,
     /// The Question option the agent mapped the words to.
     #[schema(required = true)]
     pub mapped_option: Option<RelayOption>,
@@ -1122,13 +1123,8 @@ async fn project_and_read_changes(
         let Some(item) = items.iter_mut().find(|item| item.id == row.id.to_string()) else {
             continue;
         };
-        if let Some(reader) = reader
-            && let Some(RequestWords::Approval(words)) = &mut item.words
-            && let Some(why) = boxed(|| read_change((handle, state), reader, row, words)).await?
-        {
-            item.already_holds = Some(why);
-            item.decisions
-                .retain(|decision| decision.operation != "approve_request");
+        if let Some(reader) = reader {
+            boxed(|| read_change((handle, state), reader, row, item)).await?;
         }
     }
     Ok(items)
@@ -3123,7 +3119,9 @@ impl RequestProjection<'_> {
             let id = id.to_string();
             option_label(row, &id).map(|label| RelayOption { id, label })
         });
-        let attribution = if row.kind == "result" {
+        let attribution = if relay.channel == "form" {
+            None
+        } else if row.kind == "result" {
             let made_it = row
                 .decision_id
                 .and_then(|id| self.verdicts.get(&id))

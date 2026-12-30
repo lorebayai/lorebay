@@ -1529,3 +1529,18 @@ fn task_ref(task: &space_task::Model, settings: &crate::LibrarySettings) -> Goal
         title: task.title.clone(),
     }
 }
+
+pub(super) async fn outline_plan(
+    reader: (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+) -> Result<Option<GoalPlan>, GoalError> {
+    let Some(plan) = GoalPlanRepository::builder()
+        .connection(reader.0)
+        .build()
+        .latest_for_goal(goal.id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(build_goal_plan(reader, goal, &plan).await?.plan))
+}

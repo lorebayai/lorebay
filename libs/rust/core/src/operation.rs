@@ -1029,6 +1029,10 @@ impl LibraryState {
             .keyed_digest("upload_address", &format!("{store}:{sign_in}"))
     }
 
+    pub(crate) fn request_state_mac(&self, binding: &str) -> [u8; 32] {
+        self.hash_key.keyed_digest("request_state", binding)
+    }
+
     pub(crate) async fn signed_in_agent(
         &self,
         transaction: &DatabaseTransaction,
@@ -1909,6 +1913,7 @@ pub struct Write<'a> {
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
+    purpose: WritePurpose,
     pub(crate) join_new_agent: bool,
     /// The tenant of the approval whose effect may give a setup link.
     pub(crate) setup_link_tenant: Option<String>,
@@ -2066,7 +2071,14 @@ enum JoinPass {
 impl<'a> Write<'a> {
     /// Lets a read run the previews a write runs; nothing is recorded or committed.
     pub(crate) fn preview(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
-        Self::new(state, transaction)
+        let mut write = Self::new(state, transaction);
+        write.purpose = WritePurpose::Preview;
+        write
+    }
+
+    /// A preview runs in a read-only transaction, where Postgres refuses a row lock.
+    pub(crate) fn is_preview(&self) -> bool {
+        matches!(self.purpose, WritePurpose::Preview)
     }
 
     fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
@@ -2100,6 +2112,7 @@ impl<'a> Write<'a> {
             rate_limit_savepoint: None,
             deferred_agent_write_limit: None,
             unchanged_person: None,
+            purpose: WritePurpose::Commit,
             write_limit_charged: false,
             join_new_agent: false,
             setup_link_tenant: None,
@@ -4085,6 +4098,11 @@ fn holder_caller(tenant: &str, holder: Uuid) -> Caller {
         .agent_sign_in_id(None)
         .channel(Some(crate::ActorChannel::Web))
         .build()
+}
+
+enum WritePurpose {
+    Commit,
+    Preview,
 }
 
 enum WriteProgress {
