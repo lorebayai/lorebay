@@ -1,10 +1,12 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { useFormats } from "@lorebay/ui/format";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import type { ReactNode } from "react";
 import { relayProvenance } from "../../../../relay-provenance";
-import { Mark } from "./frame";
-import { VerdictName } from "./request-details";
 import type { EarlierVerdict, TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
@@ -22,95 +24,77 @@ export function PriorVerdict({
   children?: ReactNode;
 }) {
   const t = useTranslations();
-  const format = useFormats();
-  const structured = Boolean(record.review);
   const takenBack = Boolean(record.mark || record.voidedBy);
-  const declined = record.review === "declined";
-  const dup = record.declineOfKey
-    ? t("web.tasks.taskReview.duplicateOf", { key: record.declineOfKey })
-    : undefined;
   const provenance = relayProvenance(record.channel, record.relayAttribution);
-  const metaParts = [
-    (!structured || declined) &&
-      t("web.tasks.taskPage.versionLabel", { version: record.version }),
-    record.tag,
-    !declined && (dup ?? record.declineReason),
-    record.when,
-    provenance,
-  ].filter((part): part is string => Boolean(part));
-  const relayBy = record.relayBy ?? record.who;
-  const allowNotMe = takenBack ? undefined : onNotMe;
-
+  const reason = record.declineOfKey
+    ? t("web.tasks.taskReview.duplicateOf", { key: record.declineOfKey })
+    : record.declineReason;
+  const lines = (
+    <span className={css.verdictLines}>
+      <small>
+        {t("web.tasks.taskReview.priorVerdictMeta", {
+          state: record.review ?? "",
+          version: record.version,
+          when: record.when,
+        })}
+      </small>
+      <span>
+        {t.rich("web.tasks.taskReview.priorVerdictLine", {
+          state: takenBack ? "taken_back" : (record.review ?? ""),
+          ownParty: record.ownParty ? "yes" : "no",
+          who: () => <bdi>{record.voidedBy?.name ?? record.who}</bdi>,
+        })}
+      </span>
+    </span>
+  );
+  const hasDetail =
+    provenance ||
+    record.reason ||
+    record.relayQuote ||
+    record.mark ||
+    record.tag ||
+    reason ||
+    !record.review ||
+    children;
   return (
     <div className={css.earlier}>
-      <Mark name={record.who} />
-      <span>
-        {record.review ? (
-          takenBack ? (
-            record.words
-          ) : (
-            t.rich("web.tasks.taskReview.priorVerdictLine", {
-              state: record.review,
-              version: record.version,
-              ownParty: record.ownParty ? "yes" : "no",
-              declineCode: record.declineCode ?? "",
-              hasDuplicateKey: record.declineOfKey ? "yes" : "no",
-              duplicateKey: record.declineOfKey ?? "",
-              name: record.who,
-              who: () => (
-                <VerdictName name={record.who} channel={record.channel} />
-              ),
-            })
-          )
-        ) : (
-          <q>{record.words}</q>
-        )}
-        {record.reason && (
-          <>
-            {" · "}
-            <q>{record.reason}</q>
-          </>
-        )}
-        <small>
-          {takenBack ? (
-            t("web.tasks.taskReview.takenBackMeta", {
-              who: record.who,
-              version: record.version,
-              when: record.when,
-              hasChannel: provenance ? "yes" : "no",
-              channel: provenance ?? "",
-            })
-          ) : record.review && !declined ? (
-            format.list(metaParts, "dot")
-          ) : (
-            <>
-              <VerdictName name={record.who} channel={record.channel} />
-              {metaParts.length > 0 && ` · ${format.list(metaParts, "dot")}`}
-            </>
-          )}
-        </small>
-        {record.relayQuote && (
-          <small>
-            {t.rich("web.tasks.taskReview.relayReply", {
-              who: relayBy,
-              bdi: (chunks) => <bdi>{chunks}</bdi>,
-              q: () => <q dir="auto">{record.relayQuote}</q>,
-            })}
-          </small>
-        )}
-        {record.mark && <small>{record.mark}</small>}
-        {allowNotMe && (
-          <Button
-            variant="ghost"
-            size={buttonSize}
-            onClick={allowNotMe}
-            loading={notMePending}
-          >
-            {t("web.tasks.taskReview.notMe")}
-          </Button>
-        )}
-        {children}
-      </span>
+      {hasDetail ? (
+        <Disclosure>
+          <DisclosureTrigger variant="row">{lines}</DisclosureTrigger>
+          <DisclosurePanel>
+            <div className={css.verdictNotes}>
+              {provenance && <span>{provenance}</span>}
+              {record.tag && <span>{record.tag}</span>}
+              {reason && <span>{reason}</span>}
+              {record.reason && <q dir="auto">{record.reason}</q>}
+              {!record.review && <q dir="auto">{record.words}</q>}
+              {record.relayQuote && (
+                <span>
+                  {t.rich("web.tasks.taskReview.relayReply", {
+                    who: record.relayBy ?? record.who,
+                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    q: () => <q dir="auto">{record.relayQuote}</q>,
+                  })}
+                </span>
+              )}
+              {record.mark && <span>{record.mark}</span>}
+              {children}
+            </div>
+          </DisclosurePanel>
+        </Disclosure>
+      ) : (
+        lines
+      )}
+      {!takenBack && onNotMe && (
+        <Button
+          variant="ghost"
+          size={buttonSize}
+          onClick={onNotMe}
+          loading={notMePending}
+        >
+          {t("web.tasks.taskReview.notMe")}
+        </Button>
+      )}
     </div>
   );
 }

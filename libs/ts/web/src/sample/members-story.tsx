@@ -1722,6 +1722,8 @@ function MembersScenario({
             name: agent.name,
             harness: agent.harness,
             tint: agent.tint,
+            question: agent.waiting?.question ?? agent.join?.title,
+            blocking: agent.waiting?.blocking,
             href: `${routePath("inbox")}?request=wait-${agent.id}`,
             ...(index === 0 ? { since: "2 days" } : {}),
           }))
@@ -1866,6 +1868,7 @@ function MembersScenario({
             }
             rows={storyRows}
             waiting={storyWaiting}
+            waitingInbox={routePath("inbox")}
             onAddAgent={
               !personal && !readOnly && availability === "ready"
                 ? () => {}

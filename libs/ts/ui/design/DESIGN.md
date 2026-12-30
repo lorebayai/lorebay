@@ -171,6 +171,7 @@ typography:
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
+  member-name: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.5}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
   body-sm: {fontFamily: Instrument Sans, fontSize: 13px, fontWeight: 400, lineHeight: 1.45}
   body-xs: {fontFamily: Instrument Sans, fontSize: 12px, fontWeight: 400, lineHeight: 1.45}
@@ -322,7 +323,7 @@ page's question, never a row of numbers.
   1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records;
   1080px Home and Overview; up to 1120px centered for Tasks and Goals lists; full width Files and
   Knowledge (reading prose ≤680px); 400px side panel always over the page. List
-  rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
+  rows: 44px on desktop (52px for Members); 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
   pages: centered seal, title, one line, one button — 112px in app, 184px outside when no record's
@@ -344,7 +345,7 @@ page's question, never a row of numbers.
   list, and pageless items like a person in the 400px panel).
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
   Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
-  people ("You" first, then names in order, no bars). **Files** opens directly on its list (no card
+  people ("You" marks the reader in name order, no bars). **Files** opens directly on its list (no card
   page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
@@ -1198,8 +1199,8 @@ here.
   or Idle) and Former members sit in Display. What waits on you stands above
   the list. Clicking an agent opens the 400px panel, whose name links to the
   agent's page when the reader may open it.
-- **People rows.** Face, name and role on one line (reader first as "You",
-  then sorted by name or role, arrow at end). Email, Work, Former members and
+- **People rows.** Face, name and role on one line (reader marked as "You",
+  sorted by name or role, arrow at end). Email, Work, Former members and
   any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
   the 400px overlay panel (a screen on phone).
@@ -2033,7 +2034,6 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
-  display-menu-popover: {width: 310px}
   queue-row-compact: {height: 56px, padding: 8px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
@@ -2510,7 +2510,8 @@ components:
   sort-control-phone: {height: 36px}
   sort-control-reorder: {size: 200ms}
   display-menu: {width: 280px}
-  space-member-row: {height: 44px}
+  space-member-row: {height: 52px}
+  space-member-row-name: {typography: member-name}
   space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}

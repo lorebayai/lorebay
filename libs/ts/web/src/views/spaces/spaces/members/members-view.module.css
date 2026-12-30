@@ -9,6 +9,18 @@
   );
 }
 
+.workspaceDock [data-space-dock] {
+  margin-inline: 0;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.column > header {
+  margin-block-end: 0;
+}
+
 .page {
   display: flex;
   flex: 1;
@@ -62,20 +74,37 @@
   gap: var(--space-xs);
 }
 
-.waitingHeading {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  margin: 0;
-  font: var(--type-headline-sm);
-  color: var(--color-on-surface);
+.waitingCard {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-md);
+  align-items: center;
 }
 
-.waitingCount {
+.waitingCard p {
+  margin: 0;
+  font: var(--type-body-lg);
+}
+
+.waitingByline {
   color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
-  font-variant-numeric: tabular-nums;
+  font: var(--type-body-md);
+}
+
+.moreWaiting {
+  align-self: center;
+}
+
+.moreWaiting svg {
+  transform: scaleX(var(--inline-direction-sign));
+}
+
+.page[data-space-phone] .waitingCard {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.page[data-space-phone] .waitingCard > a {
+  grid-column: 1 / -1;
 }
 
 .waitingNotice {

@@ -1,3 +1,20 @@
+.verdictLine {
+  display: inline;
+  text-wrap: balance;
+}
+
+.verdictLine > span > button {
+  max-inline-size: 65%;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.verdictLine > button {
+  margin-inline-start: var(--space-xs);
+}
+
 .why {
   min-inline-size: 0;
 }

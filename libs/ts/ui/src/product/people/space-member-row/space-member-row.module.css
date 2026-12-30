@@ -13,12 +13,21 @@
 }
 
 .row {
-  container: space-member-row / inline-size;
+  position: relative;
   min-inline-size: 0;
 }
 
-.row + .row {
+.row + .row::before {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--space-md);
+  pointer-events: none;
+  content: "";
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row[data-phone]::before {
+  inset-inline: 0;
 }
 
 .button {
@@ -82,7 +91,7 @@
   flex: 1 1 0;
   align-items: center;
   gap: var(--space-xs);
-  min-inline-size: min(35%, 5rem);
+  min-inline-size: 0;
 }
 
 .name {
@@ -90,7 +99,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  font: var(--space-member-row-name-typography);
 }
 
 .you {
@@ -107,7 +116,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .end {
@@ -119,7 +128,7 @@
   max-inline-size: 65%;
   margin-inline-start: auto;
   color: var(--color-on-surface-muted);
-  font: var(--type-label-sm);
+  font: var(--type-body-md);
   white-space: nowrap;
 }
 
@@ -147,7 +156,7 @@
 .since {
   flex: none;
   color: var(--color-on-surface-muted);
-  font: var(--type-label-sm);
+  font: var(--type-body-md);
   white-space: nowrap;
 }
 
@@ -162,29 +171,5 @@
 @media (pointer: coarse) {
   .button {
     min-block-size: var(--space-member-row-phone-height);
-  }
-}
-
-/* At 200% text or narrow widths, wrap the end below the name before the name vanishes. */
-@container space-member-row (width < 18rem) {
-  .button {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
-
-  .identity {
-    flex-basis: calc(100% - var(--space-xl) - var(--space-sm));
-    min-inline-size: 0;
-  }
-
-  .work {
-    flex-basis: 100%;
-    padding-inline-start: calc(var(--space-lg) + var(--space-sm));
-  }
-
-  .end {
-    max-inline-size: calc(100% - var(--space-lg) - var(--space-sm));
-    margin-inline-start: calc(var(--space-lg) + var(--space-sm));
-    white-space: normal;
   }
 }

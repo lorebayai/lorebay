@@ -69,7 +69,7 @@ function StandingVerdictBlock({
       </div>
       <p className={css.verdictText}>
         {hasStanding ? (
-          <StandingVerdictLine view={view} includeReason />
+          <StandingVerdictLine view={view} />
         ) : (
           <>
             {scene.why}

@@ -552,9 +552,9 @@ export const FiltersPhone: Story = {
     await expect(
       sheet.getByRole("button", { name: "Mark all as read" }),
     ).toBeVisible();
-    await userEvent.click(sheet.getByRole("combobox", { name: "Kind" }));
+    await userEvent.click(sheet.getByRole("button", { name: /^Kind /u }));
     await userEvent.click(
-      await page.findByRole("option", { name: "Security" }),
+      await sheet.findByRole("radio", { name: "Security" }),
     );
     await userEvent.click(sheet.getByRole("button", { name: "Done" }));
     await expect(
@@ -570,7 +570,7 @@ export const FiltersPhone: Story = {
       await page.findByRole("dialog", { name: "Display" }),
     );
     await expect(
-      current.getByRole("combobox", { name: "Kind" }),
+      current.getByRole("button", { name: /^Kind /u }),
     ).toHaveTextContent("Security");
   },
 };
@@ -618,16 +618,16 @@ export const MarkAllRead: Story = {
       }),
     ).toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "Display" }));
-    const menu = within(await page.findByRole("dialog", { name: "Display" }));
-    await userEvent.click(menu.getByRole("combobox", { name: "Sort" }));
+    const menu = within(await page.findByRole("menu", { name: "Display" }));
+    await userEvent.click(menu.getByRole("menuitem", { name: /^Sort /u }));
     await userEvent.click(
-      await page.findByRole("option", { name: "Oldest first" }),
+      await menu.findByRole("menuitemradio", { name: "Oldest first" }),
     );
     await expect(
-      menu.getByRole("combobox", { name: "Sort" }),
+      menu.getByRole("menuitem", { name: /^Sort /u }),
     ).toHaveTextContent("Oldest first");
     await userEvent.click(
-      menu.getByRole("button", { name: "Mark all as read" }),
+      menu.getByRole("menuitem", { name: "Mark all as read" }),
     );
     await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
       /^rowanfield · result$/,
@@ -648,23 +648,23 @@ export const MarkOlderWindowRead: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(canvas.getByRole("button", { name: "Display" }));
-    const menu = within(await page.findByRole("dialog", { name: "Display" }));
-    await userEvent.click(menu.getByRole("combobox", { name: "Kind" }));
+    const menu = within(await page.findByRole("menu", { name: "Display" }));
+    await userEvent.click(menu.getByRole("menuitem", { name: /^Kind /u }));
     await userEvent.click(
-      await page.findByRole("option", { name: "Security" }),
+      await menu.findByRole("menuitemradio", { name: "Security" }),
     );
     await userEvent.click(
-      menu.getByRole("button", { name: "Mark all as read" }),
+      menu.getByRole("menuitem", { name: "Mark all as read" }),
     );
     await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
       /^rowanfield · security$/,
     );
     await userEvent.click(canvas.getByRole("button", { name: /Display/i }));
-    const reopened = within(
-      await page.findByRole("dialog", { name: "Display" }),
+    const reopened = within(await page.findByRole("menu", { name: "Display" }));
+    await userEvent.click(reopened.getByRole("menuitem", { name: /^Kind /u }));
+    await userEvent.click(
+      await reopened.findByRole("menuitemradio", { name: "All" }),
     );
-    await userEvent.click(reopened.getByRole("combobox", { name: "Kind" }));
-    await userEvent.click(await page.findByRole("option", { name: "All" }));
     await expect(
       canvas.getByRole("button", { name: /Result · .*Crew FAQ and emails/i }),
     ).toHaveAccessibleName(/Unread/);
@@ -687,12 +687,14 @@ export const RelayedUpdateRead: Story = {
     async function openDisplay() {
       const btn = canvas.getByRole("button", { name: /Display/i });
       await userEvent.click(btn);
-      return within(await page.findByRole("dialog", { name: "Display" }));
+      return within(await page.findByRole("menu", { name: "Display" }));
     }
     async function filter(option: string) {
       const menu = await openDisplay();
-      await userEvent.click(menu.getByRole("combobox", { name: "Kind" }));
-      await userEvent.click(await page.findByRole("option", { name: option }));
+      await userEvent.click(menu.getByRole("menuitem", { name: /^Kind /u }));
+      await userEvent.click(
+        await menu.findByRole("menuitemradio", { name: option }),
+      );
       await userEvent.keyboard("{Escape}");
     }
     async function toggleRead(label: string) {
@@ -706,9 +708,11 @@ export const RelayedUpdateRead: Story = {
     await expect(row()).toHaveAccessibleName(/In your name · Unread/);
     await expect(row().closest("li")).toHaveAttribute("data-unread", "true");
     let menu = await openDisplay();
-    const unreadSwitch = menu.getByRole("switch", { name: "Unread only" });
+    const unreadSwitch = menu.getByRole("menuitemcheckbox", {
+      name: "Unread only",
+    });
     await userEvent.click(unreadSwitch);
-    await expect(unreadSwitch).toBeChecked();
+    await expect(unreadSwitch).toHaveAttribute("aria-checked", "true");
     await userEvent.keyboard("{Escape}");
     await expect(row()).toHaveAccessibleName(/Unread/);
     await toggleRead("Mark as read");
@@ -716,7 +720,9 @@ export const RelayedUpdateRead: Story = {
       canvas.queryByRole("button", { name: relayed }),
     ).not.toBeInTheDocument();
     menu = await openDisplay();
-    await userEvent.click(menu.getByRole("switch", { name: "Unread only" }));
+    await userEvent.click(
+      menu.getByRole("menuitemcheckbox", { name: "Unread only" }),
+    );
     await userEvent.keyboard("{Escape}");
     await expect(row()).not.toHaveAccessibleName(/Unread/);
     await toggleRead("Mark as unread");

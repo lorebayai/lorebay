@@ -83,7 +83,8 @@
   display: grid;
   gap: var(--space-sm);
   justify-items: start;
-  padding: var(--space-2xs) 0 var(--space-md) calc(24px + var(--space-sm));
+  padding-block: var(--space-2xs) var(--space-md);
+  padding-inline-start: var(--task-detail-indent, calc(24px + var(--space-sm)));
   font: var(--type-body-md);
 }
 
@@ -146,18 +147,32 @@
 
 .earlier {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-xs);
+  align-items: start;
 }
 
 .earlier + .earlier {
-  margin-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.earlier small {
-  display: block;
+.verdictLines,
+.verdictNotes {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.verdictNotes,
+.verdictLines small {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.earlier button[data-variant="row"] {
+  padding-inline: 0;
 }
 
 @container checks (width < 520px) {

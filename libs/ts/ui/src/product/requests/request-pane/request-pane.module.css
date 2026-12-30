@@ -11,6 +11,20 @@
   background: var(--color-surface-raised);
 }
 
+.paneCard[data-compact] {
+  max-block-size: none;
+}
+
+.paneCard[data-compact] .paneBody {
+  display: block;
+  overflow: visible;
+  padding: var(--space-md) var(--space-lg);
+}
+
+.paneCard[data-compact] .paneBody > * {
+  inline-size: auto;
+}
+
 .paneCard[data-has-top-bar] {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }

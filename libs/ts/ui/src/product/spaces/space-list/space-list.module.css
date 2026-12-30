@@ -376,7 +376,7 @@
   inset-block-end: -2px;
   inset-inline-end: -3px;
   background: var(--color-surface-raised);
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
 }
 
 .agentTile[data-tile-size="sm"] .tileHarness {

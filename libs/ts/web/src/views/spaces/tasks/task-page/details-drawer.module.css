@@ -30,14 +30,18 @@
 }
 
 .body {
+  --task-detail-indent: 0px;
+  --task-row-bleed: 0px;
+  --task-row-padding-inline: 0px;
+
   display: grid;
   gap: var(--space-lg);
   min-inline-size: 0;
 }
 
 .body[data-phone] {
-  padding-block-end: var(--space-md);
-  overflow: auto;
+  margin-inline: calc(-1 * var(--space-xs));
+  padding: var(--space-focus-ring) var(--space-xs);
 }
 
 .files {

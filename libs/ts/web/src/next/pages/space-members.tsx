@@ -3,6 +3,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { listAgents, type ListedAgent } from "../../api/agents";
+import { listSpaceGoals } from "../../api/objects";
 import type { Person } from "../../api/people";
 import {
   listSpaceRequests,
@@ -23,6 +24,7 @@ import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { runBounded } from "./agents-enrichment";
+import { requestView } from "./inbox-projection";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import type { Search } from "./query-values";
@@ -71,7 +73,7 @@ async function readPendingRequests(
         requests.push(item);
       }
       const next = page.next_cursor ?? undefined;
-      if (next === cursor) break;
+      if (next && next === cursor) return { requests, incomplete: true };
       cursor = next;
     } while (cursor);
     return { requests, incomplete: false };
@@ -166,10 +168,39 @@ async function readTasksById(
   return tasks;
 }
 
+async function readOwnedWork(
+  namespace: string,
+  space: string,
+  address: string,
+) {
+  const work = new Map<string, string>();
+  try {
+    let cursor: string | undefined;
+    do {
+      const page = await call(listSpaceGoals, {
+        namespace,
+        space,
+        view: "active",
+        limit: 100,
+        cursor,
+      });
+      for (const goal of page.items) {
+        if (goal.state === "active" && !work.has(goal.owner.id))
+          work.set(goal.owner.id, goal.title);
+      }
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+  } catch (error) {
+    endSessionOnRefusal(error, address);
+  }
+  return work;
+}
+
 async function readSpaceMembers(
   scope: Params,
   search: Search,
   address: string,
+  viewer: string,
 ) {
   const page = await readSpacePage(scope);
   if (page.space.slug !== scope.space) {
@@ -209,7 +240,7 @@ async function readSpaceMembers(
 
   const reader = page.namespace.person_id;
   const inboxReleased = isReleased("inbox", new Set(discovery.surfaces));
-  const [pendingResult, tasksById] = await Promise.all([
+  const [pendingResult, tasksById, ownedWork] = await Promise.all([
     reader && inboxReleased
       ? readPendingRequests(page, address)
       : Promise.resolve({
@@ -217,15 +248,18 @@ async function readSpaceMembers(
           incomplete: false,
         }),
     readTasksById(page.namespace.id, page.space.id, agentStates, address),
+    readOwnedWork(page.namespace.id, page.space.id, address),
   ]);
 
   return {
     kind: "ready",
+    viewer,
     ...page,
     waitingRequests: pendingResult.requests,
     waitingIncomplete: pendingResult.incomplete,
     agentStates,
     tasksById,
+    ownedWork,
     canManageAgents,
     okHrefs:
       reader && inboxReleased
@@ -254,7 +288,12 @@ async function SpaceMembersPage({
     const access = await gate("space_members");
     if (access.kind === "notice") return { kind: "notice" } as const;
     const [scope, search] = await Promise.all([params, searchParams]);
-    return readSpaceMembers(scope, search, address);
+    return readSpaceMembers(
+      scope,
+      search,
+      address,
+      access.viewer?.userId ?? "",
+    );
   });
 
   if (result.kind === "failed") {
@@ -288,7 +327,9 @@ async function SpaceMembersPage({
     waitingIncomplete,
     agentStates,
     tasksById,
+    ownedWork,
     canManageAgents,
+    viewer,
   } = result.value;
 
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
@@ -310,14 +351,36 @@ async function SpaceMembersPage({
     tasksById,
     okHrefs,
     t,
-  });
+  }).map((row) => ({
+    ...row,
+    workSummary: row.left ? undefined : ownedWork.get(row.id),
+  }));
   const waiting = waitingItems(waitingRequests, {
     reader: namespace.person_id,
     inboxHref: (id) => inboxAddress(namespace.id, id).href,
     clock,
     locale,
     timeZone,
+    project: (record) => {
+      const { question, blocking } = requestView(
+        t,
+        locale,
+        record,
+        {
+          namespace: namespace.slug,
+          namespaceId: namespace.id,
+          viewer,
+        },
+        clock,
+        undefined,
+        namespace.person_id,
+        timeZone,
+      );
+      return { question, blocking };
+    },
   });
+  const waitingInbox = inboxAddress(namespace.id);
+  waitingInbox.searchParams.set("space", space.id);
   const ctx = slotContext(
     discovery,
     namespace,
@@ -350,6 +413,7 @@ async function SpaceMembersPage({
         connectCheck={getConfig().connect}
         rows={rows}
         waiting={waiting}
+        waitingInbox={waitingInbox.href}
         waitingIncomplete={waitingIncomplete}
         query={query}
         add={
