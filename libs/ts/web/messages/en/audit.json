@@ -167,6 +167,7 @@
     "memberAdded": "{hasTarget, select, yes {<actor>{actorName}</actor> added <target>{targetName}</target> to a space} other {<actor>{actorName}</actor> added a member to a space}}",
     "agentJoined": "{hasTarget, select, yes {<actor>{actorName}</actor> joined <target>{targetName}</target>} other {<actor>{actorName}</actor> joined the organization}}",
     "memberJoined": "{hasTarget, select, yes {<actor>{actorName}</actor> joined <target>{targetName}</target>} other {<actor>{actorName}</actor> joined a space}}",
+    "memberJoinedForSponsor": "{hasSpace, select, yes {<actor>{actorName}</actor> added <target>{targetName}</target> to <space>{spaceName}</space>} other {<actor>{actorName}</actor> added <target>{targetName}</target> to a space}}",
     "memberChanged": "{hasTarget, select, yes {<actor>{actorName}</actor> changed <target>{targetName}</target>’s space role} other {<actor>{actorName}</actor> changed a space role}}",
     "memberRemoved": "{hasTarget, select, yes {<actor>{actorName}</actor> removed <target>{targetName}</target> from a space} other {<actor>{actorName}</actor> removed a member from a space}}",
     "agentOkGiven": "{hasTarget, select, yes {<actor>{actorName}</actor> let <target>{targetName}</target> in} other {<actor>{actorName}</actor> let an agent in}}",

@@ -150,9 +150,17 @@ export function AuditLogClient({
   }
 
   function handleFiltersChange(next: AuditFilters) {
+    const cancelled = abortRef.current !== null;
     generationRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
+    if (cancelled) {
+      setPageState((prior) =>
+        prior.loadState === "loading"
+          ? { ...prior, loadState: prior.cursor ? "more" : "end" }
+          : prior,
+      );
+    }
     changeQuery(auditChange(next));
   }
 
@@ -177,10 +185,11 @@ export function AuditLogClient({
 
     const params = auditSearch(query);
     if (
+      query.range &&
       committedFilters.range &&
       committedFilters.range.preset !== "all-time"
     ) {
-      // Pin resolved calendar days so cursor fetches stay valid across local midnight.
+      // Pin resolved calendar days for relative presets so cursor fetches stay valid across local midnight.
       params.delete("range");
       if (committedFilters.range.from) {
         params.set("from", committedFilters.range.from);
@@ -235,6 +244,8 @@ export function AuditLogClient({
         ...(prior.paginationKey === paginationKey ? prior : initialPage),
         loadState: "failed",
       }));
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
   }
 

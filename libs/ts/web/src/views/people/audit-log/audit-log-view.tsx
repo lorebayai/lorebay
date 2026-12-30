@@ -32,12 +32,12 @@ import { SettingsTray } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, Ellipsis, ListFilter, Lock } from "lucide-react";
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
-import { routePath } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import {
   allowedRouteHref,
+  sceneRouteHref,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import { OfflineNotice, PageListState } from "../../../shell/state-view";
@@ -322,11 +322,16 @@ export function AuditLogView({
 
   function spaceHref(event: AuditEvent): string | undefined {
     const slug = event.space?.slug;
-    if (!slug) return undefined;
-    return allowedRouteHref(
+    if (!slug || !event.space?.id) return undefined;
+    return sceneRouteHref(
       navBase,
-      fullNavigation,
-      routePath("space", { namespace: namespace.slug, space: slug }),
+      {
+        navigation: fullNavigation,
+        namespace: namespace.slug,
+        spaceId: event.space.id,
+        spaceSlug: slug,
+      },
+      "space",
     );
   }
 
@@ -352,6 +357,49 @@ export function AuditLogView({
   }
 
   function renderSentence(event: AuditEvent) {
+    if (
+      event.kind === "member.joined" &&
+      event.actor.kind === "agent" &&
+      event.target?.kind === "person"
+    ) {
+      const actorClause = renderActorClause(event);
+      const actorText = auditActorSentenceName(t, event.actor);
+      const personText = personName(t, event.target.person);
+      const spaceText = event.space?.name
+        ? peopleText(t, event.space.name)
+        : undefined;
+      return t.rich("web.audit.sentence.memberJoinedForSponsor", {
+        hasSpace: spaceText ? "yes" : "no",
+        actorName: actorText,
+        targetName: personText,
+        spaceName: spaceText ?? "",
+        actor: () => actorClause,
+        target: (chunks: ReactNode) => <bdi>{chunks}</bdi>,
+        space: (chunks: ReactNode) => <bdi>{chunks}</bdi>,
+      });
+    }
+
+    if (
+      event.kind === "agent.joined" &&
+      event.actor.kind !== "agent" &&
+      event.target?.kind === "agent"
+    ) {
+      const joiningAgent = auditTargetSentenceName(t, event.target) ?? "";
+      const orgName = namespace.name ? peopleText(t, namespace.name) : "";
+      return t.rich(auditSentenceKey(event.kind), {
+        hasTarget: orgName ? "yes" : "no",
+        actorName: joiningAgent,
+        targetName: orgName,
+        kind: event.kind,
+        actor: (chunks: ReactNode) => (
+          <strong>
+            <bdi>{chunks}</bdi>
+          </strong>
+        ),
+        target: (chunks: ReactNode) => <bdi>{chunks}</bdi>,
+      });
+    }
+
     const targetName = sentenceTargetName(t, event, namespace.name);
     const actorClause = renderActorClause(event);
     const actorText = auditActorSentenceName(t, event.actor);
@@ -784,20 +832,21 @@ export function AuditLogView({
               </div>
             }
           >
-            <div className={styles.sheetResetRow}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="touch"
-                className={styles.sheetResetButton}
-                disabled={!narrowed}
-                onClick={() => {
-                  onFiltersChange({});
-                }}
-              >
-                {t("web.audit.auditLogView.reset")}
-              </Button>
-            </div>
+            {narrowed && (
+              <div className={styles.sheetResetRow}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="touch"
+                  className={styles.sheetResetButton}
+                  onClick={() => {
+                    onFiltersChange({});
+                  }}
+                >
+                  {t("web.audit.auditLogView.reset")}
+                </Button>
+              </div>
+            )}
           </PhoneSheetContent>
         </PhoneSheet>
       )}

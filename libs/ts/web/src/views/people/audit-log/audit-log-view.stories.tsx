@@ -124,6 +124,7 @@ function AuditStory({
           : {}),
   );
   const [shownCount, setShownCount] = useState(initialSize);
+  const [loadedMore, setLoadedMore] = useState(false);
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [records, setRecords] = useState(seed);
@@ -140,8 +141,8 @@ function AuditStory({
   );
   const pageEvents = visible.slice(0, shownCount);
   const hasMore = visible.length > shownCount;
-  const loadMoreState: LoadMoreState =
-    initialLoadMoreState ?? (hasMore ? "more" : "end");
+  const loadMoreState: LoadMoreState | undefined =
+    initialLoadMoreState ?? (hasMore ? "more" : loadedMore ? "end" : undefined);
 
   function handleExport(selected: AuditFilters) {
     const csvRecords = newestAuditEvents(
@@ -202,6 +203,7 @@ function AuditStory({
       onFiltersChange={(next) => {
         setFilters(next);
         setShownCount(initialSize);
+        setLoadedMore(false);
       }}
       who={choices.who}
       what={choices.what}
@@ -209,6 +211,7 @@ function AuditStory({
       hasMore={hasMore}
       loadMoreState={loadMoreState}
       onLoadMore={() => {
+        setLoadedMore(true);
         setShownCount((prior) => prior + 4);
       }}
       onExport={handleExport}

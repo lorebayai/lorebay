@@ -88,12 +88,17 @@
   background: transparent;
   box-shadow: none;
   color: var(--color-on-surface-muted);
+  font: var(--type-body-lg);
 }
 
 .popoverRange > span,
 .sheetRange > span {
   flex: 1;
   text-align: start;
+}
+
+.sheetRange > span {
+  font-weight: 400;
 }
 
 .filterResetRow {
@@ -120,6 +125,7 @@
 }
 
 .sheetResetButton {
+  inline-size: 100%;
   justify-content: center;
 }
 
