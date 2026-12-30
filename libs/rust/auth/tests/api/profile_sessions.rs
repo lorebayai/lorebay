@@ -181,6 +181,74 @@ async fn sign_out_everywhere_else_ends_approved_device_requests() -> Result<()> 
     .await
 }
 
+#[tokio::test]
+async fn sign_out_everywhere_else_ends_cli_sign_in_without_other_browser() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        let bearer = token(&current)?;
+        let code = approved_device_code(&auth, bearer, None).await?;
+        let cli = poll_device(&auth, &code, StatusCode::OK).await?;
+        let listed = auth_json(
+            &auth,
+            (Method::GET, "/me/sessions"),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        assert!(listed["items"][0]["last_used_at"].is_string());
+        let ended = auth_json(
+            &auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(
+            ended["ended"],
+            json!({"browsers":0,"cli_sign_ins":1,"tokens":0})
+        );
+        auth_json(
+            &auth,
+            (Method::GET, "/me/profile"),
+            Value::Null,
+            Some(token(&cli)?),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "account.signed_out_elsewhere"
+        })
+        .await?;
+        assert_eq!(json!(events[0].metadata)["ended"], json!(["cli_sign_ins"]));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sign_out_everywhere_else_refuses_with_only_this_browser() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        let bearer = token(&current)?;
+        let refused = auth_json(
+            &auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(bearer),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(refused["code"], "sign_out.only_browser");
+        profile(&auth, bearer).await?;
+        Ok(())
+    })
+    .await
+}
+
 pub(super) async fn poll_device(auth: &AuthState, code: &str, status: StatusCode) -> Result<Value> {
     let request = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":code});
     auth_json(auth, (Method::POST, "/oauth/token"), request, None, status).await

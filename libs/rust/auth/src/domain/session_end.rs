@@ -186,7 +186,8 @@ async fn end_single(
         .build()
         .delete_by_sessions(&[target])
         .await?;
-    let metadata = sign_out_metadata(transaction, input.account_id, input.current, false).await?;
+    let metadata =
+        sign_out_metadata(transaction, input.account_id, input.current, &["browsers"]).await?;
     append_account_event(
         &state.library,
         transaction,
@@ -206,7 +207,7 @@ pub(crate) async fn sign_out_metadata(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     session_id: Uuid,
-    cli: bool,
+    ended: &[&str],
 ) -> Result<Map<String, Value>, SessionError> {
     let session = SessionRepository::builder()
         .connection(transaction)
@@ -228,14 +229,7 @@ pub(crate) async fn sign_out_metadata(
         "system".into(),
         json!(device.as_ref().and_then(|device| device.system.as_ref())),
     );
-    metadata.insert(
-        "ended".into(),
-        if cli {
-            json!(["browsers", "cli_sign_ins"])
-        } else {
-            json!(["browsers"])
-        },
-    );
+    metadata.insert("ended".into(), json!(ended));
     Ok(metadata)
 }
 

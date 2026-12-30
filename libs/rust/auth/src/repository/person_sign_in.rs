@@ -96,13 +96,14 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
     pub async fn lock_by_account_for_update(&self, account_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
         self.lock_by_account(account_id, LockType::Update, None)
             .await
+            .map(|rows| rows.into_iter().map(|row| row.id).collect())
     }
 
     pub async fn lock_by_account_for_no_key_update(
         &self,
         account_id: Uuid,
         created_before: Option<DateTimeWithTimeZone>,
-    ) -> Result<Vec<Uuid>, DbErr> {
+    ) -> Result<Vec<Model>, DbErr> {
         self.lock_by_account(account_id, LockType::NoKeyUpdate, created_before)
             .await
     }
@@ -112,10 +113,8 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         account_id: Uuid,
         lock: LockType,
         created_before: Option<DateTimeWithTimeZone>,
-    ) -> Result<Vec<Uuid>, DbErr> {
+    ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
-            .select_only()
-            .column(Column::Id)
             .filter(Column::AccountId.eq(account_id))
             .order_by_asc(Column::Id);
         if let Some(before) = created_before {
@@ -126,7 +125,6 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         } else {
             query
         }
-        .into_tuple::<Uuid>()
         .all(self.connection)
         .await
     }
