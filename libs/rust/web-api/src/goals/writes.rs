@@ -23,6 +23,7 @@ use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::person_requests::{WaitingApprovalResponse, is_step_up_channel};
 use crate::problems::ApiProblem;
+use crate::tasks::read_repeated_suggestion;
 
 const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
 const GATES_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates";
@@ -1204,12 +1205,11 @@ pub(crate) async fn suggest<S: WebApiState>(
     {
         Written::First(sent) => sent,
         Written::Repeated(outcome) => {
-            crate::tasks::read_repeated_suggestion(state.library(), &caller, &space, &outcome).await?
+            read_repeated_suggestion(state.library(), &caller, &space, &outcome).await?
         }
     };
     Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
 }
-
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes", operation_id = "propose_goal_change", request_body = lorebay_core::ProposedGoalChange,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),

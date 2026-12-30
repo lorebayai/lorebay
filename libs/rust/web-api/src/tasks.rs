@@ -5297,8 +5297,7 @@ pub(crate) async fn correct_suggestion<S: WebApiState>(
     {
         Written::First(sent) => sent,
         Written::Repeated(outcome) => {
-            read_repeated_suggestion(state.library(), &caller, &space, &outcome)
-                .await?
+            read_repeated_suggestion(state.library(), &caller, &space, &outcome).await?
         }
     };
     Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
