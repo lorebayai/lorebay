@@ -190,7 +190,13 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
           outsider.page.getByRole("button", { name: "Change account" }),
         ).toBeVisible();
       } else {
-        await expectGenericPage(outsider.page);
+        await expect(
+          outsider.page.getByRole("heading", {
+            level: 1,
+            name: "We can't open this page",
+            exact: true,
+          }),
+        ).toBeVisible();
         await expect(
           outsider.page.getByText(
             "You signed in as someone else, so nothing was recorded.",
