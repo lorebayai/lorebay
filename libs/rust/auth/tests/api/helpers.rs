@@ -234,6 +234,7 @@ pub(super) struct AuthHarness {
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
 #[derive(Debug, Default)]
 pub(super) struct CommitHold {
+    pub refused_operation: Mutex<Option<WriteOperation>>,
     target: AtomicUsize,
     count: AtomicUsize,
     write_attempts: AtomicUsize,
@@ -2404,6 +2405,17 @@ impl DatabaseTransactions for RecordingTransactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            let refused = *self
+                .hold
+                .refused_operation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            anyhow::ensure!(
+                !records
+                    .iter()
+                    .any(|record| Some(record.operation) == refused),
+                "Host refused operation"
+            );
             let target = self.hold.target.load(Ordering::Acquire);
             if target > 0 && self.hold.count.fetch_add(1, Ordering::AcqRel) + 1 == target {
                 self.hold.target.store(0, Ordering::Release);

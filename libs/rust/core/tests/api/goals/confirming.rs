@@ -504,7 +504,10 @@ async fn confirm_translates_many_claimants_by_kind() {
                     .contains(&format!("Only 3 {noun} report"))
             );
             let translated = wait.detail.render(&locale).unwrap();
-            assert!(translated.contains(&format!("[qaa] {noun}")), "{translated}");
+            assert!(
+                translated.contains(&format!("[qaa] {noun}")),
+                "{translated}"
+            );
         }
     })
     .await;

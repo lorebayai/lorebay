@@ -25,7 +25,7 @@ use super::named_agents::build_keyed_write;
 use super::person_sign_in::new_refresh_token;
 use super::primary_key;
 use super::stored::{DAY_MILLIS, require_stored_id, stored_time};
-use super::write::{PreparedWrite, finish_write};
+use super::write::{PreparedWrite, finish_write, rollback};
 use crate::AuthState;
 use crate::entity::personal_token::{ActiveModel, Model};
 use crate::repository::personal_token::PersonalTokenRepository;
@@ -201,12 +201,20 @@ pub(crate) async fn revoke(
                 .await?
                 .pop()
                 .ok_or(TenantError::NotFound)?;
-            record(write, &caller, WriteOperation::RevokeToken, &row);
+            write.finish_without_record();
             Ok::<_, PersonalTokenError>(row)
         })
-        .await
-        .map(PreparedWrite::from);
-    finish_write(&state.library, tx, result, "token revocation").await
+        .await;
+    match result {
+        Ok(outcome) => {
+            state.database.commit_write(tx).await?;
+            Ok(outcome.value)
+        }
+        Err(error) => {
+            rollback(tx, "token revocation").await;
+            Err(error)
+        }
+    }
 }
 
 pub(crate) fn identity(row: &Model) -> Result<TokenIdentity, DbErr> {

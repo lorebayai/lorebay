@@ -118,6 +118,39 @@ async fn personal_token_names_obey_the_configured_limit() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn revoke_personal_token_commits_without_host_adapter() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, secret) = setup_personal_token(db, "release-bot").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        harness.take_records();
+        *harness.hold.refused_operation.lock().unwrap() = Some(WriteOperation::RevokeToken);
+        for _ in 0..2 {
+            let revoked = auth_json(
+                &auth,
+                (Method::POST, "/namespaces/org-a/tokens/release-bot/revoke"),
+                Value::Null,
+                Some(token(&browser)?),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(revoked["state"], "revoked");
+        }
+        assert!(harness.take_records().is_empty());
+        let refused = auth_json(
+            &auth,
+            (Method::GET, "/namespaces/org-a/tokens"),
+            Value::Null,
+            Some(&secret),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "token.revoked");
+        Ok(())
+    })
+    .await
+}
+
 async fn setup_personal_token(
     db: &TestDatabase,
     name: &str,
