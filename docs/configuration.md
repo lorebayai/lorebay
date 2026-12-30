@@ -57,7 +57,9 @@ A configuration file with no number keys runs with every default below.
   everyone's updates.
 - `texts.rules` costs every agent's context: every agent reads a space's rules.
 - A changed password cost (`sign_in.advanced.password_hash.*`) applies to an
-  account at its next sign-in.
+  account at its next sign-in; until then, response time can show whether a
+  name exists and its old hash still takes its old memory, so lowering `memory`
+  can let password checks pass `2GiB`.
 
 ## What nginx decides first
 
@@ -70,8 +72,9 @@ alone changes nothing:
   (`sign_in.advanced.device.starts_per_minute`, which both installs raise to
   `1000` so nginx decides first).
 - **Request bodies:** `7 MiB` on general locations (`capacity.advanced.body.limit`,
-  `files.advanced.inline_upload`) and `9 MiB` on the upload part location,
-  which fits an `8 MiB` part (`files.advanced.part_size`).
+  `files.advanced.inline_upload`; keep at least
+  `6 × files.advanced.inline_upload + 64 KiB`) and `9 MiB` on the upload part
+  location, which fits an `8 MiB` part (`files.advanced.part_size`).
 - **Call time:** `300s` (`proxy_read_timeout` and `proxy_send_timeout`) and
   `60s` between parts of a body (`client_body_timeout`)
   (`capacity.request_timeout`, `capacity.advanced.body.idle`).
@@ -108,7 +111,7 @@ alone changes nothing:
 | `emails.send_at_once` | `16` | `1` to `500` | Concurrent email deliveries one work process runs at once. |
 | `emails.single_emails_per_hour` | `5` | `1` to `100` | Single ask emails from one agent to one person per hour before switching to a summary. |
 | `emails.keep_trying_for` | `24h` | `1m` to `30d` | How long failed emails retry before giving up (digests, summaries and relay copies stop at `7d`). |
-| `capacity.connections_at_once` | `2048` | `64` to `65536` | Open connections kept per listener (one client address gets a quarter; native nginx caps at `640`). |
+| `capacity.connections_at_once` | `2048` | `64` to `65536` | Open connections kept per listener (one client address gets a quarter; native nginx caps at `640`; allow up to `408 KiB` read and `408 KiB` write buffers per connection, plus three open files per open page). |
 | `capacity.requests_at_once` | `512` | `4` to `10000` | Concurrent requests answered per process before streaming begins. |
 | `capacity.database_connections` | `10` | `1` to `1000` (`1` on SQLite) | Database connection pool size (`1` on SQLite, which refuses any other value). |
 | `capacity.request_timeout` | `30s` | `1s` to `10m` | Time to answer a call once its body has arrived. |
@@ -137,7 +140,7 @@ alone changes nothing:
 | `sign_in.advanced.password_tries.first_wait` | `1s` | `1s` to `10s` | Initial backoff delay after exceeding password tries. |
 | `sign_in.advanced.password_tries.longest_wait` | `15m` | `10s` to `24h` | Longest backoff delay for a client address. |
 | `sign_in.advanced.password_tries.longest_wait_per_name` | `1m` | `10s` to `1h` | Longest backoff delay for a username. |
-| `sign_in.advanced.password_hash.memory` | `19MiB` | `19MiB` to `1GiB`, whole KiB | Argon2id memory cost per password check. |
+| `sign_in.advanced.password_hash.memory` | `19MiB` | `19MiB` to `1GiB`, whole KiB | Argon2id memory cost per password check (until an account next signs in, its old hash still takes its old memory, so lowering this can let checks pass `2GiB`). |
 | `sign_in.advanced.password_hash.rounds` | `2` | `2` to `10` | Argon2id iteration count per password check. |
 | `sign_in.advanced.password_hash.checks_at_once` | one per core, capped to fit 2GiB | `1` to `256`, within `2GiB` total memory | Concurrent Argon2id password checks allowed at once. |
 | `sign_in.advanced.links.longest_setup` | `30d` | `1d` to `365d`, at least `sign_in.setup_link` | Maximum lifetime allowed when creating a setup link (unset: larger of `30d` and `sign_in.setup_link`). |
@@ -245,7 +248,7 @@ alone changes nothing:
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `files.advanced.inline_upload` | `1MiB` | `64KiB` to `8MiB`, at most `part_size` and `largest_file` | Largest file accepted inside one inline upload call (unset: smallest of `1MiB`, `part_size` and `largest_file`). |
+| `files.advanced.inline_upload` | `1MiB` | `64KiB` to `8MiB`, at most `part_size` and `largest_file` | Largest file accepted inside one inline upload call (unset: smallest of `1MiB`, `part_size` and `largest_file`; keep nginx's general limit at least `6 × inline_upload + 64 KiB`). |
 | `files.advanced.part_size` | `8MiB` | `5MiB` to `64MiB`, whole `64KiB` frames | Size of one multipart upload part (raise nginx's upload location limit with it). |
 | `files.advanced.uploads_at_once` | `4` | `1` to `32` | Concurrent upload parts one caller may stream at once. |
 | `files.advanced.unfinished_upload` | `1h` | `1m` to `24h` | How long an upload URL accepts bytes before expiring. |
@@ -341,7 +344,7 @@ retention setting deletes older records at the next cleanup pass.
 | `capacity.advanced.exports_at_once` | `2` | `1` to `16` | Concurrent workspace exports built by one process. |
 | `capacity.advanced.unknown_fields_named` | `16` | `1` to `100` | Maximum unknown MCP argument names listed in one refusal. |
 | `capacity.advanced.filter_ids` | `100` | `100` to `500` | Maximum IDs accepted in people filters, Feed reads and preview batches. |
-| `capacity.advanced.database.write_time` | `1s` | `100ms` to `5s` | Time limit for one database write transaction (must match across processes on one database). |
+| `capacity.advanced.database.write_time` | `1s` | `100ms` to `5s` | Time limit for one database write transaction (must match across processes on one database; stop every process before raising it, keep `capacity.request_timeout` above it, and above `1s` it can outlast the plugin hook's `2.5s` timeout). |
 | `capacity.advanced.database.wait` | `30s` | `1s` to `10m`, at most `capacity.request_timeout` | Longest wait for a pooled database connection (unset: smaller of `30s` and `capacity.request_timeout`). |
 | `capacity.advanced.body.limit` | `1MiB` | `64KiB` to `64MiB` | Default maximum request body unless a route sets its own. |
 | `capacity.advanced.body.idle` | `30s` | `1s` to `3650d`, at most `body.time` | Longest wait between body chunks (unset: smaller of `30s` and `body.time`). |
@@ -533,12 +536,12 @@ measured; lowering a limit leaves already stored text whole.
 | `identity.issuers[].issuer` | Required when listed | Unique HTTPS or loopback HTTP URL without query or fragment | Exact `iss` claim accepted from an external OIDC issuer. |
 | `identity.issuers[].jwks_uri` | Required when listed | HTTPS or loopback HTTP URL | JWKS endpoint URL for verifying the issuer's signing keys. |
 | `identity.issuers[].audience` | Required when listed | Nonempty string | Required `aud` claim on tokens from this issuer. |
-| `identity.issuers[].emails_verified` | `false` | `true` or `false` | Treats `email` as verified when the token omits `email_verified`. |
+| `identity.issuers[].emails_verified` | `false` | `true` or `false` | Treats `email` as verified when the token omits `email_verified` (a vouched address can open an existing account before sign-up policy runs; see [outside OIDC issuers](people.md#roles-and-outside-oidc-issuers)). |
 | `identity.issuers[].claims.session` | `sid` | Nonempty claim name | Token claim holding the external session identifier. |
 | `identity.issuers[].claims.amr` | `amr` | Nonempty claim name | Token claim holding authentication method references. |
 | `identity.issuers[].claims.fresh_methods` | `[]` | Array of qualifying method names (`1` to `64` bytes) | First-factor authentication methods accepted for fresh sign-in proof. |
 | `identity.issuers[].claims.fresh_auth_time` | `false` | `true` or `false` | Attests that `auth_time` reflects fresh sign-in time for string methods. |
-| `identity.issuers[].claims.fresh_provider_round_trip` | `false` | `true` or `false` | Attests acceptance of provider round trips that may reuse an open session. |
+| `identity.issuers[].claims.fresh_provider_round_trip` | `false` | `true` or `false` | Attests acceptance of provider round trips that may reuse an open session (while off, list only methods that require fresh credential entry). |
 | `identity.issuers[].claims.fresh_without_auth_time` | `false` | `true` or `false` | Uses timed `amr` entries alone without `auth_time` (requires `fresh_methods`, forbids `fresh_auth_time`). |
 | `identity.issuers[].claims.name` | `["name"]` | Nonempty JSON path segments | Claim path used to suggest a new account's display name. |
 | `identity.issuers[].claims.username` | `["preferred_username"]` | Nonempty JSON path segments | Claim path used to suggest a new account's username. |
@@ -604,7 +607,7 @@ measured; lowering a limit leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start). |
+| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `file_search`, `comments`, `personal_spaces`). |
 
 ### TLS
 
