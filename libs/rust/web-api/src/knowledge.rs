@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get};
 use axum::{Json, Router};
+use futures_util::FutureExt;
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryState,
     KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError, KnowledgeFilters,
@@ -688,7 +689,9 @@ pub(crate) async fn create<S: WebApiState>(
             .await?;
     }
     let outcome = match write_once(state.library(), call, async |write| {
-        let outcome = create_knowledge_entry(write, &caller, &space, input).await?;
+        let outcome = create_knowledge_entry(write, &caller, &space, input)
+            .boxed()
+            .await?;
         record_write_outcome(
             outcome,
             201_u16,
@@ -892,7 +895,9 @@ pub(crate) async fn change<S: WebApiState>(
             .await?;
     }
     let outcome = match write_once(state.library(), call, async |write| {
-        let outcome = change_knowledge_entry(write, &caller, &space, target, changes).await?;
+        let outcome = change_knowledge_entry(write, &caller, &space, target, changes)
+            .boxed()
+            .await?;
         record_write_outcome(
             outcome,
             200_u16,
@@ -980,7 +985,9 @@ pub(crate) async fn remove<S: WebApiState>(
             .await?;
     }
     let outcome = match write_once(state.library(), call, async |write| {
-        let outcome = delete_knowledge_entry(write, &caller, &space, target).await?;
+        let outcome = delete_knowledge_entry(write, &caller, &space, target)
+            .boxed()
+            .await?;
         record_write_outcome(outcome, 200_u16, |entry| &entry.id, direct_entry_result)
     })
     .await?
@@ -1545,10 +1552,13 @@ async fn dispatch_entry<S: WebApiState>(
             suffix.unwrap_or(EntryOperation::Entry).allow(),
         ));
     }
-    let (prepared, has_version) =
-        prepare_input(&state, primary_action, secondary_action, request).await?;
+    let (prepared, has_version) = prepare_input(&state, primary_action, secondary_action, request)
+        .boxed()
+        .await?;
     let (prepared, repeat_path) =
-        erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared).await?;
+        erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared)
+            .boxed()
+            .await?;
     // Marking several entries up to date lets a later item succeed when the first entry is missing.
     let (path, action) =
         if let Some(direct) = direct_entry_action(&entry_path, repeat_path, secondary_action) {
@@ -1560,6 +1570,7 @@ async fn dispatch_entry<S: WebApiState>(
                 (&method, has_version, key.is_some()),
                 entry_path,
             )
+            .boxed()
             .await?;
             let Some(action) = EntryAction::resolve(operation, &method) else {
                 return Ok(method_refusal(&request_path, &method, operation.allow()));
@@ -1574,7 +1585,9 @@ async fn dispatch_entry<S: WebApiState>(
             ReadRecording::Skip
         },
     };
-    execute_operation(state, caller, (path, action), (prepared, key), mode).await
+    execute_operation(state, caller, (path, action), (prepared, key), mode)
+        .boxed()
+        .await
 }
 
 fn direct_entry_action(
@@ -1667,48 +1680,69 @@ async fn execute_write_action<S: WebApiState>(
     };
     match (action, prepared) {
         (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
-            erase(state_extract, caller, path, key, body).await
+            erase(state_extract, caller, path, key, body).boxed().await
         }
         (EntryAction::EraseVersion(number), PreparedInput::Erase(body)) => {
-            erase_version(state_extract, caller, (path, number), key, body).await
+            erase_version(state_extract, caller, (path, number), key, body)
+                .boxed()
+                .await
         }
         (EntryAction::Change, PreparedInput::Change(body)) => {
             Ok(change(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::Remove, PreparedInput::Remove(query)) => {
             Ok(remove(state_extract, caller, path, query, key)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::NotMe, PreparedInput::NotMe(body)) => {
             Ok(not_me(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
+        other => execute_entry_setting_action((state_extract, caller), path, key, other).await,
+    }
+}
+
+async fn execute_entry_setting_action<S: WebApiState>(
+    (state_extract, caller): (State<S>, NamespaceCaller),
+    path: ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
+    action: (EntryAction, PreparedInput),
+) -> Result<Response, ApiProblem> {
+    match action {
         (EntryAction::Move, PreparedInput::Move(body)) => {
             Ok(move_entry(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::Restore, PreparedInput::Restore(body)) => {
             Ok(restore(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::ReviewDate, PreparedInput::ReviewDate(body)) => {
             Ok(review_date(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::Rule, PreparedInput::Rule(body)) => {
             Ok(rule(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::UpToDate, PreparedInput::UpToDate(body)) => {
             Ok(up_to_date(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }

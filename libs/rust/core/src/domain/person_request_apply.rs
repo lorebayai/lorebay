@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 
+use futures_util::FutureExt;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
@@ -1174,7 +1175,9 @@ async fn apply_person_request(
     (before, rules_limit): (&EntrySnapshot, u64),
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
-        return apply_create(transaction, caller, person_request).await;
+        return apply_create(transaction, caller, person_request)
+            .boxed()
+            .await;
     }
     if person_request.action == "delete" {
         return apply_delete(
@@ -1183,6 +1186,7 @@ async fn apply_person_request(
             entry,
             &person_request.request_id.to_string(),
         )
+        .boxed()
         .await;
     }
     if person_request.action != "change" {
@@ -1210,6 +1214,7 @@ async fn apply_person_request(
             rules_limit,
         ),
     )
+    .boxed()
     .await?)
 }
 
@@ -1587,6 +1592,7 @@ async fn apply_target_and_effects(
         entry,
         (&before, rules_limit),
     )
+    .boxed()
     .await?;
     finish_applied_side_effects(
         write,
@@ -1595,6 +1601,7 @@ async fn apply_target_and_effects(
         (&entry, &before),
         before_rule,
     )
+    .boxed()
     .await?;
     Ok((entry, before_rule))
 }
@@ -1801,6 +1808,7 @@ async fn finish_applied_side_effects(
             (entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((model.id, parent.id)),
         )
+        .boxed()
         .await?;
     } else {
         rebase_open_proposals(
@@ -1810,6 +1818,7 @@ async fn finish_applied_side_effects(
             (entry, before),
             Some(model.id),
         )
+        .boxed()
         .await?;
     }
     Ok(())

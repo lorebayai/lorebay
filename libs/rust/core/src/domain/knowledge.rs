@@ -1,3 +1,4 @@
+use futures_util::FutureExt;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
@@ -193,10 +194,12 @@ pub async fn create_knowledge_entry(
                 rationale: None,
             },
         )
+        .boxed()
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
     create_direct_entry(write, caller, &space_id, input)
+        .boxed()
         .await
         .map(KnowledgeWriteOutcome::Direct)
 }
@@ -216,7 +219,9 @@ pub async fn change_knowledge_entry(
         )
         .await??;
     let (space_id, role, entry) =
-        lock_changed_entry(write, caller, space, &target.target, &changes).await?;
+        lock_changed_entry(write, caller, space, &target.target, &changes)
+            .boxed()
+            .await?;
     if changes.path.is_some() {
         return Err(KnowledgeInputError::PathChange.into());
     }
@@ -224,7 +229,7 @@ pub async fn change_knowledge_entry(
         return Err(KnowledgeInputError::NotAccepted("rule").into());
     }
     if role == SpaceRole::Contributor {
-        return Box::pin(submit_in_space(
+        return submit_in_space(
             write,
             caller,
             WriteOperation::ChangeKnowledgeEntry,
@@ -234,11 +239,26 @@ pub async fn change_knowledge_entry(
                 changes,
                 rationale: None,
             },
-        ))
+        )
+        .boxed()
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
-    check_edit_version(write, &entry, target.version, &changes).await?;
+    change_direct_entry(write, caller, entry, target.version, changes)
+        .boxed()
+        .await
+}
+
+async fn change_direct_entry(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+    version: i64,
+    changes: KnowledgeChanges,
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntryWrite>, KnowledgeError> {
+    check_edit_version(write, &entry, version, &changes)
+        .boxed()
+        .await?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(
@@ -257,6 +277,7 @@ pub async fn change_knowledge_entry(
             .copy(None)
             .build(),
     )
+    .boxed()
     .await?;
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
         entry: result,
@@ -302,11 +323,13 @@ pub async fn delete_knowledge_entry(
                 rationale: None,
             },
         )
+        .boxed()
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
     check_version(&entry, target.version)?;
     delete_direct_entry(write, caller, entry)
+        .boxed()
         .await
         .map(KnowledgeWriteOutcome::Direct)
 }
@@ -1053,23 +1076,13 @@ pub(super) async fn apply_changes(
     let next_derived =
         next_derived_display_name(&entry, &changes, content.as_ref(), before_content);
     let mut model = entry.into_active_model();
-    if let Some(rule) = changes.rule {
-        model.rule = Set(rule);
-    }
-    if let Some(path) = changes.path {
-        model.path_key = Set(Some(path.to_lowercase()));
-        model.path = Set(path);
-    }
-    match changes.display_name {
-        super::DisplayNameChange::Keep => {}
-        super::DisplayNameChange::Clear => model.display_name = Set(None),
-        super::DisplayNameChange::Set(name) => model.display_name = Set(Some(name)),
-    }
-    if let Some(derived) = next_derived {
-        model.derived_display_name = Set(derived);
-    }
+    set_change_fields(&mut model, changes, next_derived);
     if content.is_some() {
-        model.latest_version = Set(Some(next_version(transaction, *model.id.as_ref()).await?));
+        model.latest_version = Set(Some(
+            next_version(transaction, *model.id.as_ref())
+                .boxed()
+                .await?,
+        ));
         model.deleted_at = Set(None);
     }
     model.updated_at = Set(stored_time(now_millis()?)?);
@@ -1093,9 +1106,32 @@ pub(super) async fn apply_changes(
             Some(content),
             (person_request_id, copy),
         )
+        .boxed()
         .await?;
     }
     Ok(entry)
+}
+
+fn set_change_fields(
+    model: &mut entry::ActiveModel,
+    changes: KnowledgeChanges,
+    next_derived: Option<Option<String>>,
+) {
+    if let Some(rule) = changes.rule {
+        model.rule = Set(rule);
+    }
+    if let Some(path) = changes.path {
+        model.path_key = Set(Some(path.to_lowercase()));
+        model.path = Set(path);
+    }
+    match changes.display_name {
+        super::DisplayNameChange::Keep => {}
+        super::DisplayNameChange::Clear => model.display_name = Set(None),
+        super::DisplayNameChange::Set(name) => model.display_name = Set(Some(name)),
+    }
+    if let Some(derived) = next_derived {
+        model.derived_display_name = Set(derived);
+    }
 }
 
 pub(super) async fn append_version(
@@ -1339,14 +1375,19 @@ async fn apply_direct_change(
             write.state().settings().core.texts.rules as u64,
         ),
     )
+    .boxed()
     .await?;
-    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
+    rebase_open_proposals(write, caller, operation, (&entry, &before), None)
+        .boxed()
+        .await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
     let version_id = version.id;
     let moved = operation == WriteOperation::ChangeKnowledgeEntry && before.path != entry.path;
-    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
+    let result = named_entry((write.state(), caller), write.handle(), entry, version)
+        .boxed()
+        .await?;
     let metadata = [("version_id".into(), serde_json::json!(version_id))].into();
     if moved {
         write.record_kind_metadata(
