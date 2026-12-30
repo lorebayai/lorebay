@@ -1,7 +1,6 @@
 import type { Translate } from "@lorebay/ui/messages";
 import { getLocale, getTranslations } from "next-intl/server";
 import { listAgents } from "../../api/agents";
-import { getNamespace } from "../../api/namespaces";
 import { getNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased, releasedSurfaces } from "../../capabilities";
 import { readDiscovery } from "../../server/discovery";
@@ -31,7 +30,7 @@ export async function GET(request?: Request): Promise<Response> {
     const canReadAgents =
       Boolean(namespaceId) && isReleased("my_agents", released);
 
-    const [profile, devices, notificationSettings, agentNamespace] =
+    const [profile, devices, notificationSettings, agentPage] =
       await Promise.all([
         isReleased("profile", released) ? readProfile() : undefined,
         isReleased("sign_in_security", released)
@@ -39,19 +38,12 @@ export async function GET(request?: Request): Promise<Response> {
           : undefined,
         canReadEmail ? call(getNotificationSettings, {}) : undefined,
         canReadAgents && namespaceId
-          ? call(getNamespace, { namespace: namespaceId }).catch(
-              () => undefined,
-            )
+          ? call(listAgents, {
+              namespace: namespaceId,
+              limit: 1,
+            }).catch(() => undefined)
           : undefined,
       ]);
-
-    const agentPage =
-      agentNamespace != null
-        ? await call(listAgents, {
-            namespace: agentNamespace.slug,
-            limit: 1,
-          }).catch(() => undefined)
-        : undefined;
 
     const payload: MeTabData = {};
     if (profile) {

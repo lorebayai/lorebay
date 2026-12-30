@@ -5,9 +5,8 @@ import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useRef, useState } from "react";
 import { TaskFold } from "../tasks-list/task-fold";
-import { DetailsTab } from "./details-tab";
+import { DetailsTab, EarlierVerdictsFold } from "./details-tab";
 import { History } from "./history/history";
-import { PriorVerdict } from "./prior-verdict";
 import { Facts } from "./task-facts";
 import { TaskFilesTab } from "./task-files-tab";
 import type { TaskView } from "./use-task";
@@ -53,7 +52,6 @@ export function TaskFolds({
   const hasFiles = view.files.length > 0;
   const canAddOnly = !hasFiles && Boolean(view.adding?.onChoose);
   const showFiles = hasFiles || (view.adding?.rows.length ?? 0) > 0;
-  const hasEarlierVerdicts = view.earlierVerdicts.length > 0;
   const hasEarlierVersions = choices.length > 1;
   const subtaskCount = view.content.subtasks?.items.length ?? 0;
   const hasMoreSubtasks = Boolean(view.content.subtasks?.more);
@@ -150,26 +148,7 @@ export function TaskFolds({
           </TaskFold>
         </div>
       )}
-      {hasEarlierVerdicts && (
-        <TaskFold
-          label={t("web.tasks.taskReview.earlierVerdicts")}
-          count={view.earlierVerdicts.length}
-        >
-          <div className={css.foldBody}>
-            {view.earlierVerdicts.map((record) => (
-              <PriorVerdict
-                key={
-                  record.id ?? `${String(record.version)}-${record.at ?? ""}`
-                }
-                record={record}
-                buttonSize={view.buttonSize}
-                onNotMe={view.takeBackVerdict(record.id)}
-                notMePending={view.pendingTakeBackVerdictId === record.id}
-              />
-            ))}
-          </div>
-        </TaskFold>
-      )}
+      <EarlierVerdictsFold view={view} />
       {historyCount > 0 && history && latestChapterNumber !== undefined && (
         <div ref={activityRef}>
           <TaskFold

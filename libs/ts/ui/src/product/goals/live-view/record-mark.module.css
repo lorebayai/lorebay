@@ -6,3 +6,35 @@
 .harness {
   --harness-logo-size: max(0.875rem, 14px);
 }
+
+.badged {
+  --corner-edge: 14px;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.badgedLarge {
+  --corner-edge: 16px;
+}
+
+.corner {
+  position: absolute;
+  inset-block-end: -4px;
+  inset-inline-end: -6px;
+  display: grid;
+  place-items: center;
+  inline-size: var(--corner-edge);
+  block-size: var(--corner-edge);
+  color: var(--color-on-surface);
+  background: var(--color-surface);
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 1px var(--color-surface);
+}
+
+.glyph {
+  inline-size: calc(var(--corner-edge) - 4px);
+  block-size: calc(var(--corner-edge) - 4px);
+}
