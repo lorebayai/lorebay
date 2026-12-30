@@ -1,7 +1,5 @@
-import { useTranslations } from "#translator";
 import { Column, type TrailItem } from "@lorebay/ui/column";
 import { useFormats } from "@lorebay/ui/format";
-import { PathBar } from "@lorebay/ui/spine";
 import type { ReactNode } from "react";
 import { useWebSettings } from "../../../../shell/web-settings";
 import {
@@ -15,7 +13,6 @@ import {
   type Folder,
   type KnowledgeOrder,
 } from "./model";
-import styles from "./knowledge-view.module.css";
 
 export interface ColumnOptions {
   canReview: boolean;
@@ -105,7 +102,6 @@ export function KnowledgeColumn({
   folder,
   depth,
   path,
-  levels,
   entry,
   opened,
   options,
@@ -113,42 +109,33 @@ export function KnowledgeColumn({
   order = "name",
   phone,
   onStep,
-  onForward,
   onOpen,
-  reading,
   limit,
-  facts,
   rowHref,
 }: {
   folder: Folder;
   depth: number;
   path: readonly string[];
-  levels: readonly Folder[];
   entry?: Entry;
   opened?: number;
   options: ColumnOptions;
-  tight: boolean;
+  tight?: boolean;
   order?: KnowledgeOrder;
   phone?: boolean;
   onStep: (depth: number, keyboard?: boolean) => void;
-  onForward?: (depth: number) => void;
   onOpen: (
     folder: Folder,
     depth: number,
     item: TrailItem,
     keyboard: boolean,
   ) => void;
-  reading?: ReactNode;
   limit?: ReactNode;
-  /** A phone folder's figures, under the path that names it. */
-  facts?: ReactNode;
   rowHref?: (
     folder: Folder,
     depth: number,
     item: TrailItem,
   ) => string | undefined;
 }) {
-  const t = useTranslations();
   const format = useFormats();
   const pageSize = useWebSettings().lists.knowledgeRows;
   const atEnd = depth === path.length;
@@ -180,36 +167,10 @@ export function KnowledgeColumn({
             }
           : undefined
       }
-      onForward={
-        onForward &&
-        (() => {
-          onForward(depth);
-        })
-      }
       onOpen={(item, keyboard) => {
         onOpen(folder, depth, item, keyboard);
       }}
-      reading={phone ? reading : undefined}
-      beforeRows={
-        phone && depth > 0 ? (
-          <>
-            <PathBar
-              levels={levels}
-              count={facts ? undefined : entryCount(folder)}
-              onStep={onStep}
-            />
-            {facts && <div className={styles.folderFacts}>{facts}</div>}
-            {limit}
-          </>
-        ) : (
-          limit
-        )
-      }
-      afterRows={
-        phone && !entries.length && !folders.length ? (
-          <p className={styles.note}>{t("web.library.column.emptyFolder")}</p>
-        ) : undefined
-      }
+      beforeRows={limit}
     />
   );
 }

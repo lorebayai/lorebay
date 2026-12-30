@@ -427,7 +427,7 @@ fn attribution(
     if let Some(target) = target.filter(|target| target.kind == "goal")
         && matches!(
             request.kind.as_str(),
-            "achievement" | "blocked_goal" | "goal_change"
+            "achievement" | "blocked_goal" | "goal_change" | "ownership"
         )
         && pursuits.iter().any(|pursuit| {
             Some(pursuit.goal_id) == request.goal_id

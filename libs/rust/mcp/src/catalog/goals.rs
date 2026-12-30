@@ -38,6 +38,8 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
             &["goal_id", "goal_mode"],
             false,
         ),
+        offer_goal(texts),
+        accept_goal(texts),
         add_finding(),
         add_round(texts),
         add_spend_report(texts),
@@ -271,9 +273,9 @@ fn approve_goal(texts: &TextSettings) -> (ToolName, Tool) {
 fn decline_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::DeclineGoal,
-        "Relay your person's decline of the exact goal proposal version by goal_id, version, one-line reason and their exact words in quote. Never decide on your own.",
+        "Relay your person's decline of a goal proposal or ownership offer by goal_id, reason and quote. A proposal needs version; an ownership offer takes no version. Never decide on your own.",
         json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason},"quote":{"type":"string","maxLength":texts.note}}),
-        &["goal_id", "version", "reason"],
+        &["goal_id", "reason"],
         false,
     )
 }
@@ -345,6 +347,26 @@ fn add_goal_update(texts: &TextSettings) -> (ToolName, Tool) {
             "results":{"type":"array","items":{"type":"object","properties":{"task":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task","version"],"additionalProperties":false}},
             "spend":spend_schema(texts)}),
         &["goal_id", "headline", "health"],
+        false,
+    )
+}
+
+fn offer_goal(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::OfferGoal,
+        "Offer a goal to a non-Viewer person by to, relaying your person's own words in quote. Only its owner or a space Owner or Admin may offer it. Ownership stays until accepted.",
+        json!({"goal_id":{"type":"string"},"to":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
+        &["goal_id", "to"],
+        false,
+    )
+}
+
+fn accept_goal(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::AcceptGoal,
+        "Relay your person's acceptance of an ownership offer with quote. Only the person the offer waits on may accept. Returns the goal with its new owner.",
+        json!({"goal_id":{"type":"string"},"request":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
+        &["goal_id"],
         false,
     )
 }

@@ -1,3 +1,7 @@
+pub(crate) use member_suggestion::*;
+mod member_suggestion;
+pub(crate) use member_suggestion_anchor::*;
+mod member_suggestion_anchor;
 use std::collections::{BTreeMap, HashMap};
 use std::iter::from_fn;
 

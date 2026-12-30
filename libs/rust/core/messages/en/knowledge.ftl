@@ -20,6 +20,8 @@ core-validation-failed-knowledge-too-many-chars =
        *[rationale] The rationale is { $actual } characters; the limit is { $limit }.
     }
 core-validation-failed-knowledge-version = Provide a positive version.
+knowledge-entry-removed = Entry was removed.
+    .title = Entry removed
 knowledge-moved-notice = This entry moved to { $path }.
 knowledge-name-taken = Knowledge name is already in use
 knowledge-name-taken-deleted = Knowledge name is already in use by a deleted entry; roll it back instead

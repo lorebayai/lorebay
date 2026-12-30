@@ -1489,3 +1489,113 @@ async fn relayed_goal_change() -> (Server, String, String) {
     assert_success(&approved);
     (server, space, key.to_owned())
 }
+
+#[tokio::test]
+async fn goal_set_offer_to_and_request_accept_or_decline() {
+    let (server, space) = knowledge_context().await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "contributor",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    let flags = [
+        "--check",
+        "The release is usable",
+        "--offer-to",
+        SECOND_USERNAME,
+    ];
+    assert_success(&set(&server, &space, &flags).await);
+    let offered = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    let request = offered["waiting"][0]["request"]["key"].as_str().unwrap();
+    let accepted = server
+        .run_as(
+            SECOND_USERNAME,
+            &["request", "accept", request, "--space", &space, "--json"],
+        )
+        .await;
+    assert_success(&accepted);
+    assert_ne!(body(&accepted)["owner"]["id"], offered["owner"]["id"]);
+    assert_success(&set(&server, &space, &flags).await);
+    let declined = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "request",
+                "decline",
+                "R-2",
+                "--space",
+                &space,
+                "--text",
+                "Capacity this week",
+                "--json",
+            ],
+        )
+        .await;
+    assert_success(&declined);
+    let kept = get(&server, &format!("{}/goals/G-2", space_path(&space))).await;
+    assert_eq!(kept["owner"]["id"], offered["owner"]["id"]);
+}
+
+#[tokio::test]
+async fn goal_decline_infers_change_version_while_offer_waits_on_another_member() {
+    let (server, space) = knowledge_context().await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "contributor",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    assert_success(&goal_command(&server, &space, "offer", &["--to", SECOND_USERNAME]).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "change-decline",
+    )
+    .await;
+    let proposed = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "G-1",
+            "--title",
+            "Smaller release",
+            "--rationale",
+            "Keep scope focused",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&proposed);
+    let declined = goal_command(
+        &server,
+        &space,
+        "decline",
+        &["--reason", "Keep the current scope", "--json"],
+    )
+    .await;
+    assert_success(&declined);
+    assert!(body(&declined)["changes_waiting"].is_null());
+    assert_eq!(body(&declined)["waiting"][0]["kind"], "ownership");
+}

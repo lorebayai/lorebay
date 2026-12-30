@@ -1,24 +1,65 @@
 .cover {
-  container: knowledge-cover / inline-size;
-  display: flex;
-  gap: var(--space-md);
-  align-items: end;
-  justify-content: space-between;
-  min-block-size: 108px;
-  padding: var(--space-md) var(--space-lg);
+  padding-inline: var(--knowledge-pane-gutter, var(--space-xl));
   color: var(--cover-ink);
   background: var(--cover);
 }
 
-.cover > div {
+.inner {
+  display: flex;
+  gap: var(--space-md);
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 84px;
+  max-inline-size: calc(
+    var(--knowledge-pane-width) - 2 *
+      var(--knowledge-pane-gutter, var(--space-xl))
+  );
+  margin-inline: auto;
+  padding-block: var(--space-md);
+  box-sizing: border-box;
+}
+
+@container knowledge-pane (width >= 1000px) {
+  .cover {
+    --knowledge-pane-gutter: var(--space-2xl);
+  }
+}
+
+.title {
+  flex: 1;
   min-inline-size: 0;
 }
 
-.cover[data-variant="folder"] {
+.inner[data-back] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-xs);
+  min-block-size: 0;
+  padding-block-start: var(--space-2xs);
+}
+
+.inner[data-back] .title {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.inner[data-back] .back {
+  --button-ghost-text-color: var(--cover-ink);
+
+  justify-self: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding-inline: 0;
+}
+
+.cover[data-variant="folder"] .inner {
   flex-direction: column;
   align-items: stretch;
   justify-content: center;
-  min-block-size: 124px;
+}
+
+.cover[data-variant="folder"] .title {
+  flex: none;
 }
 
 .cover p,
@@ -37,7 +78,13 @@
   text-wrap: balance;
 }
 
-.cover p[data-short] {
+.cover .title[data-long] :is(h2, textarea),
+.cover .inner[data-back] :is(h2, textarea) {
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
+.cover p {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

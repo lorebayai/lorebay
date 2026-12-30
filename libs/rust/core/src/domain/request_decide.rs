@@ -2275,7 +2275,13 @@ async fn refuse_before_settle(
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
     if matches!(
         row.kind.as_str(),
-        "achievement" | "blocked_goal" | "goal_proposal" | "goal_change" | "knowledge" | "result"
+        "achievement"
+            | "blocked_goal"
+            | "ownership"
+            | "goal_proposal"
+            | "goal_change"
+            | "knowledge"
+            | "result"
     ) {
         caller.person()?;
         if row.status == "pending" {
@@ -2449,6 +2455,7 @@ fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonReq
 fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message> {
     let request = named_request(row, "this-start");
     Some(match row.kind.as_str() {
+        "ownership" => message!(messages, "goal-offer-decide-as-goal"),
         "blocked_goal" => message!(
             messages,
             "core-validation-failed-kind-blocked-goal",
@@ -2490,6 +2497,7 @@ fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message>
 /// Which tools of an agent decide this request.
 fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
     agent_only(match row.kind.as_str() {
+        "ownership" => "Use accept_goal or decline_goal to decide an ownership offer.".to_owned(),
         "blocked_goal" => "Use answer_goal to answer a Blocked goal request.".to_owned(),
         "goal_proposal" | "goal_change" => {
             "Use approve_goal or decline_goal with the proposal version to decide a goal proposal."
@@ -2655,7 +2663,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
 pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str {
     match row.resolution_decision.as_deref() {
         Some("approve_goal" | "approve_request" | "ok_agent") => "Approved",
-        Some("accept_task") => "Accepted",
+        Some("accept_goal" | "accept_task") => "Accepted",
         Some("answer_goal") => "Answered",
         Some("confirm_goal") => "Confirmed",
         Some("not_yet_goal") => "Not yet",
@@ -2672,7 +2680,7 @@ pub(super) fn relay_outcome(
     relay: &space_request_relay::Model,
 ) -> String {
     match relay.operation.as_str() {
-        "accept_task" => "Accepted".into(),
+        "accept_goal" | "accept_task" => "Accepted".into(),
         "answer_goal" => "Answered".into(),
         "answer_request" if relay.mapped_option_id.is_none() && request.kind == "question" => {
             message!(
@@ -2691,6 +2699,7 @@ pub(super) fn relay_outcome(
         "confirm_goal" => "Confirmed".into(),
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
         "not_yet_goal" => "Not yet".into(),
+        "offer_goal" => "Offered".into(),
         "return_task" => "Returned".into(),
         "decline_goal" if request.reverses_decision.is_some() => "Dismissed".into(),
         "decline_request" if request.kind == "question" => "Dismissed".into(),

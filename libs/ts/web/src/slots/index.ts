@@ -18,6 +18,13 @@ export interface SlotPerson {
   readonly name: string;
 }
 
+/** An opt-in desktop column for the supplied people. Authorized values are keyed by person ID and also appear in record details. */
+export interface MemberDisplayColumn {
+  readonly id: string;
+  readonly label: string;
+  readonly values: Readonly<Record<string, string>>;
+}
+
 /** An agent on My agents, on its view or in the agents registry. */
 export interface SlotAgent {
   readonly id: string;
@@ -74,6 +81,12 @@ export interface Slots {
   readonly pageBanner?: (ctx: HostContext) => ReactNode;
   readonly spaceBanner?: (ctx: HostContext) => ReactNode;
   readonly membersHeader?: (ctx: HostContext) => ReactNode;
+  readonly membersAction?: (ctx: HostContext) => ReactNode;
+  readonly membersWaiting?: (ctx: HostContext) => ReactNode;
+  readonly memberColumns?: (
+    ctx: HostContext,
+    people: readonly SlotPerson[],
+  ) => readonly MemberDisplayColumn[] | Promise<readonly MemberDisplayColumn[]>;
   readonly memberRowEnd?: (ctx: HostContext, person: SlotPerson) => ReactNode;
   /** Below the member list. While an element in it has `data-hides-member-list`, the list isn't shown. */
   readonly membersFooter?: (ctx: HostContext) => ReactNode;
