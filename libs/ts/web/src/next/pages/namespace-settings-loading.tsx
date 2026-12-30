@@ -4,19 +4,14 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useContext } from "react";
 import { useTranslations } from "#translator";
 
-import { coreRoleList } from "../../core-roles";
 import { matchRoute, pageRoute, routes } from "../../routes";
 import { FrameWebBase } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
+import { FrameOfflineNotice } from "../../shell/frame-offline-notice";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
-import {
-  MembersView,
-  RosterLoading,
-} from "../../views/people/members/members-view";
+import { RosterLoading } from "../../views/people/members/members-view";
 import { AuditLogClient } from "./audit-log-client";
-
-const noop = () => {};
 
 export default function NamespaceSettingsLoading() {
   const t = useTranslations();
@@ -56,31 +51,15 @@ export default function NamespaceSettingsLoading() {
 
   return (
     <SettingsSection
+      width={membersList || memberRecord ? "list" : undefined}
       title={
         membersList || memberRecord
           ? t("web.spaces.namespace.membersTitle")
           : (route?.searchName ?? t("web.spaces.namespace.settingsTitle"))
       }
     >
-      {membersList ? (
-        <MembersView
-          namespace={{ id: slug, slug, name }}
-          released={released}
-          restrictedTo={restrictedTo}
-          webBase={webBase}
-          viewerId=""
-          roles={coreRoleList(t)}
-          members={[]}
-          phone={phone}
-          filters={{}}
-          onFiltersChange={noop}
-          page={{ number: 1, size: 20, total: 0 }}
-          onPageChange={noop}
-          availability="loading"
-        />
-      ) : memberRecord ? (
-        <RosterLoading phone={phone} />
-      ) : null}
+      {membersList && <FrameOfflineNotice />}
+      {(membersList || memberRecord) && <RosterLoading phone={phone} />}
     </SettingsSection>
   );
 }
