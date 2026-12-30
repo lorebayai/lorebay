@@ -296,6 +296,36 @@ async fn run_existing(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Check(options) => check(store, options, mode).await,
+        GoalCommand::Confirm { .. }
+        | GoalCommand::NotYet { .. }
+        | GoalCommand::Drop { .. }
+        | GoalCommand::Join(_)
+        | GoalCommand::Pursue(_)
+        | GoalCommand::Release { .. }
+        | GoalCommand::Reopen(_) => run_lifecycle(command, store, mode).await,
+        GoalCommand::Gate(options) => {
+            change_gates(store, options, goal_matches(matches, "gate")?).await
+        }
+        GoalCommand::Plan(options) => plan(store, options).await,
+        GoalCommand::Round(options) => round(store, options).await,
+        GoalCommand::Spend(options) => spend(store, options).await,
+        GoalCommand::Update(options) => update(store, options).await,
+        GoalCommand::List {
+            space,
+            filters,
+            page,
+        } => list(store, space.as_deref(), filters, page).await,
+        GoalCommand::Set(options) => set(store, options, goal_matches(matches, "set")?).await,
+        GoalCommand::Show {
+            goal,
+            space,
+            version,
+        } => show(store, space.as_deref(), &goal, version).await,
+    }
+}
+
+async fn run_lifecycle(command: GoalCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
+    match command {
         GoalCommand::Confirm {
             target,
             yes,
@@ -312,30 +342,13 @@ async fn run_existing(
             reason,
             yes,
         } => drop_named(store, &target, &reason, yes, mode).await,
-        GoalCommand::Gate(options) => {
-            change_gates(store, options, goal_matches(matches, "gate")?).await
-        }
         GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
-        GoalCommand::Plan(options) => plan(store, options).await,
         GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
             pursuit_write(store, &target, "release", Some(&json!({"reason": reason}))).await
         }
         GoalCommand::Reopen(target) => reopen(store, &target).await,
-        GoalCommand::Round(options) => round(store, options).await,
-        GoalCommand::Spend(options) => spend(store, options).await,
-        GoalCommand::Update(options) => update(store, options).await,
-        GoalCommand::List {
-            space,
-            filters,
-            page,
-        } => list(store, space.as_deref(), filters, page).await,
-        GoalCommand::Set(options) => set(store, options, goal_matches(matches, "set")?).await,
-        GoalCommand::Show {
-            goal,
-            space,
-            version,
-        } => show(store, space.as_deref(), &goal, version).await,
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
