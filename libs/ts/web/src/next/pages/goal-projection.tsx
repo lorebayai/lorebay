@@ -370,16 +370,23 @@ export function projectGoalDetails(
 
 export function projectGoalWorking(t: Translate, goal: GoalRead) {
   if (!goal.pursuer) return undefined;
+  const mark = (
+    <AgentMark
+      name={goal.pursuer.agent.name}
+      harness={goal.pursuer.agent.vendor}
+      provenance="declared"
+    />
+  );
+  if (!goal.doing_now) {
+    return {
+      label: t("web.goalPages.updates.now"),
+      value: mark,
+    };
+  }
   return {
     label: t("web.goalPages.updates.now"),
-    value: goal.doing_now?.headline ?? goal.pursuer.agent.name,
-    detail: goal.doing_now?.age,
-    figure: (
-      <AgentMark
-        name={goal.pursuer.agent.name}
-        harness={goal.pursuer.agent.vendor}
-        provenance="declared"
-      />
-    ),
+    value: goal.doing_now.headline,
+    detail: goal.doing_now.age,
+    figure: mark,
   };
 }
