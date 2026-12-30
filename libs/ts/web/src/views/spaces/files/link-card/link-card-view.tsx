@@ -42,7 +42,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { LinkGlyph } from "@lorebay/ui/link-card";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
   PinMenuItems,
@@ -79,6 +79,7 @@ import css from "./link-card-view.module.css";
 export interface LinkReporter {
   id: string;
   name: string;
+  former?: boolean;
 }
 
 export interface LinkCardRecord {
@@ -135,6 +136,8 @@ export interface LinkCardViewProps extends SceneNavigation {
     reported: boolean,
     subject: FileActionSubject,
   ) => FileActionResult | Promise<FileActionResult>;
+  reportRead?: number;
+  onCheckReport?: () => void;
   onNavigate?: (href: string) => void;
   onRetry: () => void;
 }
@@ -160,8 +163,16 @@ export function LinkCardView(props: LinkCardViewProps) {
     Boolean(fileSource(scope, record.recordHref));
   const admitted = routeAdmitted && !!record.id;
   useLayoutEffect(() => {
-    if (admitted && !props.offline) observeReport(reportKey, reported);
-  }, [admitted, observeReport, props.offline, reportKey, reported]);
+    if (admitted && !props.offline)
+      observeReport(reportKey, reported, props.reportRead);
+  }, [
+    admitted,
+    observeReport,
+    props.offline,
+    props.reportRead,
+    reportKey,
+    reported,
+  ]);
   if (!admitted)
     return routeAdmitted && props.offline ? (
       <AddressStateView
@@ -182,6 +193,7 @@ export function LinkCardView(props: LinkCardViewProps) {
       key={sceneScopeKey(scope, record.id) + ":" + String(record.version)}
       {...scope}
       submission={reportOperation(reportKey, reported)}
+      onRefreshReport={props.onCheckReport}
     />
   );
 }
@@ -192,6 +204,7 @@ function LinkCard({
   webBase,
   navigation,
   submission,
+  onRefreshReport,
   record,
   phone,
   panel,
@@ -211,6 +224,7 @@ function LinkCard({
 }: LinkCardViewProps & {
   webBase: string;
   submission: ReturnType<ReturnType<typeof useFileOperations>["operation"]>;
+  onRefreshReport?: () => void;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -341,12 +355,14 @@ function LinkCard({
       variant="ghost"
       aria-pressed={reported}
       disabled={submission.pending}
+      focusableWhenDisabled
       onClick={() => {
         submission.submit(async () => {
           const result = await onReport(!reported, {
             namespace,
             namespaceId,
             spaceId,
+            viewerId,
             recordId: record.id,
             version: record.version,
           });
@@ -682,7 +698,13 @@ function LinkCard({
                         })
                       : ""}
                 </VisuallyHidden>
-                <OutcomeLine outcome={submission.outcome} />
+                {onRefreshReport ? (
+                  <OutcomeRefresh.Provider value={onRefreshReport}>
+                    <OutcomeLine outcome={submission.outcome} />
+                  </OutcomeRefresh.Provider>
+                ) : (
+                  <OutcomeLine outcome={submission.outcome} />
+                )}
                 {record.reporters.length > 0 && (
                   <div className={css.linkReports}>
                     <div className={css.reportFaces}>
@@ -691,17 +713,28 @@ function LinkCard({
                       ))}
                     </div>
                     <p>
-                      {t.rich("web.files.linkCard.cantOpenNotice", {
-                        reporters: () =>
-                          format.list(
-                            record.reporters.map(({ id, name }) => (
-                              <bdi key={id}>{name.split(" ")[0] ?? name}</bdi>
-                            )),
-                            "and",
-                          ),
-                        when:
-                          record.reportedOn ?? t("web.files.linkCard.today"),
-                      })}
+                      {t.rich(
+                        record.reporters.length > 1
+                          ? "web.files.linkCard.cantOpenNoticeMultiple"
+                          : "web.files.linkCard.cantOpenNotice",
+                        {
+                          reporters: () =>
+                            format.list(
+                              record.reporters.map(({ id, name, former }) => (
+                                <bdi key={id}>
+                                  {former
+                                    ? personLabel(t, { name, former })
+                                    : name === "a former member"
+                                      ? name
+                                      : (name.split(" ")[0] ?? name)}
+                                </bdi>
+                              )),
+                              "and",
+                            ),
+                          when:
+                            record.reportedOn ?? t("web.files.linkCard.today"),
+                        },
+                      )}
                     </p>
                     {record.sponsor && !record.sponsorFormer && (
                       <p className={css.askLine}>

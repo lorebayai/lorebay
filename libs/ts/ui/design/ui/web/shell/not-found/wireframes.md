@@ -5,9 +5,10 @@ The shared unavailable-address page and the states a link can open.
 ## In the app
 
 The shell keeps its place. The page title, tabs and breadcrumb are absent.
-The binoculars seal, “This doesn’t exist or you don’t have access” and one
-primary way back sit centered in the shell content. The title is the entire
-message. On a phone the button spans the content width.
+The binoculars seal (112 px), “We can't open this page”, “The link may be old,
+or you may not have access. Ask the person who sent it.” and one primary button
+(“Go to Home” only when Home is available, otherwise a neutral back label) sit
+centered in the shell content. On a phone the button spans the content width.
 
 Stories in Storybook
 
@@ -64,12 +65,28 @@ Stories in Storybook
 
 ## Removed
 
-A removed Knowledge entry opens with its Removed banner and History.
+For an authorized space reader only, a removed Knowledge entry shows its title
+once on the cover (no repeated heading in the reading panel), a 112 px seal,
+“<Actor> removed this on <date>.”, a primary “Open Knowledge” button, and a
+quiet “See details” action reaching History while keeping a direct Copy link
+control available on both desktop and phone covers. Outsiders get the generic
+unavailable page.
 
 Stories in Storybook
 
 - Removed
 - Removed on a phone
+
+## Agent-only link notice
+
+For an authorized record whose web page is not shown, the in-shell notice uses
+the rail-only workspace on desktop and the namespace header with Search on
+phones (no space sidebar or space tabs). It centers the 112 px seal, title,
+optional request status, tool-free instruction (“This <kind> opens in your
+agent. Copy the prompt and paste it in its chat.”; phone: “Copy the prompt and
+paste it in its chat.”), stacked 200 px primary “Copy prompt” and quiet
+“Open <Space>”, and a closed “Details” disclosure holding the prompt, metadata,
+and key (auto-opening and selecting the prompt on clipboard failure).
 
 ## Version not kept
 
@@ -119,10 +136,15 @@ Stories in Storybook
 ## Decision link as another account
 
 When a person returns to a decision link signed in as an account that cannot
-open the request, the outside-the-app unknown-address page adds one sentence in
-its lead slot for a matching unsent wrong-account return (or asks them to check
-the request if the call was already sent). Nothing about the request is
-revealed.
+open the request, the server responds with the generic unavailable-address page
+without blocking on a profile lookup. Only after the browser matches a held
+return whose stored viewer differs from the current session does the page fetch
+the signed-in viewer's email (when profiles are released) and show the
+wrong-account state with Change account (which signs out and returns to the
+decision link with its `resume` parameter stripped) and Go to Home. If the
+email is unavailable or the return does not match, it falls back to the generic
+outside-the-app page (keeping the sent/other-account lead sentence only for a
+matching held return). Nothing about the request is revealed.
 
 Stories in Storybook
 

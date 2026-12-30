@@ -23,16 +23,22 @@ export function watchReadReturn(hide: () => void, resume: () => void) {
   };
 }
 
+const keepResult = Symbol("keep");
+
 export function useFreshRead<T>(
   key: string | undefined,
   revision: unknown,
   read: (signal: AbortSignal) => Promise<T>,
+  keepOnError?: (error: unknown) => boolean,
 ): T | null | undefined {
   const [stored, setStored] = useState<{
     key: string;
     value: T | null;
   }>();
   const run = useEffectEvent(read);
+  const shouldKeep = useEffectEvent((error: unknown) =>
+    keepOnError ? keepOnError(error) : false,
+  );
   useLayoutEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Restored Activity state must clear before paint.
     setStored(undefined);
@@ -53,9 +59,18 @@ export function useFreshRead<T>(
       const request = new AbortController();
       active = request;
       void run(request.signal)
-        .catch(() => null)
+        .catch((error: unknown) =>
+          !request.signal.aborted && shouldKeep(error) ? keepResult : null,
+        )
         .then((value) => {
-          if (!request.signal.aborted) setStored({ key, value });
+          if (request.signal.aborted) return;
+          if (value === keepResult)
+            setStored((current) =>
+              current?.key === key && current.value !== null
+                ? current
+                : { key, value: null },
+            );
+          else setStored({ key, value });
         });
     };
     const hide = () => {

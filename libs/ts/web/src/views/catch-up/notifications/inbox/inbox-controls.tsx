@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { DisplayMenu } from "@lorebay/ui/display-menu";
+import { DisplayMenu, type DisplayFact } from "@lorebay/ui/display-menu";
 import { CircleX, MoreHorizontal } from "lucide-react";
 import type { InboxViewProps } from "./inbox-model";
 import css from "./inbox-view.module.css";
@@ -72,12 +72,12 @@ export function InboxControls({
     .map((field) => ({
       id: field.id,
       label: field.label,
-      value: filters[field.id]?.[0],
-      options: field.options,
-      onChange: (value: string | undefined) => {
+      value: filters[field.id]?.[0] ?? "__all__",
+      options: field.options.map(({ value, label }) => ({ id: value, label })),
+      onChange: (value: string) => {
         onFiltersChange({
           ...filters,
-          [field.id]: value ? [value] : [],
+          [field.id]: value === "__all__" ? [] : [value],
         });
       },
     }));
@@ -92,34 +92,31 @@ export function InboxControls({
         { value: "space", label: t("web.catchUp.inbox.orderSpace") },
         { value: "kind", label: t("web.catchUp.inbox.orderKind") },
       ];
-  const shows = onDisplayChange
+  const facts: DisplayFact[] = onDisplayChange
     ? [
         {
           id: "space",
           label: t("web.catchUp.inbox.showSpace"),
-          checked: display.space,
-          onChange: (checked: boolean) => {
-            onDisplayChange({ ...display, space: checked });
-          },
+          shown: display.space,
         },
         {
           id: "kind",
           label: t("web.catchUp.inbox.showKind"),
-          checked: display.kind,
-          onChange: (checked: boolean) => {
-            onDisplayChange({ ...display, kind: checked });
-          },
+          shown: display.kind,
         },
         {
           id: "age",
           label: t("web.catchUp.inbox.showAge"),
-          checked: display.age,
-          onChange: (checked: boolean) => {
-            onDisplayChange({ ...display, age: checked });
-          },
+          shown: display.age,
         },
       ]
     : [];
+  if (all)
+    facts.push({
+      id: "unread",
+      label: t("web.catchUp.inbox.unreadOnly"),
+      shown: Boolean(filters.unread?.length),
+    });
 
   return (
     <div
@@ -133,9 +130,12 @@ export function InboxControls({
         iconOnly={phone}
         triggerIcon={phone ? MoreHorizontal : undefined}
         filters={menuFilters}
-        sort={{
+        sorts={{
           value: order,
-          options: sortOptions,
+          options: sortOptions.map(({ value, label }) => ({
+            id: value,
+            label,
+          })),
           onChange: (value) => {
             if (
               value === "default" ||
@@ -146,20 +146,12 @@ export function InboxControls({
               onOrderChange(value);
           },
         }}
-        shows={shows}
-        unreadOnly={
-          all
-            ? {
-                checked: Boolean(filters.unread?.length),
-                onChange: (checked) => {
-                  onFiltersChange({
-                    ...filters,
-                    unread: checked ? ["yes"] : [],
-                  });
-                },
-              }
-            : undefined
-        }
+        facts={facts}
+        onFactChange={(id, shown) => {
+          if (id === "unread")
+            onFiltersChange({ ...filters, unread: shown ? ["yes"] : [] });
+          else onDisplayChange?.({ ...display, [id]: shown });
+        }}
         onMarkAllRead={all ? onMarkAllRead : undefined}
         changed={displayChanged}
         onReset={() => {

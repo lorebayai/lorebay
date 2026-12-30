@@ -124,6 +124,29 @@ import {
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
+function RecordedOutcome({ decision }: { decision: Decision }) {
+  const t = useTranslations();
+  const status = decisionStatusCode(decision);
+  const actor = decision.recordedBy?.reviewer;
+  return (
+    <p className={css.outcome}>
+      <span>
+        {actor
+          ? t.rich("web.knowledge.reviewActions.statusBy", {
+              status,
+              actor: () => <ActorMark actor={actor} />,
+            })
+          : t("web.knowledge.status", { status })}
+      </span>
+      {decision.reason && (
+        <span>
+          · <bdi>{decision.reason}</bdi>
+        </span>
+      )}
+    </p>
+  );
+}
+
 function ApprovalRelay({
   relay,
   phone,
@@ -1379,24 +1402,7 @@ export function FocusedReview({
       recorded.length > 0 && (
         <div className={css.outcomes}>
           {recorded.map(({ id, decision }) => (
-            <p key={id} className={css.outcome} role="status">
-              <span>
-                {t.rich("web.knowledge.reviewActions.statusBy", {
-                  status: decisionStatusCode(decision),
-                  actor: () => (
-                    <ActorMark
-                      actor={decision.recordedBy?.reviewer ?? reviewer}
-                    />
-                  ),
-                })}
-              </span>
-              {decision.reason && (
-                <span>
-                  {"· "}
-                  <bdi>{decision.reason}</bdi>
-                </span>
-              )}
-            </p>
+            <RecordedOutcome key={id} decision={decision} />
           ))}
         </div>
       ),
@@ -1742,8 +1748,26 @@ export function FocusedReview({
           <>
             {changes.map((change) => {
               const summary = summaryRevision(change);
+              const decision = decisions[change.id];
               return (
                 <Fragment key={change.id}>
+                  {withdrawal && (
+                    <div>
+                      {!single && <strong dir="auto">{change.title}</strong>}
+                      {change.takenBackBy ? (
+                        <p className={css.outcome}>
+                          {notMeWords.takenBackBy(change.takenBackBy)}
+                        </p>
+                      ) : decision ? (
+                        <RecordedOutcome decision={decision} />
+                      ) : (
+                        <p className={css.outcome}>
+                          {statusFor(change) ??
+                            t("web.knowledge.status", { status: "withdrawn" })}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {summary && (
                     <p className={css.meta}>
                       {summary.after

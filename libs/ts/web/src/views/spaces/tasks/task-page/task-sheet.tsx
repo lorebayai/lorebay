@@ -5,6 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TaskFold } from "../tasks-list/task-fold";
+import { StandingVerdictLine } from "./task-header";
 import { DetailsTab, EarlierVerdictsFold } from "./details-tab";
 import { History } from "./history/history";
 import { AsksCount } from "./result-page";
@@ -244,7 +245,12 @@ export function TaskFolds({
             open={view.detailsOpen}
             onOpenChange={view.setDetailsOpen}
           >
-            <div className={css.foldBody}>
+            <div className={css.detailsBody} data-task-details="">
+              {view.scene.verdictChannel !== undefined && (
+                <p>
+                  <StandingVerdictLine view={view} />
+                </p>
+              )}
               {view.notMeError && (
                 <Notice tone="danger" role="alert">
                   {view.notMeError}

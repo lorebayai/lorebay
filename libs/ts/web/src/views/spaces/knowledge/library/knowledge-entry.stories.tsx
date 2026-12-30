@@ -1,4 +1,5 @@
 import { Button } from "@lorebay/ui/button";
+import { useTranslations } from "#translator";
 import { world } from "@lorebay/ui/story-data";
 import { cloneElement, useState } from "react";
 import { expect, fireEvent, waitFor, within } from "storybook/test";
@@ -12,12 +13,16 @@ import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 import {
+  removeInterruption,
   removeTargetMatches,
   seedDraft,
   type KnowledgeDraftTarget,
   type RemoveTarget,
 } from "../editor/entry-draft";
-import { EntryConfirmation } from "../editor/entry-workflow";
+import {
+  EntryConfirmation,
+  EntryRemovalNotice,
+} from "../editor/entry-workflow";
 import { entriesIn } from "./model";
 const meta = {
   title: "Spaces/Knowledge/Entry page/Entry record",
@@ -359,6 +364,7 @@ const {
 } = removeFixture();
 
 function RemoveGuardStory({ phone }: { phone: boolean }) {
+  const t = useTranslations();
   const draft = seedDraft(removeEntry, removeRoot.name);
   const [version, setVersion] = useState(1);
   const [target, setTarget] = useState<RemoveTarget>();
@@ -369,6 +375,8 @@ function RemoveGuardStory({ phone }: { phone: boolean }) {
     version,
   };
   const open = removeTargetMatches(target, resolved, false, true);
+  const warning =
+    target && !open && removeInterruption(t, target, resolved, false, true);
   const confirmation =
     target && open ? (
       <EntryConfirmation
@@ -396,22 +404,34 @@ function RemoveGuardStory({ phone }: { phone: boolean }) {
     ) : undefined;
   return (
     <FrameWebBase.Provider value="/preview/team">
-      <div role="toolbar" aria-label="Simulate version change">
-        <Button
-          onClick={() => {
-            setTarget({ entryId: removeEntry.id, version });
-          }}
-        >
-          Open remove
-        </Button>
-        <Button
-          onClick={() => {
-            setVersion(2);
-          }}
-        >
-          Publish newer version
-        </Button>
-      </div>
+      {!warning && (
+        <div role="toolbar" aria-label="Simulate version change">
+          <Button
+            onClick={() => {
+              setTarget({
+                entryId: removeEntry.id,
+                version,
+                name: removeEntry.name,
+              });
+            }}
+          >
+            Open remove
+          </Button>
+          <Button
+            onClick={() => {
+              setVersion(2);
+            }}
+          >
+            Publish newer version
+          </Button>
+        </div>
+      )}
+      <KnowledgeEntryStory
+        state="default"
+        entryId={removeEntry.id}
+        phone={phone}
+        entryNotice={warning && <EntryRemovalNotice message={warning} />}
+      />
       <ConfirmDialogPresence
         selection={confirmation}
         presentation={phone ? "sheet" : "dialog"}
@@ -441,6 +461,13 @@ const playRemoveClosed: Story["play"] = async ({
     await expect(
       page.queryByRole("alertdialog", { name: "Remove this entry?" }),
     ).not.toBeInTheDocument();
+  });
+  const notice = await canvas.findByText(/Nothing was removed/u);
+  await expect(notice).toHaveTextContent("Nothing was removed.");
+  await expect(notice).toHaveTextContent(removeEntry.name);
+  await expect(notice).toHaveTextContent("changed to version 2.");
+  await waitFor(async () => {
+    await expect(notice.closest('[role="status"]')).toHaveFocus();
   });
 };
 

@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Activity, FileText } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Translate } from "../../../../messages";
 import { useFormats, type Formats } from "../../../format";
 import { CountStrip } from "../../../patterns/count-strip";
@@ -19,7 +19,7 @@ import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
 import styles from "./at-work-now.module.css";
 
-const groupIds = ["waiting", "working", "review", "failed-or-quiet"] as const;
+const groupIds = ["failed-or-quiet", "waiting", "working", "review"] as const;
 
 export type AtWorkNowGroup = (typeof groupIds)[number];
 
@@ -111,11 +111,13 @@ export type AtWorkNowProps = Omit<
   counts?: Readonly<Partial<Record<AtWorkNowGroup, number>>>;
   /** `records` is only part of the live work, so the headline's count is a floor. */
   atLeast?: boolean;
+  /** Optional urgent notice rendered at the top of the card body (e.g. failed tasks link). */
+  headerNotice?: ReactNode;
 };
 
 const orderValues = ["group", "goal"] as const;
 
-const limits = { S: 3, M: 5, L: 8, phone: 1 };
+const limits = { S: 3, M: 3, L: 3, phone: 3 };
 
 function groupOf(state: AtWorkNowRecord["state"]): AtWorkNowGroup {
   return state === "failed" || state === "quiet" ? "failed-or-quiet" : state;
@@ -381,6 +383,7 @@ export function AtWorkNow({
   seeAllLabel,
   counts,
   atLeast,
+  headerNotice,
   menu,
   ...frameProps
 }: AtWorkNowProps) {
@@ -427,16 +430,28 @@ export function AtWorkNow({
       .filter(({ state }) => groupOf(state) === id)
       .sort(
         (a, b) =>
+          (id === "failed-or-quiet"
+            ? Number(b.state === "failed") - Number(a.state === "failed")
+            : 0) ||
           (activeOrder === "goal"
             ? format.compare(goalOf(a, t), goalOf(b, t))
-            : 0) || compareAgents(a, b, format),
+            : 0) ||
+          compareAgents(a, b, format),
       ),
   }));
   const compact = size === "S" || size === "phone";
-  const remaining = Math.max(0, limits[size] - joins.length);
-  const shown = grouped
-    .flatMap(({ records: rows }) => rows)
-    .slice(0, remaining);
+  const allRows = grouped.flatMap(({ records: rows }) => rows);
+  const failedRows = allRows.filter(({ state }) => state === "failed");
+  const reservedFailed = failedRows.slice(0, limits[size]);
+  const joinsBudget = Math.max(0, limits[size] - reservedFailed.length);
+  const shownJoins = joins.slice(0, joinsBudget);
+  const otherBudget = Math.max(
+    0,
+    limits[size] - shownJoins.length - reservedFailed.length,
+  );
+  const otherRows = allRows
+    .filter(({ state }) => state !== "failed")
+    .slice(0, otherBudget);
   const workRow = (record: AtWorkNowRecord) => (
     <WorkRow
       key={record.id}
@@ -486,6 +501,7 @@ export function AtWorkNow({
   const body = (
     <div className={styles.content}>
       <div className={styles.main}>
+        {headerNotice}
         {scopedRecords.length > 0 && (
           <div className={styles.summary}>
             {(!atLeast || agentCount > 0) && (
@@ -504,22 +520,38 @@ export function AtWorkNow({
             />
           </div>
         )}
-        {joins.length > 0 && (
+        {compact && reservedFailed.length > 0 && (
           <ul className={styles.rows} role="list">
-            {joins.slice(0, limits[size]).map((entry) => (
+            {reservedFailed.map(workRow)}
+          </ul>
+        )}
+        {!compact && reservedFailed.length > 0 && (
+          <ul
+            className={styles.rows}
+            role="list"
+            aria-label={groupLabel(t, "failed-or-quiet")}
+          >
+            {reservedFailed.map(workRow)}
+          </ul>
+        )}
+        {shownJoins.length > 0 && (
+          <ul className={styles.rows} role="list">
+            {shownJoins.map((entry) => (
               <JoinedRow key={entry.agent.id} entry={entry} viewer={viewer} />
             ))}
           </ul>
         )}
-        {compact && shown.length > 0 && (
+        {compact && otherRows.length > 0 && (
           <ul className={styles.rows} role="list">
-            {shown.map(workRow)}
+            {otherRows.map(workRow)}
           </ul>
         )}
-        {!compact && shown.length > 0 && (
+        {!compact && otherRows.length > 0 && (
           <div className={styles.groups}>
             {grouped.map(({ id, label, records: all }) => {
-              const rows = shown.filter(({ state }) => groupOf(state) === id);
+              const rows = otherRows.filter(
+                ({ state }) => groupOf(state) === id,
+              );
               return rows.length ? (
                 <div key={id}>
                   <p className={styles.groupLabel}>

@@ -123,6 +123,9 @@ pub(crate) struct DropRequest {
     /// True confirms dropping; omission returns an empty preview without changes.
     #[serde(default)]
     confirm: bool,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[builder(default = None)]
+    revision: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -149,6 +152,9 @@ pub(crate) struct GoalConfirmRequest {
 pub(crate) struct GoalNotYetRequest {
     /// The Achievement request that carries the answer, by ID or key.
     request: Option<String>,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[builder(default = None)]
+    revision: Option<i64>,
     /// A nonempty, one-line reason of at most 2,000 characters.
     reason: String,
     /// The owner's own words, when an agent relays a Not yet answer.
@@ -402,7 +408,7 @@ pub(crate) async fn gates<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; unconfirmed preview is empty; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -426,6 +432,7 @@ pub(crate) async fn drop<S: WebApiState>(
         GoalAction::Drop(GoalDrop {
             reason: request.reason,
             confirm: request.confirm,
+            revision: request.revision,
         }),
     )
     .await
@@ -609,7 +616,7 @@ pub(crate) async fn confirm<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -628,6 +635,7 @@ pub(crate) async fn not_yet<S: WebApiState>(
     let action = GoalAction::NotYet(GoalNotYetAnswer {
         from_step_up_page: is_step_up_channel(&headers),
         request: request.request,
+        revision: request.revision,
         reason: request.reason,
         quote: request.quote,
     });

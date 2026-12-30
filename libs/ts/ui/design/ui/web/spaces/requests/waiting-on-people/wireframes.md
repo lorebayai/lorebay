@@ -5,9 +5,10 @@ The Waiting on people screen's text wireframes, one state per heading. [Requests
 ## Waiting on people, a space's full list
 
 See all on the Overview's Waiting on people widget opens the
-space's full list in a side panel. The reader's own requests come first.
-The rest group by kind and sort by age, or group by person in name order.
-Viewers see the list without actions.
+space's full list in a 400 px overlay side panel. The reader's own requests
+come first, then other people by name (never ranked by count or age). Names
+stay on one line with ellipsis. The rest group by kind and sort by age, or
+group by person in name order. Viewers see the list without actions.
 
 Stories in Storybook
 

@@ -482,7 +482,8 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
       });
   }
   const sample = (["G-1", "G-4", "G-5"] as const).map((key) => goalRecord(key));
-  if (state === "timeline") {
+  if (state === "only-finished") return [...finished];
+  if (state === "default" || state === "timeline") {
     const starts: Record<string, string> = {
       "G-1": "2026-11-02",
       "G-4": "2026-11-09",
