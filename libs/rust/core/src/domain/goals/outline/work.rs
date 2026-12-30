@@ -15,6 +15,7 @@ use crate::domain::person_request_list::{
 };
 use crate::domain::person_requests::decided;
 use crate::domain::request_decide::{decision_outcome, live_database_now};
+use crate::domain::request_reads::conceals_request_details;
 use crate::domain::space_access::read_operation_allowed;
 use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
@@ -326,6 +327,7 @@ async fn requests(
     }
     let rows = request_rows(read, tasks).await?;
     let shared = c.state.request_audience(tx, c.caller).await? == RequestAudience::SharedChannel;
+    let concealed = shared && conceals_request_details(c.state, tx, c.caller).await?;
     let items = request_details(read, &rows).await?;
     let readable = items
         .iter()
@@ -334,7 +336,10 @@ async fn requests(
     redact_header_requests(header.as_deref_mut(), &readable, c.state.read_time());
     let task_refs = task_refs(tasks);
     for (row, details) in items {
-        let request = projected_request(&row, details, &task_refs);
+        let mut request = projected_request(&row, details, &task_refs);
+        if concealed {
+            request.details.key = request.details.key.map(|_| row.id.to_string());
+        }
         if row.status == "pending"
             && let Some(h) = header.as_deref_mut()
         {

@@ -130,11 +130,12 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
         record(&t, &t.dana, "C-1", pass()).await;
-        let waiting = read(&t.state, &f.person, "G-1").await.waiting[0]
+        let request = read(&t.state, &f.person, "G-1").await.waiting[0]
             .expect_full()
             .request
-            .key
             .clone();
+        let waiting = request.key;
+        let request_id = request.id.to_string();
         let owners_agent = f.agent_named(&f.person, "Owner agent").await;
         for caller in [&f.person, &owners_agent] {
             let text = get_goal_bearings(&t.state, caller, at("G-1"))
@@ -169,7 +170,16 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         let header = page.header.unwrap();
         assert!(header.requests.is_empty());
         assert!(header.goal.goal.waiting.is_empty());
-        assert_eq!(header.request_links, vec![waiting]);
+        assert_eq!(header.request_links, vec![request_id.clone()]);
+        let links = page
+            .objects
+            .iter()
+            .filter_map(|o| match &o.content {
+                lorebay_core::GoalOutlineContent::RequestLink(key) => Some(key),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(links, vec![&request_id]);
     })
     .await;
 }
