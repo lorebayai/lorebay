@@ -1,11 +1,14 @@
 use lorebay_core::{
-    ApproveRequestOutcome, AskControlOperation, Caller, DisplayNameChange, EraseKnowledgeInput,
-    EraseKnowledgeResult, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
-    PersonRequestContent, PersonRequestSource, PersonRequestStatus, RequestApproval, RequestWords,
-    VersionedKnowledgeTarget, approve_person_request, approve_request_in_namespace,
-    ask_control_operation, delete_knowledge_entry, erase_knowledge, knowledge_version_kept,
-    list_knowledge_rules, list_knowledge_versions, read_knowledge_entry, read_knowledge_version,
-    read_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
+    ApproveRequestOutcome, AskControlOperation, Caller, CommentRecordRef, CommentTarget,
+    DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges, KnowledgeError,
+    KnowledgeInputError, KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, ProposalRevisionsTarget,
+    RequestApproval, RequestWords, VersionedKnowledgeTarget, approve_person_request,
+    approve_request_in_namespace, ask_control_operation, delete_knowledge_entry, erase_knowledge,
+    knowledge_version_kept, list_comments, list_knowledge_rules, list_knowledge_versions,
+    list_request_revisions, read_knowledge_entry, read_knowledge_version, read_person_request,
+    revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
+    submit_person_requests,
 };
 
 use super::{change, create, target};
@@ -546,4 +549,351 @@ async fn approve_rule_erasure(f: &Fixture, version: i64) {
             words.values
         );
     }
+}
+
+#[tokio::test]
+async fn erase_version_erases_approved_proposal_text() {
+    with_sqlite(async |f, _| erases_approved_proposal(f).await).await;
+    with_postgres(erases_approved_proposal).await;
+}
+
+async fn erases_approved_proposal(f: &Fixture) {
+    f.space().await;
+    let draft = submit_and_approve(
+        f,
+        PersonRequestContent::Create {
+            entry: NewKnowledgeEntry::new(
+                "Guide".into(),
+                None,
+                "Initial summary".into(),
+                "Initial body".into(),
+            )
+            .unwrap(),
+            rationale: Some("Initial rationale".into()),
+        },
+        0,
+    )
+    .await;
+    let update = submit_and_approve_revised(
+        f,
+        PersonRequestContent::Change {
+            target: VersionedKnowledgeTarget::new(target().unwrap(), 1).unwrap(),
+            changes: KnowledgeChanges::new(
+                None,
+                DisplayNameChange::Keep,
+                Some("Secret summary".into()),
+                Some("Secret body".into()),
+                None,
+            )
+            .unwrap(),
+            rationale: Some("Secret rationale".into()),
+        },
+    )
+    .await;
+    change(&f.state, &f.person, Some("Keep v3"), None, 2)
+        .await
+        .unwrap();
+    let child_id = &update.person_request.details.proposals[0].id;
+    add_test_comment(
+        f,
+        CommentTarget {
+            space: SPACE,
+            record: CommentRecordRef::Proposal(child_id),
+        },
+    )
+    .await;
+    let Err(KnowledgeError::EraseConfirm(preview)) = f
+        .state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: Some(target().unwrap()),
+                    proposal: None,
+                    version: Some(2),
+                    confirm: false,
+                    name: None,
+                },
+            )
+            .await
+        })
+        .await
+    else {
+        panic!("expected preview");
+    };
+    assert_eq!((preview.proposals, preview.comments), (1, 1));
+    erase(f, 2).await.unwrap();
+    assert_proposal_erased_after_version(f, &update.person_request.details.id, child_id).await;
+    erase(f, 1).await.unwrap();
+    assert_proposal_erased_after_version(
+        f,
+        &draft.0.person_request.details.id,
+        &draft.0.person_request.details.proposals[0].id,
+    )
+    .await;
+    let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        (current.version, current.content.as_deref()),
+        (Some(3), Some("Keep v3"))
+    );
+}
+
+#[tokio::test]
+async fn erase_version_handles_pre_erased_and_batch_proposals() {
+    with_sqlite(async |f, _| erases_batch_and_pre_erased(f).await).await;
+    with_postgres(erases_batch_and_pre_erased).await;
+}
+
+async fn erases_batch_and_pre_erased(f: &Fixture) {
+    f.space().await;
+    create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    create(&f.state, &f.person, "Sibling", "Keep", "Sibling body")
+        .await
+        .unwrap();
+    let batch = f
+        .state
+        .run_write(async |w| {
+            submit_person_requests(
+                w,
+                &f.agent,
+                PersonRequestSource::Space(SPACE),
+                vec![
+                    PersonRequestContent::Change {
+                        target: VersionedKnowledgeTarget::new(target().unwrap(), 1).unwrap(),
+                        changes: KnowledgeChanges::new(
+                            None,
+                            DisplayNameChange::Keep,
+                            Some("Batch secret".into()),
+                            Some("Batch body".into()),
+                            None,
+                        )
+                        .unwrap(),
+                        rationale: Some("Update guide".into()),
+                    },
+                    PersonRequestContent::Change {
+                        target: VersionedKnowledgeTarget::new(
+                            KnowledgeTarget::from_reference("K-2".into()).unwrap(),
+                            1,
+                        )
+                        .unwrap(),
+                        changes: KnowledgeChanges::new(
+                            None,
+                            DisplayNameChange::Keep,
+                            None,
+                            Some("Keep sibling".into()),
+                            None,
+                        )
+                        .unwrap(),
+                        rationale: Some("Update sibling".into()),
+                    },
+                ],
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    for index in [0, 1] {
+        let proposal = &batch.person_request.details.proposals[index];
+        f.state
+            .run_write(async |w| {
+                approve_person_request(
+                    w,
+                    &browser(&f.person),
+                    SPACE,
+                    &batch.proposal_ids[index],
+                    (proposal.hash.clone(), None),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+    let pre = submit_and_approve(
+        f,
+        PersonRequestContent::Change {
+            target: VersionedKnowledgeTarget::new(target().unwrap(), 2).unwrap(),
+            changes: KnowledgeChanges::new(
+                None,
+                DisplayNameChange::Keep,
+                None,
+                Some("Third".into()),
+                None,
+            )
+            .unwrap(),
+            rationale: Some("Pre-erased update".into()),
+        },
+        0,
+    )
+    .await;
+    let pre_id = &pre.0.person_request.details.proposals[0].id;
+    super::erase_proposal::erase_text(&f.state, &f.person, (pre_id, "Guide"))
+        .await
+        .unwrap();
+    let Err(KnowledgeError::EraseConfirm(preview)) = f
+        .state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: Some(target().unwrap()),
+                    proposal: None,
+                    version: Some(3),
+                    confirm: false,
+                    name: None,
+                },
+            )
+            .await
+        })
+        .await
+    else {
+        panic!("expected preview");
+    };
+    assert_eq!(preview.proposals, 0);
+    erase(f, 3).await.unwrap();
+    erase(f, 2).await.unwrap();
+    let after = read_person_request(&f.state, &f.person, SPACE, &batch.person_request.details.id)
+        .await
+        .unwrap();
+    assert!(after.details.proposals[0].erased.is_some());
+    assert!(after.details.proposals[1].erased.is_none());
+    assert_eq!(
+        after.details.proposals[1].new_content.as_deref(),
+        Some("Keep sibling")
+    );
+}
+
+async fn submit_and_approve(
+    f: &Fixture,
+    content: PersonRequestContent,
+    index: usize,
+) -> (lorebay_core::SubmittedPersonRequest, ()) {
+    let pending = f
+        .state
+        .run_write(async |w| {
+            submit_person_request(w, &f.agent, PersonRequestSource::Space(SPACE), content).await
+        })
+        .await
+        .unwrap();
+    let proposal = &pending.person_request.details.proposals[index];
+    f.state
+        .run_write(async |w| {
+            approve_person_request(
+                w,
+                &browser(&f.person),
+                SPACE,
+                &pending.proposal_ids[index],
+                (proposal.hash.clone(), None),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    (pending, ())
+}
+
+async fn submit_and_approve_revised(
+    f: &Fixture,
+    content: PersonRequestContent,
+) -> lorebay_core::SubmittedPersonRequest {
+    let pending = f
+        .state
+        .run_write(async |w| {
+            submit_person_request(w, &f.agent, PersonRequestSource::Space(SPACE), content).await
+        })
+        .await
+        .unwrap();
+    let request_id = &pending.person_request.details.id;
+    let proposal_id = &pending.proposal_ids[0];
+    f.state
+        .run_write(async |w| {
+            revise_person_request(
+                w,
+                &f.agent,
+                SPACE,
+                request_id,
+                PersonRequestRevision {
+                    proposal_id: proposal_id.clone(),
+                    changes: None,
+                    rationale: Some("Revised secret rationale".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let (revised, _) =
+        lorebay_core::read_person_request_by_proposal_id(&f.state, &f.person, proposal_id)
+            .await
+            .unwrap();
+    let hash = revised.details.proposals[0].hash.clone();
+    f.state
+        .run_write(async |w| {
+            approve_person_request(w, &browser(&f.person), SPACE, proposal_id, (hash, None)).await
+        })
+        .await
+        .unwrap();
+    pending
+}
+
+async fn assert_proposal_erased_after_version(f: &Fixture, request_id: &str, proposal_id: &str) {
+    let request = read_person_request(&f.state, &f.person, SPACE, request_id)
+        .await
+        .unwrap();
+    assert_eq!(request.details.status, PersonRequestStatus::Resolved);
+    let child = request
+        .details
+        .proposals
+        .iter()
+        .find(|p| p.id == proposal_id)
+        .unwrap();
+    assert_eq!(child.status, PersonRequestStatus::Approved);
+    assert!(child.erased.is_some());
+    assert!(
+        child.new_content.is_none() && child.new_summary.is_none() && child.rationale.is_none()
+    );
+    let Some(RequestWords::Proposal(words)) = &request.details.words else {
+        panic!("expected proposal words");
+    };
+    let word_item = words
+        .proposals
+        .iter()
+        .find(|p| p.id == proposal_id)
+        .unwrap();
+    assert!(word_item.difference.is_empty());
+    let revisions = list_request_revisions(
+        &f.state,
+        &f.person,
+        ProposalRevisionsTarget {
+            space: SPACE,
+            request: request_id,
+            proposal_id: Some(proposal_id),
+        },
+        page(),
+    )
+    .await
+    .unwrap();
+    assert!(revisions.items.is_empty());
+    assert!(
+        list_comments(
+            &f.state,
+            &f.person,
+            CommentTarget {
+                space: SPACE,
+                record: CommentRecordRef::Proposal(proposal_id),
+            },
+            page()
+        )
+        .await
+        .is_err()
+    );
 }

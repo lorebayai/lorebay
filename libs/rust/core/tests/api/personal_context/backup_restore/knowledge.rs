@@ -556,6 +556,57 @@ async fn restore_proposal_text(f: &Fixture, decided: bool) {
 }
 
 #[tokio::test]
+async fn backup_restore_version_erasure_erases_pre_approval_proposal() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (_, mut snaps) = Snaps::setup(f);
+        let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+            .await
+            .unwrap();
+        let pending = submit(f, vec![change(&entry.key)]).await;
+        let request = &pending.person_request.details.id;
+        let child = &pending.person_request.details.proposals[0];
+        let (restored, state) = snaps.take(&f.database).await;
+        f.state
+            .run_write(async |w| {
+                approve_person_request(w, &f.person, SPACE, &child.id, (child.hash.clone(), None))
+                    .await
+            })
+            .await
+            .unwrap();
+        f.state
+            .run_write(async |w| {
+                erase_knowledge(
+                    w,
+                    &f.person,
+                    SPACE,
+                    EraseKnowledgeInput {
+                        target: Some(KnowledgeTarget::from_reference(entry.key).unwrap()),
+                        proposal: None,
+                        version: Some(2),
+                        confirm: true,
+                        name: Some("Guide".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(snaps.replay(&restored).await, 1);
+        let after = read_person_request(&state, &f.person, SPACE, request)
+            .await
+            .unwrap();
+        assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
+        assert!(after.details.proposals[0].erased.is_some());
+        assert!(!serde_json::to_string(&after).unwrap().contains("Changed"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn backup_restore_version_erasure_fallback_purges_entry_scopes_and_pins() {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
         return;
@@ -567,7 +618,9 @@ async fn backup_restore_version_erasure_fallback_purges_entry_scopes_and_pins() 
             .await
             .unwrap();
         f.state
-            .run_write(async |w| add_pin(w, &f.person, SPACE, (entry.key.as_str(), None), None).await)
+            .run_write(async |w| {
+                add_pin(w, &f.person, SPACE, (entry.key.as_str(), None), None).await
+            })
             .await
             .unwrap();
         let pending = submit(f, vec![change(&entry.key)]).await;

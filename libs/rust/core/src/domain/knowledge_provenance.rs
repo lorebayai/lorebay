@@ -770,7 +770,7 @@ fn find_relay<'a>(
 }
 
 /// The changes that made this version: the one its relay names, or else the approved ones.
-fn applied_proposals<'a>(
+pub(super) fn applied_proposals<'a>(
     proposals: &'a [ProposalRequester],
     relays: &[space_request_relay::Model],
     request: Uuid,

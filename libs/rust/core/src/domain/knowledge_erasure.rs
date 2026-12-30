@@ -48,6 +48,12 @@ pub(super) struct KnowledgeErasure {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct KnowledgeVersionErasure {
     version: Uuid,
+    #[serde(default)]
+    tenant: Option<Uuid>,
+    #[serde(default)]
+    space: Option<Uuid>,
+    #[serde(default)]
+    proposals: Vec<Uuid>,
     pub(super) by: Uuid,
     pub(super) at: DateTime<Utc>,
 }
@@ -398,9 +404,17 @@ impl PurgeFunction for KnowledgeErasureReplay {
 }
 
 impl KnowledgeVersionErasure {
-    pub(super) fn new(version: &version::Model, by: Uuid) -> Self {
+    pub(super) fn new(
+        version: &version::Model,
+        entry: &entry::Model,
+        by: Uuid,
+        proposals: Vec<Uuid>,
+    ) -> Self {
         Self {
             version: version.id,
+            tenant: Some(entry.tenant_id),
+            space: Some(entry.space_id),
+            proposals,
             by,
             at: Utc::now(),
         }
@@ -412,24 +426,50 @@ impl KnowledgeVersionErasure {
         entry: &entry::Model,
     ) -> anyhow::Result<Uuid> {
         let journal = write.personal_context_erasure()?;
-        let erasure = Erasure::builder()
-            .scope(Scope {
-                kind: ScopeKind::Version,
-                id: self.version,
-            })
-            .tenant_id(Some(entry.tenant_id))
-            .space_id(Some(entry.space_id))
-            .cause(ErasureCause::Erasure)
-            .class(PurgeClass::Hour)
-            .build();
+        let erasures = std::iter::once(Scope {
+            kind: ScopeKind::Version,
+            id: self.version,
+        })
+        .chain(self.proposals.iter().map(|id| Scope {
+            kind: ScopeKind::Record,
+            id: *id,
+        }))
+        .map(|scope| {
+            Erasure::builder()
+                .scope(scope)
+                .tenant_id(Some(entry.tenant_id))
+                .space_id(Some(entry.space_id))
+                .cause(ErasureCause::Erasure)
+                .class(PurgeClass::Hour)
+                .build()
+        })
+        .collect::<Vec<_>>();
         let parts = ErasureParts::from([(PART.into(), serde_json::to_value(self)?)]);
-        let record = erase(write.transaction(), journal.registry(), &[erasure], &parts).await?;
+        let record = erase(write.transaction(), journal.registry(), &erasures, &parts).await?;
         let id = record.entry_id;
         write.record_erasure(record);
         Ok(id)
     }
 
     async fn replay(&self, tx: &DatabaseTransaction, rules_limit: u64) -> anyhow::Result<()> {
+        for &id in &self.proposals {
+            let (tenant, space) = match (self.tenant, self.space) {
+                (Some(tenant), Some(space)) => (tenant, space),
+                _ => match proposal::Entity::find_by_id(id).one(tx).await? {
+                    Some(row) => (row.tenant_id, row.space_id),
+                    None => continue,
+                },
+            };
+            super::knowledge_proposal_erase::ProposalTextErasure::new(
+                tenant,
+                space,
+                id,
+                self.by,
+                self.at.fixed_offset(),
+            )
+            .apply(tx)
+            .await?;
+        }
         let Some(version) = version::Entity::find_by_id(self.version).one(tx).await? else {
             return Ok(());
         };

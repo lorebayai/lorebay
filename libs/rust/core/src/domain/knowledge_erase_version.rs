@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Message, Value, message};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
+    EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -11,17 +13,22 @@ use super::knowledge_erase::{
 };
 use super::knowledge_erasure::KnowledgeVersionErasure;
 use super::knowledge_input::stored_derived_display_name;
+use super::knowledge_proposal_erase::ProposalTextErasure;
+use super::knowledge_provenance::{ProvenanceSource, applied_proposals};
 use super::knowledge_rebase::{ProposalEnd, stale_open_proposals};
 use super::knowledge_rules::check_rules_limit;
 use super::stored::{require_stored_id, stored_time};
 use super::time::now_millis;
 use crate::entity::{
     space_comment as comment, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_version as version,
+    space_knowledge_version as version, space_pin as pin,
 };
 use crate::events::KNOWLEDGE_VERSION_ERASED;
 use crate::operation::object_refs;
-use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository,
+    RequestRelayRepository,
+};
 use crate::{Caller, KnowledgeError, TargetKind, Write, WriteOperation, fold_letters, messages};
 
 pub(super) async fn selected_version(
@@ -68,6 +75,56 @@ pub(super) async fn remaining_content(
         .await?)
 }
 
+pub(super) async fn matched_approved_proposals(
+    tx: &DatabaseTransaction,
+    selected: &version::Model,
+) -> Result<Vec<Uuid>, KnowledgeError> {
+    let Some(request_id) = selected.person_request_id else {
+        return Ok(Vec::new());
+    };
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .requesters(&[request_id])
+        .await?;
+    let relays = RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_knowledge_pairs(&[(selected.knowledge_id, selected.version)])
+        .await?;
+    let source = ProvenanceSource::from(selected);
+    let ids: BTreeSet<Uuid> = applied_proposals(&proposals, &relays, request_id, &source)
+        .into_iter()
+        .filter(|row| row.erased_at.is_none())
+        .map(|row| row.id)
+        .collect();
+    Ok(ids.into_iter().collect())
+}
+
+async fn lock_approved_proposals(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, KnowledgeError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = proposal::Entity::find()
+        .filter(proposal::Column::TenantId.eq(tenant_id))
+        .filter(proposal::Column::Id.is_in(ids.iter().copied()))
+        .order_by_asc(proposal::Column::Id);
+    if tx.get_database_backend() == DbBackend::Postgres {
+        query = query.lock_exclusive();
+    }
+    Ok(query
+        .all(tx)
+        .await?
+        .into_iter()
+        .filter(|row| row.erased_at.is_none())
+        .map(|row| row.id)
+        .collect())
+}
+
 pub(super) async fn preview_version(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
@@ -84,22 +141,42 @@ pub(super) async fn preview_version(
         preview.version = Some(number);
         return Ok(preview);
     }
+    let approved = matched_approved_proposals(tx, &selected).await?;
+    let open = proposal::Entity::find()
+        .filter(proposal::Column::KnowledgeId.eq(entry.id))
+        .filter(proposal::Column::BaseVersion.eq(number))
+        .filter(proposal::Column::Status.eq("pending"))
+        .count(tx)
+        .await?;
+    let comment_filter = if approved.is_empty() {
+        Condition::all().add(comment::Column::VersionId.eq(selected.id))
+    } else {
+        Condition::any()
+            .add(comment::Column::VersionId.eq(selected.id))
+            .add(comment::Column::RecordId.is_in(approved.iter().copied()))
+    };
+    let comments = comment::Entity::find()
+        .filter(comment::Column::TenantId.eq(entry.tenant_id))
+        .filter(comment_filter)
+        .count(tx)
+        .await?;
+    let pins = if approved.is_empty() {
+        0
+    } else {
+        pin::Entity::find()
+            .filter(pin::Column::TenantId.eq(entry.tenant_id))
+            .filter(pin::Column::OuterId.is_in(approved.iter().copied()))
+            .count(tx)
+            .await?
+    };
     Ok(EraseKnowledgePreview {
         target: TargetKind::KnowledgeEntry,
         version: Some(number),
         erases_entry: false,
         versions: 1,
-        proposals: proposal::Entity::find()
-            .filter(proposal::Column::KnowledgeId.eq(entry.id))
-            .filter(proposal::Column::BaseVersion.eq(number))
-            .filter(proposal::Column::Status.eq("pending"))
-            .count(tx)
-            .await?,
-        comments: comment::Entity::find()
-            .filter(comment::Column::VersionId.eq(selected.id))
-            .count(tx)
-            .await?,
-        pins: 0,
+        proposals: open + u64::try_from(approved.len()).map_err(anyhow::Error::from)?,
+        comments,
+        pins,
     })
 }
 
@@ -140,7 +217,26 @@ pub(super) async fn erase_version(
         None,
     )
     .await?;
-    let replay = KnowledgeVersionErasure::new(&selected, require_stored_id(caller.person_id())?);
+    let candidate_proposals = matched_approved_proposals(write.transaction(), &selected).await?;
+    let approved_proposals =
+        lock_approved_proposals(write.transaction(), entry.tenant_id, &candidate_proposals).await?;
+    let replay = KnowledgeVersionErasure::new(
+        &selected,
+        &entry,
+        require_stored_id(caller.person_id())?,
+        approved_proposals.clone(),
+    );
+    for proposal in approved_proposals {
+        ProposalTextErasure::new(
+            entry.tenant_id,
+            entry.space_id,
+            proposal,
+            replay.by,
+            replay.at.fixed_offset(),
+        )
+        .apply(write.transaction())
+        .await?;
+    }
     let notice = erase_version_rows(
         write.transaction(),
         &selected,

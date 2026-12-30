@@ -15,7 +15,7 @@ knowledge-erase-pins = [qaa] Pins: { $count }
 knowledge-erase-copies = [qaa] The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
 knowledge-name-taken-proposal = [qaa] A proposal for this name is waiting for review ({ $request }).
 
-knowledge-erase-version-copies = [qaa] This version loses its text and comments. History keeps the erased line. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.
+knowledge-erase-version-copies = [qaa] This version and any approved change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.
 knowledge-erase-only-version = [qaa] This is the entry's only remaining version, so the entry is erased.
 knowledge-erase-removal-version = [qaa] v{ $version } is the entry's removal and holds no text. Erase the entry or one of its versions.
 knowledge-erase-rules-fallback = [qaa] v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.

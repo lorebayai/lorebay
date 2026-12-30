@@ -51,6 +51,22 @@ pub(super) struct ProposalTextErasure {
 }
 
 impl ProposalTextErasure {
+    pub(super) fn new(
+        tenant: Uuid,
+        space: Uuid,
+        proposal: Uuid,
+        by: Uuid,
+        at: DateTime<FixedOffset>,
+    ) -> Self {
+        Self {
+            tenant,
+            space,
+            proposal,
+            by,
+            at,
+        }
+    }
+
     pub(super) async fn apply(&self, tx: &DatabaseTransaction) -> anyhow::Result<()> {
         let Some(child) = proposal::Entity::find_by_id(self.proposal)
             .filter(proposal::Column::TenantId.eq(self.tenant))
