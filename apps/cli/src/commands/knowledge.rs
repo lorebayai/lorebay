@@ -53,6 +53,10 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             super::knowledge_erase::erase(store, (space, entry, proposal), name, (yes, mode)).await
         }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
+        Command::History { .. }
+        | Command::List { .. }
+        | Command::Rules { .. }
+        | Command::Show { .. } => run_read_command(command, store).await,
         Command::Health { .. }
         | Command::NotMe { .. }
         | Command::ReviewDate { .. }
@@ -105,6 +109,27 @@ async fn run_health_command(command: Command, store: &Store, mode: OutputMode) -
     }
 }
 
+async fn run_read_command(command: Command, store: &Store) -> Result<Outcome> {
+    match command {
+        Command::History { space, entry, page } => history(store, (space, entry), page).await,
+        Command::List {
+            space,
+            folder,
+            keyword,
+            page,
+        } => list(store, space.as_deref(), page, (folder, keyword)).await,
+        Command::Rules { space, page } => {
+            knowledge_rules::list(store, space.as_deref(), page).await
+        }
+        Command::Show {
+            space,
+            entry,
+            version,
+        } => show(store, space.as_deref(), &entry, version).await,
+        _ => Err(Failure::local(CLI_USAGE, "Unexpected knowledge command.")),
+    }
+}
+
 async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
     match command {
         Command::Edit {
@@ -126,13 +151,6 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             yes,
             version,
         } => delete_entry(store, space.as_deref(), &entry, version, yes).await,
-        Command::History { space, entry, page } => history(store, (space, entry), page).await,
-        Command::List {
-            space,
-            folder,
-            keyword,
-            page,
-        } => list(store, space.as_deref(), page, (folder, keyword)).await,
         Command::Restore {
             space,
             entry,
@@ -145,22 +163,18 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             version,
             rule,
         } => mark_rule(store, space.as_deref(), &entry, version, rule).await,
-        Command::Rules { space, page } => {
-            knowledge_rules::list(store, space.as_deref(), page).await
-        }
-        Command::Show {
-            space,
-            entry,
-            version,
-        } => show(store, space.as_deref(), &entry, version).await,
         Command::Approve { .. }
         | Command::Decline { .. }
         | Command::Erase { .. }
         | Command::Dismiss { .. }
         | Command::Health { .. }
+        | Command::History { .. }
+        | Command::List { .. }
         | Command::NotMe { .. }
         | Command::Proposals(_)
         | Command::ReviewDate { .. }
+        | Command::Rules { .. }
+        | Command::Show { .. }
         | Command::UpToDate { .. } => {
             Err(Failure::local(CLI_USAGE, "Unexpected knowledge command."))
         }
