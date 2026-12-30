@@ -48,7 +48,7 @@ test("core/spaces/knowledge: Keep the publish confirmation through resize and na
     ).toBeDisabled();
     await writer.keyboard.press("Escape");
     await expect(confirmation).toBeVisible();
-    await writer.setViewportSize({ width: 844, height: 390 });
+    await writer.setViewportSize({ width: 1280, height: 844 });
     const inline = writer.getByRole("region", { name: "Publish this change?" });
     await expect(
       inline.getByRole("button", { name: "Publishing…" }),

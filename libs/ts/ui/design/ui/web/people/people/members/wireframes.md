@@ -5,21 +5,33 @@ The Members screen's states and their Storybook stories. [People screens](../ove
 ## Members
 
 Rowanfield's Members page, seen by its admin Jordan Ellis. Each row gives
-the person's face, name and role, and up to three tiles of the sponsored
-agents the reader may see, with the count of any more. A robot tile and
-an agent count stand in for identities the reader cannot see. Alex Novak is Admin
-and Elena Ortiz is Member. The opened record gives the join date and
-sponsored agents. Role changes and removal start in that record on a
-computer. Former members' records show when they left or were removed.
+the person's face, name and role. The reader's row says You beside their name.
+Display can show Work on a computer, with sponsored agent marks or the
+server's agent count, and any facts the server supplies. Former members
+appear in their own group, with when they left or were removed.
+
+Display sorts the shared roster by Name or Role. A server that supplies
+its own role order keeps that order. A server-only role filter and Former
+members replace each other. Search by name and the role filter stay
+available above the roster. When the reader can open the agents registry,
+People and Agents show their counts and Agents opens the registry.
+
+The record overlays the roster in a 400px panel on a computer and opens
+full-screen on a phone. Under the person's face and name, ruled rows hold Role,
+with its value at the far end, then Agents with its count, and Details. Agents
+and Details open to show sponsored agents, the join date, username and any
+facts the server supplies. A former member's Role row reads Former member.
+Remove sits at the foot of the panel, and in the phone's actions menu.
 
 The settings navigation holds Members, the audit log, Agents, Export (for
 people who may export the organization) and each section a server adds, as the
 reader's access permits. A server's own
-fills sit at the head of Members (`membersHeader`), at each row's end
-(`memberRowEnd`) and below the list (`membersFooter`). Where a server
-fills none of them, nothing shows there. While a footer's own filter
-shows only its rows, the list is hidden and the rows stand alone under
-the heading.
+fills can supply a header (`membersHeader`), the primary action
+(`membersAction`), and a waiting group (`membersWaiting`) above People and
+Agents. A server can still fill each row's end (`memberRowEnd`) and the
+footer (`membersFooter`). An action in a row fill is outside the link to the
+person's record. A server fill can limit the view to its own rows. When
+that filter is active, its rows stand alone under the heading.
 
 Stories in Storybook
 
@@ -34,19 +46,17 @@ Stories in Storybook
 - A member with many agents
 - A member with many agents on a phone
 
-"Current and former" adds former members to the list, each with when they
-left or were removed. On a phone, the role and former members sit inside
-Filters, beside the search.
+On a phone, Display opens from the actions menu, search opens on demand,
+and the primary action sits above the bottom bar.
 
 ## The head of Members
 
-The head of Members, `membersHeader`, where a server's fill sits, above
-the list and outside its counts. With no fill, the list starts at the
-head.
+The server's header and waiting fills sit above the roster and outside
+its counts. The primary action sits beside Display on a computer.
 
 ## Remove a member
 
-Jordan opens Priya Shah's record and chooses Remove. The 460px dialog (bottom
+Jordan opens Priya Nair's record and chooses Remove. The 460px dialog (bottom
 sheet below 600px) asks "Remove Priya Nair?" with short lead sentences:
 the server's access line (or losing access now), which agents stop / how many
 tasks are canceled, and any pending requests that are withdrawn or left
@@ -112,8 +122,10 @@ removal refused · A removal with no answer.
 
 ## Members that load or fail
 
-The title and the filters stay while the list loads or fails. An opened
-record loads and fails inside its own panel, with its Back in place.
+The title stays above the roster while it loads. If sponsored agent details
+fail to load, a retry appears above the roster and each member’s record
+keeps its agent count. An opened record loads and fails inside its own
+panel, with its Back in place.
 
 Storybook: Loading · Members can't load · Members can't load on a phone · A
 record loading · A record loading on a phone · A record can't load · A
@@ -124,8 +136,10 @@ record can't load on a phone.
 Rowanfield's settings index offers Members, the audit log, Agents and
 each section a server adds, as the reader's access permits. Back in the
 Members header opens the index. On a phone the index lists the sections
-in the computer's order, and each opens full screen with Back. An opened record fills the screen, keeps the desktop fact labels and has its
-own Back, with the role as a touch button and Remove at the foot of the record.
+in the computer's order, and each opens full screen with Back. The member
+record fills the screen under one line of Back, the name and the actions menu,
+which holds Remove. One card holds Role and Agents, each label over its value,
+and a second holds Details. Tapping the Role row opens the role picker.
 The role picker fills the screen, while role change and removal confirmations
 open as bottom sheets with stacked actions at the foot (main action on top)
 and "See what changes" opening a second "What changes" view with Back. A

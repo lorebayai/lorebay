@@ -536,3 +536,76 @@ async fn hand_off_request_answers_not_found_from_other_tenant() {
     }
     server.stop().await;
 }
+
+#[tokio::test]
+async fn hand_off_request_refuses_ownership_offer() {
+    let (server, sam, dana, _) = setup_team_with_people(&[("carol", "contributor")]).await;
+    let carol_id = person_id(&server, &sam, "carol").await;
+    let dana_id = person_id(&server, &sam, "bob").await;
+    let req_id = create_and_offer_goal(&server, &sam, "bob").await;
+    let read_path = format!("{}/{req_id}", requests_path());
+    let before = list_page(&server, &dana, &read_path, &[]).await;
+    assert!(before.get("deciders").is_none(), "{before}");
+    assert!(
+        !before["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|decision| decision["operation"] == "hand_off_request"),
+        "{before}"
+    );
+    let problem = assert_problem(
+        request(
+            &server,
+            &dana,
+            Method::POST,
+            &hand_off_space_path(&req_id),
+            json!({"to": carol_id, "reason": "Carol should own it"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "to", "{problem}");
+    let after = list_page(&server, &dana, &read_path, &[]).await;
+    assert_eq!(after["waits_on"]["id"], dana_id);
+    assert_eq!(after, before);
+    server.stop().await;
+}
+
+async fn create_and_offer_goal(server: &Server, sam: &Value, to: &str) -> String {
+    let goals = format!("{}/goals", namespace_space_path("team"));
+    let goal_body = json!({
+        "title": "Launch plan",
+        "outcome": "The team can use the release",
+        "checks": [{"wording": "The release is usable"}],
+        "due": "2099-12-31",
+    });
+    body(
+        request(server, sam, Method::POST, &goals, goal_body).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let offered = body(
+        request(
+            server,
+            sam,
+            Method::POST,
+            &format!("{goals}/G-1/offer"),
+            json!({"to": to}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    offered["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "ownership")
+        .unwrap()["request"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}

@@ -1283,8 +1283,8 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
                 json!({"version":1,"content":"No"}),
             )
             .await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
+            StatusCode::CONFLICT,
+            "knowledge.entry_removed",
         )
         .await;
     }

@@ -150,33 +150,38 @@ async fn add_waiter(
     Ok(text(bob, "id")?.to_owned())
 }
 
-const HELD_PERSON_OPS: &[&str] = &[
-    "ChangeSpace",
-    "AskSponsor",
-    "RotateJoinCode",
-    "AddPin",
-    "MovePin",
-    "RemovePin",
-    "ChangeSpaceLayout",
-    "ChangeSpaceTemplate",
-    "RestoreSpaceLayout",
-    "HideSetupCard",
-    "DismissSetupCard",
-    "NotMeKnowledge",
-    "UpToDateKnowledge",
-    "DismissKnowledge",
-    "ApproveGoal",
-    "DeclineGoal",
-    "SetGoal",
-    "ChangeGoal",
-    "ChangeGoalGates",
-    "DropGoal",
-    "ConfirmGoal",
-    "NotYetGoal",
-    "BlockGoal",
-    "AnswerGoal",
-    "ReopenGoal",
-];
+fn checked_person_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "ChangeSpace"
+            | "AskSponsor"
+            | "RotateJoinCode"
+            | "AddPin"
+            | "MovePin"
+            | "RemovePin"
+            | "ChangeSpaceLayout"
+            | "ChangeSpaceTemplate"
+            | "RestoreSpaceLayout"
+            | "HideSetupCard"
+            | "DismissSetupCard"
+            | "NotMeKnowledge"
+            | "UpToDateKnowledge"
+            | "DismissKnowledge"
+            | "ApproveGoal"
+            | "DeclineGoal"
+            | "SetGoal"
+            | "ChangeGoal"
+            | "ChangeGoalGates"
+            | "DropGoal"
+            | "ConfirmGoal"
+            | "NotYetGoal"
+            | "BlockGoal"
+            | "AnswerGoal"
+            | "OfferGoal"
+            | "AcceptGoal"
+            | "ReopenGoal"
+    )
+}
 
 async fn refused_person_writes(
     server: &RunningServer,
@@ -186,7 +191,7 @@ async fn refused_person_writes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if !HELD_PERSON_OPS.contains(&operation) {
+        if !checked_person_operation(operation) {
             continue;
         }
         refused_http(
@@ -273,6 +278,8 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("not_yet_goal", "NotYetGoal"),
     ("block_goal", "BlockGoal"),
     ("answer_goal", "AnswerGoal"),
+    ("offer_goal", "OfferGoal"),
+    ("accept_goal", "AcceptGoal"),
     ("pursue_goal", "PursueGoal"),
     ("release_goal", "ReleaseGoal"),
     ("bind_goal", "BindGoal"),

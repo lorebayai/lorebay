@@ -1068,6 +1068,7 @@ pub(super) fn format_unreadable_request(row: &agent_arrival::Model, count: u64) 
 pub(super) fn cause_sentence(cause: &str) -> &str {
     match cause {
         "role_changed" => "their space role changed",
+        "goal_accepted" => "they no longer own the goal",
         "member_removed" => "they were removed from the space",
         "member_left" => "they left the space",
         "person_removed" => "they were removed from the org",

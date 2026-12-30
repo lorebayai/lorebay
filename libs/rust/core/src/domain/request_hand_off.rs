@@ -96,7 +96,7 @@ pub(super) fn request_deciders(
         || tenant_kind == TenantKind::Personal
         || matches!(
             row.kind.as_str(),
-            "goal_proposal" | "goal_change" | "achievement"
+            "goal_proposal" | "goal_change" | "achievement" | "ownership"
         )
     {
         return Vec::new();
