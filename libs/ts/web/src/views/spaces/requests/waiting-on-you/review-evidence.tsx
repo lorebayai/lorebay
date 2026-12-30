@@ -544,6 +544,9 @@ export function ResultReview({
                       role: file.role,
                     })}
                   </span>
+                  {file.cant_open_notice && (
+                    <p className={css.muted}>{file.cant_open_notice}</p>
+                  )}
                   {file.tombstone && (
                     <p className={css.muted}>{file.tombstone}</p>
                   )}

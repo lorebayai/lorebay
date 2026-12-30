@@ -45,6 +45,7 @@ const resultFile = z.object({
   kind: z.string(),
   role: z.enum(["requested", "supporting", "link"]),
   hidden: lines,
+  cant_open_notice: z.string().optional(),
   tombstone: z.string().optional(),
   tombstone_code: z.string().optional(),
   tombstone_values: z.record(z.string(), z.unknown()).optional(),

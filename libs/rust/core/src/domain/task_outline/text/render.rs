@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::DateTime;
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use lorebay_messages::{TimeStyle, agent_time};
 use uuid::Uuid;
@@ -16,7 +17,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::space_task;
 use crate::repository::OutlineChildRow;
 use crate::{
-    AgentFileRole, Checkpoint, DecisionItem, KnowledgeProposal, OpenNote, OpenNoteKind,
+    AgentFileRole, Checkpoint, DecisionItem, KnowledgeProposal, LinkReport, OpenNote, OpenNoteKind,
     PersonRequest, PersonRequestStatus, SpaceFileSummary, TaskResult, TaskResultVersion, TaskState,
     TaskSummary, TaskVerdict, VerifiedActorKind, VerifiedItem, VerifiedOutcome, encode_task_id,
 };
@@ -1021,6 +1022,41 @@ pub(super) fn pre_start_text(
     Marked::join(lines, "\n").written()
 }
 
+fn format_link_reports_line(reports: &[LinkReport], zone: &TimeZone) -> Option<String> {
+    if reports.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = reports
+        .iter()
+        .map(|report| {
+            if report.former {
+                format!("{} · former member", report.name)
+            } else {
+                report.name.clone()
+            }
+        })
+        .collect();
+    let mut dates = Vec::new();
+    for report in reports {
+        let day = Timestamp::from_millisecond(report.reported_at)
+            .unwrap_or(Timestamp::UNIX_EPOCH)
+            .to_zoned_datetime(zone.clone())
+            .strftime("%b %-d")
+            .to_string();
+        if !dates.contains(&day) {
+            dates.push(day);
+        }
+    }
+    let when = dates.join(", ");
+    let who = match names.as_slice() {
+        [one] => return Some(format!("{one} can't open this · {when}")),
+        [first, last] => format!("{first} and {last}"),
+        [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+        [] => return None,
+    };
+    Some(format!("{who} can't open this · reported {when}"))
+}
+
 fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {
     let author = format_requester(
         summary.file.agent_name.as_deref(),
@@ -1038,11 +1074,15 @@ fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marke
             .as_deref()
             .map(|v| format!(" · {v}"))
             .unwrap_or_default();
+        let reported = format_link_reports_line(&link.reports, agents.zone)
+            .map(|line| format!(" · {line}"))
+            .unwrap_or_default();
         return Marked::from(format!(
             "- {} · link {}{ver} · {} · by ",
             summary.file.key, link.address, summary.name
         ))
-        .then(author);
+        .then(author)
+        .then(reported);
     }
     let ver = summary
         .file
@@ -1076,12 +1116,17 @@ fn format_link_status_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -
         .and_then(|l| l.status_at)
         .map(|at| agents.time(" · ", at))
         .unwrap_or_default();
+    let reported = link
+        .and_then(|l| format_link_reports_line(&l.reports, agents.zone))
+        .map(|line| format!(" · {line}"))
+        .unwrap_or_default();
     Marked::from(format!(
         "- {} link status: {status} · by ",
         summary.file.key
     ))
     .then(author)
     .then(time)
+    .then(reported)
 }
 
 fn format_note(

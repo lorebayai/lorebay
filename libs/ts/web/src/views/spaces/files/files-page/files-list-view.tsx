@@ -25,6 +25,7 @@ import { Tag } from "@lorebay/ui/tag";
 import {
   ChevronDown,
   Ellipsis,
+  Link2Off,
   ListFilter,
   Search,
   ShieldAlert,
@@ -43,6 +44,7 @@ export type FilesListItem = {
   readonly title: string;
   readonly age: string;
   readonly toReview?: boolean;
+  readonly cantOpen?: { readonly text: string };
   readonly warnings: readonly string[];
   readonly facts: readonly string[];
   readonly cover: FileCoverPreview;
@@ -56,6 +58,7 @@ export type FilesHitItem = {
   readonly place: string;
   readonly snippet: string;
   readonly searchedLabel?: string;
+  readonly cantOpen?: { readonly text: string };
   readonly warnings: readonly string[];
   readonly cover: FileCoverPreview;
   readonly onOpen?: () => void;
@@ -134,10 +137,14 @@ export type FilesListViewProps = {
 
 function StatusMarks({
   toReview,
+  cantOpen,
   warnings,
+  showDetail = true,
 }: {
   toReview?: boolean;
+  cantOpen?: { readonly text: string };
   warnings: readonly string[];
+  showDetail?: boolean;
 }) {
   const t = useTranslations();
   return (
@@ -146,6 +153,17 @@ function StatusMarks({
         <span className={css.statusLine} data-tone="to-review">
           <span className={css.dot} aria-hidden="true" />
           {t("web.files.filesPage.toReview")}
+        </span>
+      )}
+      {cantOpen && (
+        <span className={css.cantOpenGroup}>
+          <span className={css.statusLine} data-tone="warning">
+            <Link2Off size={14} aria-hidden="true" />
+            {t("web.files.filesPage.cantOpen")}
+          </span>
+          {showDetail && (
+            <span className={css.cantOpenDetail}>{cantOpen.text}</span>
+          )}
         </span>
       )}
       {warnings.map((warning) => (
@@ -160,21 +178,34 @@ function StatusMarks({
 
 function PhoneStatusMarks({
   toReview,
+  cantOpen,
   warnings,
 }: {
   toReview?: boolean;
+  cantOpen?: { readonly text: string };
   warnings: readonly string[];
 }) {
   const t = useTranslations();
   const toReviewLabel = t("web.files.filesPage.toReview");
   const notScannedLabel = t("web.files.filesClient.notScanned");
-  if (!toReview && warnings.length === 0) return null;
+  if (!toReview && !cantOpen && warnings.length === 0) return null;
   return (
     <span className={css.phoneMarksInline}>
       {toReview && (
         <span className={css.phoneStatusShort} data-tone="to-review">
           <span className={css.dot} aria-hidden="true" />
           <span className={css.phoneStatusText}>{toReviewLabel}</span>
+        </span>
+      )}
+      {cantOpen && (
+        <span
+          className={css.phoneMark}
+          data-tone="warning"
+          role="img"
+          aria-label={cantOpen.text}
+          title={cantOpen.text}
+        >
+          <Link2Off size={14} aria-hidden="true" />
         </span>
       )}
       {warnings.map((warning) => (
@@ -226,8 +257,8 @@ function PhoneHitRow({
         <span className={css.phoneTitle} title={hit.title}>
           {hit.title}
         </span>
-        {hit.warnings.length > 0 && (
-          <PhoneStatusMarks warnings={hit.warnings} />
+        {(Boolean(hit.cantOpen) || hit.warnings.length > 0) && (
+          <PhoneStatusMarks cantOpen={hit.cantOpen} warnings={hit.warnings} />
         )}
         <ChevronDown
           size={18}
@@ -253,7 +284,9 @@ function PhoneHitRow({
               {hit.snippet}
             </p>
           )}
-          {hit.warnings.length > 0 && <StatusMarks warnings={hit.warnings} />}
+          {(Boolean(hit.cantOpen) || hit.warnings.length > 0) && (
+            <StatusMarks cantOpen={hit.cantOpen} warnings={hit.warnings} />
+          )}
           {hit.searchedLabel && (
             <span className={css.hitMeta}>{hit.searchedLabel}</span>
           )}
@@ -906,8 +939,12 @@ export function FilesListView(props: FilesListViewProps) {
                                 {hit.snippet}
                               </p>
                             )}
-                            {hit.warnings.length > 0 && (
-                              <StatusMarks warnings={hit.warnings} />
+                            {(Boolean(hit.cantOpen) ||
+                              hit.warnings.length > 0) && (
+                              <StatusMarks
+                                cantOpen={hit.cantOpen}
+                                warnings={hit.warnings}
+                              />
                             )}
                             {hit.searchedLabel && (
                               <span className={css.hitMeta}>
@@ -933,7 +970,10 @@ export function FilesListView(props: FilesListViewProps) {
           data-list-opener="[data-open-file]"
         >
           {items.map((item) => {
-            const hasStatus = item.toReview || item.warnings.length > 0;
+            const hasStatus =
+              item.toReview ||
+              Boolean(item.cantOpen) ||
+              item.warnings.length > 0;
             return (
               <li key={item.id} data-file="">
                 <ItemShell className={css.phoneRow} onOpen={item.onOpen}>
@@ -949,6 +989,7 @@ export function FilesListView(props: FilesListViewProps) {
                   {hasStatus ? (
                     <PhoneStatusMarks
                       toReview={item.toReview}
+                      cantOpen={item.cantOpen}
                       warnings={item.warnings}
                     />
                   ) : (
@@ -987,12 +1028,21 @@ export function FilesListView(props: FilesListViewProps) {
                       {item.facts.join(" · ")}
                     </span>
                   )}
+                  {item.cantOpen && (
+                    <span className={css.cantOpenDetail}>
+                      {item.cantOpen.text}
+                    </span>
+                  )}
                 </span>
                 <span className={css.desktopListEnd}>
-                  {item.toReview || item.warnings.length > 0 ? (
+                  {item.toReview ||
+                  Boolean(item.cantOpen) ||
+                  item.warnings.length > 0 ? (
                     <StatusMarks
                       toReview={item.toReview}
+                      cantOpen={item.cantOpen}
                       warnings={item.warnings}
+                      showDetail={false}
                     />
                   ) : (
                     <span className={css.statusLine}>{item.age}</span>
@@ -1027,8 +1077,11 @@ export function FilesListView(props: FilesListViewProps) {
                     <span className={css.statusLine}>{item.age}</span>
                   )}
                 </span>
-                {item.warnings.length > 0 && (
-                  <StatusMarks warnings={item.warnings} />
+                {(Boolean(item.cantOpen) || item.warnings.length > 0) && (
+                  <StatusMarks
+                    cantOpen={item.cantOpen}
+                    warnings={item.warnings}
+                  />
                 )}
                 {item.facts.length > 0 && (
                   <span className={css.tileFacts}>

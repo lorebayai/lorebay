@@ -2945,6 +2945,8 @@ async fn save_agent_membership(
             returning.map_or_else(|| role.as_str().into(), |member| member.own_role.clone())
         ),
         through_reach: Set(false),
+        lowered_role: Set(None),
+        lowered_at: Set(None),
         state: Set(state.into()),
         created_at: Set(existing.as_ref().map_or(now, |member| member.created_at)),
         updated_at: Set(now),
