@@ -231,6 +231,17 @@ Usage: `lorebay file remove [OPTIONS] <FILE>`
 | `--space <SPACE>` | No | Space containing the file |
 | `--yes` | No | Skip the confirmation prompt |
 
+### `lorebay file report`
+
+Report that a link doesn't open for you
+
+Usage: `lorebay file report [OPTIONS] <FILE>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<FILE>` | Yes | File key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the file |
+
 ### `lorebay file restore`
 
 Copy a version of a Done task's file as its new latest version
@@ -279,6 +290,17 @@ Usage: `lorebay file storage [OPTIONS]`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+
+### `lorebay file withdraw-report`
+
+Take back your report on a link
+
+Usage: `lorebay file withdraw-report [OPTIONS] <FILE>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<FILE>` | Yes | File key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the file |
 
 ## `lorebay audit`
 
@@ -498,6 +520,19 @@ Usage: `lorebay feed list [OPTIONS]`
 
 List, read and set goals
 
+### `lorebay goal accept`
+
+Accept an ownership offer waiting on you
+
+Usage: `lorebay goal accept [OPTIONS] <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--request <REQUEST>` | No |  |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
 ### `lorebay goal answer`
 
 Answer a blocked goal as its named person
@@ -637,7 +672,7 @@ Usage: `lorebay goal dead-ends [OPTIONS] <GOAL>`
 
 ### `lorebay goal decline`
 
-Decline a proposed goal with a reason
+Decline a goal proposal or ownership offer with a reason
 
 Usage: `lorebay goal decline [OPTIONS] --reason <REASON> <GOAL>`
 
@@ -745,6 +780,19 @@ Usage: `lorebay goal not-yet [OPTIONS] --reason <REASON> <GOAL>`
 | `--space <SPACE>` | No | Space containing the goal |
 | `--reason <REASON>` | Yes | What is still missing |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
+### `lorebay goal offer`
+
+Offer a goal to a new owner; you keep it until they accept
+
+Usage: `lorebay goal offer [OPTIONS] --to <TO> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--to <TO>` | Yes |  |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
 ### `lorebay goal plan`
 
@@ -854,6 +902,7 @@ Requirements: at least one check is required; each `--gate` requires `--person`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
+| `--offer-to <OFFER_TO>` | No | Person invited to take ownership after the goal is set |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--outcome <OUTCOME>` | Yes | Outcome to achieve |
 | `--due <DUE>` | Yes | Deadline in YYYY-MM-DD |
@@ -1041,6 +1090,7 @@ Usage: `lorebay knowledge list [OPTIONS] [FOLDER]`
 | --- | --- | --- |
 | `[FOLDER]` | No | Folder path; omit to list the root |
 | `--space <SPACE>` | No | Space to list entries from |
+| `--keyword <KEYWORD>` | No | Search entries across the space by keyword |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
 
 ### `lorebay knowledge move`
@@ -1366,6 +1416,18 @@ Usage: `lorebay person remove [OPTIONS] <PERSON|--id <UUID>>`
 ## `lorebay request`
 
 Read, submit and decide requests
+
+### `lorebay request accept`
+
+Accept a goal ownership offer
+
+Usage: `lorebay request accept [OPTIONS] <REQUEST>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<REQUEST>` | Yes |  |
+| `--space <SPACE>` | No | Space containing the request |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
 ### `lorebay request answer`
 
@@ -2100,6 +2162,19 @@ Usage: `lorebay task start [OPTIONS] --title <TITLE>`
 | `--space <SPACE>` | No | Space containing the task |
 | `--title <TITLE>` | Yes | Task title |
 | `--goal <GOAL>` | No | Goal key or ID in this space; omit for Unfiled |
+
+### `lorebay task suggest`
+
+Send a suggestion to the agent working on a task
+
+Usage: `lorebay task suggest [OPTIONS] <TASK>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TASK>` | Yes | Task key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the task |
+| `--on <KEY[@REV]>` | No | Record key or ID, optionally at its revision; repeat to select several |
+| `--words <WORDS>` | No | Suggestion words; omit to read standard input |
 
 ### `lorebay task verify`
 
