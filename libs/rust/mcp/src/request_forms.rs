@@ -159,11 +159,12 @@ async fn complete(
         .map_err(ToolError::from)?
         .map(Value::String),
         FormOutcome::Outcome(sentence) | FormOutcome::ReadOnly(sentence) => Some(json!(sentence)),
-        FormOutcome::Refused { sentence, page } => {
-            Some(json!(page.map_or(sentence.clone(), |page| format!(
-                "{sentence} Open in Lorebay: {page}"
-            ))))
-        }
+        FormOutcome::Refused { sentence, page } => Some(json!(
+            page.filter(|page| !sentence.contains(page))
+                .map_or(sentence.clone(), |page| format!(
+                    "{sentence} Open in Lorebay: {page}"
+                ))
+        )),
     };
     let mut result = repeat_ask(state, caller, id).await?;
     if let Some(mut body) = result.structured_content.take() {
