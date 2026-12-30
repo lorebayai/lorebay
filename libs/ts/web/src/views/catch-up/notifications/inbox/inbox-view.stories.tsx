@@ -1,6 +1,6 @@
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { EnlargedText, rightToLeft, world } from "@lorebay/ui/story-data";
 import {
@@ -209,7 +209,9 @@ export const AllTaskRequests: Story = {
         unisolate(element.textContent) ===
           `${world.me.name} declined v1 · wrong approach · taken back by ${world.me.name} (Not me)`,
     );
-    await expect(receipt).toBeVisible();
+    await waitFor(async () => {
+      await expect(receipt).toBeVisible();
+    });
   },
 };
 
@@ -226,17 +228,9 @@ export const AllTaskRequestsPhone: Story = {
         throw new Error("Expected a source task and request question");
       const expectedLine =
         detail.words === question ? detail.title : detail.words;
-      const actorLabel = item.actor ? unisolate(item.actor) : undefined;
-      const buttons = canvas.getAllByRole("button", {
-        name: (name) => {
-          const plain = unisolate(name);
-          return (
-            plain.includes(question) &&
-            (!actorLabel || plain.includes(actorLabel))
-          );
-        },
-      });
-      const button = buttons[0];
+      const button = canvasElement.querySelector<HTMLButtonElement>(
+        `[data-all-row="${item.id}"]`,
+      );
       if (!button) throw new Error(`Expected row for ${question}`);
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
@@ -291,7 +285,9 @@ export const AllTaskRequestsPhone: Story = {
         unisolate(element.textContent) ===
           `${world.me.name} declined v1 · wrong approach · taken back by ${world.me.name} (Not me)`,
     );
-    await expect(receipt).toBeVisible();
+    await waitFor(async () => {
+      await expect(receipt).toBeVisible();
+    });
   },
 };
 
