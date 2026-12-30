@@ -54,12 +54,7 @@ lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>"
 
 ## Docs
 
-- [Extending Lorebay](../../../docs/extending.md): Host ports, hooks,
-  registries and the worked reference host.
-- [Configuration reference](../../../docs/configuration.md),
-  [Rules](../../../docs/rules.md) and
-  [Data and privacy](../../../docs/data.md): limits, roles, sealing and erasure
-  contracts.
-- Public API contracts (including the 8 `ServerWordPlace` variants,
-  `WriteSubject`, `CallerPolicy`, `EventLog` and departure hooks) live in
-  rustdoc: `cargo doc --no-deps --locked -p lorebay-core`.
+[Extending Lorebay](../../../docs/extending.md) covers Host ports, hooks,
+registries and the worked reference host; public API contracts, including the
+8 `ServerWordPlace` places, are in rustdoc
+(`cargo doc --no-deps --locked -p lorebay-core`).
