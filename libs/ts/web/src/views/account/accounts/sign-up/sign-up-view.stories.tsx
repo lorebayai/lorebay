@@ -584,6 +584,21 @@ export const BothAddressesConfirmed: Story = {
   render: () => <EmailChangeConfirmedView confirmBoth />,
 };
 
+export const EmailChangeConfirmed: Story = {
+  name: "Email change confirmed · Continue",
+  render: () => (
+    <EmailChangeConfirmedView continueHref={routePath("settings_profile")} />
+  ),
+};
+
+export const EmailChangeConfirmedPhone: Story = {
+  name: "Email change confirmed · Continue on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <EmailChangeConfirmedView continueHref={routePath("settings_profile")} />
+  ),
+};
+
 export const FirstSpaceForANewAccount: Story = {
   ...Default,
   name: "Create the first space for a new account",

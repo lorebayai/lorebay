@@ -418,10 +418,14 @@ export function ConfirmEmailLinkView({
   );
 }
 
-export type EmailChangeConfirmedViewProps = { confirmBoth?: boolean };
+export type EmailChangeConfirmedViewProps = {
+  confirmBoth?: boolean;
+  continueHref?: string;
+};
 
 export function EmailChangeConfirmedView({
   confirmBoth,
+  continueHref,
 }: EmailChangeConfirmedViewProps = {}) {
   const t = useTranslations();
   return (
@@ -440,6 +444,19 @@ export function EmailChangeConfirmedView({
               : "web.account.emailLink.newEmailSaved",
           )}
         </FocusedPageLead>
+      }
+      actionLayout="stack"
+      primaryAction={
+        !confirmBoth &&
+        continueHref && (
+          <Button
+            size="lg"
+            variant="primary"
+            render={<a href={continueHref} />}
+          >
+            {t("web.account.emailLink.continue")}
+          </Button>
+        )
       }
     />
   );

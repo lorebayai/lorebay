@@ -82,15 +82,20 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       />,
     );
   }
-  if (!hostedSignUpLink(kind.data, discovery))
+  if (!hostedSignUpLink(kind.data, discovery)) {
+    const continueHref = access.viewer
+      ? releasedEntryAddress("settings_profile", released)
+      : signInHref;
     return wrap(
       <AuthConfirmClient
         action={confirmAuthAction.bind(null, link)}
         kind={kind.data}
         newLinkHref={kind.data === "recovery" ? forgotPassword : signInHref}
         signInHref={kind.data === "recovery" ? signInHref : undefined}
+        continueHref={kind.data === "email_change" ? continueHref : undefined}
       />,
     );
+  }
   const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));
   if (!email.success) return wrap(<InvalidAuthLink href={signInHref} />);
   const signUpAgain =

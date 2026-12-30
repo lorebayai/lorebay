@@ -92,7 +92,7 @@ export async function renderProfileSettingsPage(
   const confirmBoth =
     discovery.capabilities.flow_modes.email_change === "run"
       ? false
-      : undefined;
+      : host.emailChangeConfirmBoth;
   const initialEmailChange = toEmailChange(profile.email_change, profile.email);
 
   return (
