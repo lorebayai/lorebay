@@ -17,7 +17,7 @@ use super::pursuit::{at, clocked, drop_key, pursue, read, release};
 use super::rounds::{claim_and_finish_task, goal_parent};
 use super::updates::{report, send};
 use super::{databases, input};
-use crate::helpers::{Fixture, Gates, SPACE, target};
+use crate::helpers::{Fixture, Gates, SPACE, target, wait_for_events};
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
@@ -369,6 +369,34 @@ async fn standing_spend_is_scoped_and_late_reports_change_only_their_period() {
         assert!(second.spend.contains("between day 2 and day 3"));
     })
     .await;
+}
+
+#[tokio::test]
+async fn standing_outline_resets_since_after_spend_reports() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        for (index, (period, figure)) in [(2, Figure::Unsplit(25.0)), (1, Figure::Split(10.0))].into_iter().enumerate() {
+            let before = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
+            spend(&state, &f.agent, period, figure).await;
+            wait_for_events(&f.database, index + 1, |e| e.kind == "spend_report.added").await.unwrap();
+            let delta = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder()
+                .since(Some(PageArgument::Text(before.revision))).build()).await;
+            assert!(matches!(&delta, Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
+            let full = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
+            if index == 0 {
+                for chapter in [1, 2] {
+                    assert!(full.objects.iter().any(|o| o.chapter == chapter && matches!(&o.content,
+                        lorebay_core::GoalOutlineContent::Event(e) if e.kind == "spend_unsplit" && e.words.contains("$25"))));
+                }
+            } else {
+                let closed = full.chapters.iter().find(|c| c.heading.number == 1).unwrap();
+                assert_eq!(closed.heading.spend[0].amount, 10.0);
+            }
+        }
+    }).await;
 }
 
 #[tokio::test]

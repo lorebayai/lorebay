@@ -285,6 +285,8 @@ pub(super) async fn select(
 fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> {
     let kind = event.kind.as_str();
     match kind {
+        // A report can replace unsplit events across chapters, which a delta cannot remove.
+        "spend_report.added" => return Err(from_task(reset())),
         "round.added" => {
             ids.extend(metadata_id(event, "round_id"));
         }
@@ -314,8 +316,7 @@ fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> 
         | "goal.goal_mode_bound"
         | "goal.ready_to_confirm"
         | "goal.blocked"
-        | "goal.unblocked"
-        | "spend_report.added" => return Ok(()),
+        | "goal.unblocked" => return Ok(()),
         _ => return Err(from_task(reset())),
     }
     Ok(())
