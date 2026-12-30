@@ -158,7 +158,7 @@
     "details": "Details",
     "username": "Username",
     "noAnswer": "No answer came back. Reload to see if it saved.",
-    "agents": "Agents {count, number}",
+    "agents": "Agents <total>{count, number}</total>",
     "unlisted": "and {count, number} more",
     "showLess": "Show less",
     "showMore": "Show more",

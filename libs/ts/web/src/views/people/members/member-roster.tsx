@@ -142,15 +142,11 @@ export function MemberRoster({
               })
             : peopleText(t, roleLabel(roles, memberRole(member, roles)))
         }
-        columns={[
-          ...columns.map(({ id, values }) => ({
-            id,
-            content: values[member.id] && <bdi>{values[member.id]}</bdi>,
-          })),
-          ...(work
-            ? [{ id: "work", content: <AgentTiles member={member} /> }]
-            : []),
-        ]}
+        work={work ? <AgentTiles member={member} /> : undefined}
+        columns={columns.map(({ id, values }) => ({
+          id,
+          content: values[member.id] && <bdi>{values[member.id]}</bdi>,
+        }))}
         accessory={memberRowEnd?.[member.id]}
       />
     );

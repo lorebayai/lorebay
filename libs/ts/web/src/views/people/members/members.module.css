@@ -11,6 +11,10 @@
   margin-block-end: var(--space-sm);
 }
 
+.waiting {
+  margin-block-end: var(--space-md);
+}
+
 /* A Host's footer filtered to its own rows stands without the list, which stays loaded. */
 .roster:has([data-hides-member-list]) .memberList {
   display: none;
@@ -118,6 +122,10 @@
   display: none;
 }
 
+.recordPanel :is(.paneTitle, .paneBody) {
+  padding-inline: var(--space-2xs);
+}
+
 .recordPanel .removeAction {
   inline-size: 100%;
   color: var(--color-danger);
@@ -157,9 +165,9 @@
   inline-size: min(100%, 12rem);
 }
 
-.loadingRole,
-.loadingAgents {
+.loadingRole {
   inline-size: min(100%, 5rem);
+  justify-self: end;
 }
 
 .loadingFact {
@@ -184,6 +192,7 @@
 
 .pane {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   min-inline-size: 0;
   border: var(--space-border) solid var(--color-outline-subtle);
@@ -226,10 +235,14 @@
   align-items: center;
   gap: var(--space-xs);
   min-inline-size: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
-.identity > :first-child,
+.identity > span {
+  min-inline-size: 0;
+}
+
+.identity > :first-child:not(:only-child),
 .effectAgent > :first-child {
   flex: none;
 }
@@ -237,10 +250,6 @@
 .roleFact {
   display: grid;
   gap: var(--space-2xs);
-}
-
-.pane[data-phone] .roleTrigger {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
 }
 
 .roleChoice,
@@ -258,13 +267,82 @@
   font: var(--type-body-sm);
 }
 
-.facts {
-  --fact-list-label-width: 4.25rem;
-  --fact-list-detail-height: 0px;
-  --fact-list-divider: transparent;
+.roleSheet {
+  --fact-list-label-color: var(--color-on-surface);
+}
 
-  gap: var(--space-sm);
-  padding: 0;
+/* An empty status would give the row its baseline, lifting the label off the control's text. */
+.roleChoice > [role="status"]:empty {
+  position: absolute;
+}
+
+.roleSheet dt,
+.recordRow .recordTrigger {
+  font: var(--type-label-md);
+}
+
+.recordRow .recordTrigger {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface);
+}
+
+/* Nothing opens, so no chevron offers to. */
+.recordRow[data-disabled] .recordTrigger svg {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .recordRow:not([data-disabled]) .recordTrigger:hover {
+    background: var(--color-surface-hover);
+    box-shadow:
+      calc(-1 * var(--space-2xs)) 0 0 var(--color-surface-hover),
+      var(--space-2xs) 0 0 var(--color-surface-hover);
+  }
+}
+
+.recordRow:not([data-disabled]) .recordTrigger:active {
+  opacity: 0.6;
+}
+
+.recordRow .recordTrigger svg {
+  color: var(--color-on-surface-muted);
+}
+
+.detailsTray {
+  margin-block-start: var(--space-sm);
+}
+
+.recordCount {
+  margin-inline-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+/* The panel clips its content; the inset keeps focus rings whole. */
+.recordContent {
+  margin-inline: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs) var(--space-2xs) var(--space-sm);
+}
+
+.recordContent > * {
+  margin-block-start: 0;
+}
+
+.pane[data-phone] .recordRow:first-child .recordTrigger {
+  border-block-start: 0;
+}
+
+.pane[data-phone] .recordRow .recordTrigger {
+  min-block-size: var(--settings-phone-row-height);
+  font-size: 0.9375rem;
+}
+
+.pane[data-phone] .recordCount {
+  display: block;
+  margin: 0;
+  font: var(--type-body-md);
 }
 
 .memberAgents,
@@ -375,10 +453,6 @@
     --row-face-width: var(--space-control-md);
     --row-column-gap: var(--space-2xs);
   }
-
-  .loadingAgents {
-    display: none;
-  }
 }
 
 .pane[data-phone] {
@@ -408,16 +482,17 @@
 }
 
 .pane[data-phone] .paneTitle {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  display: flex;
+  align-items: center;
 }
 
-.pane[data-phone] .paneTitle :is(h1, h2) {
-  grid-column: 1 / -1;
-  grid-row: 2;
+.pane[data-phone] .paneTitle h1 {
+  flex: 1;
 }
 
-.pane[data-phone] .paneTitle > button {
-  grid-column: 2;
-  grid-row: 1;
+.pane[data-phone] .back {
+  justify-content: center;
+  min-inline-size: var(--space-target-touch);
+  min-block-size: var(--space-target-touch);
+  margin-inline-start: calc(-1 * var(--space-sm));
 }

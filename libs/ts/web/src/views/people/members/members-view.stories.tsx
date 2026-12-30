@@ -42,9 +42,11 @@ export const Members: Story = {
       await page.findByRole("dialog", { name: "Member record" }),
     );
     await userEvent.click(panel.getByRole("button", { name: /^Agents /u }));
-    await expect(
-      panel.getByRole("region", { name: "Sponsored agents" }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        panel.getByRole("region", { name: "Sponsored agents" }),
+      ).toBeVisible(),
+    );
     await userEvent.click(
       panel.getByRole("button", { name: "Close the panel" }),
     );
@@ -70,6 +72,11 @@ export const MemberDetails: Story = {
   args: { addressedUsername: "alex" },
 };
 
+const roleName = (phone: boolean | undefined, role: string) =>
+  phone
+    ? new RegExp(`^Role\\s*${role}`, "u")
+    : `Role for \u2068Priya Nair\u2069: ${role}`;
+
 export const MemberDetailsOnAPhone: Story = {
   ...MemberDetails,
   name: "Member details on a phone",
@@ -77,7 +84,7 @@ export const MemberDetailsOnAPhone: Story = {
   globals: phone,
   play: async ({ canvas, canvasElement, userEvent }) => {
     await expect(
-      await canvas.findByRole("button", { name: /^Role for /u }),
+      await canvas.findByRole("button", { name: /^Role\s/u }),
     ).toBeVisible();
     await userEvent.click(
       canvas.getByRole("button", { name: "Member actions" }),
@@ -98,7 +105,7 @@ export const RolePickerOnAPhone: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Role for \u2068Priya Nair\u2069: Member",
+        name: roleName(true, "Member"),
       }),
     );
     const page = within(canvasElement.ownerDocument.body);
@@ -124,7 +131,7 @@ async function openReaderPreview({
   const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(
     await page.findByRole("button", {
-      name: "Role for \u2068Priya Nair\u2069: Member",
+      name: roleName(args.phone, "Member"),
     }),
   );
   await userEvent.click(
@@ -192,6 +199,10 @@ export const RemoveAMemberOnAPhone: Story = {
 export const FormerMember: Story = {
   name: "Former member",
   args: { state: "former", addressedUsername: "priya" },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Former member")).toBeVisible();
+  },
 };
 
 export const FormerMemberOnAPhone: Story = {
@@ -510,9 +521,7 @@ export const RoleResumedChangedPreview: Story = {
       await userEvent.click(inside.getByRole("button", { name: "Back" }));
     }
     await expect(
-      page.getByRole("button", {
-        name: "Role for \u2068Priya Nair\u2069: Member",
-      }),
+      page.getByRole("button", { name: roleName(args.phone, "Member") }),
     ).toBeVisible();
     await userEvent.click(inside.getByRole("button", { name: "Make Reader" }));
     await expect(await page.findByText("Saved")).toBeVisible();
@@ -627,7 +636,7 @@ async function openLiftPreview({
   const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(
     await page.findByRole("button", {
-      name: "Role for \u2068Priya Nair\u2069: Reader",
+      name: roleName(args.phone, "Reader"),
     }),
   );
   await userEvent.click(

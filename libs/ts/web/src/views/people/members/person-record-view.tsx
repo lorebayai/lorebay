@@ -5,8 +5,12 @@ import { useTranslations } from "#translator";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
-import { FoldRow } from "@lorebay/ui/fold-row";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import type { MemberDisplayColumn } from "../../../slots";
@@ -27,10 +31,13 @@ import {
   type MemberRoleOption,
   type RoleChangeImpact,
 } from "@lorebay/ui/role-picker";
+import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
+import { Spinner } from "@lorebay/ui/spinner";
+import { SettingsTray } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft, Check, ChevronRight, Ellipsis } from "lucide-react";
+import { ArrowLeft, Check, Ellipsis } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -720,34 +727,91 @@ function Record({
     name: `\u2068${person.name}\u2069`,
     role: roleValue,
   });
-  const [roleFact, ...membershipFacts] = [
-    {
-      label: t("web.people.personRecordView.role"),
-      value:
-        canPick || roleOutcome || done === "role" ? (
-          <span className={styles.roleFact}>
-            <span className={styles.roleChoice}>
-              {canPick ? (
-                phone ? (
-                  <Button
-                    ref={picker}
-                    className={styles.roleTrigger}
-                    variant="ghost"
-                    size="touch"
-                    trailingIcon={ChevronRight}
-                    loading={roleRunning}
-                    aria-label={roleLabelForPerson}
-                    onClick={(event) => {
-                      // The shell header and dock sit above the record's stacking context.
-                      setPhonePickerRoot(
-                        event.currentTarget.ownerDocument.body,
-                      );
-                      setPickerOpen(true);
-                    }}
-                  >
-                    {roleValue}
-                  </Button>
-                ) : (
+  const roleSaved = (
+    <span role="status">
+      {done === "role" &&
+        (!roleReceipt || currentRole === roleReceipt.role) && (
+          <span className={styles.saved}>
+            <Icon icon={Check} /> {t("web.people.personRecordView.saved")}
+            {canPick &&
+              roleReceipt?.canUndo &&
+              roleReceipt.from !== currentRole &&
+              roleOptions.some(({ id }) => id === roleReceipt.from) &&
+              !roleRunning &&
+              !locked && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  type="button"
+                  onClick={() => {
+                    picker.current?.focus({ preventScroll: true });
+                    void pickRole(roleReceipt.from);
+                  }}
+                >
+                  {t("web.people.personRecordView.undo")}
+                </Button>
+              )}
+          </span>
+        )}
+    </span>
+  );
+  const roleProblem = (
+    <OutcomeLine
+      outcome={memberOutcome(t, roleOutcome?.outcome)}
+      onRetry={canRetryRole ? retryRoleChange : undefined}
+      action={
+        canRetryRole &&
+        roleOutcome?.option &&
+        !roleOutcome.sent &&
+        roleOutcome.outcome.kind === "refused"
+          ? {
+              label: t("web.people.personRecordView.tryAgain"),
+              onClick: retryRoleChange,
+            }
+          : undefined
+      }
+    />
+  );
+  function openPhonePicker() {
+    // The shell header and dock sit above the record's stacking context.
+    setPhonePickerRoot(picker.current?.ownerDocument.body);
+    setPickerOpen(true);
+  }
+  const roleRow = phone ? (
+    <>
+      <SettingsRows>
+        <SettingsRow
+          ref={(row: HTMLDivElement | null) => {
+            picker.current = row?.querySelector("button") ?? null;
+          }}
+          label={t("web.people.personRecordView.role")}
+          value={
+            <>
+              <bdi>{roleValue}</bdi> {roleRunning && <Spinner />}
+            </>
+          }
+          {...(canPick && {
+            onActivate: openPhonePicker,
+            activateDisabled: roleRunning,
+          })}
+        />
+      </SettingsRows>
+      {roleSaved}
+      {roleProblem}
+    </>
+  ) : (
+    <FactList
+      variant="sheet"
+      valueStyle="plain"
+      className={styles.roleSheet}
+      facts={[
+        {
+          label: t("web.people.personRecordView.role"),
+          value: (
+            <span className={styles.roleFact}>
+              <span className={styles.roleChoice}>
+                {roleSaved}
+                {canPick ? (
                   <RolePicker
                     ref={picker}
                     person={person}
@@ -775,58 +839,18 @@ function Record({
                       void pickRole(id);
                     }}
                   />
-                )
-              ) : (
-                roleValue
-              )}
-              <span role="status">
-                {done === "role" &&
-                  (!roleReceipt || currentRole === roleReceipt.role) && (
-                    <span className={styles.saved}>
-                      <Icon icon={Check} />{" "}
-                      {t("web.people.personRecordView.saved")}
-                      {canPick &&
-                        roleReceipt?.canUndo &&
-                        roleReceipt.from !== currentRole &&
-                        roleOptions.some(({ id }) => id === roleReceipt.from) &&
-                        !roleRunning &&
-                        !locked && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            type="button"
-                            onClick={() => {
-                              picker.current?.focus({ preventScroll: true });
-                              void pickRole(roleReceipt.from);
-                            }}
-                          >
-                            {t("web.people.personRecordView.undo")}
-                          </Button>
-                        )}
-                    </span>
-                  )}
+                ) : (
+                  roleValue
+                )}
               </span>
+              {roleProblem}
             </span>
-            <OutcomeLine
-              outcome={memberOutcome(t, roleOutcome?.outcome)}
-              onRetry={canRetryRole ? retryRoleChange : undefined}
-              action={
-                canRetryRole &&
-                roleOutcome?.option &&
-                !roleOutcome.sent &&
-                roleOutcome.outcome.kind === "refused"
-                  ? {
-                      label: t("web.people.personRecordView.tryAgain"),
-                      onClick: retryRoleChange,
-                    }
-                  : undefined
-              }
-            />
-          </span>
-        ) : (
-          roleValue
-        ),
-    },
+          ),
+        },
+      ]}
+    />
+  );
+  const membershipFacts = [
     {
       label: t("web.people.personRecordView.joined"),
       value: memberDate(member.added_at, format),
@@ -850,7 +874,7 @@ function Record({
           },
         ]
       : []),
-  ] as const;
+  ];
 
   const roleDirections = roleReview
     ? roleChangeDirections(roleReview.change)
@@ -941,6 +965,63 @@ function Record({
             })
           : undefined
       : undefined;
+  const sponsored =
+    !removed && (member.agents > 0 || member.sponsoredAgents.length > 0);
+  const agentsRow = sponsored && (
+    <Disclosure
+      className={styles.recordRow}
+      disabled={!registry && member.sponsoredAgents.length === 0}
+    >
+      <DisclosureTrigger
+        className={styles.recordTrigger}
+        variant={phone ? "line" : "detail"}
+      >
+        {t.rich("web.people.personRecordView.agents", {
+          count: Math.max(member.agents, member.sponsoredAgents.length),
+          total: (chunks) => (
+            <span className={styles.recordCount}>{chunks}</span>
+          ),
+        })}
+      </DisclosureTrigger>
+      <DisclosurePanel>
+        <div className={styles.recordContent}>
+          <SponsoredAgents member={member}>
+            {registry && (
+              <Link
+                className={styles.registryLink}
+                href={registry}
+                onClick={(event) => {
+                  followPeopleLink(event, registry, navigation.onNavigate);
+                }}
+              >
+                {t("web.people.personRecordView.seeAgentsInTheRegistry")}
+              </Link>
+            )}
+          </SponsoredAgents>
+        </div>
+      </DisclosurePanel>
+    </Disclosure>
+  );
+  const detailsRow = (
+    <Disclosure className={styles.recordRow}>
+      <DisclosureTrigger
+        className={styles.recordTrigger}
+        variant={phone ? "line" : "detail"}
+      >
+        {t("web.people.personRecordView.details")}
+      </DisclosureTrigger>
+      <DisclosurePanel>
+        <div className={styles.recordContent}>
+          <FactList
+            facts={membershipFacts}
+            variant="detail"
+            valueStyle="plain"
+            phone={phone}
+          />
+        </div>
+      </DisclosurePanel>
+    </Disclosure>
+  );
   const showRecord = availability === "ready" || availability === "stale";
   const Title = phone ? "h1" : "h2";
 
@@ -967,7 +1048,13 @@ function Record({
             }}
           >
             <Icon icon={ArrowLeft} />{" "}
-            {t("web.people.personRecordView.backToMembers")}
+            {phone ? (
+              <VisuallyHidden>
+                {t("web.people.personRecordView.backToMembers")}
+              </VisuallyHidden>
+            ) : (
+              t("web.people.personRecordView.backToMembers")
+            )}
           </Link>
         )}
         {showRecord && (
@@ -978,7 +1065,9 @@ function Record({
             tabIndex={-1}
             data-pane-heading
           >
-            <PersonFace name={member.name} photo={member.photo} size="lg" />
+            {!phone && (
+              <PersonFace name={member.name} photo={member.photo} size="lg" />
+            )}
             <span>
               <bdi>{person.name}</bdi>
               {self && <small>{t("web.people.personRecordView.you")}</small>}
@@ -1044,59 +1133,26 @@ function Record({
                 </Notice>
               )}
             </div>
-            {!removed && (
-              <FactList
-                facts={[roleFact]}
-                variant="detail"
-                valueStyle="plain"
-                phone={phone}
-                className={styles.facts}
-              />
-            )}
-            {!removed &&
-              (member.agents > 0 || member.sponsoredAgents.length > 0) && (
-                <FoldRow
-                  variant="panel"
-                  disabled={!registry && member.sponsoredAgents.length === 0}
-                  label={t("web.people.personRecordView.agents", {
-                    count: Math.max(
-                      member.agents,
-                      member.sponsoredAgents.length,
-                    ),
-                  })}
+            {phone ? (
+              <>
+                <SettingsTray cardSize="tight">
+                  {roleRow}
+                  {agentsRow}
+                </SettingsTray>
+                <SettingsTray
+                  cardSize="tight"
+                  trayClassName={styles.detailsTray}
                 >
-                  <SponsoredAgents member={member}>
-                    {registry && (
-                      <Link
-                        className={styles.registryLink}
-                        href={registry}
-                        onClick={(event) => {
-                          followPeopleLink(
-                            event,
-                            registry,
-                            navigation.onNavigate,
-                          );
-                        }}
-                      >
-                        {t(
-                          "web.people.personRecordView.seeAgentsInTheRegistry",
-                        )}
-                      </Link>
-                    )}
-                  </SponsoredAgents>
-                </FoldRow>
-              )}
-            <FoldRow
-              variant="panel"
-              label={t("web.people.personRecordView.details")}
-            >
-              <FactList
-                facts={membershipFacts}
-                variant="detail"
-                valueStyle="plain"
-                phone={phone}
-              />
-            </FoldRow>
+                  {detailsRow}
+                </SettingsTray>
+              </>
+            ) : (
+              <div>
+                {roleRow}
+                {agentsRow}
+                {detailsRow}
+              </div>
+            )}
             {((canStart && removal) || removalOutcome) && (
               <div className={styles.remove}>
                 <OutcomeLine

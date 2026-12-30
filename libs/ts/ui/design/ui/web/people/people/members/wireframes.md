@@ -17,9 +17,11 @@ available above the roster. When the reader can open the agents registry,
 People and Agents show their counts and Agents opens the registry.
 
 The record overlays the roster in a 400px panel on a computer and opens
-full-screen on a phone. Role is visible. Agents and Details open to show
-sponsored agents, the join date, username and any facts the server supplies.
-Removal starts in the record and sits in the phone's actions menu.
+full-screen on a phone. Under the person's face and name, ruled rows hold Role,
+with its value at the far end, then Agents with its count, and Details. Agents
+and Details open to show sponsored agents, the join date, username and any
+facts the server supplies. A former member's Role row reads Former member.
+Remove sits at the foot of the panel, and in the phone's actions menu.
 
 The settings navigation holds Members, the audit log, Agents, Export (for
 people who may export the organization) and each section a server adds, as the
@@ -127,8 +129,9 @@ Rowanfield's settings index offers Members, the audit log, Agents and
 each section a server adds, as the reader's access permits. Back in the
 Members header opens the index. On a phone the index lists the sections
 in the computer's order, and each opens full screen with Back. The member
-record fills the screen, keeps the desktop fact labels, and has its own Back,
-with the role as a touch button and Remove in the actions menu.
+record fills the screen under one line of Back, the name and the actions menu,
+which holds Remove. One card holds Role and Agents, each label over its value,
+and a second holds Details. Tapping the Role row opens the role picker.
 The role picker fills the screen, while role change and removal confirmations
 open as bottom sheets with stacked actions at the foot (main action on top)
 and "See what changes" opening a second "What changes" view with Back. A

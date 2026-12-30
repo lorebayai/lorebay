@@ -13,7 +13,7 @@ import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { endSessionOnRefusal } from "../../server/session";
 import { SettingsReadFailure } from "../../shell/settings-section";
-import { slotContext } from "../../slots";
+import { filled, slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { MembersClient } from "./members-client";
@@ -206,7 +206,7 @@ export async function MembersPageView({
           username: person.username,
           name: person.name,
         });
-        return end != null ? [[person.id, end]] : [];
+        return filled(end) ? [[person.id, end]] : [];
       }),
     );
 

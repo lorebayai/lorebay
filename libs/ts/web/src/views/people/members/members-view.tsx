@@ -43,7 +43,7 @@ import { coreRoleList } from "../../../core-roles";
 import { releasedRoles, type HostRole } from "../../../host";
 import { FrameWebBase, PhoneWorkspaceFooter } from "../../../shell/app-frame";
 import { useWebSettings } from "../../../shell/web-settings";
-import type { MemberDisplayColumn } from "../../../slots";
+import { filled, type MemberDisplayColumn } from "../../../slots";
 import {
   NoListMatches,
   OfflineNotice,
@@ -131,10 +131,7 @@ export function RosterLoading({ phone = false }: { phone?: boolean }) {
               <li className={styles.loadingRow} key={row}>
                 <Skeleton shape="circle" className={styles.loadingFace} />
                 <Skeleton className={styles.loadingName} />
-                <span className={styles.rowMeta}>
-                  <Skeleton className={styles.loadingRole} />
-                  {!phone && <Skeleton className={styles.loadingAgents} />}
-                </span>
+                <Skeleton className={styles.loadingRole} />
               </li>
             ))}
           </ul>
@@ -342,8 +339,7 @@ export function MembersView({
     changed:
       sort === "role" ||
       former ||
-      Boolean(choice.facts.work) ||
-      shownColumns.length > 0,
+      (!phone && (Boolean(choice.facts.work) || shownColumns.length > 0)),
     onReset: () => {
       resetDisplay();
       onFiltersChange({
@@ -464,7 +460,9 @@ export function MembersView({
         ref={roster}
       >
         {membersHeader}
-        {membersWaiting}
+        {filled(membersWaiting) && (
+          <div className={styles.waiting}>{membersWaiting}</div>
+        )}
         {availability === "stale" && (
           <div className={styles.rosterNotice}>
             <OfflineNotice onRetry={onRetry} />
@@ -658,7 +656,9 @@ export function MembersView({
           if (!open) {
             const target = returnFocus.current;
             if (target?.isConnected) target.focus({ preventScroll: true });
-            else
+            // A record opened by its address has no row to return to here;
+            // the page may already have focused the person's row.
+            else if (!roster.current?.contains(document.activeElement))
               (search.current ?? searchButton.current ?? more.current)?.focus();
           }
         }}
