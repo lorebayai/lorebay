@@ -14,15 +14,16 @@ use lorebay_core::{
     ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
     KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText,
     NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead,
-    RequestWords, SpaceRole, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskTitle, TenantKind,
-    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_person,
-    add_space_member, answer_request, approve_person_request, ask_question, change_lapsed_claims,
-    claim_task, create_export_in, create_knowledge_entry, decline_task, decode_task_id,
-    delete_knowledge_entry, export_location_owners, export_purge_functions, finish_task,
-    get_export, link_agent_file, plan_task, read_export_content, read_task, reject_person_request,
-    remove_person, savable_exports_in, submit_person_requests,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestTarget,
+    RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
+    accept_task, add_person, add_space_member, answer_request, approve_person_request,
+    ask_question, change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry,
+    decline_task, decode_task_id, delete_knowledge_entry, export_location_owners,
+    export_purge_functions, finish_task, get_export, link_agent_file, plan_task,
+    read_export_content, read_task, reject_person_request, remove_person, savable_exports_in,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -54,8 +55,8 @@ use crate::helpers::delete;
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, org_member, space_uuid,
-    target, uid, with_blob_stores, with_local_blob_stores,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, change_space_member_role,
+    org_member, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
 use super::person_requests::backdate;
@@ -658,6 +659,76 @@ pub(super) async fn export_request_markdown(
         .read_to_string(&mut markdown)
         .unwrap();
     markdown
+}
+
+#[tokio::test]
+async fn space_export_names_the_agent_that_withdrew_the_request() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let agent = &store.fixture.agent;
+        let request = propose_knowledge_batch(&state, agent).await;
+        let id = &request.details.id;
+        state
+            .run_write(async |write| {
+                withdraw_person_request(write, agent, PersonRequestTarget::Id(id), None).await
+            })
+            .await
+            .unwrap();
+
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), id).await;
+        assert_eq!(
+            markdown.matches("Withdrawn by research at ").count(),
+            3,
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Decided by"), "{markdown}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_records_who_ended_a_viewers_request_and_why() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let (member, _) = org_member(
+            &state,
+            &TestCallerResolver::default(),
+            &owner,
+            "member",
+            &[SPACE],
+        )
+        .await;
+        let agent = store.fixture.agent_named(&member, "Researcher").await;
+        let request = propose_knowledge_batch(&state, &agent).await;
+        change_space_member_role(&state, &owner, SPACE, "member", SpaceRole::Viewer)
+            .await
+            .unwrap();
+
+        let markdown = export_request_markdown(
+            store,
+            &state,
+            &owner,
+            ExportScope::Space(SPACE),
+            &request.details.id,
+        )
+        .await;
+        assert_eq!(
+            markdown.matches("Withdrawn by alice at ").count(),
+            3,
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("Reason: member became a Viewer of Team"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Decided by"), "{markdown}");
+    })
+    .await;
 }
 
 #[tokio::test]

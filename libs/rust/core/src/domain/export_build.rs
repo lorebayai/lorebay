@@ -41,6 +41,7 @@ use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
 
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
+use super::control_knowledge::{erase_entry_id, erase_entry_prompt};
 use super::export_comments::{ExportCommentTarget, read_record_comments};
 use super::export_revocation::revoke;
 use super::export_storage::{lapse_exports, location};
@@ -2328,6 +2329,9 @@ impl RequestNames {
 
 /// An Achievement request's title starts with its goal, which its words don't name.
 fn request_title(row: &request::Model, goals: &HashMap<Uuid, String>) -> String {
+    if erase_entry_id(row).is_some() {
+        return erase_entry_prompt();
+    }
     let prompt = row.prompt.clone().unwrap_or_else(|| row.kind.clone());
     match row.goal_id.and_then(|id| goals.get(&id)) {
         Some(goal) => format!("{goal}: {prompt}"),
@@ -2357,8 +2361,15 @@ fn request_entry(
         .and_then(|task| task_keys.get(&task))
         .map(String::as_str);
     let values = values.as_deref();
-    let markdown = request_markdown(&row, (&title, task_key), values, (proposals, names))?;
-    let mut data = request_data(&row, (&key, &title), values, task_key, catalogs);
+    let reason = StoredReason::request(&row).map(|reason| reason.message(catalogs).english());
+    let markdown = request_markdown(
+        &row,
+        (&title, task_key),
+        values,
+        (proposals, names),
+        reason.as_deref(),
+    )?;
+    let mut data = request_data(&row, (&key, &title), values, task_key, reason.as_deref());
     let decisions: Vec<_> = proposals
         .iter()
         .filter(|p| p.decision_id.is_some())
@@ -2425,6 +2436,7 @@ fn request_markdown(
     (title, task_key): (&str, Option<&str>),
     values: Option<&[ApprovalValue]>,
     (proposals, names): (&[KnowledgeRequestProposal], &RequestNames),
+    reason: Option<&str>,
 ) -> Result<String> {
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
     if let Some(name) = names.requester(row) {
@@ -2458,18 +2470,62 @@ fn request_markdown(
     }
     write_request_resolution(&mut markdown, row)?;
     for proposal in proposals {
-        proposal.write_markdown(&mut markdown, names)?;
+        proposal.write_markdown(&mut markdown, names, row)?;
     }
-    if let Some(at) = row.decided_at {
-        let decider = row
-            .decided_by
-            .map_or(Some("the server"), |id| names.person(id));
-        match decider {
-            Some(name) => writeln!(markdown, "Decided by {name} at {at}.")?,
-            None => writeln!(markdown, "Decided at {at}.")?,
-        }
-    }
+    write_request_end(&mut markdown, row, names, reason)?;
     Ok(markdown)
+}
+
+fn write_request_end(
+    markdown: &mut String,
+    row: &request::Model,
+    names: &RequestNames,
+    reason: Option<&str>,
+) -> Result<()> {
+    let Some(at) = row.decided_at else {
+        return Ok(());
+    };
+    if matches!(row.status.as_str(), "withdrawn" | "stale") {
+        let actor = row.decided_by.and_then(|id| {
+            if row.cause.is_none() && row.requester_agent_id.is_some() {
+                names.requester(row).or_else(|| names.person(id))
+            } else {
+                names.person(id)
+            }
+        });
+        return write_closed_request(markdown, (&row.status, at), actor, reason);
+    }
+    let decider = row
+        .decided_by
+        .map_or(Some("the server"), |id| names.person(id));
+    match decider {
+        Some(name) => writeln!(markdown, "Decided by {name} at {at}.")?,
+        None => writeln!(markdown, "Decided at {at}.")?,
+    }
+    Ok(())
+}
+
+fn write_closed_request(
+    markdown: &mut String,
+    (status, at): (&str, DateTimeWithTimeZone),
+    actor: Option<&str>,
+    reason: Option<&str>,
+) -> Result<()> {
+    let at = at.to_string();
+    let line = match (status, actor) {
+        ("withdrawn", Some(name)) => msg!("export-request-withdrawn-by", name = name, at = at),
+        ("withdrawn", None) => msg!("export-request-withdrawn-at", at = at),
+        _ => msg!("export-request-closed-at", at = at),
+    };
+    writeln!(markdown, "{line}")?;
+    if let Some(reason) = reason.filter(|reason| !reason.trim().is_empty()) {
+        writeln!(
+            markdown,
+            "{}",
+            msg!("export-request-reason", reason = reason)
+        )?;
+    }
+    Ok(())
 }
 
 fn write_request_resolution(markdown: &mut String, row: &request::Model) -> Result<()> {
@@ -2517,6 +2573,10 @@ struct KnowledgeRequestProposal {
     rationale: Option<String>,
     #[serde(skip)]
     duplicate_id: Option<Uuid>,
+    #[serde(skip)]
+    status: String,
+    #[serde(skip)]
+    requester_agent_id: Option<Uuid>,
 }
 
 impl KnowledgeRequestProposal {
@@ -2557,6 +2617,8 @@ impl KnowledgeRequestProposal {
                 .decision_id(decision_id)
                 .label(label)
                 .title(resolved_proposal_title(&proposal, entry, None))
+                .status(proposal.status)
+                .requester_agent_id(proposal.requester_agent_id)
                 .rationale(proposal.rationale)
                 .text(proposal.reject_reason)
                 .duplicate_id(duplicate.map(|entry| entry.id))
@@ -2570,7 +2632,12 @@ impl KnowledgeRequestProposal {
             .chain(self.duplicate_id)
     }
 
-    fn write_markdown(&self, markdown: &mut String, names: &RequestNames) -> Result<()> {
+    fn write_markdown(
+        &self,
+        markdown: &mut String,
+        names: &RequestNames,
+        row: &request::Model,
+    ) -> Result<()> {
         writeln!(markdown, "## {} {}\n", self.entry_key, self.title)?;
         if let Some(rationale) = &self.rationale {
             writeln!(markdown, "Rationale: {rationale}\n")?;
@@ -2585,8 +2652,23 @@ impl KnowledgeRequestProposal {
                 write!(markdown, " — {reason}")?;
             }
             writeln!(markdown, "\n")?;
+        } else if let Some(at) = self.decided_at
+            && matches!(self.status.as_str(), "withdrawn" | "stale")
+        {
+            let actor = self.withdrawer(names, row);
+            write_closed_request(markdown, (&self.status, at), actor, self.reason.as_deref())?;
+            writeln!(markdown)?;
         }
         Ok(())
+    }
+
+    fn withdrawer<'a>(&self, names: &'a RequestNames, row: &request::Model) -> Option<&'a str> {
+        let person = self.decided_by?;
+        let by_agent = row.cause.is_none() || self.decided_at != row.decided_at;
+        self.requester_agent_id
+            .filter(|_| by_agent)
+            .and_then(|id| names.agents.get(row.space_id, id).map(String::as_str))
+            .or_else(|| names.person(person))
     }
 }
 
@@ -2647,7 +2729,7 @@ fn request_data(
     (key, title): (&str, &str),
     values: Option<&[ApprovalValue]>,
     task_key: Option<&str>,
-    catalogs: &lorebay_messages::Catalogs,
+    reason: Option<&str>,
 ) -> serde_json::Value {
     let mut data = json!({
         "id": row.id,
@@ -2658,7 +2740,7 @@ fn request_data(
         "requested_by": row.requested_by,
         "requester_agent_id": row.requester_agent_id,
         "created_at": row.created_at,
-        "reason": StoredReason::request(row).map(|reason| reason.message(catalogs).english()),
+        "reason": reason,
         "options": row.options,
         "why": row.why,
         "meanwhile": row.meanwhile,

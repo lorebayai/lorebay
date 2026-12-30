@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::agent_file_stores::uploaded_as;
+use crate::declined_duplicates::RefuseReadTarget;
 use crate::helpers::with_local_blob_stores;
 
 use super::super::helpers::{
@@ -514,6 +515,54 @@ async fn refuses_erasure_ask(fixture: &Fixture, contributor: &Caller) -> anyhow:
     .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
     Ok(())
+}
+
+#[tokio::test]
+async fn erase_approval_hides_identity_where_entry_reads_are_denied() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let entry = create_entry(
+            &fixture.state,
+            &fixture.person,
+            "Dairy/Milk",
+            "Summary",
+            "Stock",
+        )
+        .await
+        .unwrap();
+        let asked = ask(
+            fixture,
+            &fixture.agent,
+            "erase_knowledge",
+            json!({"entry":entry.id,"name":"Milk"}),
+        )
+        .await
+        .unwrap();
+        let id = &asked.request.details.id;
+        let denied = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseReadTarget {
+                operation: "get_knowledge",
+                target: entry.id.clone(),
+                agent_only: false,
+            })),
+            ..Gates::default()
+        });
+        let owner = browser(&fixture.person);
+
+        assert_general_erase_title(&denied, &owner, id).await;
+        approve(&fixture.state, &owner, id).await.unwrap();
+        assert_general_erase_title(&denied, &owner, id).await;
+    })
+    .await;
+}
+
+async fn assert_general_erase_title(state: &LibraryState, owner: &Caller, id: &str) {
+    let (record, _) = read_person_request_by_id(state, owner, id).await.unwrap();
+    let Some(lorebay_core::RequestWords::Approval(words)) = record.details.words else {
+        panic!("Expected an approval")
+    };
+    assert_eq!(words.action, "Erase the Knowledge entry for good");
 }
 
 #[tokio::test]

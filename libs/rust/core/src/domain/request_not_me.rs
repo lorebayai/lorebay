@@ -92,6 +92,37 @@ pub struct NotMe {
     pub hold: Option<Box<RequestHold>>,
 }
 
+pub(super) fn not_me_command(namespace: &str, space: Uuid, state: &NotMe) -> Option<String> {
+    if state.state != "available" {
+        return None;
+    }
+    let (kind, id, flag, selector) = match state.operation.as_str() {
+        "not_me_request" => (
+            "request",
+            &state.request.as_ref()?.id,
+            "decision",
+            state.decision.clone()?,
+        ),
+        "not_me_task" => (
+            "task",
+            &state.task.as_ref()?.task_id,
+            "decision",
+            state.decision.clone()?,
+        ),
+        "not_me_knowledge" => {
+            let (flag, selector) = match &state.mark {
+                Some(mark) => ("mark", mark.clone()),
+                None => ("version", state.version?.to_string()),
+            };
+            ("knowledge", &state.entry.as_ref()?.id, flag, selector)
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "lorebay {kind} not-me {id} --{flag} {selector} --space {namespace}/{space}"
+    ))
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct NotMeRequest {
     pub id: String,

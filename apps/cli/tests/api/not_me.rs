@@ -395,6 +395,60 @@ async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
 }
 
 #[tokio::test]
+async fn request_show_prints_the_pending_batch_child_relay() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let proposed = team
+        .post(
+            &team.harbor,
+            "knowledge/propose",
+            json!({"proposals": [
+                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"First"},
+                {"action":"create", "path":"manual.md", "summary":"Manual", "content":"Second"}
+            ]}),
+        )
+        .await;
+    let pending = &proposed["requests"][0];
+    let quote = "Please approve the guide.";
+    team.approve(&team.juno, pending, Some(quote)).await;
+
+    let key = pending["key"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", key, "--space", &team.space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let sections = text.split("Proposal: ").collect::<Vec<_>>();
+    let [header, first, second] = sections.as_slice() else {
+        panic!("{text}")
+    };
+    let proposals = pending["proposals"].as_array().unwrap();
+    let (id, entry) = (&proposals[0]["id"], &proposals[0]["target"]["id"]);
+    let relayed = [first, second]
+        .into_iter()
+        .find(|section| section.starts_with(id.as_str().unwrap()))
+        .unwrap();
+    assert!(
+        relayed.lines().any(|line| line.starts_with("Channel: ")
+            && line.contains("relayed by")
+            && line.contains("Juno")),
+        "{text}"
+    );
+    assert!(
+        relayed.contains(&format!("Quoted words: {quote}\n")),
+        "{text}"
+    );
+    let command = format!(
+        "Not me: lorebay knowledge not-me {} --version 1 --space ",
+        entry.as_str().unwrap()
+    );
+    assert!(relayed.contains(&command), "{text}");
+    assert!(header.contains("Status: pending\n"), "{text}");
+    assert_eq!(text.matches("Not me:").count(), 1, "{text}");
+    assert_eq!(text.matches("Quoted words:").count(), 1, "{text}");
+}
+
+#[tokio::test]
 async fn knowledge_not_me_previews_first_and_restores_on_yes() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;

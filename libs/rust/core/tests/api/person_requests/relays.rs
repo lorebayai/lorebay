@@ -1578,6 +1578,31 @@ async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str)
 }
 
 #[tokio::test]
+async fn agent_waiting_batch_hides_the_sponsors_not_me() {
+    with_sqlite(async |fixture, _| assert_agent_cannot_take_back(fixture).await).await;
+    with_postgres(assert_agent_cannot_take_back).await;
+}
+
+async fn assert_agent_cannot_take_back(fixture: &Fixture) {
+    let (state, relayer) = setup(fixture).await;
+    let (request, _) = approval_batch(fixture, &state).await;
+    relay_approval(&state, &relayer, &request, 0).await;
+    let waiting =
+        list_agent_waiting_requests(&state, &relayer, page(), WaitingRequestFilters::default())
+            .await
+            .unwrap();
+    let row = waiting
+        .items
+        .iter()
+        .find(|item| item.request_id == request.details.id)
+        .unwrap();
+    let proposal = &row.request.as_ref().unwrap().proposals[0];
+    let relay = proposal.relayed.as_ref().unwrap();
+    assert!(relay.not_me.is_none());
+    assert!(relay.not_me_command.is_none());
+}
+
+#[tokio::test]
 async fn resolved_batch_summary_marks_the_taken_back_approval_for_its_agent() {
     with_sqlite(async |fixture, _| assert_batch_summary_take_back(fixture).await).await;
     with_postgres(assert_batch_summary_take_back).await;
@@ -1630,6 +1655,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
         .find(|item| item.id == request.details.proposals[1].id)
         .unwrap();
     assert!(direct.taken_back_by.is_none());
+    assert_eq!(direct.channel_code.as_deref(), Some("web"));
     assert!(batch.resolution.as_ref().unwrap().relay.is_none());
 }
 
@@ -2090,6 +2116,10 @@ async fn refuses_erased_approval(f: &Fixture) {
     let before = read_person_request(&state, &f.person, SPACE, &pending.details.id)
         .await
         .unwrap();
+    assert!(before.details.proposals[0].relayed.is_none());
+    let resolution = before.details.resolution.as_ref().unwrap();
+    assert!(resolution.relay.is_none());
+    assert!(resolution.not_me.is_none());
     let error = state
         .run_write(async |write| {
             not_me_knowledge(

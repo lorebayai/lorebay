@@ -264,7 +264,13 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
         let mut entry = knowledge::seed(&server, &owner, &name).await;
         let path = knowledge::by_key(entry[selector].as_str().unwrap());
         if selector == "path" {
-            entry = knowledge::change(&server, &owner, &path, json!({"path":"Moved"})).await;
+            entry = knowledge::change(
+                &server,
+                &owner,
+                &path,
+                json!({"path":"Dairy/Supplies/Moved"}),
+            )
+            .await;
         }
         let erase = format!("{path}/history");
         let key = Uuid::now_v7().to_string();
@@ -303,9 +309,30 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
             waiting(send(&server, &agent, (Method::DELETE, &erase, &key), body).await).await;
         assert_eq!(replay["request"]["id"], id);
         assert_eq!(replay["request"]["status"], "resolved");
+        if selector == "path" {
+            assert_erase_receipt(&server, &browser, id, &entry).await;
+        }
     }
     assert_mcp_erase_approval(&server, &owner, &agent, &browser).await;
     server.stop().await;
+}
+
+async fn assert_erase_receipt(server: &Server, browser: &Value, id: &str, entry: &Value) {
+    let approved = browser_request(server, browser, Method::GET, &by_key(id))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let name = entry["name"].as_str().unwrap();
+    let key = entry["key"].as_str().unwrap();
+    assert_eq!(
+        approved["words"]["action"],
+        format!("Erase {name} ({key}, in Dairy/Supplies) for good")
+    );
 }
 
 async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value, browser: &Value) {

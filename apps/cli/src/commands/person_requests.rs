@@ -427,16 +427,12 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Requested by", "requested_by"),
         ("Source task", "from_task_key"),
         ("Created at", "created_at"),
-        ("Decided by", "decided_by"),
-        ("Decided at", "decided_at"),
-        ("Decisions", "decisions"),
     ]
     .into_iter()
-    .filter(|(_, field)| show_request_field(body, field))
+    .filter(|(_, field)| *field != "waits_on" || body["status"] == "pending")
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(body).unwrap_or_default().to_owned(),
-            "decisions" => decision_line(body, unapprovable),
             _ => person_request_field(body, field),
         };
         Field::SingleLine(label, value)
@@ -444,6 +440,13 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     .collect::<Vec<_>>();
     let words = space_field(body).into_iter().chain(words_fields(body));
     values.splice(1..1, words);
+    values.extend(decision_fields(body));
+    if body["proposals"][0].is_null() {
+        values.push(Field::SingleLine(
+            "Decisions",
+            decision_line(body, unapprovable),
+        ));
+    }
     values.extend(assignment_fields(body));
     values.extend(answer_fields(body).chain(taken_back_fields(body)));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
@@ -466,12 +469,32 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     Outcome::new(response, Fields::builder().values(values).build())
 }
 
-fn show_request_field(body: &Value, field: &str) -> bool {
-    match field {
-        "decisions" => body["proposals"][0].is_null(),
-        "waits_on" => body["status"] == "pending",
-        _ => true,
-    }
+fn decision_fields(record: &Value) -> impl Iterator<Item = Field> {
+    let status = record["status"].as_str();
+    let (actor, time) = match status {
+        Some("withdrawn") => (
+            record["decided_by"].as_str().map(|_| "Withdrawn by"),
+            "Withdrawn at",
+        ),
+        Some("stale") => (None, "Closed at"),
+        _ => (Some("Decided by"), "Decided at"),
+    };
+    let reason = match status {
+        Some("withdrawn" | "stale") if special_status(record).is_none() => record["reason"]
+            .as_str()
+            .filter(|reason| !reason.trim().is_empty()),
+        _ => None,
+    };
+    [
+        actor.map(|label| Field::SingleLine(label, person_request_field(record, "decided_by"))),
+        Some(Field::SingleLine(
+            time,
+            person_request_field(record, "decided_at"),
+        )),
+        reason.map(|reason| Field::Multiline("Reason", multiline_indent(reason))),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
@@ -2043,7 +2066,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
     line
 }
 
-/// One change's receipt: its request may stay open, and records its last decision's channel alone.
+/// One change's receipt, even while its request stays open.
 fn change_receipt(body: &Value, change: &Value) -> String {
     let verb = match change["status"].as_str() {
         Some("approved") => "approved",
@@ -2062,7 +2085,15 @@ fn change_receipt(body: &Value, change: &Value) -> String {
             .into_iter()
             .flatten()
             .any(|other| other["decided_at"].as_str().is_some_and(|other| other > at));
-        if !decided_since && let Some(channel) = body["resolution"]["channel"].as_str() {
+        let channel = change["relayed"]["channel"]
+            .as_str()
+            .or_else(|| change["channel"].as_str())
+            .or_else(|| {
+                (!decided_since)
+                    .then(|| body["resolution"]["channel"].as_str())
+                    .flatten()
+            });
+        if let Some(channel) = channel.filter(|channel| !channel.is_empty()) {
             append_channel(&mut line, channel);
         }
         line.push_str(&format!(" · {time}"));
@@ -2092,7 +2123,7 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     if proposal["erased"].is_object() {
         return erased_proposal_fields(proposal);
     }
-    [
+    let mut fields: Vec<_> = [
         ("Proposal", "id"),
         ("Action", "action"),
         ("Status", "status"),
@@ -2114,27 +2145,11 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
         ("Rationale", "rationale"),
         ("Revised by", "revised_by"),
         ("Revised at", "revised_at"),
-        ("Decided by", "decided_by"),
-        ("Decided at", "decided_at"),
-        ("Decline reason", "reject_reason"),
-        ("Decisions", "decisions"),
     ]
     .into_iter()
     .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
     .flat_map(|(label, field)| {
-        let value = match field {
-            "decisions" => {
-                let decisions = decision_line(proposal, unapprovable);
-                if decisions.is_empty() {
-                    return [None, None];
-                }
-                format!(
-                    "{}: {decisions}",
-                    display_value(&proposal["proposed_title"])
-                )
-            }
-            _ => person_request_field(proposal, field),
-        };
+        let value = person_request_field(proposal, field);
         if field == "new_content" {
             let content = Field::Multiline(label, multiline_indent(&value));
             [Some(content), change_field(words, proposal)]
@@ -2143,7 +2158,43 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
         }
     })
     .flatten()
-    .collect()
+    .collect();
+    fields.extend(decision_fields(proposal));
+    fields.extend(proposal_channel_fields(proposal));
+    fields.push(Field::SingleLine(
+        "Decline reason",
+        person_request_field(proposal, "reject_reason"),
+    ));
+    let decisions = decision_line(proposal, unapprovable);
+    if !decisions.is_empty() {
+        let title = display_value(&proposal["proposed_title"]);
+        fields.push(Field::SingleLine(
+            "Decisions",
+            format!("{title}: {decisions}"),
+        ));
+    }
+    fields
+}
+
+fn proposal_channel_fields(proposal: &Value) -> impl Iterator<Item = Field> {
+    let relayed = &proposal["relayed"];
+    let channel = relayed["channel"]
+        .as_str()
+        .or_else(|| proposal["channel"].as_str());
+    let taken_back = proposal["taken_back_by"].as_str();
+    [
+        channel.map(|text| Field::SingleLine("Channel", one_line(text.to_owned()))),
+        relayed["relay"]["quote"]
+            .as_str()
+            .map(|text| Field::Multiline("Quoted words", multiline_indent(text))),
+        relayed["not_me_command"]
+            .as_str()
+            .map(|text| Field::SingleLine("Not me", one_line(text.to_owned()))),
+        taken_back
+            .map(|name| Field::SingleLine("Taken back", one_line(format!("by {name} (Not me)")))),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 fn erased_proposal(proposal: &Value) -> String {
@@ -2160,11 +2211,13 @@ fn erased_proposal_fields(proposal: &Value) -> Vec<Field> {
             ("Action", "action"),
             ("Status", "status"),
             ("Submitting agent", "requester_agent_name"),
-            ("Decided by", "decided_by"),
-            ("Decided at", "decided_at"),
-            ("Decline reason", "reject_reason"),
         ]
         .map(|(label, field)| Field::SingleLine(label, person_request_field(proposal, field))),
     );
+    fields.extend(decision_fields(proposal));
+    fields.push(Field::SingleLine(
+        "Decline reason",
+        person_request_field(proposal, "reject_reason"),
+    ));
     fields
 }
