@@ -397,7 +397,7 @@ pub struct GoalDecider {
     pub in_place: Option<GoalInPlace>,
 }
 
-/// Who decides a judgment check in its named decider's place.
+/// Who decides a judgment check or gate in its named person's place.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalInPlace {
