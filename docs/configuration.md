@@ -13,10 +13,12 @@ Durations are whole numbers with `ms`, `s`, `m`, `h` or `d` (`1s` is `1000ms`,
 (`1000^3`) or `GiB` (`1024^3`). Counts are whole integers. Unknown keys and
 invalid values refuse startup together, reporting every problem at once without
 revealing secret values (`release.<surface>` warns on unknown names and starts;
-invalid `bot_check` settings log an error and disable bot checks; invalid
-`notifier` settings log an error and disable that email class or all email
-delivery, and invalid `notifications.unsubscribe_keys` log an error and disable
-category unsubscribes).
+invalid `bot_check` settings log an error and disable bot checks; with
+`notifier.adapter` set to `mailgun`, invalid or missing class settings and
+non-HTTPS or non-loopback `notifier.mailgun_api_url` values log an error and
+disable that email class or all email delivery, and invalid
+`notifications.unsubscribe_keys` log an error and disable category
+unsubscribes).
 Startup logs the numbers explicitly set.
 
 ```json
@@ -572,10 +574,11 @@ leaves already stored text whole.
 
 ### Email
 
-Invalid or missing `notifier` class settings log an error and disable that email
-class, an invalid `notifier.mailgun_api_url` logs an error and turns all email
-off, and an invalid `notifications.unsubscribe_keys` entry logs an error and
-disables category unsubscribes.
+With `notifier.adapter` set to `mailgun`, invalid or missing class settings log
+an error and disable that email class, and a `notifier.mailgun_api_url` that
+breaks the HTTPS or loopback rule logs an error and turns all email off (a
+malformed URL refuses startup); an invalid `notifications.unsubscribe_keys`
+entry logs an error and disables category unsubscribes.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
