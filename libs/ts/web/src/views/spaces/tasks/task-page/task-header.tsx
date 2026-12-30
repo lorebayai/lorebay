@@ -246,10 +246,11 @@ function HeaderTaskStatus({ view }: { view: TaskView }) {
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
   const notMe = view.takeBackVerdict(scene.standingVerdictId);
+  const state = scene.verdictState ?? scene.status;
   const verdict =
     statusName && scene.verdictChannel !== undefined
       ? t.rich("web.tasks.taskReview.answeredLine", {
-          state: scene.verdictState ?? "",
+          state: state === "returned" ? "changes_requested" : (state ?? ""),
           ownParty: scene.verdictOwnParty ? "yes" : "no",
           who: () => (
             <VerdictName
