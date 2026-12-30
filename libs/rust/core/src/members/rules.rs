@@ -75,6 +75,8 @@ pub struct MemberRemovalPreview {
     pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
+    #[builder(default = 0)]
+    pub requests_withdrawn: u64,
 }
 
 impl MemberRemovalPreview {
@@ -1289,6 +1291,7 @@ async fn preview_agent_viewer(
                 goals_released: effects.released_goals,
             }],
             requests: Vec::new(),
+            requests_withdrawn: 0,
         },
     )))
 }
@@ -2404,7 +2407,7 @@ pub(super) async fn removal_preview_with_targets(
     )
     .await
     .map_err(anyhow::Error::from)?;
-    let requests = preview_passing_requests(
+    let (requests, requests_withdrawn) = preview_passing_requests(
         (write, now),
         &caller.tenant_id,
         target.space_id,
@@ -2428,5 +2431,6 @@ pub(super) async fn removal_preview_with_targets(
         goals,
         agents,
         requests,
+        requests_withdrawn,
     })
 }

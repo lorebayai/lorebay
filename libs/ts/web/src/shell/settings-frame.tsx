@@ -398,7 +398,7 @@ export function SettingsFrame({
         area="settings"
         title={unavailable ? undefined : t("web.shell.pageNames.settings")}
         hideDesktopHeader
-        phonePage={unavailable ? undefined : "full"}
+        phonePage={unavailable && index !== "me" ? undefined : "full"}
         phoneMeOpen={index === "me"}
         settingsNamespace={activeNamespace}
         scrollPhoneWorkspace
@@ -409,6 +409,11 @@ export function SettingsFrame({
           current: unavailable ? false : "me",
           onOpenMe: (invoker) => {
             openIndex("me", invoker);
+          },
+          onCloseMe: () => {
+            skipMeFocus.current = true;
+            clearMeHistoryFlag();
+            setIndex(null);
           },
         }}
       >

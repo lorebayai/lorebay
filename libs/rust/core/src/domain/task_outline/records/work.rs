@@ -8,6 +8,7 @@ use super::{
     ChapterRecords, Content, OutlineExtras, OutlineOrder, OutlineRead, Target, TaskError,
     TaskOutlineHeader,
 };
+use crate::domain::agent_file_reports::LinkReports;
 use crate::domain::agent_file_stores::{file_scopes, version_scopes};
 use crate::domain::agent_files::file_person_names;
 use crate::domain::agent_names::agent_names_for_caller;
@@ -126,6 +127,7 @@ impl OutlineRead<'_> {
         let agents = agent_names_for_caller(tx, &[self.task.space_id], self.caller).await?;
         let people = file_person_names(tx, &self.caller.tenant_id, &files, &versions).await?;
         let turned_down = TurnedDown::load(tx, &files).await?;
+        let reports = LinkReports::load(tx, &files).await?;
         for file in files {
             if file.link_address.is_some()
                 && FileVisibility::tombstone_at(&file, None, &covered).is_none()
@@ -140,6 +142,7 @@ impl OutlineRead<'_> {
                 )
                 .map_err(anyhow::Error::from)?;
                 turned_down.mark(id, &mut summary.file);
+                reports.mark(id, &mut summary.file);
                 add_link(records, header, id, at, summary);
                 continue;
             }

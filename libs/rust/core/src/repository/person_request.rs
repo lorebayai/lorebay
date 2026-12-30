@@ -11,7 +11,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    Iterable, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
+    Iterable, JoinType, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,6 +26,7 @@ use super::request_hold::{
     expired_holds, held_not_me_by, held_void_scope,
 };
 use super::space::addressable_space;
+use super::task_snapshot::not_superseded_not_me;
 use crate::StoredReason;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
@@ -147,6 +148,39 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn effective_open_for_tasks_with_waits_on(
+        &self,
+        task_ids: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                Entity::belongs_to(space_task::Entity)
+                    .from(Column::FromTaskId)
+                    .to(space_task::Column::Id)
+                    .into(),
+            )
+            .filter(Column::FromTaskId.is_in(task_ids.iter().copied().collect::<BTreeSet<_>>()))
+            .filter(Column::Kind.is_in(["question", "approval"]))
+            .filter(held_void_scope())
+            .filter(not_superseded_not_me())
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id);
+        let picks = self.picks(&query, now).await?;
+        let waits_on = effective_waits_on(now, &picks);
+        query
+            .filter(effective_request_status(now, &picks).eq("pending"))
+            .select_only()
+            .columns(Column::iter().filter(|c| !matches!(c, Column::WaitsOn)))
+            .expr_as(waits_on, Column::WaitsOn)
             .all(self.connection)
             .await
     }

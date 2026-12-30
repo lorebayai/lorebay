@@ -22,6 +22,7 @@ pub(crate) use records::{
     __path_list, __path_read, __path_storage, __path_tasks, SpaceFileResponse,
 };
 pub(crate) use remove::__path_remove;
+pub(crate) use report::{__path_report, __path_withdraw_report};
 pub(crate) use restore::__path_restore;
 mod compare;
 pub(crate) mod content;
@@ -32,6 +33,7 @@ mod link;
 mod problems;
 mod records;
 mod remove;
+mod report;
 mod restore;
 mod search;
 mod slots;
@@ -85,11 +87,21 @@ pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
         Router::new().route(restore::RESTORE_ROUTE, post(restore::restore::<S>)),
         RouteLimits::builder().build(),
     );
+    let report = apply_limits(
+        Router::new()
+            .route(report::REPORT_ROUTE, post(report::report::<S>))
+            .route(
+                report::WITHDRAW_REPORT_ROUTE,
+                post(report::withdraw_report::<S>),
+            ),
+        RouteLimits::builder().build(),
+    );
     start
         .merge(upload)
         .merge(changes)
         .merge(remove)
         .merge(restore)
+        .merge(report)
         .layer(idempotency_layer())
         .merge(findings_route(sizes))
         .merge(download_routes())

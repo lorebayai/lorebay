@@ -52,12 +52,15 @@ export function TitleTools({
   const showTools =
     !view.historyRequest &&
     Boolean(
+      view.phone ||
       (!phoneHeader && !verdictOnly && Boolean(view.resultComments)) ||
       (phoneHeader && view.resultComments) ||
       link ||
       canCancelTask ||
       canOffer ||
-      showReviewMenu,
+      showReviewMenu ||
+      choices.length > 1 ||
+      canCompareInMenu,
     );
   const stop =
     showTools &&
@@ -104,10 +107,13 @@ export function TitleTools({
           {commentLauncher(t, view.resultComments, " ")}
         </Button>
       )}
-      {(link ||
+      {(view.phone ||
+        link ||
         canOffer ||
         canCancelTask ||
         view.supplementVerdicts ||
+        choices.length > 1 ||
+        canCompareInMenu ||
         (phoneHeader && view.resultComments)) && (
         <Menu presentation={view.phone ? "sheet" : "popover"}>
           <MenuTrigger
@@ -251,6 +257,15 @@ export function TitleTools({
                 }}
               >
                 {t("web.tasks.taskPage.copyTaskLink")}
+              </MenuItem>
+            )}
+            {view.phone && (
+              <MenuItem
+                onSelect={() => {
+                  view.setDetailsOpen(true);
+                }}
+              >
+                {t("web.tasks.taskPage.detailsTab")}
               </MenuItem>
             )}
           </MenuContent>

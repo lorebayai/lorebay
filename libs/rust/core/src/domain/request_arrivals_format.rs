@@ -10,13 +10,14 @@ use uuid::Uuid;
 
 use crate::StoredReason;
 use crate::entity::{
-    agent_arrival, space_goal, space_goal_finding, space_goal_plan, space_goal_pursuit,
-    space_knowledge_proposal, space_person_request, space_request_assignment, space_request_relay,
-    space_task, space_task_verdict,
+    agent_arrival, space_agent_file, space_goal, space_goal_finding, space_goal_plan,
+    space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
+    space_request_relay, space_task, space_task_verdict,
 };
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
+use super::agent_files::file_display_name;
 use super::agent_waiting::{generic_request_notice, worded_request};
 use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
@@ -45,6 +46,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
+    pub files: &'a HashMap<Uuid, space_agent_file::Model>,
     pub goals: &'a HashMap<Uuid, space_goal::Model>,
     pub plans: &'a HashMap<Uuid, space_goal_plan::Model>,
     pub pursuits: &'a HashMap<Uuid, space_goal_pursuit::Model>,
@@ -319,6 +321,46 @@ pub(super) fn format_answer(
             .key((!shared).then_some(key).flatten())
             .address(address)
             .short_link(short_link)
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_link_reported(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let file = lookups.files.get(&row.source_id?)?;
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let file_key = format_key(KeyKind::File, file.number);
+    let task_key = format_key(KeyKind::Task, task.number);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let file_segment = if shared || lookups.concealed {
+        file.id.to_string()
+    } else {
+        file_key.clone()
+    };
+    let address = space_record_web_address(lookups, file.space_id, "files", &file_segment);
+    let words = if shared {
+        format!("Someone can't open a link · open in Lorebay: {address}")
+    } else {
+        let actor = person_name(lookups.names, row.actor_person_id);
+        let label = file_display_name(file);
+        format!("{actor} can't open {file_key} ({label}) on {task_key}.")
+    };
+    let file_short_link = (!shared)
+        .then(|| short_link(lookups.settings, LinkKind::File, &file.link_token))
+        .flatten();
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("link_reported")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .file_id(Some(file.id.to_string()))
+            .key((!shared).then_some(file_key))
+            .address(Some(address))
+            .short_link(file_short_link)
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -1544,7 +1586,7 @@ mod tests {
         let space_slugs = HashMap::from([(space_id, "annual-plans".into())]);
         let pursuits = HashMap::from([(pursuit.id, pursuit)]);
         let goals = HashMap::from([(goal.id, goal)]);
-        let (names, tasks, plans, flips, requests) = Default::default();
+        let (names, tasks, files, plans, flips, requests) = Default::default();
         let (assignments, proposals, stale_entries, duplicates, relays, verdicts) =
             Default::default();
         let (headlines, agents, plan_agents) = Default::default();
@@ -1553,6 +1595,7 @@ mod tests {
             names: &names,
             space_slugs: &space_slugs,
             tasks: &tasks,
+            files: &files,
             goals: &goals,
             plans: &plans,
             pursuits: &pursuits,

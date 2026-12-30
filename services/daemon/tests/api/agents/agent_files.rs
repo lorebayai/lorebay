@@ -20,6 +20,7 @@ mod address;
 mod deletion;
 mod download;
 pub(crate) mod helpers;
+mod link_reports;
 pub(crate) mod records;
 
 const MIB: usize = 1024 * 1024;
