@@ -328,7 +328,7 @@ const rowItems: readonly TimelineChartItem[] = [
   {
     id: "at-risk-goal",
     kind: "span",
-    label: "Crew pricing page",
+    label: "Update dispatch records",
     start: "2026-11-09",
     due: "2026-12-22",
     words: [{ text: "At risk", tone: "quiet" }],
