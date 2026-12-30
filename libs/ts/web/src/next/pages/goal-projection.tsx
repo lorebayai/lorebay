@@ -382,12 +382,14 @@ export function projectGoalChecks(
               (f): f is typeof f & { reading: NonNullable<typeof f.reading> } =>
                 f.reading !== null,
             )
+            .reverse()
             .map((f) => ({
               at: f.recorded_at,
               value: f.reading.value,
               unit: f.reading.unit,
               source: f.source.by.name,
-              independent: f.independent && hasEvidence(f),
+              independent: f.independent,
+              evidenced: hasEvidence(f),
               setsState: f === setter,
               version: f.wording_version,
             })),
