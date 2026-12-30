@@ -70,6 +70,8 @@ const CLI_HASH: &str = "cli-refresh-hash-must-not-export";
 const AGENT_HASH: &str = "agent-refresh-hash-must-not-export";
 const SESSION_HASH: &str = "session-refresh-hash-must-not-export";
 
+mod message;
+
 #[tokio::test]
 async fn operator_export_refuses_invalid_proofs_ineligible_and_held_database() -> Result<()> {
     let mut fixture = Fixture::new().await;
@@ -1031,7 +1033,7 @@ async fn latest_close_act(db: &Database, account: Uuid) -> Result<lorebay_auth::
         .await?
         .into_iter()
         .rev()
-        .find(|a| a.account_id == account && a.command == "account_close")
+        .find(|a| a.account_id == Some(account) && a.command == "account_close")
         .context("missing account_close act")
 }
 
@@ -1178,7 +1180,7 @@ async fn assert_postgres_close_race(auth: &AuthState, clock: &TestClock) -> Resu
     let count = list_operator_acts(&auth.database)
         .await?
         .into_iter()
-        .filter(|act| act.account_id == carol && act.command == "account_close")
+        .filter(|act| act.account_id == Some(carol) && act.command == "account_close")
         .count();
     assert_eq!(count, 1);
     Ok(())

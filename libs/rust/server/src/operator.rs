@@ -12,12 +12,12 @@ use lorebay_auth::{
     AccountExportBinding, AccountExportCore, AuthState, CancelActInput, ExportedAccount,
     ExportedAddress, ExportedAgentSignIn, ExportedAppearance, ExportedCliSignIn, ExportedDevice,
     ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishCloseInput, FinishExportInput,
-    FinishOrgInput, OperatorAct, OperatorActState, OperatorCommand, OperatorRecipientState,
-    OrgObjectorsHook, OrgOwnerHook, RecordExportInput, StartCloseInput, StartOrgOwnerInput,
-    cancel_operator_act, find_operator_act, finish_account_close, finish_export, finish_org_owner,
-    list_operator_acts, mark_close_mailed, mark_recipient_mailed, org_owner_done_recipients,
-    read_account_export_in, record_export, resolve_account_target, start_account_close,
-    start_org_owner,
+    FinishOrgInput, OperatorAct, OperatorActRecipientRow, OperatorActState, OperatorCommand,
+    OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook, RecordExportInput, StartCloseInput,
+    StartOrgOwnerInput, cancel_operator_act, find_operator_act, finish_account_close,
+    finish_export, finish_org_owner, list_operator_acts, mark_close_mailed, mark_recipient_mailed,
+    operator_act_recipients, org_owner_done_recipients, read_account_export_in, record_export,
+    resolve_account_target, start_account_close, start_org_owner,
 };
 use lorebay_config::Group;
 use lorebay_core::{LibraryState, resolve_tenant};
@@ -36,6 +36,9 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::messages;
+
+mod message;
+pub(crate) use message::*;
 
 /// Callback returning a Host's own export records for one account.
 /// Runs inside the export's read snapshot: do database-only work, and never include secrets,
@@ -194,7 +197,7 @@ pub(crate) async fn close_account(
         );
         return Ok(format!(
             "act={} account={} {status}",
-            started.act.id, started.act.account_id
+            started.act.id, account_id
         ));
     }
     if send_close_mail(&deps, &started.email, &started.language, &reason).await {
@@ -212,14 +215,11 @@ pub(crate) async fn close_account(
             }
             None => "not_mailed".to_owned(),
         };
-        Ok(format!(
-            "act={} account={} {status}",
-            mailed.id, mailed.account_id
-        ))
+        Ok(format!("act={} account={} {status}", mailed.id, account_id))
     } else {
         Ok(format!(
             "act={} account={} unmailed={}",
-            started.act.id, started.act.account_id, started.email
+            started.act.id, account_id, started.email
         ))
     }
 }
@@ -267,37 +267,7 @@ pub(crate) async fn finish_act(
         "operator act is not waiting"
     );
     if act.command == OperatorCommand::OrgOwner.to_value() {
-        let notice = checked_notice(&deps)?;
-        let finished = finish_org_owner(
-            deps.auth,
-            deps.hooks.org_owner.as_ref(),
-            FinishOrgInput {
-                act_id,
-                by_name: by,
-                reason,
-            },
-        )
-        .await?;
-        let tenant = finished.tenant_id.context("org owner act has no org")?;
-        let (org, recipients, missing) =
-            org_owner_done_recipients(deps.auth, tenant, finished.account_id).await?;
-        let mut output = format!("{} state=finished", act_target(&finished));
-        for account in missing {
-            output.push_str(&format!("\nunmailed={account}"));
-        }
-        for recipient in recipients {
-            let text = owner_notice(
-                &org,
-                &act.reason,
-                deps.auth.settings.operator_wait,
-                OwnerNotice::Done,
-                deps.web_base,
-            );
-            if !send_operator_notice(&notice, &recipient.address, &recipient.language, text).await {
-                output.push_str(&format!("\nunmailed={}", recipient.address));
-            }
-        }
-        return Ok(output);
+        return finish_owner(deps, &act, (act_id, by, reason)).await;
     }
     ensure!(
         act.command == OperatorCommand::AccountClose.to_value(),
@@ -307,7 +277,7 @@ pub(crate) async fn finish_act(
         deps.auth,
         FinishCloseInput::builder()
             .act_id(act.id)
-            .account_id(act.account_id)
+            .account_id(act.account_id.context("account close has no account")?)
             .by_name(by)
             .reason(reason)
             .build(),
@@ -395,7 +365,9 @@ pub(crate) struct ExportDeps<'a> {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct OperatorConfig {
-    /// Maximum characters in `--by` and each `--proof`, `1` to `1024`; `1024` by default.
+    /// Maximum characters in a message body, at least `1`; `100000` by default.
+    pub body_limit: Option<usize>,
+    /// Maximum characters in `--by`, `--subject` and each `--proof`, `1` to `1024`; `1024` by default.
     pub text_limit: Option<usize>,
     /// Maximum characters in `--reason`, `1` to `2048`; `2048` by default.
     pub reason_limit: Option<usize>,
@@ -404,15 +376,21 @@ pub struct OperatorConfig {
 /// Validated operator command text limits.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OperatorLimits {
+    pub body_limit: usize,
     pub text_limit: usize,
     pub reason_limit: usize,
 }
 
 impl OperatorConfig {
     pub(crate) fn check(&self, group: &mut Group<'_>) -> OperatorLimits {
+        let body_limit = self.body_limit.unwrap_or(DEFAULT_BODY_LIMIT);
+        if body_limit == 0 {
+            group.refuse("body_limit", "at least 1");
+        }
         let text_limit = check_limit(self.text_limit, MAX_TEXT, "text_limit", group);
         let reason_limit = check_limit(self.reason_limit, MAX_REASON, "reason_limit", group);
         OperatorLimits {
+            body_limit,
             text_limit,
             reason_limit,
         }
@@ -452,6 +430,7 @@ struct ExportSettings {
     notifications: ExportEmailSettings,
 }
 
+const DEFAULT_BODY_LIMIT: usize = 100_000;
 const MAX_TEXT: usize = 1024;
 const MAX_REASON: usize = 2048;
 
@@ -464,6 +443,9 @@ pub(crate) async fn list_acts(
     validate_text("--by", by, limits.text_limit)?;
     validate_text("--reason", reason, limits.reason_limit)?;
     let acts = list_operator_acts(database).await?;
+    let recipients =
+        operator_act_recipients(database, &acts.iter().map(|act| act.id).collect::<Vec<_>>())
+            .await?;
     if acts.is_empty() {
         return Ok("No operator acts recorded.".to_owned());
     }
@@ -475,12 +457,16 @@ pub(crate) async fn list_acts(
                 act.id,
                 act.state,
                 act.command,
-                act.account_id,
+                act.account_id
+                    .map_or_else(|| "-".to_owned(), |id| id.to_string()),
                 act.by_name,
                 act.reason,
-                act.proof_one,
-                act.proof_two,
+                act.proof_one.as_deref().unwrap_or("-"),
+                act.proof_two.as_deref().unwrap_or("-"),
             );
+            if let Some(hash) = act.message_hash {
+                line.push_str(&message_audience(act.id, &hash, &recipients));
+            }
             if let Some(org) = act.tenant_id {
                 line.push_str(&format!(" org={org}"));
             }
@@ -807,8 +793,70 @@ fn create_owner_only_file(path: &Path) -> Result<File> {
         .with_context(|| format!("could not create export file {}", path.display()))
 }
 
+fn message_audience(act_id: Uuid, hash: &str, recipients: &[OperatorActRecipientRow]) -> String {
+    let audience: Vec<_> = recipients
+        .iter()
+        .filter(|(id, _, _)| *id == act_id)
+        .map(|(_, account, state)| format!("{account}:{state}"))
+        .collect();
+    format!(
+        " hash={hash} recipients={} recipient_ids=[{}]",
+        audience.len(),
+        audience.join(",")
+    )
+}
+
+async fn finish_owner(
+    deps: FinishDeps<'_>,
+    act: &OperatorAct,
+    (act_id, by, reason): (Uuid, String, String),
+) -> Result<String> {
+    let notice = checked_notice(&deps)?;
+    let finished = finish_org_owner(
+        deps.auth,
+        deps.hooks.org_owner.as_ref(),
+        FinishOrgInput {
+            act_id,
+            by_name: by,
+            reason,
+        },
+    )
+    .await?;
+    let tenant = finished.tenant_id.context("org owner act has no org")?;
+    let (org, recipients, missing) = org_owner_done_recipients(
+        deps.auth,
+        tenant,
+        finished
+            .account_id
+            .context("org owner act has no account")?,
+    )
+    .await?;
+    let mut output = format!("{} state=finished", act_target(&finished));
+    for account in missing {
+        output.push_str(&format!("\nunmailed={account}"));
+    }
+    for recipient in recipients {
+        let text = owner_notice(
+            &org,
+            &act.reason,
+            deps.auth.settings.operator_wait,
+            OwnerNotice::Done,
+            deps.web_base,
+        );
+        if !send_operator_notice(&notice, &recipient.address, &recipient.language, text).await {
+            output.push_str(&format!("\nunmailed={}", recipient.address));
+        }
+    }
+    Ok(output)
+}
+
 fn act_target(act: &OperatorAct) -> String {
-    let mut target = format!("act={} account={}", act.id, act.account_id);
+    let mut target = format!(
+        "act={} account={}",
+        act.id,
+        act.account_id
+            .map_or_else(|| "-".to_owned(), |id| id.to_string())
+    );
     if let Some(org) = act.tenant_id {
         target.push_str(&format!(" org={org}"));
     }

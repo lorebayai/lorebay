@@ -270,6 +270,8 @@ pub enum PersonRequestError {
     Decided,
     #[error("{}", self.message().english())]
     EmptyBatch,
+    #[error("{}", self.message().english())]
+    GoalStateInvalid(Message),
     #[error("The goal proposal changed to version {current}.")]
     GoalVersionChanged { current: i64 },
     #[error("{}", self.message().english())]
@@ -411,6 +413,7 @@ impl PersonRequestError {
                 "knowledge.proposal_out_of_date"
             }
             Self::ProposalChanged { .. } => "knowledge.proposal_changed",
+            Self::GoalStateInvalid(_) => "goal.state_invalid",
             Self::GoalVersionChanged { .. } => "goal.version_changed",
             Self::ProposalStale => "knowledge.proposal_stale",
             Self::Space(error) => error.code(),
@@ -435,6 +438,7 @@ impl PersonRequestError {
             Self::AgentFile(error) => error.message(),
             Self::AlreadyDecided(detail)
             | Self::AlreadyStale(detail)
+            | Self::GoalStateInvalid(detail)
             | Self::HeldChanged(detail)
             | Self::NoApprovalPage(detail)
             | Self::NotDecider(detail)

@@ -35,7 +35,7 @@ use super::request_not_me::{apply_due_void, closing_voids};
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
-use super::stored::require_stored_id;
+use super::stored::{require_stored_id, stored_id};
 use super::task_leases::reconcile_request;
 use super::task_offers::end_lost_keeping;
 use super::time::now_millis;
@@ -463,7 +463,7 @@ pub(super) async fn pass_goal_owner_requests(
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .open_on_goal(
+        .open_goal_owner_requests(
             goal.id,
             stored_time(write.now_millis()?)?.with_timezone(&Utc),
         )
@@ -471,7 +471,9 @@ pub(super) async fn pass_goal_owner_requests(
     let (mut changes, mut assignments, mut records, mut arrivals) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for row in rows.into_iter().filter(|row| {
-        matches!(row.kind.as_str(), "achievement" | "goal_change") && row.waits_on != Some(to)
+        row.waits_on != Some(to)
+            && (matches!(row.kind.as_str(), "achievement" | "goal_change")
+                || owner_fallback_gate(row, goal.owner_person_id))
     }) {
         let assignment = assignment_model(
             row.tenant_id,
@@ -492,6 +494,17 @@ pub(super) async fn pass_goal_owner_requests(
         (assignments, records, arrivals),
     )
     .await
+}
+
+fn owner_fallback_gate(row: &space_person_request::Model, owner: Uuid) -> bool {
+    row.kind == "approval"
+        && row.waits_on == Some(owner)
+        && row
+            .gate
+            .as_ref()
+            .and_then(|gate| gate["person_id"].as_str())
+            .and_then(stored_id)
+            .is_some_and(|person| person != owner)
 }
 
 async fn clear_lost_held_edits(
@@ -841,8 +854,17 @@ fn planned_pass(
     {
         return None;
     }
-    if row.kind == "goal_proposal" || row.kind == "goal_change" {
-        return Some(goal_recipient.or_else(|| {
+    if row.kind == "goal_proposal" || row.kind == "goal_change" || row.gate.is_some() {
+        let recipient = goal_recipient.filter(|id| {
+            *id != person
+                && roster.iter().any(|member| {
+                    member.account_id == *id
+                        && member.space_id == row.space_id.unwrap_or_default()
+                        && member.agent_id.is_none()
+                        && member.role != "viewer"
+                })
+        });
+        return Some(recipient.or_else(|| {
             row.space_id
                 .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
         }));
@@ -896,15 +918,17 @@ pub(crate) async fn preview_passing_requests(
         .await?;
     apply_planned_roster(&mut roster, departing.0, change);
     let mut routing = PreviewRouting::read(transaction, &pending).await?;
-    routing.goal_recipients = goals
-        .iter()
-        .map(|goal| {
-            Ok((
-                require_stored_id(&goal.goal_id)?,
-                require_stored_id(&goal.recipient.id)?,
-            ))
-        })
-        .collect::<Result<_, sea_orm::DbErr>>()?;
+    routing.goal_recipients.extend(
+        goals
+            .iter()
+            .map(|goal| {
+                Ok((
+                    require_stored_id(&goal.goal_id)?,
+                    require_stored_id(&goal.recipient.id)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, sea_orm::DbErr>>()?,
+    );
     let mut counts = SpacePassingCounts::default();
     for row in &pending {
         if let Some(pass) = routing.plan(row, &roster, departing) {
@@ -945,7 +969,6 @@ impl SpacePassingCounts {
 
 struct PreviewRouting {
     goal_recipients: BTreeMap<Uuid, Uuid>,
-    goal_owners: HashMap<Uuid, Uuid>,
     approvals: BTreeMap<Uuid, Vec<space_agent_approval::Model>>,
     rule_requests: HashSet<Uuid>,
 }
@@ -956,8 +979,10 @@ impl PreviewRouting {
         pending: &[space_person_request::Model],
     ) -> anyhow::Result<Self> {
         Ok(Self {
-            goal_recipients: BTreeMap::new(),
-            goal_owners: proposal_goal_owners(transaction, pending).await?,
+            goal_recipients: proposal_goal_owners(transaction, pending)
+                .await?
+                .into_iter()
+                .collect(),
             approvals: join_approvals(transaction, pending.iter()).await?,
             rule_requests: pending_rule_requests(transaction, pending).await?,
         })
@@ -984,12 +1009,8 @@ impl PreviewRouting {
         if returned_offer(
             row,
             pass,
-            row.goal_id.and_then(|id| {
-                self.goal_recipients
-                    .get(&id)
-                    .or_else(|| self.goal_owners.get(&id))
-                    .copied()
-            }),
+            row.goal_id
+                .and_then(|id| self.goal_recipients.get(&id).copied()),
         ) {
             return Some(PlannedHandoff::Withdraw);
         }
@@ -1375,7 +1396,7 @@ async fn proposal_goal_owners(
             matches!(
                 r.kind.as_str(),
                 "goal_proposal" | "goal_change" | "ownership"
-            )
+            ) || r.gate.is_some()
         })
         .filter_map(|r| r.goal_id)
         .collect();
@@ -1411,6 +1432,7 @@ mod tests {
             from_task_deleted: false,
             open_task_id: None,
             goal_id: None,
+            gate: None,
             waits_on: None,
             status: "pending".into(),
             kind: "agent_join".into(),

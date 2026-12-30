@@ -842,6 +842,7 @@ async fn new_result_request(
         from_task_id: Some(task.id),
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,

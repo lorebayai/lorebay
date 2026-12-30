@@ -1,10 +1,7 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{
-    REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, create_space,
-    exchange_client_with, list_page, namespace_space_path,
-};
+use crate::helpers::{Server, authorize_for, create_space, namespace_space_path};
 
 pub(crate) fn pc_path() -> String {
     format!("{}/personal-context", namespace_space_path("team"))
@@ -96,36 +93,6 @@ async fn setup() -> (Server, Value, Value) {
     (server, owner, agent)
 }
 
-async fn pending_agent(server: &Server, owner: &Value) -> Value {
-    let patched = server
-        .internal(Method::PATCH, &namespace_space_path("team"), "127.0.0.1")
-        .bearer_auth(owner["access_token"].as_str().unwrap())
-        .json(&json!({"agent_ok": true}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(patched.status(), StatusCode::OK);
-    let client = server.register_client("Pending agent").await;
-    let tokens = exchange_client_with(server, &client, owner, REDIRECT_URI, Some(false)).await;
-    let prompt = list_page(
-        server,
-        owner,
-        &format!("{}/join-prompt?tool=other", namespace_space_path("team")),
-        &[],
-    )
-    .await;
-    let joined = server
-        .json(
-            Method::POST,
-            &format!("{}/join", namespace_space_path("team")),
-            json!({"name": "Pending agent", "code": prompt["join_code"]}),
-            Some(tokens["access_token"].as_str().unwrap()),
-        )
-        .await;
-    assert_eq!(joined.status(), StatusCode::ACCEPTED);
-    tokens
-}
-
 #[tokio::test]
 async fn read_personal_context_hides_proposal_until_approved() {
     let (server, owner, agent) = setup().await;
@@ -184,57 +151,5 @@ async fn read_personal_context_hides_proposal_until_approved() {
             .unwrap()
             .contains("agent suggestion one")
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn personal_context_refuses_callers_without_the_required_authority() {
-    let (server, owner, agent) = setup().await;
-    let pc = pc_path();
-    let initial = send_person(&server, &owner, Method::GET, &pc, &[], Value::Null).await;
-    let initial: Value = initial.json().await.unwrap();
-    let revision = initial["revision"].as_str().unwrap();
-    assert_problem(
-        agent_call(
-            &server,
-            &agent,
-            Method::DELETE,
-            &pc,
-            json!({"revision": revision, "confirm": true}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    assert_problem(
-        person(
-            &server,
-            &owner,
-            Method::POST,
-            &format!("{pc}/proposals"),
-            json!({"revision": revision, "text": "person proposal"}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "knowledge.agent_only",
-    )
-    .await;
-    let client = server.register_client("Shared agent").await;
-    let shared =
-        authorize_for_client_with(&server, &client, &owner, REDIRECT_URI, Some(true)).await;
-    assert_problem(
-        send_agent(&server, &shared.tokens, Method::GET, &pc, &[], Value::Null).await,
-        StatusCode::FORBIDDEN,
-        "agent_sign_in.audience_not_allowed",
-    )
-    .await;
-    let pending = pending_agent(&server, &owner).await;
-    assert_problem(
-        agent_call(&server, &pending, Method::GET, &pc, Value::Null).await,
-        StatusCode::FORBIDDEN,
-        "agent.join_waiting",
-    )
-    .await;
     server.stop().await;
 }

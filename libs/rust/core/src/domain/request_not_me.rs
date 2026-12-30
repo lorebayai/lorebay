@@ -2404,6 +2404,7 @@ async fn reopen_request(
         .ok_or_else(|| anyhow::anyhow!("Not me holder name is missing"))?;
         apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
     }
+    super::goals::stale_reopened_gate(write, &mut row).await?;
     if row.kind == "question" && row.blocking {
         let finished = row.from_task_deleted
             || match row.from_task_id {

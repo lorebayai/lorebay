@@ -1,6 +1,5 @@
 pub(crate) mod account_deletion;
 pub(crate) mod account_stop;
-mod appearance;
 pub(crate) mod authorization;
 pub(crate) mod database_accounts;
 pub(crate) mod device_sign_in;

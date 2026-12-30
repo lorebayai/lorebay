@@ -325,32 +325,10 @@ pub(super) async fn waiting(
     let mut waits = HashMap::<Uuid, Vec<GoalWaiting>>::new();
     for row in rows {
         let goal = row.goal_id.ok_or(GoalError::NotFound)?;
-        let on = row.waits_on.ok_or(GoalError::NotFound)?;
-        waits.entry(goal).or_default().push(GoalWaiting {
-            request: GoalRequest {
-                id: row.id,
-                key: row
-                    .number
-                    .map(|number| format_key(KeyKind::Request, number))
-                    .unwrap_or_default(),
-            },
-            kind: row.kind.clone(),
-            waits_on: super::words::person(&names, on)?,
-            since: super::words::api_time(row.created_at),
-            needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
-            seen: row.acknowledged_for.map(|at| {
-                message!(
-                    messages,
-                    "goal-block-seen",
-                    by = MessageValue::Time {
-                        at: at.to_utc(),
-                        zone: None,
-                        style: TimeStyle::DateClock
-                    }
-                )
-                .english()
-            }),
-        });
+        waits
+            .entry(goal)
+            .or_default()
+            .push(waiting_row(row, &names)?);
     }
     Ok(waits)
 }
@@ -434,4 +412,36 @@ pub(super) fn word_blocks(
             }),
     );
     health
+}
+
+pub(super) fn waiting_row(
+    row: space_person_request::Model,
+    names: &super::words::Names,
+) -> Result<GoalWaiting, GoalError> {
+    let on = row.waits_on.ok_or(GoalError::NotFound)?;
+    Ok(GoalWaiting {
+        request: GoalRequest {
+            id: row.id,
+            key: row
+                .number
+                .map(|number| format_key(KeyKind::Request, number))
+                .unwrap_or_default(),
+        },
+        kind: row.kind.clone(),
+        waits_on: super::words::person(names, on)?,
+        since: super::words::api_time(row.created_at),
+        needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
+        seen: row.acknowledged_for.map(|at| {
+            message!(
+                messages,
+                "goal-block-seen",
+                by = MessageValue::Time {
+                    at: at.to_utc(),
+                    zone: None,
+                    style: TimeStyle::DateClock
+                }
+            )
+            .english()
+        }),
+    })
 }

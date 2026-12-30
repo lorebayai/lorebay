@@ -650,3 +650,6 @@ notifications-relay-entry-answer =
 notifications-relay-entry-space = This decision was recorded in { $space }.
 
 notifications-request-passed-goal-owner = It was waiting on { $from }, who no longer owns the goal.
+notifications-always-operator-message = Lorebay always sends messages from the server's operator.
+notifications-why-operator-message = You're receiving this email because you have an account with a verified address on this server.
+

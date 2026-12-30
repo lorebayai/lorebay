@@ -1272,6 +1272,7 @@ fn achievement_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: Some(goal.id),
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
