@@ -1,3 +1,4 @@
+use super::relay::relay_not_me;
 use super::*;
 
 use sea_orm::sea_query::{Expr, Query};
@@ -43,10 +44,8 @@ pub async fn relay_copy_say(
             let Some(row) = row.filter(|row| row.voided_at.is_none()) else {
                 return Ok(None);
             };
-            let person = require_stored_id(caller.person_id())?;
-            let states =
-                super::relay::relay_not_me(tx, (tenant, person), from_ref(&row), state.settings())
-                    .await?;
+            let owner = (tenant, row.person_id);
+            let states = relay_not_me(tx, owner, from_ref(&row), state.settings(), None).await?;
             let not_me = states.get(&row.id);
             if not_me.is_some_and(|state| state.state == "voided") {
                 return Ok(None);

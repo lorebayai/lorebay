@@ -275,7 +275,7 @@ export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
     });
 
   // Once shown it stays: a live region reads out only words that go into it later.
-  if (!last) return null;
+  if (!challenge || !last) return null;
   const unseen = isChecking(challenge)
     ? t("web.account.entry.checking")
     : last.retryFailed && t(validation.securityCheck);
@@ -413,7 +413,10 @@ export function AccountProviders({
   if (choices.length === 0) return null;
   return (
     <>
-      <OAuthButtons>
+      <OAuthButtons
+        visibleLimit={2}
+        foldLabel={t("web.account.entry.otherWaysToSignIn")}
+      >
         {choices.map((provider) => {
           const props = {
             type: form ? ("submit" as const) : ("button" as const),
@@ -643,23 +646,13 @@ export function NewAccountNotice({ children }: { children?: ReactNode }) {
   ) : null;
 }
 
-function combineFooter(footer: ReactNode, language: ReactNode) {
-  if (footer == null && language == null) return undefined;
-  return (
-    <>
-      {footer}
-      {language != null && (
-        <div className={styles.languageFooter}>{language}</div>
-      )}
-    </>
-  );
-}
-
 export function AccountAuthPanel({
   title,
   description,
+  align,
   notice,
   noticeBeforeProviders = false,
+  fieldAlert,
   before,
   newAccountNotice,
   offline,
@@ -683,8 +676,11 @@ export function AccountAuthPanel({
 }: {
   title: string;
   description?: ReactNode;
+  align?: "top" | "center";
   notice?: AccountNotice;
   noticeBeforeProviders?: boolean;
+  /** Alert placed directly below the form fields (for example wrong credentials). */
+  fieldAlert?: AccountNotice;
   before?: ReactNode;
   newAccountNotice?: ReactNode;
   offline?: boolean;
@@ -714,8 +710,8 @@ export function AccountAuthPanel({
   const checking = isChecking(challenge) && busy === undefined;
   const needsCheck = challenge !== undefined && showsCheckNotice(challenge);
   const alertFirst = noticeBeforeProviders || needsCheck || !providers;
+  const hasProviders = Boolean(providers);
   const disabled = busy !== undefined || offline || submitDisabled;
-  const combinedFooter = combineFooter(footer, language);
   const alert = (
     <AccountAlert
       notice={challengeNotice(challenge, {
@@ -730,13 +726,19 @@ export function AccountAuthPanel({
   return (
     <AuthPanel
       fullScreen
+      align={align}
       title={title}
       description={description}
-      footer={combinedFooter}
+      footer={footer}
+      bottom={
+        language != null ? (
+          <div className={styles.languageFooter}>{language}</div>
+        ) : undefined
+      }
     >
-      {before}
+      {before && <div className={styles.newAccountNotice}>{before}</div>}
       {alertFirst && alert}
-      <NewAccountNotice>{newAccountNotice}</NewAccountNotice>
+      {hasProviders && <NewAccountNotice>{newAccountNotice}</NewAccountNotice>}
       {providers}
       {!alertFirst && alert}
       {onSubmit && (
@@ -753,8 +755,12 @@ export function AccountAuthPanel({
             checksEmailLink={checksEmailLink}
           >
             {children}
+            {fieldAlert && <AccountAlert notice={fieldAlert} />}
             <ChallengeStatus challenge={challenge} />
           </AccountForm>
+          {!hasProviders && (
+            <NewAccountNotice>{newAccountNotice}</NewAccountNotice>
+          )}
           <Button
             id={submitId}
             size="lg"
@@ -771,6 +777,9 @@ export function AccountAuthPanel({
           </Button>
         </>
       )}
+      {!onSubmit && !hasProviders && (
+        <NewAccountNotice>{newAccountNotice}</NewAccountNotice>
+      )}
       {alternative && <div className={styles.alternatives}>{alternative}</div>}
     </AuthPanel>
   );
@@ -782,14 +791,18 @@ export function AccountFocused({
   ...props
 }: Omit<ComponentProps<typeof FocusedPage>, "brand" | "fullScreen">) {
   const language = useContext(LanguageSlotContext);
-  const combinedFooter = combineFooter(footer, language);
   return (
     <FocusedPage
       {...props}
       fullScreen
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       title={<h1>{title}</h1>}
-      footer={combinedFooter}
+      footer={footer}
+      bottom={
+        language != null ? (
+          <div className={styles.languageFooter}>{language}</div>
+        ) : undefined
+      }
     />
   );
 }

@@ -4,6 +4,7 @@ import { useFormats } from "@lorebay/ui/format";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { matchesFoldedText } from "@lorebay/ui/format";
+import { personLabel } from "@lorebay/ui/person-label";
 import { useTranslations } from "#translator";
 import {
   Menu,
@@ -343,17 +344,21 @@ const taskSorts = (t: Translate) => [
 function PresetMenu({
   phone,
   value,
+  hideCanceled,
   onValue,
 }: {
   phone: boolean;
   value: string | undefined;
+  hideCanceled: boolean;
   onValue: (group: TaskGroup | undefined) => void;
 }) {
   const t = useTranslations();
   const presets = [
     { value: "active", label: t("web.tasks.list.active") },
     { value: "done", label: groupLabel(t, "done") },
-    { value: "canceled", label: groupLabel(t, "canceled") },
+    ...(hideCanceled
+      ? []
+      : [{ value: "canceled", label: groupLabel(t, "canceled") }]),
   ];
   return (
     <Menu presentation={phone ? "sheet" : "popover"}>
@@ -402,7 +407,7 @@ function filterValue(task: Task, key: FilterKey) {
     case "agent":
       return task.agentId ?? taskActorKey(task);
     case "sponsor":
-      return task.sponsor;
+      return task.sponsorId ?? task.sponsor;
     case "goal":
       return task.goal ?? task.goalLabel ?? "unfiled";
     case "review":
@@ -437,6 +442,11 @@ function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
   switch (key) {
     case "agent":
       return task.agent;
+    case "sponsor":
+      return personLabel(t, {
+        name: task.sponsor,
+        former: task.sponsorFormer,
+      });
     case "goal":
       return (
         task.goalLabel ??
@@ -1135,6 +1145,7 @@ function ScopedTasksList(props: TasksListViewProps) {
             <PresetMenu
               phone={phone}
               value={group ? presetHeld : "active"}
+              hideCanceled={Boolean(served)}
               onValue={setPreset}
             />
           )}

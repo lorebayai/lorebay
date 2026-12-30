@@ -585,6 +585,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RevokeExports
         | WriteOperation::FinishTask
         | WriteOperation::LinkFile
+        | WriteOperation::ReportFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen

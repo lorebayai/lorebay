@@ -1,10 +1,12 @@
 use std::collections::{BTreeSet, HashMap};
 
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ConnectionTrait, DbErr};
 use uuid::Uuid;
 
 use super::people::people_names;
 use super::stored::stored_id;
+use crate::messages;
 use crate::repository::MemberRepository;
 use crate::{ActorChannel, Caller};
 
@@ -13,6 +15,20 @@ pub fn qualified_agent_name(agent: &str, person: Option<&str>) -> String {
     match person {
         Some(person) => format!("{person}'s {agent}"),
         None => agent.to_owned(),
+    }
+}
+
+/// Formats a person's display name, marking a former organization member from the catalog.
+pub(in crate::domain) fn former_person_name(name: &str, former: bool) -> String {
+    if former {
+        message!(
+            messages,
+            "core-feed-former-member",
+            name = MessageValue::Text(name.to_owned())
+        )
+        .english()
+    } else {
+        name.to_owned()
     }
 }
 

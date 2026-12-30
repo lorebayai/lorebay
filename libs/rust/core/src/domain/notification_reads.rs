@@ -21,10 +21,13 @@ use uuid::Uuid;
 use self::NotificationObjectKind::RelayDecision;
 use self::NotificationReadDecision::{Denied, Ready};
 use super::InboxRecords;
+use super::agent_file_stores::file_scopes;
+use super::agent_files::file_display_name;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
 use super::proposal_notices::{ProposalSource, ProposalWords, load_proposal_words};
+use super::short_links::{LinkKind, short_link};
 use super::space_access::{SpaceAccessError, check_caller_namespace};
 use super::stored::require_stored_id;
 use crate::entity::{
@@ -79,9 +82,10 @@ pub struct InboxScope {
 }
 
 /// One space openable by the reader in the Inbox's namespace.
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, utoipa::ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct InboxSpace {
+    #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub name: String,
     pub slug: String,
@@ -245,6 +249,7 @@ pub async fn read_authorized_inbox_record(
 ) -> Result<Option<InboxRecordFact>, DbErr> {
     match target.kind.as_str() {
         "goal" => read_inbox_goal(connection, settings, scope, target).await,
+        "file" => read_inbox_file(connection, settings, scope, target).await,
         "knowledge" => read_inbox_knowledge(connection, settings, scope, target).await,
         "request" => read_inbox_request(connection, settings, scope, target).await,
         "task" => {
@@ -327,6 +332,25 @@ pub async fn notification_names_in(
     names.extend(fetch!(c, sp, ids, Id, [Id, Name], NameRow));
     names.extend(fetch!(c, st, ids, Id, [Id, Name], NameRow));
     names.extend(fetch!(c, sgoal, ids, Id, [Id, Title], NameRow));
+    for chunk in ids.chunks(READ_BATCH) {
+        let rows: Vec<FileNameRow> = saf::Entity::find()
+            .select_only()
+            .columns([
+                saf::Column::Id,
+                saf::Column::FileName,
+                saf::Column::LinkTitle,
+                saf::Column::LinkAddress,
+            ])
+            .filter(saf::Column::Id.is_in(chunk.iter().copied()))
+            .into_tuple()
+            .all(c)
+            .await?;
+        for (id, file_name, link_title, link_address) in rows {
+            if let Some(name) = file_name.or(link_title).or(link_address) {
+                names.insert(id, name);
+            }
+        }
+    }
     Ok(names)
 }
 
@@ -351,6 +375,7 @@ const MEMBER_ACTIVE_STATE: &str = "active";
 pub(super) const READ_BATCH: usize = 500;
 pub(super) const TOMBSTONE_BATCH: usize = READ_BATCH / 2;
 
+type FileNameRow = (Uuid, Option<String>, Option<String>, Option<String>);
 type GoalObjectRow = (Uuid, Uuid, Uuid, String, String);
 type IdPair = (Uuid, Uuid);
 type IdTriple = (Uuid, Uuid, Uuid);
@@ -835,6 +860,64 @@ async fn read_inbox_task(
         title: Some(title.into()),
         key,
     }))
+}
+
+async fn read_inbox_file(
+    c: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let row = saf::Entity::find_by_id(target.id).one(c).await?;
+    let Some(file) = row else {
+        return missing_file_fact(c, target).await;
+    };
+    let Some(space) = visible_space(scope, file.tenant_id, file.space_id) else {
+        return Ok(target.key.clone().map(key_only_fact));
+    };
+    let key = format_key(KeyKind::File, file.number);
+    let scopes = file_scopes(file.tenant_id, &file);
+    let tombstones = covering_tombstones(c, &scopes)
+        .await
+        .map_err(tombstone_read_error)?;
+    if !tombstones.is_empty() {
+        return Ok(Some(if tombstones.iter().any(|row| row.cause == Erasure) {
+            erased_fact("file", key)
+        } else {
+            removed_fact("file", key, "Removed".into())
+        }));
+    }
+    Ok(Some(InboxRecordFact {
+        short_link: short_link(settings, LinkKind::File, &file.link_token),
+        id: Some(file.id.to_string()),
+        kind: Some("file".into()),
+        read_command: Some(read_command(
+            "file",
+            &key,
+            &scope.namespace.slug,
+            &space.slug,
+        )),
+        state: file.link_address.as_ref().map(|_| "Link".into()),
+        title: Some(file_display_name(&file)),
+        key,
+    }))
+}
+
+async fn missing_file_fact(
+    c: &impl ConnectionTrait,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let Some(key) = target.key.clone() else {
+        return Ok(None);
+    };
+    let scope = [Scope::builder().kind(File).id(target.id).build()];
+    let tombstones = covering_tombstones(c, &scope)
+        .await
+        .map_err(tombstone_read_error)?;
+    if tombstones.iter().any(|row| row.cause == Erasure) {
+        return Ok(Some(erased_fact("file", key)));
+    }
+    Ok(Some(removed_fact("file", key, "Removed".into())))
 }
 
 async fn read_inbox_knowledge(

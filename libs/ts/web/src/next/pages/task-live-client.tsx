@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
+import { Notice } from "@lorebay/ui/notice";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -26,6 +27,7 @@ import { useForgetOnLeave } from "../../shell/kept-draft";
 import { refreshPage, useAppNavigate } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 import {
+  allowedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
@@ -36,6 +38,7 @@ import {
 } from "../../views/spaces/outlines/task-live-view/task-live-view";
 import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/model";
 import { useTaskRequestDrafts } from "../../views/spaces/tasks/task-page/use-task";
+import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { saveLiveViewChoiceAction } from "../actions/view-choice";
 import { CurrentLiveView } from "../layouts/current-namespace";
 import { spaceFileHref } from "./files-data";
@@ -330,7 +333,33 @@ export function TaskLiveClient({
   const permissions = scene.navigation.permissions;
   const canAct =
     (permissions?.has("write_content") ?? false) && canActInSpace(space);
-  const task = liveTask(detail, index);
+  const task = useMemo(() => liveTask(detail, index), [detail, index]);
+  const sponsorQuestion = useTaskSponsorQuestion(
+    phone,
+    { namespace: namespaceId, space: scene.spaceId },
+    canAct ? reader : undefined,
+    (id) => (id === task.task_id ? task : undefined),
+  );
+  const shortLink = allowedRouteHref(
+    webBase,
+    scene.navigation,
+    task.short_link ?? undefined,
+    "task_link",
+    { spaceId: scene.spaceId },
+  );
+  const quietPrompt = canAct
+    ? sponsorQuestion.prompt(task, shortLink)
+    : undefined;
+  const askSponsor =
+    canAct && sponsorQuestion.canAsk(task)
+      ? {
+          label: sponsorQuestion.askLabel(task),
+          receipt: sponsorQuestion.receiptFor(task.task_id),
+          onClick: (trigger: HTMLElement) => {
+            sponsorQuestion.openAsk(task, trigger);
+          },
+        }
+      : undefined;
   const waits = index?.header?.waits ?? [];
   const answerable = waits.filter((entry) => !isReview(entry));
   const own = answerable.filter(({ waits_on }) => waits_on?.id === reader);
@@ -397,13 +426,27 @@ export function TaskLiveClient({
         )
         .map(({ id }) => id)
     : [];
+  const openDeclineIds = canAct
+    ? own
+        .filter(
+          (entry) =>
+            entry.kind === "approval" &&
+            entry.status === "pending" &&
+            entry.decisions.some(
+              ({ operation }) => operation === "decline_request",
+            ),
+        )
+        .map(({ id }) => id)
+    : [];
   useForgetOnLeave(
     Object.entries(requestDrafts[0]).flatMap(([id, draft]) =>
       draft.text.trim() &&
-      (draft.kind === "answer" || draft.wasReadOnly) &&
+      (draft.kind === "answer" ||
+        draft.wasReadOnly ||
+        !openDeclineIds.includes(id)) &&
       !(draft.kind === "answer"
         ? openAnswerIds.includes(id) || decision.lostReplies.has(id)
-        : waits.some(({ id: waitId }) => waitId === id))
+        : openDeclineIds.includes(id))
         ? [id]
         : [],
     ),
@@ -621,6 +664,7 @@ export function TaskLiveClient({
         answerNote={decision.answerNote}
         lostReplies={decision.lostReplies}
         openRequestIds={openAnswerIds}
+        openDeclineIds={openDeclineIds}
         requestPager={
           position >= 0 && own.length > 1
             ? {
@@ -672,6 +716,15 @@ export function TaskLiveClient({
         }
         answers={answers}
         linkQuery={chapterQuery}
+        quietPrompt={quietPrompt}
+        askSponsor={askSponsor}
+        spaceBanner={
+          sponsorQuestion.receipt && (
+            <Notice tone="success" role="status">
+              {sponsorQuestion.receipt}
+            </Notice>
+          )
+        }
         pause={
           session && {
             paused: snapshot?.paused ?? false,
@@ -746,6 +799,7 @@ export function TaskLiveClient({
         onSuggest={noop}
         onWithdraw={noop}
       />
+      {sponsorQuestion.dialog}
       {recordPin.toaster}
     </>
   );

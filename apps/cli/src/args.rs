@@ -1059,12 +1059,18 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         changes: KnowledgeEdits,
     },
-    /// Erase an entry and every version for good, as the space's Owner.
+    /// Erase an entry or a decided proposal's text for good, as the space's Owner.
     Erase {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
-        entry: String,
+        #[arg(
+            required_unless_present = "proposal",
+            conflicts_with = "proposal",
+            help = "Entry path, key, ID, text reference, address or short link"
+        )]
+        entry: Option<String>,
+        #[arg(long, help = "Decided proposal ID or request reference")]
+        proposal: Option<String>,
         #[arg(long, help = "Entry's exact name")]
         name: Option<String>,
         #[arg(long, help = "Erase without prompting")]
@@ -1476,7 +1482,7 @@ pub(crate) enum PersonRequestCommand {
         )]
         rationale: Option<String>,
     },
-    /// List one page of what waits on you, or of one space's requests.
+    /// List what waits on you, a space's requests, or decisions agents recorded in your name.
     List {
         #[arg(long, help = "List this space's requests instead")]
         space: Option<String>,
@@ -1493,6 +1499,14 @@ pub(crate) enum PersonRequestCommand {
             help = "Find a space's requests of any kind by their own words (question, approval, result, checks or proposal; not task/goal titles or join requests)"
         )]
         keyword: Option<String>,
+        #[arg(long, conflicts_with_all = ["status", "keyword"], help = "List decisions agents recorded in your name")]
+        relayed: bool,
+        #[arg(
+            long,
+            requires = "relayed",
+            help = "Filter by relaying agent name or ID"
+        )]
+        agent: Option<String>,
         #[command(flatten)]
         page: Page,
     },

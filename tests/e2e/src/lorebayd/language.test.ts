@@ -6,14 +6,20 @@ import { personAt } from "../flows";
 import { SignInPage } from "../pages/sign-in";
 import { loginOf } from "../target";
 
-async function chooseLanguage(page: Page, choice: "" | "qaa") {
+async function chooseLanguage(
+  page: Page,
+  choice: "" | "qaa",
+  clickSave = true,
+) {
   const language = page.getByRole("combobox", {
     name: "Language",
     exact: true,
   });
   await expect(language).toBeVisible();
   await language.selectOption(choice);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  if (clickSave) {
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+  }
 }
 
 async function chooseLanguageMenu(page: Page, choice: "" | "qaa") {
@@ -84,7 +90,7 @@ test("web/settings/language: Redraw another tab and keep its Profile draft", asy
   await name.fill(draft);
 
   await page.goto(at(web, "settings/appearance").href);
-  await chooseLanguage(page, "qaa");
+  await chooseLanguage(page, "qaa", false);
   await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
   await expect(profile.locator("html")).toHaveAttribute("lang", "qaa");
   await expect(

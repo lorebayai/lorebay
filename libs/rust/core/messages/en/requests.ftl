@@ -172,6 +172,7 @@ request-decision-outcome = { $decision ->
 }
 request-invalid-body-empty-batch = Provide at least one proposal.
 request-invalid-query-request-filter = Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes.
+request-relayed-ambiguous-agent = More than one agent has this name. Use the agent ID.
 request-not-decider =
     .title = Request waits on someone else
 request-not-decider-waits = This request waits on { $decider }; { $decider } decides it from the request in Lorebay.
@@ -205,6 +206,11 @@ request-leave-agent-preview = Agent { $name } leaves: { $goals } goals released,
 request-leave-label-requests = Open requests
 request-leave-requests-pass = { $count } pass to { $name } (@{ $username }).
 request-leave-requests-named = Pass to { $name } (@{ $username }).
+request-leave-label-withdrawn = Requests withdrawn
+request-leave-requests-withdrawn = { $count ->
+    [one] { $count } request withdrawn.
+   *[other] { $count } requests withdrawn.
+}
 request-leave-preview-changed = What leaving { $space } does changed, so nothing was recorded. Decline this request and ask your agent for a fresh one to review.
 request-relay-not-allowed =
     .title = Relay not allowed

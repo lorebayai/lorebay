@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { personLabel } from "@lorebay/ui/person-label";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
@@ -8,7 +9,7 @@ import {
   listTaskOutcomes,
   listTasks,
   readTask,
-  type TaskSummary,
+  type WebTaskSummary,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -58,7 +59,7 @@ async function readUnopened(
   const listed = new Map(items.map((task) => [task.task_id, task]));
   // Only the server can apply a filter to a task the list didn't give.
   const filtered = Object.values({ ...query, group: undefined }).some(Boolean);
-  const unopened: TaskSummary[] = [];
+  const unopened: WebTaskSummary[] = [];
   let cursor: string | undefined;
   // New for you also lists tasks of other groups, so one page may not hold a full page of Done ones.
   do {
@@ -73,8 +74,9 @@ async function readUnopened(
     const tasks = await Promise.all(
       (finished?.items ?? []).map(async ({ record_id }) => {
         if (!record_id) return undefined;
-        const task: TaskSummary | undefined =
-          listed.get(record_id) ??
+        const listedTask = listed.get(record_id);
+        const task =
+          listedTask ??
           (filtered
             ? undefined
             : await call(readTask, {
@@ -82,9 +84,9 @@ async function readUnopened(
                 space: spaceId,
                 task: record_id,
               }).catch(skip));
-        return task?.group === "done" || task?.group === null
-          ? task
-          : undefined;
+        if (task?.group === "done") return { ...task, group: "done" as const };
+        if (task?.group === null) return { ...task, group: null };
+        return undefined;
       }),
     );
     unopened.push(...tasks.filter((task) => task !== undefined));
@@ -110,8 +112,14 @@ async function readChosenPerson(
   address: string,
 ) {
   if (!value) return undefined;
+  const t = await getTranslations();
   const [row] = items;
-  if (row) return { value: row.person_id, label: row.person };
+  if (row) {
+    return {
+      value: row.person_id,
+      label: personLabel(t, { name: row.person, former: row.person_former }),
+    };
+  }
   // An old address holds a username, which reads well as it is.
   if (!idShaped.test(value)) return { value, label: value };
   const label = canonicalId.test(value)
@@ -121,13 +129,20 @@ async function readChosenPerson(
         former: true,
         limit: 1,
       })
-        .then((people) => people.items[0]?.name)
+        .then((people) => {
+          const person = people.items[0];
+          return person
+            ? personLabel(t, {
+                name: person.name,
+                former: person.removed_at !== null,
+              })
+            : undefined;
+        })
         .catch((error: unknown) => {
           endSessionOnRefusal(error, address);
           return undefined;
         })
     : undefined;
-  const t = await getTranslations();
   return { value, label: label ?? t("web.tasks.listFilters.unknownPerson") };
 }
 

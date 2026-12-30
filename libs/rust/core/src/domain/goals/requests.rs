@@ -132,7 +132,7 @@ pub(in crate::domain) async fn reopen(
         .build()
         .update(row.into_active_model().reset_all())
         .await?;
-    super::pursuit::refresh_reopened_many(write, &[goal.id]).await?;
+    super::pursuit::refresh_goals(write, &[goal.id]).await?;
     tell_pursuer(write, &goal, id, &actor.to_string())
         .await
         .map_err(anyhow::Error::from)?;

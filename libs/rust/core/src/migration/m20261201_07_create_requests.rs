@@ -27,7 +27,7 @@ const RELAY_OPERATIONS: [&str; 16] = [
     "not_yet_goal",
 ];
 
-const ARRIVAL_KINDS: [&str; 22] = [
+const ARRIVAL_KINDS: [&str; 23] = [
     "handoff",
     "answer",
     "cancellation",
@@ -50,6 +50,7 @@ const ARRIVAL_KINDS: [&str; 22] = [
     "not_in_plan",
     "withdrawal",
     "not_me",
+    "link_reported",
 ];
 
 #[derive(DeriveMigrationName)]
@@ -500,6 +501,35 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
             knowledge_proposal_state(),
         ));
     knowledge_proposal_held_edit_checks(table);
+    knowledge_proposal_erasure_checks(table);
+}
+
+fn knowledge_proposal_erasure_checks(table: &mut TableCreateStatement) {
+    use SpaceKnowledgeProposal as P;
+    table
+        .col(uuid_null(P::ErasedBy))
+        .col(timestamp_with_time_zone_null(P::ErasedAt));
+    table.check((
+        "space_knowledge_proposal_erasure_check",
+        Cond::any()
+            .add(
+                Cond::all()
+                    .add(Expr::col(P::ErasedBy).is_null())
+                    .add(Expr::col(P::ErasedAt).is_null()),
+            )
+            .add(
+                Cond::all()
+                    .add(Expr::col(P::ErasedBy).is_not_null())
+                    .add(Expr::col(P::ErasedAt).is_not_null())
+                    .add(Expr::col(P::Rationale).is_null())
+                    .add(Expr::col(P::NewPath).is_null())
+                    .add(Expr::col(P::NewDisplayName).is_null())
+                    .add(Expr::col(P::NewSummary).is_null())
+                    .add(Expr::col(P::NewContent).is_null())
+                    .add(Expr::col(P::NewRule).is_null())
+                    .add(Expr::col(P::ClearDisplayName).eq(false)),
+            ),
+    ));
 }
 
 fn knowledge_proposal_text_checks(table: &mut TableCreateStatement) {
@@ -647,6 +677,7 @@ fn knowledge_proposal_person_foreign_keys(table: &mut TableCreateStatement) {
 
 fn knowledge_proposal_action() -> Condition {
     Cond::any()
+        .add(Expr::col(SpaceKnowledgeProposal::ErasedAt).is_not_null())
         .add(
             Cond::all()
                 .add(Expr::col(SpaceKnowledgeProposal::Action).eq("create"))
@@ -1995,6 +2026,18 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
             "space_request_relay_tenant_request_void_idx",
             Relay::Table,
             [Relay::TenantId, Relay::RequestId, Relay::VoidedAt],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_request_relay_tenant_person_created_idx",
+            Relay::Table,
+            [
+                Relay::TenantId,
+                Relay::PersonId,
+                Relay::CreatedAt,
+                Relay::Id,
+            ],
         ))
         .await
 }

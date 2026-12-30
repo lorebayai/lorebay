@@ -1,3 +1,4 @@
+use crate::repository::unique_uuids;
 use lorebay_http::{ApiTime, KeyedWrite, find_outcome};
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -42,7 +43,9 @@ use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_context,
     shared_relay_refusal,
 };
-use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
+use super::request_routing::{
+    caller_error, lock_caller_account, lock_caller_for_people_change, lock_request_space,
+};
 use super::short_links::request_short_link;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
@@ -70,10 +73,10 @@ use crate::repository::{
     ResolvedPick, SpaceRepository, TaskRepository,
 };
 use crate::{
-    ActorChannel, CallContext, CallTarget, Caller, CallerError, HOLDER_ACCOUNT_ID, HostRequestKind,
-    HostTarget, KindDecider, KindDecisionAsk, KindOperation, LibraryState, OperationHandle, Refs,
-    Refusal, SpaceEntry, TargetKind, TextSanitizer, Write, WriteAsk, WriteOperation,
-    space_of_target,
+    ActorChannel, CallContext, CallTarget, Caller, CallerError, FreshAction, FreshAsk, FreshNeed,
+    HOLDER_ACCOUNT_ID, HostRequestKind, HostTarget, KindDecider, KindDecisionAsk, KindOperation,
+    LibraryState, OperationHandle, Refs, Refusal, SpaceEntry, TargetKind, TextSanitizer, Write,
+    WriteAsk, WriteOperation, space_of_target,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -878,15 +881,16 @@ pub async fn record_request_pickup(
     )
     .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-    let before_status = row.status.clone();
     let settled = settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
-    super::goals::refresh_if_reopened(write, &before_status, &row).await?;
     // A settled Not me already reconciled the task; an unsettled pickup has no task operation.
     if settled
         .as_ref()
         .is_some_and(|hold| hold.kind == "pick" && hold.state == "settled")
     {
         super::task_leases::reconcile_request(write, &row).await?;
+    }
+    if settled.is_some() {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     save_pickup(write, caller, &mut row, now).await
 }
@@ -1881,21 +1885,9 @@ pub(super) async fn lock_request_with(
         .read(space, ItemRef::parse(KeyKind::Request, request))
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    // Settling a held Not me on an Achievement writes the goal, whose lock precedes task and request.
+    lock_request_goals_and_task(write, &discovered).await?;
     if let Some(goal) = discovered.goal_id {
-        GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_ids(&[goal])
-            .await?;
         super::goals::hold_after_close(write, &[goal]).await?;
-    }
-    if let Some(task) = discovered.from_task_id {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id(&task.to_string())
-            .await?;
     }
     KnowledgeRepository::builder()
         .connection(write.transaction())
@@ -1907,7 +1899,8 @@ pub(super) async fn lock_request_with(
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if row.from_task_id != discovered.from_task_id || row.goal_id != discovered.goal_id {
-        return Err(PersonRequestError::NotFound);
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
     }
     Ok(row)
 }
@@ -1925,19 +1918,14 @@ pub(super) async fn lock_request_in_tenant(
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     let locked_spaces = lock_attached_join_spaces(write, &discovered).await?;
-    if let Some(task) = discovered.from_task_id {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id(&task.to_string())
-            .await?;
-    }
+    lock_request_goals_and_task(write, &discovered).await?;
     let row = repo
         .locked_in_tenant(tenant, &discovered.id.to_string())
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if row.from_task_id != discovered.from_task_id {
-        return Err(PersonRequestError::NotFound);
+    if row.from_task_id != discovered.from_task_id || row.goal_id != discovered.goal_id {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
     }
     recheck_attached_join_spaces(write, &row, &locked_spaces).await?;
     Ok(row)
@@ -2031,6 +2019,17 @@ pub(super) async fn lock_decision_target(
         && let Some((row, role)) = control_operations::lock_for_click(write, caller, target).await?
     {
         return Ok((row, role));
+    }
+    // Fresh sign-in locks the account; take it before tenant, member, and request locks to avoid deadlocks with account deletion.
+    if operation == WriteOperation::ApproveRequest
+        && !caller.is_agent()
+        && control_operations::observe(write.transaction(), caller, target)
+            .await?
+            .is_some_and(|row| row.host_kind.is_some())
+    {
+        lock_caller_account(write, caller)
+            .await
+            .map_err(unknown_request)?;
     }
     match target {
         PersonRequestTarget::Space { space, request } => {
@@ -2155,6 +2154,7 @@ async fn decide(
     let call = (operation, &mut input);
     let (relay, removed) = Box::pin(decision_words(write, caller, &row, call)).await?;
     let repeated = boxed(|| check_state(write, caller, &row, operation, &input)).await?;
+    let health_changed = hold.is_some() || !repeated;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
         check_version(write, &row, input.version).await?;
@@ -2168,6 +2168,9 @@ async fn decide(
         .await?;
     } else {
         write.finish_without_record();
+    }
+    if health_changed {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     decided_response(write, caller, &row, removed).await
 }
@@ -2783,6 +2786,7 @@ async fn resolve_immediate(
         return Ok(());
     }
     let decider = kind_decider(caller)?;
+    host_fresh_sign_in(write, caller, row, &decider, (operation, &input)).await?;
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
     }
@@ -3619,6 +3623,54 @@ fn host_ask<'a>(
     }
 }
 
+async fn host_fresh_sign_in(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    decider: &KindDecider,
+    decision: (WriteOperation, &RequestAnswer),
+) -> Result<(), PersonRequestError> {
+    if decision.0 != WriteOperation::ApproveRequest {
+        return Ok(());
+    }
+    let Some(kind) = host_kind(write.state(), row)? else {
+        return Ok(());
+    };
+    let target = host_target(row)?;
+    let Some(fresh) = kind
+        .approval_fresh_sign_in(
+            write.transaction(),
+            &host_ask(row, decider, decision, target.as_ref()),
+        )
+        .await?
+    else {
+        return Ok(());
+    };
+    let Some(keyed) = write.keyed_write() else {
+        return Err(invalid(
+            "Idempotency-Key",
+            message!(messages, "core-export-idempotency-key-required"),
+        ));
+    };
+    write
+        .state()
+        .require_fresh_sign_in(
+            write.transaction(),
+            caller,
+            FreshAsk {
+                need: FreshNeed::Write(keyed),
+                action: FreshAction {
+                    operation: "approve_request",
+                    step: fresh.step,
+                    target: &fresh.target,
+                },
+            },
+        )
+        .await
+        .map_err(caller_error)?;
+    Ok(())
+}
+
 async fn host_check(
     write: &Write<'_>,
     row: &space_person_request::Model,
@@ -3733,6 +3785,40 @@ async fn settle_org_joins(
                     ("recipients".into(), serde_json::json!(recipients)),
                 ]),
             );
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn lock_request_goals_and_task(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let tx = write.transaction();
+    let tasks = TaskRepository::builder().connection(tx).build();
+    let observed = match row.from_task_id {
+        Some(id) => tasks.by_id(&id.to_string()).await?,
+        None => None,
+    };
+    let ids = unique_uuids(
+        &row.goal_id
+            .into_iter()
+            .chain(observed.as_ref().and_then(|t| t.goal_id))
+            .collect::<Vec<_>>(),
+    );
+    GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_ids(&ids)
+        .await?;
+    if let Some(observed) = observed {
+        let task = tasks
+            .lock_by_id(&observed.id.to_string())
+            .await?
+            .ok_or(PersonRequestError::NotFound)?;
+        if task.goal_id != observed.goal_id {
+            write.mark_stale_plan();
+            return Err(PersonRequestError::StalePlan);
         }
     }
     Ok(())

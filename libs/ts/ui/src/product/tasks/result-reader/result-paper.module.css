@@ -23,7 +23,7 @@
 }
 
 .paper[data-continuous] .page {
-  padding: var(--space-xs) 14px var(--space-lg);
+  padding: var(--space-xs) 0 var(--space-lg);
 }
 
 .page + .page {
@@ -33,7 +33,7 @@
 
 .block {
   position: relative;
-  max-inline-size: 34rem;
+  max-inline-size: none;
   scroll-margin-block-start: var(--space-md);
 }
 
@@ -342,7 +342,7 @@
 }
 
 .paper[data-notes] .block {
-  max-inline-size: 40rem;
+  max-inline-size: none;
 }
 
 /* A numbered mark ties the passage to its ask once the notes sit in the margin. */

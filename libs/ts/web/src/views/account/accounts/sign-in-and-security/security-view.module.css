@@ -11,12 +11,6 @@
   gap: var(--space-lg);
 }
 
-.flatTray.flatTray {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
 .section {
   min-inline-size: 0;
 }
@@ -24,6 +18,19 @@
 /* A focus target for the #sessions and #two-step anchors; the ring belongs to the controls inside. */
 .section:focus {
   outline: none;
+}
+
+.section + .group,
+.group + .section {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.requiredNote {
+  margin: 0;
+  padding-block: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-wrap: pretty;
 }
 
 .browserFacts,
@@ -38,6 +45,31 @@
   color: var(--color-on-surface);
   font: inherit;
   font-weight: 600;
+}
+
+.onState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.onDot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-dot-success);
+}
+
+.sessionDetailsTrigger.sessionDetailsTrigger {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.sessionExactTime {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .codeField label,
@@ -63,7 +95,7 @@
   justify-items: start;
   gap: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  padding-block-start: var(--space-sm);
+  padding-block: var(--space-sm) var(--space-md);
   text-align: start;
 }
 
@@ -112,11 +144,34 @@
   gap: var(--space-sm);
 }
 
+.setupDialog[data-presentation="dialog"] {
+  inline-size: min(460px, 100%);
+}
+
 .setupGrid {
   display: grid;
-  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-lg);
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--space-md);
+}
+
+.setupGrid .scan {
+  justify-items: center;
+  text-align: center;
+}
+
+.setupGrid .manualRow {
+  justify-content: center;
+}
+
+.setupGrid .qrTrigger {
+  margin-inline: auto;
+}
+
+.setupGrid .codeField {
+  inline-size: 100%;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-sm);
 }
 
 /* A touch screen can't scan its own QR code, and without script Copy can't copy the key. */
@@ -168,7 +223,7 @@
   font: var(--type-body-lg);
 }
 
-.methodRow[data-phone][data-variant="sign-in"]
+.methodRow[data-phone][data-variant="sign-in"]:not([data-interactive])
   [data-slot="settings-row-content"] {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
@@ -178,34 +233,14 @@
   padding-inline-end: 0;
 }
 
-.methodRow[data-phone][data-variant="sign-in"][data-has-action]
-  [data-slot="settings-row-content"] {
-  grid-template-areas:
-    "label"
-    "value"
-    "action";
-}
-
-.methodRow[data-phone][data-variant="sign-in"][data-has-reason]
+.methodRow[data-phone][data-variant="sign-in"][data-has-reason]:not(
+    [data-interactive]
+  )
   [data-slot="settings-row-content"] {
   grid-template-areas:
     "label"
     "value"
     "reason";
-}
-
-.methodRow[data-phone][data-variant="sign-in"]
-  [data-slot="settings-row-action"] {
-  justify-content: flex-start;
-  max-inline-size: 100%;
-  margin-block-start: var(--space-3xs);
-}
-
-.methodRow[data-phone][data-variant="sign-in"]
-  [data-slot="settings-row-action"]
-  > [data-variant="ghost"] {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
-  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 .unlinkAddress {
@@ -237,18 +272,6 @@
 .recoveryLead {
   margin: 0;
   text-align: center;
-}
-
-@container (width < 30rem) {
-  .setupGrid {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-  }
-
-  .setupGrid .codeField {
-    border-block-start: var(--space-border) solid var(--color-outline-subtle);
-    padding-block-start: var(--space-sm);
-  }
 }
 
 @media (width <= 640px), (pointer: coarse) and (height <= 500px) {

@@ -63,6 +63,7 @@
     "useSuggestion": "Use <suggestion></suggestion>",
     "openingProvider": "Opening {name}…",
     "continueWithProvider": "Continue with <name></name>",
+    "otherWaysToSignIn": "Other ways to sign in",
     "or": "or",
     "continueLink": "Continue"
   },
@@ -107,7 +108,7 @@
     "lostPhone": "You have no backup codes left.",
     "backupCodesTitle": "Save your backup codes",
     "backupCodesSaved": "I saved them",
-    "backupCodesLead": "Each code signs you in once if you lose your phone. You’ll only see these codes now.",
+    "backupCodesLead": "Each works once. You only see them now.",
     "setupTitle": "Set up a new authenticator",
     "setupSubmit": "Set up authenticator",
     "setupLead": "You signed in with a backup code. Set up your authenticator app again to continue.",
@@ -141,7 +142,7 @@
     "loading": "Saving…",
     "submit": "Confirm",
     "label": "Username",
-    "emptyPrompt": "Type a username. {rule}",
+    "emptyPrompt": "Type a username.",
     "saveFailed": "We couldn’t save your username. Try again."
   },
   "deleted": {
@@ -162,7 +163,7 @@
     "setupLinkAddress": "Sign up with <address></address>, the email address this setup link was made for.",
     "setupLinkUnnamed": "Sign up with the email address this setup link was made for.",
     "setupLinkOrg": "Sign up to join <org></org>.",
-    "title": "Create your {brand} account",
+    "title": "Create your account",
     "emailLink": "Email me a sign-in link",
     "submit": "Create account",
     "sendingLink": "Sending the link…",
@@ -177,7 +178,6 @@
   "emailLink": {
     "sentAgain": "Sent again",
     "sendingAgain": "Sending it again…",
-    "nothingCame": "Nothing came?",
     "sending": "Sending…",
     "checking": "Checking…",
     "sendItAgain": "Send it again",
@@ -186,7 +186,7 @@
     "checkYourEmail": "Check your email",
     "tryProviders": "Nothing after a few minutes? Try <providers></providers>.",
     "wrongAddress": "Wrong address? <link>Change it</link>",
-    "confirmSignUpTitle": "Confirm your email address",
+    "confirmSignUpTitle": "Confirm your email",
     "confirmSignUpLead": "Press Confirm to finish. The link works once.",
     "confirmSignInTitle": "Confirm your sign-in",
     "confirmSignInLead": "Press Confirm to finish signing in. The link works once.",
@@ -289,7 +289,6 @@
     "unavailable": "Appearance settings aren’t available on this web host.",
     "tryAgain": "Try again",
     "theme": "Theme",
-    "readingAndMotion": "Reading and motion",
     "motion": "Motion",
     "lessMotion": "Less motion",
     "textSize": "Text size",
@@ -352,6 +351,7 @@
       "browsersLabel": "Signed-in browsers",
       "thisBrowser": "This browser",
       "signedInAt": "Signed in {date}",
+      "showDetails": "Details",
       "signOutBrowserLabel": "Sign out {name}",
       "signOutMore": "Sign out…",
       "signOutEverywhereMore": "Sign out everywhere else…",
@@ -382,6 +382,7 @@
       "scanQr": "Scan with your authenticator app",
       "enterKey": "Enter this key",
       "orEnterKey": "Or enter this key",
+      "cantScan": "Can’t scan it?",
       "copyKey": "Copy setup key",
       "showQr": "Show the QR code",
       "scanOtherDevice": "Scan it from another device.",
@@ -486,8 +487,6 @@
       "read": "Read",
       "write": "Read and write"
     },
-    "rowDescription": "{reach}, {access, select, read {read} other {read and write}}",
-    "rowDescriptionReason": "{reach}, {access, select, read {read} other {read and write}} · {reason}",
     "reference": {
       "link": "What a token can read and write",
       "intro": "A token acts in one org, your own or one you’ve joined. You can limit it to one space you’re in.",
@@ -497,7 +496,6 @@
       "example": "Each write and decision names you and the token, for example <example></example>."
     },
     "newToken": "New token",
-    "personalTokens": "Personal tokens",
     "findToken": "Find a token",
     "emptyTitle": "No personal tokens yet",
     "emptyLine": "Tokens you create for your scripts appear here.",
@@ -530,6 +528,7 @@
     "keepSignedIn": "Keep signed in",
     "form": {
       "allSpaces": "All your spaces",
+      "organizationAndSpaces": "Organization and spaces",
       "reviewPolicy": "The rules for this token changed. Review its namespace, space, access, and expiry.",
       "backLabel": "Back to Tokens",
       "continueToSignIn": "Continue to sign in",
@@ -580,7 +579,8 @@
       "refusedTitle": "That download was refused",
       "refusedDetail": "The export doesn’t exist, or it isn’t yours.",
       "voidedTitle": "That export can no longer be downloaded",
-      "voidedDetail": "Content was removed since it was made. Start a new one in the settings of the organization or space it was for."
+      "voidedDetail": "Content was removed since it was made. Start a new one in the settings of the organization or space it was for.",
+      "voidedSpaceDeletedDetail": "This export was voided because its space was deleted."
     },
     "pendingEmail": {
       "expiredBoth": "The links to <current></current> and <next></next> expired. Edit your email to send new ones.",
@@ -610,6 +610,7 @@
       "update": "Update time zone",
       "dismiss": "Dismiss"
     },
+    "savedZone": "Current time zone: {zone}",
     "export": {
       "label": "Export",
       "value": "Your personal spaces",

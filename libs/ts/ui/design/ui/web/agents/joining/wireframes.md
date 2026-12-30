@@ -9,49 +9,59 @@ the tool works, what it may do, and what it receives, under the vendor's
 data terms:
 
 ```text
+            [✦]  →  [R]
+          Codex · verified
+   Let Codex act for you in Rowanfield?
+Sam Ortiz · mcp.lorebay.example.com/rowanfield
+
 [!] Only continue if you just started this yourself.
+    Sign-in returns to this computer.
 
-Sign-in returns to this computer.
-
-Works only in Rowanfield.
-mcp.lorebay.example.com/rowanfield
+Works only in Rowanfield.                Change
 Can work in the spaces it joins and pass on your answers.
-Codex gets what it reads there and your Personal context, under Codex's terms ›
+Codex gets what it reads there and your Personal context, under Codex's terms.
+Only you read its replies.               Change
 
-Only you read its replies. Do others read them? Change this.
-
-What exactly ›
+What exactly ⌄
 Disconnect it any time on My agents.
-( Connect Codex )  ( Cancel )
+( Cancel )  ( Connect Codex )
 ```
 
 A page opened from a link always shows the warning. The page the tool opens
 shows it unless the tool's mark is verified and its sign-in returns to a web
-address. A tool whose mark is unverified
-also carries "unverified" after its name beside the marks. For a person who
+address. The tool's name and verification status stand centered directly under
+the 56px marks (`{tool} · verified` or `{tool} · unverified`, keeping the
+spoofed-name guard for reported names). The person's name and organization
+address stand directly under the title (two lines on a phone). For a person who
 may only read in the org's spaces, the second row reads "Can only read in
 the Rowanfield spaces it joins." followed by "Can pass on your answers." or
 the shared channel's sentence. Where Lorebay doesn't know the tool's data
 terms, the third row ends "Lorebay doesn't know this tool's data terms."
-What exactly › gives the same permissions in detail.
+What exactly ⌄ gives the same permissions in detail, including the tool's
+verification strength and "Acts for" (above the buttons on a computer, below
+them on a phone opening a sheet with Back).
 
-Under any warning, one line says where the sign-in goes: "Sign-in returns to
-claude.ai.", or "Sign-in returns to this computer." for a loopback address.
-A later connection's page opens from a link, perhaps on a phone, so it reads
-"Its sign-in went to claude.ai." or "Its sign-in went to a program on a
-computer." The domain is never cut, an international one is in its ASCII
-form, and a sign-in with no stored address has no line.
+When the warning band shows, "App details come from {host}." (when it applies)
+and where sign-in goes sit inside the band: "Sign-in returns to claude.ai.",
+or "Sign-in returns to this computer." for a loopback address. When no warning
+band shows, those lines stand as the first row of the permission list at the
+same text size as the others. A later connection's page opens from a link,
+perhaps on a phone, so it reads "Its sign-in went to claude.ai." or "Its
+sign-in went to a program on a computer." The domain is never cut, an
+international one is in its ASCII form, and a sign-in with no stored address
+has no line.
 
 For a tool that can post in shared channels, "Only to you" is the answer
-already given, so Connect works at once, and one line under the rows says
-so. "Change this" opens "Where does this tool post? ( ) Only to you ( ) In
-a shared team channel" in the line's place. On "In a shared team channel",
-picked or declared by the tool, the second row reads "Can work in the
-spaces it joins. This chat gets links. Open Lorebay to answer.", and the
-third row reads "gets what it reads there, but no Personal context". A tool
-that declares it posts in shared channels shows the question with that
-answer, which can't be changed. A tool that declares it posts privately
-isn't asked about.
+already given, so Connect works at once, and one row says "Only you read its
+replies." with "Change" at its end (`aria-label="Change who reads its
+replies"`). On a computer "Change" opens "Where does this tool post? ( ) Only
+to you ( ) In a shared team channel" inline; on a phone it opens a sheet with
+Done. On "In a shared team channel", picked or declared by the tool, the second
+row reads "Can work in the spaces it joins. This chat gets links. Open Lorebay
+to answer.", and the third row reads "gets what it reads there, but no Personal
+context". A tool that declares it posts in shared channels shows the read-only
+question with that answer and no "Change". A tool that declares it posts
+privately isn't asked about.
 
 Connecting Claude Code to Harbor, already on Claude, asks "Continue as
 Harbor?" over the line "It keeps Harbor's tasks and spaces in Rowanfield.",
@@ -97,17 +107,19 @@ Stories in Storybook
 
 ## Choose the org
 
-A tool whose sign-in names no org opens the consent page with one
-question above its rows: which namespace the tool works in, the person's
-own or an org they're in. The picker gives each choice's name and MCP
-address without its scheme, so two orgs with the same name can be told apart.
-The person picks one before Connect. The heading and "Works only in Acme."
-then name the one picked, with its address below the permissions line.
-A person who may act in one namespace alone gets no question and still
-sees the address under its name.
-Without script, the page asks with a select and Review permissions, then
-shows the reviewed organization and where the tool posts. Change
-returns to the picker. Connect is available after reviewing a choice.
+A tool whose sign-in names no org opens on step 1 with a single centered 56px
+tool mark, "Let {tool} act for you?", the person's name, the warning band or
+return-address row (including "App details come from {host}." when it applies),
+and "Where should this tool work?" with radio rows naming each organization and
+its MCP address without scheme, nothing pre-selected. Cancel and Continue sit
+at the bottom (stacked Continue-first on phones). Nothing connects before
+Connect. Step 2 shows the chosen organization's permissions with "Change"
+(`aria-label="Change organization"`) at the end of "Works only in {org}." to
+return to step 1 while keeping the choice. A person who may act in one
+namespace alone gets no question and still sees the address under the title.
+Without script, step 1 submits `intent=review_namespace` via Continue (with a
+hidden first submit button so Enter submits Continue, not Cancel), and step 2
+links Change back to the picker.
 
 Stories in Storybook
 

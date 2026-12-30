@@ -864,6 +864,7 @@ macro_rules! __archived_write_cases {
             ClaimTask => Refused(Case("archived_claim_task")),
             CompleteAgentFile => Refused(Library("agent_file_stores archive scenario")),
             RemoveFile => Refused(Library("check_file_remove_refuses_archived_space")),
+            ReportFile => Refused(Library("report_file_link_refuses_archived_space")),
             RestoreFile => Refused(Library("restore_refuses_archived_space")),
             CreateAccount => Unscoped("operates outside a single space"),
             AddRun => Unscoped("operates outside a single space"),
@@ -965,6 +966,7 @@ macro_rules! __archived_write_cases {
             SubmitPersonRequest => Refused(Case("archived_propose_knowledge")),
             VerifyTask => Refused(Case("archived_verify_task")),
             WithdrawPersonRequest => Refused(Case("archived_WithdrawPersonRequest")),
+            WithdrawReport => Refused(Library("withdraw_file_report_refuses_archived_space")),
             WithdrawRequest => Refused(Case("archived_withdraw_request")),
         }
     };

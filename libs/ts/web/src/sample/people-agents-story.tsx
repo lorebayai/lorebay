@@ -266,6 +266,7 @@ function disconnectSubject(
       namespaceId,
       sponsorId,
       namespace,
+      showRelayedLink: true,
       count: records.length,
       work: activeWork(records),
       stopPrompt: stopPrompt(),
@@ -286,6 +287,11 @@ function disconnectSubject(
       namespaceId,
       signInId: tool.id,
       namespace,
+      showRelayedLink: true,
+      relayedAgentId:
+        pick.kind === "sign-in" && involved.length === 1
+          ? involved[0]?.id
+          : undefined,
       tool: tool.tool,
       agents: involved.map(({ id, name, signsIn }) => ({
         id,
@@ -305,6 +311,8 @@ function disconnectSubject(
       namespace,
       name: record.name,
       space: space.name,
+      showRelayedLink: true,
+      relayedAgentId: record.id,
       stopPrompt:
         record.task?.spaceId === space.id ? stopPrompt(record) : undefined,
       work: activeWork([record], space.id),
@@ -317,6 +325,8 @@ function disconnectSubject(
     namespaceId,
     namespace,
     name: record.name,
+    showRelayedLink: true,
+    relayedAgentId: record.id,
     stopPrompt: stopPrompt(record),
     work: privateGoalOnly ? { goals: [], goalsCount: 1 } : activeWork([record]),
     remaining: record.signsIn.flatMap(
