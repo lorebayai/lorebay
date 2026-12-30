@@ -1062,10 +1062,10 @@ async fn observed_approval(
         .into_iter()
         .next();
     let relay = match relay {
-        Some(relay)
-            if Some(relay.person_id) == super::stored::stored_id(caller.person_id())
-                && relay.voided_at.is_none() =>
-        {
+        Some(relay) if Some(relay.person_id) == super::stored::stored_id(caller.person_id()) => {
+            if relay.voided_at.is_some() {
+                return Err(PersonRequestError::AlreadyVoided);
+            }
             relay
         }
         None if Some(version.applied_by) == super::stored::stored_id(caller.person_id()) => {
@@ -1107,8 +1107,11 @@ async fn lock_approval_target(
         .build()
         .locked(request_id, relay.id)
         .await?
-        .filter(|row| row.voided_at.is_none() && row.person_id == relay.person_id)
+        .filter(|row| row.person_id == relay.person_id)
         .ok_or(PersonRequestError::NotFound)?;
+    if relay.voided_at.is_some() {
+        return Err(PersonRequestError::AlreadyVoided);
+    }
     if locked.proposal.erased_at.is_some()
         || locked.proposal.status != "approved"
         || locked.proposal.decision_id != Some(relay.id)

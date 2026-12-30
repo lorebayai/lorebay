@@ -14,6 +14,7 @@ const RECORDED_REFUSALS: &[&str] = &[
     "goal.decider_not_allowed",
     "goal.not_pursuer",
     "goal.not_ready",
+    "goal.offer_not_allowed",
     "goal.state_invalid",
     "goal.version_changed",
     "knowledge.path_taken",
