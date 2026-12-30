@@ -5,6 +5,7 @@ use lorebay_core::{
 use lorebay_http::KeyedWrite;
 
 use super::*;
+use crate::idempotency::keep_refusal;
 use crate::person_requests::PersonRequestResponse;
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -90,7 +91,7 @@ pub(crate) async fn not_me<S: WebApiState>(
         operation: WriteOperation::NotMeKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let written = match write_once(state.library(), call, async |write| {
         let result = not_me_knowledge(write, &caller, &space, write_target, input).await?;
         let second_id = match &result.request {
             Some(RequestRead::Full(request)) => {
@@ -107,7 +108,14 @@ pub(crate) async fn not_me<S: WebApiState>(
             .build();
         Ok::<_, ApiProblem>((result, outcome))
     })
-    .await?;
+    .await
+    {
+        Ok(written) => written,
+        Err(problem) => {
+            keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
+    };
     let result = resolve_not_me_result(&state, &caller, written, kind).await?;
     Ok(Json(result.try_into()?))
 }

@@ -96,6 +96,10 @@ pub struct RequestAnswer {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// The ID of the caller's held pick this call was made against; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub held: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -120,6 +124,10 @@ pub struct RequestDecline {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// The ID of the caller's held pick this call was made against; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub held: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -476,6 +484,7 @@ pub async fn decline_request(
             version: input.version,
             text: input.reason,
             quote: input.quote,
+            held: input.held,
             ..RequestAnswer::default()
         },
     )
@@ -501,6 +510,7 @@ pub async fn decline_request_in_namespace(
             version: input.version,
             text: input.reason,
             quote: input.quote,
+            held: input.held,
             ..RequestAnswer::default()
         },
     )
@@ -2157,6 +2167,7 @@ async fn decide(
     let health_changed = hold.is_some() || !repeated;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
+        check_held(caller, &row, hold.as_ref(), &input)?;
         check_version(write, &row, input.version).await?;
         Box::pin(act(
             write,
@@ -2316,6 +2327,22 @@ fn validate_answer_shape(
         return Err(invalid(
             "quote",
             message!(messages, "core-validation-failed-quote-not-relaying"),
+        ));
+    }
+    if input
+        .held
+        .as_deref()
+        .is_some_and(|id| stored_id(id).is_none())
+    {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    if input.hold == Some(true) && input.held.is_some() {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-hold-and-held"),
         ));
     }
     if operation != WriteOperation::AnswerRequest {
@@ -2510,6 +2537,65 @@ fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
         }
         _ => "Use approve_request or decline_request to decide an Approval.".to_owned(),
     })
+}
+
+fn check_held(
+    caller: &Caller,
+    row: &space_person_request::Model,
+    hold: Option<&space_request_hold::Model>,
+    input: &RequestAnswer,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() {
+        return Ok(());
+    }
+    let sent = input.held.as_deref().and_then(stored_id);
+    let own = hold.filter(|hold| {
+        hold.kind == "pick" && Some(hold.holder_person_id) == stored_id(caller.person_id())
+    });
+    if input.undo == Some(true) {
+        let Some(id) = sent else {
+            return Ok(());
+        };
+        return match own {
+            Some(hold) if hold.id == id && hold.state == "taken_back" => Ok(()),
+            Some(hold) if hold.id != id && matches!(hold.state.as_str(), "held" | "taken_back") => {
+                Err(held_changed_pick(row, hold))
+            }
+            _ => Err(held_changed_none(row)),
+        };
+    }
+    let current = own.filter(|hold| hold.state == "held");
+    if sent == current.map(|hold| hold.id) {
+        return Ok(());
+    }
+    Err(match current {
+        Some(hold) => held_changed_pick(row, hold),
+        None => held_changed_none(row),
+    })
+}
+
+fn held_changed_pick(
+    row: &space_person_request::Model,
+    hold: &space_request_hold::Model,
+) -> PersonRequestError {
+    let option = hold
+        .option_id
+        .and_then(|id| option_label(row, &id.to_string()))
+        .unwrap_or_default();
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-pick",
+        request = named_request(row, "the"),
+        option = Value::Text(option)
+    ))
+}
+
+fn held_changed_none(row: &space_person_request::Model) -> PersonRequestError {
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-none",
+        request = named_request(row, "the")
+    ))
 }
 
 async fn check_version(

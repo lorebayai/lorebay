@@ -10,7 +10,8 @@ use axum::{
 };
 use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, Caller, SpaceAccessError, TaskAccessError,
-    TaskError, WriteCall, WriteOperation, Written, mark_general_role_refusal, write_once,
+    TaskError, WriteCall, WriteOperation, Written, mark_general_role_refusal, record_write_refusal,
+    write_once,
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
@@ -2222,10 +2223,14 @@ async fn commit_ok_pending(
         };
         Ok::<_, AuthProblem>((admission.agent_id, outcome))
     })
-    .await?
+    .await
     {
-        Written::First(agent_id) => Ok(agent_id),
-        Written::Repeated(outcome) => replay_ok_outcome(state, &library, &outcome).await,
+        Ok(Written::First(agent_id)) => Ok(agent_id),
+        Ok(Written::Repeated(outcome)) => replay_ok_outcome(state, &library, &outcome).await,
+        Err(problem) => {
+            keep_join_refusal(&state.library, &library, keyed.as_ref(), &problem).await;
+            Err(problem)
+        }
     }
 }
 
@@ -2353,10 +2358,10 @@ async fn decline_pending(
         };
         Ok::<_, AuthProblem>(((), outcome))
     })
-    .await?
+    .await
     {
-        Written::First(()) => Ok(pending.agent.id),
-        Written::Repeated(outcome) => {
+        Ok(Written::First(())) => Ok(pending.agent.id),
+        Ok(Written::Repeated(outcome)) => {
             authorize_decision_replay(
                 state,
                 &library,
@@ -2366,6 +2371,31 @@ async fn decline_pending(
             .await?;
             Ok(outcome.result_ids[0].to_string())
         }
+        Err(problem) => {
+            keep_join_refusal(&state.library, &library, keyed.as_ref(), &problem).await;
+            Err(problem)
+        }
+    }
+}
+
+async fn keep_join_refusal(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    keyed: Option<&KeyedWrite>,
+    problem: &AuthProblem,
+) {
+    if caller.is_agent() {
+        return;
+    }
+    let Some(keyed) = keyed else {
+        return;
+    };
+    let code = problem.problem().code;
+    if !matches!(code.code, "agent.not_waiting" | "request.already_withdrawn") {
+        return;
+    }
+    if let Err(error) = record_write_refusal(state, keyed, code.status).await {
+        tracing::warn!(%error, code = code.code, "could not record join decision refusal");
     }
 }
 async fn decline_recorded(

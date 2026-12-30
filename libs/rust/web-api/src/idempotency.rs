@@ -1,11 +1,57 @@
 use std::time::SystemTime;
 
-use lorebay_core::{Caller, Space};
+use lorebay_core::{Caller, LibraryState, Space, record_write_refusal};
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::problems::ApiProblem;
+
+const RECORDED_REFUSALS: &[&str] = &[
+    "agent.not_waiting",
+    "goal.change_stale",
+    "goal.check_changed",
+    "goal.decider_not_allowed",
+    "goal.not_pursuer",
+    "goal.not_ready",
+    "goal.state_invalid",
+    "goal.version_changed",
+    "knowledge.path_taken",
+    "knowledge.proposal_changed",
+    "knowledge.proposal_out_of_date",
+    "knowledge.proposal_stale",
+    "knowledge.rules_limit_reached",
+    "request.already_decided",
+    "request.already_stale",
+    "request.already_withdrawn",
+    "request.held_changed",
+    "request.not_decider",
+    "request.version_changed",
+    "task.state_invalid",
+];
+
+/// Records a decision refusal for a person's key so a later outcome ask reports `refused`.
+/// Errors are logged and never replace the caller's original refusal.
+pub(crate) async fn keep_refusal(
+    state: &LibraryState,
+    caller: &Caller,
+    keyed: Option<&KeyedWrite>,
+    problem: &ApiProblem,
+) {
+    if caller.is_agent() {
+        return;
+    }
+    let Some(keyed) = keyed else {
+        return;
+    };
+    let code = problem.problem().code;
+    if !RECORDED_REFUSALS.contains(&code.code) {
+        return;
+    }
+    if let Err(error) = record_write_refusal(state, keyed, code.status).await {
+        tracing::warn!(%error, code = code.code, "could not record decision refusal");
+    }
+}
 
 pub(crate) fn keyed_write(
     caller: &Caller,

@@ -47,7 +47,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, resolve_write_space};
 use crate::knowledge::method_refusal;
 use crate::messages;
 use crate::pagination::{api_page, page_options};
@@ -1869,7 +1869,14 @@ pub(crate) async fn approve<S: WebApiState>(
         Ok(approve_once_outcome(proposal_uuid, outcome))
     })
     .await;
-    Box::pin(finish_approve(&state, &caller, &path.proposal, written)).await
+    Box::pin(finish_approve(
+        &state,
+        &caller,
+        &path.proposal,
+        keyed.as_ref(),
+        written,
+    ))
+    .await
 }
 
 fn approve_once_outcome(
@@ -1969,6 +1976,7 @@ async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
     proposal: &str,
+    keyed: Option<&lorebay_http::KeyedWrite>,
     written: Result<Written<ApproveResult>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
     let settings = state.library().settings();
@@ -2006,7 +2014,10 @@ async fn finish_approve<S: WebApiState>(
             record_step_up_opener(state.library(), caller, request_id, Some(&tool_name)).await?;
             return Err(problem);
         }
-        Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
+        Err(ProposalApproveExit::Problem(problem)) => {
+            keep_refusal(state.library(), caller, keyed, &problem).await;
+            return Err(problem);
+        }
     };
     if let DeclinedRequestResponse::Full { say, .. } = &mut response {
         *say = append_say(
@@ -2223,6 +2234,7 @@ pub(crate) async fn decline<S: WebApiState>(
         &state,
         &caller,
         &path.proposal,
+        keyed.as_ref(),
         done_write(written),
     ))
     .await
@@ -2307,6 +2319,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
         &state,
         &caller,
         &path.proposal,
+        keyed.as_ref(),
         done_write(written),
     ))
     .await

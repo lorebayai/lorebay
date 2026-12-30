@@ -267,6 +267,8 @@ pub enum PersonRequestError {
     EmptyBatch,
     #[error("The goal proposal changed to version {current}.")]
     GoalVersionChanged { current: i64 },
+    #[error("{}", self.message().english())]
+    HeldChanged(Message),
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
@@ -371,6 +373,7 @@ impl PersonRequestError {
             }
             Self::AlreadyDecided(_) => "request.already_decided",
             Self::AlreadyStale(_) => "request.already_stale",
+            Self::HeldChanged(_) => "request.held_changed",
             Self::BrowserOnly | Self::NeedsClick(_) => "caller.browser_only",
             Self::NoApprovalPage(_) => "server.feature_unsupported",
             Self::NotDecider(_) => "request.not_decider",
@@ -423,6 +426,7 @@ impl PersonRequestError {
             Self::AgentFile(error) => error.message(),
             Self::AlreadyDecided(detail)
             | Self::AlreadyStale(detail)
+            | Self::HeldChanged(detail)
             | Self::NoApprovalPage(detail)
             | Self::NotDecider(detail)
             | Self::RelayNotAllowed(detail)

@@ -1,6 +1,10 @@
+use std::time::SystemTime;
+
 use lorebay_http::{
-    Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
+    Claim, IdempotencyError, KeyFate, KeyedWrite, RecordedOutcome, RunKey, claim_write, close_key,
+    find_outcome, record_refusal,
 };
+use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -23,6 +27,52 @@ pub struct WriteCall<'a> {
 pub enum Written<T> {
     First(T),
     Repeated(RecordedOutcome),
+}
+
+/// A failure closing a write key or recording its refusal.
+#[derive(Debug, Error)]
+pub enum WriteKeyError {
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+}
+
+/// Closes a caller's unclaimed write key, or reports what became of a key already seen.
+pub async fn close_write_key(
+    state: &LibraryState,
+    holder: RunKey,
+    tenant_id: Uuid,
+    received_at: SystemTime,
+) -> Result<KeyFate, WriteKeyError> {
+    let fate = state
+        .run_write(async |context| {
+            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
+            let fate = close_key(context.transaction(), holder, tenant_id, received_at).await?;
+            context.finish_without_record();
+            Ok::<_, WriteKeyError>(fate)
+        })
+        .await?;
+    if let KeyFate::Accepted(entry_id) = fate {
+        state.journal_replayed_erasure(entry_id).await?;
+    }
+    Ok(fate)
+}
+
+/// Records a decision refusal for an unclaimed write key so a later ask reports `refused`.
+pub async fn record_write_refusal(
+    state: &LibraryState,
+    keyed: &KeyedWrite,
+    status: u16,
+) -> Result<(), WriteKeyError> {
+    state
+        .run_write(async |context| {
+            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
+            record_refusal(context.transaction(), keyed, status).await?;
+            context.finish_without_record();
+            Ok(())
+        })
+        .await
 }
 
 /// Returns the first candidate whose digest matches an already-recorded run for its key.

@@ -9,9 +9,9 @@ use lorebay_core::{
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_INTERNAL, SERVER_TIMEOUT,
-    server_timeout, validation_failed,
+    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED,
+    IDEMPOTENCY_NOT_RECORDED, IdempotencyError, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse,
+    SERVER_INTERNAL, SERVER_TIMEOUT, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, InvalidFieldDocument, PreviewItem, Problem};
@@ -355,6 +355,7 @@ impl From<IdempotencyError> for ToolError {
             IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
             IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
             IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+            IdempotencyError::NotRecorded => IDEMPOTENCY_NOT_RECORDED,
             IdempotencyError::Database(_) | IdempotencyError::TooManyItems => {
                 return Self::unexpected(&error);
             }

@@ -67,7 +67,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_items, api_page, page_argument, page_options};
 use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
@@ -4062,7 +4062,10 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
             )
                 .into_response());
         }
-        Err(VerdictExit::Problem(problem)) => return Err(problem),
+        Err(VerdictExit::Problem(problem)) => {
+            keep_refusal(state.library(), caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
     };
     let say = lorebay_core::relay_copy_say(state.library(), caller, operation, &outcome.verdict.id)
         .await?;
@@ -4115,7 +4118,7 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    let outcome = match write_once(state.library(), call, async |write| {
+    let written = match write_once(state.library(), call, async |write| {
         let outcome = core_not_me_task(write, &caller, target, input).await?;
         let decision = Uuid::parse_str(&outcome.decision).map_err(anyhow::Error::from)?;
         let recorded = RecordedOutcome {
@@ -4125,8 +4128,15 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         };
         Ok::<_, ApiProblem>((outcome, recorded))
     })
-    .await?
+    .await
     {
+        Ok(written) => written,
+        Err(problem) => {
+            keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
+    };
+    let outcome = match written {
         Written::First(outcome) => outcome,
         Written::Repeated(recorded) => {
             let decision = recorded

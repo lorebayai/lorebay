@@ -269,6 +269,10 @@ impl ApiProblem {
         self.0
     }
 
+    pub(crate) fn problem(&self) -> &Problem {
+        self.0.problem()
+    }
+
     pub(crate) fn with_departure(mut self, notice: Option<&str>) -> Self {
         self.2 = notice.map(str::to_owned);
         self
@@ -870,6 +874,7 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
             REQUEST_ALREADY_DECIDED
         }
         PersonRequestError::AlreadyStale(_) => REQUEST_ALREADY_STALE,
+        PersonRequestError::HeldChanged(_) => REQUEST_HELD_CHANGED,
         PersonRequestError::Withdrawn(_) => REQUEST_ALREADY_WITHDRAWN,
         PersonRequestError::NotDecider(_) => REQUEST_NOT_DECIDER,
         PersonRequestError::RelayNotAllowed(_) => REQUEST_RELAY_NOT_ALLOWED,
@@ -918,6 +923,13 @@ const REQUEST_ALREADY_STALE: ErrorCode = ErrorCode {
     code: "request.already_stale",
     status: 409,
     title: "Request already stale",
+    exit_code: 1,
+};
+
+const REQUEST_HELD_CHANGED: ErrorCode = ErrorCode {
+    code: "request.held_changed",
+    status: 409,
+    title: "Held answer changed",
     exit_code: 1,
 };
 

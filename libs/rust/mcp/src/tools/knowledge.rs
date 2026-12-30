@@ -625,6 +625,7 @@ pub(super) async fn not_me(
         quote: arguments.optional_string("quote"),
         hold: None,
         undo: None,
+        held: None,
         confirm: arguments.optional_bool("confirm")?,
         preview: arguments.optional_string_list("preview")?,
     };
@@ -698,6 +699,7 @@ async fn relay_decision(
                 reason: arguments.optional_string("reason"),
                 version,
                 quote,
+                held: None,
             };
             decline_request_in_namespace(write, caller, request, input).await?
         }

@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::{BudgetRequest, GateRequest, GoalPath, TargetRequest, write_goal_once};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
-use crate::idempotency::keyed_write;
+use crate::idempotency::{keep_refusal, keyed_write};
 use crate::person_requests::{WaitingApprovalResponse, is_step_up_channel};
 use crate::problems::ApiProblem;
 
@@ -723,6 +723,14 @@ async fn write_goal<S: WebApiState>(
     let apply = async |write: &mut Write<'_>| {
         apply_goal_action(write, &caller, (&space, &goal), action).await
     };
+    let records_refusal = matches!(
+        operation,
+        WriteOperation::ApproveGoal
+            | WriteOperation::DeclineGoal
+            | WriteOperation::ConfirmGoal
+            | WriteOperation::NotYetGoal
+            | WriteOperation::AnswerGoal
+    );
     let written = match write_once(state.library(), call, apply.clone()).await {
         Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
@@ -730,7 +738,13 @@ async fn write_goal<S: WebApiState>(
             return applied_response(state, &caller, operation, Applied::Waiting(*wait)).await;
         }
         Ok(value) => value,
-        Err(error) => return Err(record_relay_opener(state, &caller, error).await),
+        Err(error) => {
+            let problem = record_relay_opener(state, &caller, error).await;
+            if records_refusal {
+                keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
+            }
+            return Err(problem);
+        }
     };
     let applied = match written {
         Written::First(applied) => applied,

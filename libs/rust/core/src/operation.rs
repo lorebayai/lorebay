@@ -3820,6 +3820,7 @@ pub enum WriteOperation {
     ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
+    RecordKeyOutcome,
     RecordKnowledgeReads,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
