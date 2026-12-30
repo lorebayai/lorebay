@@ -112,7 +112,6 @@ export function DeclineRemaining({
   const waiting: string[] = [];
   const approved: string[] = [];
   let declined = 0;
-  let unconfirmed: string | undefined;
   attempt?.asked.forEach((asked, index) => {
     const current = latest.find(({ id }) => id === asked.id);
     if (!current || current.takenBackBy) return;
@@ -126,11 +125,10 @@ export function DeclineRemaining({
     } else if (state === "approved") {
       approved.push(title);
     } else if (state === "open") {
-      if (index === attempt.stoppedAt && sameRevision) unconfirmed = title;
-      else waiting.push(title);
+      waiting.push(title);
     }
   });
-  const stopped = !sending && (unconfirmed || waiting.length > 0) && (
+  const stopped = !sending && (waiting.length > 0 || approved.length > 0) && (
     <Notice role="status" tone="warning" className={css.declinedCount}>
       {[
         declined > 0 &&
@@ -141,10 +139,6 @@ export function DeclineRemaining({
           t("web.requests.knowledgeReview.alreadyApproved", {
             titles: titles(approved),
           }),
-        unconfirmed &&
-          t("web.requests.knowledgeReview.declineUnconfirmed", {
-            title: titles([unconfirmed]),
-          }),
         waiting.length > 0 &&
           t("web.requests.knowledgeReview.declineWaiting", {
             titles: titles(waiting),
@@ -154,13 +148,13 @@ export function DeclineRemaining({
         .join(" ")}
     </Notice>
   );
-  if (proposals.length < 2) return null;
+  if (proposals.length < 2) return stopped;
   if (!choices.length && !sending) return stopped;
   const title = t("web.requests.knowledgeReview.declineRemaining", {
     count: chosen.length,
   });
   return (
-    <>
+    <div>
       {stopped}
       <Dialog
         presentation={phone ? "sheet" : "dialog"}
@@ -245,6 +239,6 @@ export function DeclineRemaining({
           </DialogBody>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }

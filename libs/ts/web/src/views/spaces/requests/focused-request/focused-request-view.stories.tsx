@@ -24,6 +24,7 @@ import {
   focusedStandaloneQuestion,
   focusedTaskApproval,
   focusedTaskQuestion,
+  focusedTwoChangeBatch,
   focusedWithdrawnNotice,
 } from "../../../../sample/focused-request";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
@@ -866,6 +867,14 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
     if (!batchTrigger) throw new Error("No batch Decline button found");
     await userEvent.click(batchTrigger);
     const dialog = within(await page.findByRole("dialog"));
+    const backdrop = canvasElement.ownerDocument.querySelector(
+      '[data-slot="dialog-backdrop"]',
+    );
+    if (!backdrop) throw new Error("No batch Decline backdrop found");
+    await expect(backdrop.getBoundingClientRect().width).toBeCloseTo(
+      canvasElement.ownerDocument.documentElement.clientWidth,
+      0,
+    );
     await userEvent.type(await dialog.findByRole("textbox"), "Already covered");
     reviseInStory();
     const show = await dialog.findByRole("button", {
@@ -902,6 +911,16 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
 
 const batchChoices = focusedBatchWithRefusal.review.proposals;
 
+async function submitBatchDecline(canvas: HTMLElement, count: number) {
+  const trigger = canvas.querySelector<HTMLElement>("[data-decline-remaining]");
+  if (!trigger) throw new Error("No batch Decline button found");
+  await userEvent.click(trigger);
+  const page = within(canvas.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole("button", { name: `Decline ${count} changes` }),
+  );
+}
+
 export const KnowledgeBatchDeclineStopped: Story = {
   name: "Batch decline stops partway through",
   render: (args) => <FramedRequest {...args} />,
@@ -931,16 +950,8 @@ export const KnowledgeBatchDeclineStopped: Story = {
     },
   },
   async play({ canvas, canvasElement }) {
-    const trigger = canvasElement.querySelector<HTMLElement>(
-      "[data-decline-remaining]",
-    );
-    if (!trigger) throw new Error("No batch Decline button found");
-    await userEvent.click(trigger);
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Decline 4 changes" }),
-    );
-    const notice = await canvas.findByText(/Not sent, still waiting/);
+    await submitBatchDecline(canvasElement, 4);
+    const notice = await canvas.findByText(/Already approved:/);
     const approved = requiredFixture(batchChoices[1], "approved change");
     const waiting = batchChoices
       .slice(2)
@@ -950,8 +961,45 @@ export const KnowledgeBatchDeclineStopped: Story = {
     await expect(notice).toHaveTextContent(
       `Already approved: \u2068${approved.title}\u2069.`,
     );
-    await expect(notice).toHaveTextContent(
-      `Not sent, still waiting: ${waiting}.`,
-    );
+    await expect(notice).toHaveTextContent(`Still waiting: ${waiting}.`);
+  },
+};
+
+export const KnowledgeBatchDeclineThenApproved: Story = {
+  name: "Batch decline stops at an already approved change",
+  render: (args) => <FramedRequest {...args} />,
+  args: {
+    ...ApprovalPage.args,
+    request: focusedTwoChangeBatch,
+    knowledgeReview: {
+      approve: () => undefined,
+      decline: (id) => () => Promise.resolve(id === batchChoices[0]?.id),
+    },
+    revision: {
+      ...focusedTwoChangeBatch,
+      review: {
+        kind: "knowledge",
+        proposals: focusedTwoChangeBatch.review.proposals.map(
+          (proposal, index) => ({
+            ...proposal,
+            state: index === 0 ? "declined" : "approved",
+          }),
+        ),
+      },
+    },
+  },
+  async play({ canvas, canvasElement }) {
+    await submitBatchDecline(canvasElement, 2);
+    const approved = requiredFixture(batchChoices[1], "approved change");
+    const pending = await canvas.findByText(/Still waiting:/);
+    await expect(pending).toHaveTextContent(approved.title);
+    await expect(
+      canvas.queryByText(/Decline unconfirmed/),
+    ).not.toBeInTheDocument();
+    reviseInStory();
+    const stopped = await canvas.findByText(/Already approved:/);
+    await expect(stopped).toHaveTextContent("1 change was declined.");
+    await expect(stopped).toHaveTextContent(approved.title);
+    await expect(stopped).not.toHaveTextContent("Still waiting:");
   },
 };

@@ -359,6 +359,7 @@ function reviewBatch(proposals: typeof batchProposals) {
 
 export const focusedLongKnowledgeBatch = reviewBatch(batchProposals);
 export const focusedBatchWithRefusal = reviewBatch(batchProposals.slice(0, 4));
+export const focusedTwoChangeBatch = reviewBatch(batchProposals.slice(0, 2));
 
 export const lateKnowledgeChange = requiredFixture(
   focusedLongKnowledgeBatch.review.proposals.at(-2),
