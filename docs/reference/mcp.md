@@ -41,7 +41,7 @@ links, see [Rules](../rules.md).
 | [`block_goal`](#block_goal) | Write | `goal_id`, `on`, `needs` | Block a goal you pursue on a non-Viewer person of its space, with exactly what you need. |
 | [`cancel_task`](#cancel_task) | Write (destructive) | `task_id`, `reason` | Cancel a held Working or Waiting task using task_id, ending it as Canceled while preserving any partial result (finished and Planned tasks return task.state_invalid). |
 | [`change_task`](#change_task) | Write (destructive) | `task_id` | Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. |
-| [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task for the same sponsor. |
+| [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task. |
 | [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal achieved on your person's word, by goal_id. |
 | [`correct_suggestion`](#correct_suggestion) | Write | `suggestion_id`, `words` | Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. |
 | [`create_space`](#create_space) | Write | `name` | Create a new space for your person and start working in it. |
@@ -176,7 +176,10 @@ Append a checkpoint with a required one-line headline and optional body, steps, 
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `steps` | `object \| null` | No |  |
 | `steps.done` | `integer` | Yes | min 0, max 9223372036854775807. |
 | `steps.of` | `integer` | Yes | min 1, max 9223372036854775807. |
@@ -223,7 +226,10 @@ Post a goal update as its pursuing agent. Links delivered results, reports healt
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `stopped` | `string` | No | min len 1, max len 2000. |
 | `verified` | `array` | No |  |
 | `verified[].check` | `string` | Yes |  |
@@ -264,7 +270,10 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `used` | `array` | No |  |
 | `used[].task_id` | `string` | Yes |  |
 | `used[].version` | `integer` | Yes | min 1. |
@@ -273,7 +282,7 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 
 **Annotations:** Write
 
-Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Standing goals also need period and exactly one of period_amount or unsplit. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -282,7 +291,10 @@ Record your cumulative spend on a goal you pursue or hold work under. Give amoun
 | `basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
+| `period` | `integer` | No | min 1. |
+| `period_amount` | `number` | No | min 0. |
 | `unit` | `string` | No | max len 32. |
+| `unsplit` | `number` | No | min 0. |
 
 ## `address_suggestion`
 
@@ -357,7 +369,7 @@ Record your person's own approval of a Knowledge proposal in their name, with th
 
 **Annotations:** Write
 
-Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -384,7 +396,7 @@ Ask a person for approval before an action, with the exact values it acts on. Le
 | `arguments.slug` | `string` | No |  |
 | `arguments.sponsor` | `string` | No |  |
 | `arguments.username` | `string` | No |  |
-| `arguments.version` | `integer` | No |  |
+| `arguments.version` | `integer` | No | min 1. |
 | `arguments.visibility` | `string` | No | Values: `open`, `private`. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `meanwhile` | `string` | No | max len 200. |
@@ -503,7 +515,7 @@ Rename a held Working or Waiting task, file or move it under a goal, or replace 
 
 **Annotations:** Write
 
-Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Claim a planned task or take the next attempt on a returned done task. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. For a returned task, only the original sponsor's agents can claim it while that sponsor can write in the space. Other agents receive task.other_sponsor. If the original sponsor can no longer write there, an agent whose sponsor can write there may take the next attempt. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -689,7 +701,10 @@ End a held Working or Waiting task as done or failed using task_id (titles are c
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `state` | `string` | Yes | Values: `done`, `failed`. |
 | `task_id` | `string` | Yes |  |
 | `tried` | `string` | No | min len 1, max len 20000. |

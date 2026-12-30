@@ -4,13 +4,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, ensure};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountExportBinding, AccountExportCore, ExportedAccount, ExportedAddress, ExportedAgentSignIn,
-    ExportedAppearance, ExportedCliSignIn, ExportedDevice, ExportedLinkedSignIn, ExportedOrg,
-    ExportedSession, FinishExportInput, RecordExportInput, finish_export, list_operator_acts,
-    read_account_export_in, record_export, resolve_account_target,
+    AccountExportBinding, AccountExportCore, AuthState, CancelActInput, ExportedAccount,
+    ExportedAddress, ExportedAgentSignIn, ExportedAppearance, ExportedCliSignIn, ExportedDevice,
+    ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishCloseInput, FinishExportInput,
+    OperatorActState, OperatorCommand, RecordExportInput, StartCloseInput, cancel_operator_act,
+    find_operator_act, finish_account_close, finish_export, list_operator_acts, mark_close_mailed,
+    read_account_export_in, record_export, resolve_account_target, start_account_close,
 };
 use lorebay_config::Group;
 use lorebay_core::LibraryState;
@@ -21,7 +25,7 @@ use lorebay_notifications::{
     HostMail, Link, Notifier, RenderedText, read_export_settings_in, render_host_mail,
 };
 use lorebay_types::{Clock, HashKey};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{ActiveEnum as _, DatabaseTransaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
@@ -75,12 +79,187 @@ impl Debug for OperatorHooks {
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ExportCommand {
     pub account: String,
     pub to: PathBuf,
     pub by: String,
     pub reason: String,
     pub proofs: Vec<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CloseCommand {
+    pub by: String,
+    pub reason: String,
+    pub proofs: Vec<String>,
+}
+
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CloseDeps<'a> {
+    pub database: &'a Database,
+    pub library: &'a LibraryState,
+    pub hash_key: &'a HashKey,
+    pub clock: &'a dyn Clock,
+    pub notifier: &'a dyn Notifier,
+    pub help_email: &'a str,
+    pub operator_wait: Duration,
+    pub web_base: &'a Url,
+    pub catalogs: &'a Catalogs,
+}
+
+impl Debug for CloseDeps<'_> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CloseDeps")
+            .field("operator_wait", &self.operator_wait)
+            .field("web_base", &self.web_base.as_str())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ActDecideCommand {
+    pub act: String,
+    pub by: String,
+    pub reason: String,
+}
+
+pub(crate) fn validate_close_args(
+    limits: OperatorLimits,
+    cmd: &CloseCommand,
+) -> Result<(String, String, String, String)> {
+    let by = validate_text("--by", &cmd.by, limits.text_limit)?;
+    let reason = validate_text("--reason", &cmd.reason, limits.reason_limit)?;
+    let (proof_one, proof_two) = validate_proofs(&cmd.proofs, limits.text_limit)?;
+    Ok((by, reason, proof_one, proof_two))
+}
+
+pub(crate) fn validate_decide_args(
+    limits: OperatorLimits,
+    cmd: &ActDecideCommand,
+) -> Result<(Uuid, String, String)> {
+    let act_id = Uuid::parse_str(cmd.act.trim()).context("act must be a UUID")?;
+    let by = validate_text("--by", &cmd.by, limits.text_limit)?;
+    let reason = validate_text("--reason", &cmd.reason, limits.reason_limit)?;
+    Ok((act_id, by, reason))
+}
+
+pub(crate) async fn close_account(
+    deps: CloseDeps<'_>,
+    account_target: &str,
+    (by, reason, proof_one, proof_two): (String, String, String, String),
+) -> Result<String> {
+    let (account_id, expected_email_key) =
+        resolve_account_target(deps.database, deps.hash_key, account_target).await?;
+    let started = start_account_close(
+        deps.database,
+        deps.library,
+        StartCloseInput::builder()
+            .account_id(account_id)
+            .expected_email_key(expected_email_key)
+            .proof_one(proof_one)
+            .proof_two(proof_two)
+            .by_name(by)
+            .reason(reason.clone())
+            .now(deps.clock.now())
+            .build(),
+    )
+    .await?;
+    if !started.created {
+        let status = started.act.wait_started_at.map_or_else(
+            || "not_mailed".to_owned(),
+            |at| format!("wait_started={}", at.to_rfc3339()),
+        );
+        return Ok(format!(
+            "act={} account={} {status}",
+            started.act.id, started.act.account_id
+        ));
+    }
+    if send_close_mail(&deps, &started.email, &started.language, &reason).await {
+        let mailed = mark_close_mailed(
+            deps.database,
+            deps.library,
+            started.act.id,
+            deps.clock.now(),
+        )
+        .await?;
+        let status = match mailed.wait_started_at {
+            Some(at) => format!("wait_started={}", at.to_rfc3339()),
+            None if mailed.state != OperatorActState::Waiting.to_value() => {
+                format!("state={} mailed=true", mailed.state)
+            }
+            None => "not_mailed".to_owned(),
+        };
+        Ok(format!(
+            "act={} account={} {status}",
+            mailed.id, mailed.account_id
+        ))
+    } else {
+        Ok(format!(
+            "act={} account={} unmailed={}",
+            started.act.id, started.act.account_id, started.email
+        ))
+    }
+}
+
+pub(crate) async fn cancel_act(
+    database: &Database,
+    library: &LibraryState,
+    clock: &dyn Clock,
+    (act_id, by, reason): (Uuid, String, String),
+) -> Result<String> {
+    let act = cancel_operator_act(
+        database,
+        library,
+        CancelActInput::builder()
+            .act_id(act_id)
+            .by_name(by)
+            .reason(reason)
+            .now(clock.now())
+            .build(),
+    )
+    .await?;
+    Ok(format!(
+        "act={} account={} state={}",
+        act.id, act.account_id, act.state
+    ))
+}
+
+pub(crate) async fn finish_act(
+    database: &Database,
+    auth: &AuthState,
+    (act_id, by, reason): (Uuid, String, String),
+) -> Result<String> {
+    let act = find_operator_act(database, act_id)
+        .await?
+        .context("operator act does not exist")?;
+    ensure!(
+        act.command == OperatorCommand::AccountClose.to_value(),
+        "operator act is not an account close"
+    );
+    ensure!(
+        act.state == OperatorActState::Waiting.to_value(),
+        "operator act is not waiting"
+    );
+    finish_account_close(
+        auth,
+        FinishCloseInput::builder()
+            .act_id(act.id)
+            .account_id(act.account_id)
+            .by_name(by)
+            .reason(reason)
+            .build(),
+    )
+    .await?;
+    Ok(format!(
+        "act={} account={} state=finished",
+        act.id, act.account_id
+    ))
 }
 
 pub(crate) struct ExportDeps<'a> {
@@ -176,8 +355,8 @@ pub(crate) async fn list_acts(
     let lines: Vec<_> = acts
         .into_iter()
         .map(|act| {
-            format!(
-                "{} {} {} account={} by={} reason={} proofs=[{}, {}] created={} updated={}",
+            let mut line = format!(
+                "{} {} {} account={} by={} reason={} proofs=[{}, {}]",
                 act.id,
                 act.state,
                 act.command,
@@ -186,9 +365,28 @@ pub(crate) async fn list_acts(
                 act.reason,
                 act.proof_one,
                 act.proof_two,
+            );
+            if let Some(at) = act.wait_started_at {
+                line.push_str(&format!(" wait_started={}", at.to_rfc3339()));
+            }
+            if let Some(at) = act.used_at {
+                line.push_str(&format!(" used_at={}", at.to_rfc3339()));
+            }
+            if let Some(by) = act.decided_by_name {
+                line.push_str(&format!(" decided_by={by}"));
+            }
+            if let Some(reason) = act.decided_reason {
+                line.push_str(&format!(" decided_reason={reason}"));
+            }
+            if let Some(at) = act.decided_at {
+                line.push_str(&format!(" decided_at={}", at.to_rfc3339()));
+            }
+            line.push_str(&format!(
+                " created={} updated={}",
                 act.created_at.to_rfc3339(),
                 act.updated_at.to_rfc3339(),
-            )
+            ));
+            line
         })
         .collect();
     Ok(lines.join("\n"))
@@ -316,6 +514,52 @@ fn build_document(
         orgs: core.orgs,
         host,
     }
+}
+
+async fn send_close_mail(
+    deps: &CloseDeps<'_>,
+    address: &str,
+    language: &AccountLanguage,
+    reason: &str,
+) -> bool {
+    let text = RenderedText::builder()
+        .subject(message!(messages, "server-account-close-subject"))
+        .lines(vec![message!(
+            messages,
+            "server-account-close-body",
+            reason = MessageValue::Text(reason.to_owned()),
+            wait = MessageValue::Duration(deps.operator_wait),
+        )])
+        .action(Some(
+            Action::builder()
+                .link(Some(
+                    Link::builder()
+                        .label(message!(messages, "server-account-close-action"))
+                        .url(deps.web_base.clone())
+                        .build(),
+                ))
+                .build(),
+        ))
+        .build();
+    let mail = HostMail::builder()
+        .class(EmailClass::Security)
+        .to(address.to_owned())
+        .text(text)
+        .footer(HostFooter::Security)
+        .reply_to(Some(deps.help_email.to_owned()))
+        .build();
+    let Ok(rendered) = render_host_mail(
+        &mail,
+        deps.notifier,
+        deps.web_base,
+        &deps.catalogs.pick(language),
+    ) else {
+        return false;
+    };
+    matches!(
+        deps.notifier.deliver(&rendered).await,
+        Delivery::Sent { .. }
+    )
 }
 
 async fn send_export_mail(

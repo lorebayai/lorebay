@@ -52,6 +52,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AskSponsor
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
+        | WriteOperation::HandOffRequest
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
@@ -90,10 +91,12 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AddComment
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
+        | WriteOperation::MakeGoalStanding
         | WriteOperation::ChangeGoalGates
         | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::DropGoal
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal

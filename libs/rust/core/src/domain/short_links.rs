@@ -29,8 +29,8 @@ use crate::members::person_join_target;
 use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, GoalRepository, KnowledgeRepository, PersonRequestRepository,
-    ShortLinkRepository, SpaceRepository, TaskRepository,
+    AgentFileRepository, GoalRepository, KnowledgeRepository, KnowledgeVersionRepository,
+    PersonRequestRepository, ShortLinkRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState,
@@ -428,16 +428,7 @@ pub async fn read_item_link(
             if reader.is_agent() && entry.removed.is_some() {
                 return Err(LinkReadError::NotFound);
             }
-            let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
-            let space = read_item_space(state, reader, space_id).await?;
-            let link = short_link(settings, LinkKind::Knowledge, token);
-            knowledge_link_value(
-                web,
-                &space.namespace,
-                &entry,
-                (version, kept),
-                link.as_deref(),
-            )
+            knowledge_read_value(state, reader, (space_id, &entry), (token, version)).await
         }
         _ => Err(LinkReadError::NotFound),
     }
@@ -522,9 +513,36 @@ pub fn file_link_value(
     Ok(body)
 }
 
-/// Requires a positive requested number; versions are consecutive from one.
-pub fn knowledge_version_kept(entry: &KnowledgeEntry, requested: i64) -> bool {
-    entry.version.is_some_and(|latest| requested <= latest)
+/// Checks whether a requested version still holds text or the entry's removal.
+pub async fn knowledge_version_kept(
+    state: &LibraryState,
+    caller: &Caller,
+    entry: &KnowledgeEntry,
+    requested: Option<i64>,
+) -> Result<bool, KnowledgeError> {
+    let Some(requested) = requested else {
+        return Ok(true);
+    };
+    if requested < 1 {
+        return Ok(false);
+    }
+    let space = entry.space.as_ref().ok_or(KnowledgeError::NotFound)?;
+    state
+        .run_read(
+            caller,
+            "get_knowledge",
+            CallTarget::Space(&space.id),
+            async |handle| {
+                check_space(OperationAccess::Read(handle), caller, &space.id, READ_ROLES).await?;
+                let row = KnowledgeVersionRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .find_by_number(&entry.id, requested)
+                    .await?;
+                Ok(row.is_some_and(|row| row.erased_at.is_none()))
+            },
+        )
+        .await
 }
 
 pub(super) fn knowledge_version_not_kept_notice(requested: i64, current: i64) -> Message {
@@ -1071,16 +1089,7 @@ async fn read_knowledge_or_miss(
         }
         Err(_) => return Ok(ReadOutcome::NotFound),
     };
-    let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
-    let space = read_item_space(state, reader, space_id).await?;
-    let link = short_link(state.settings(), LinkKind::Knowledge, token);
-    let value = knowledge_link_value(
-        &state.settings().web_base,
-        &space.namespace,
-        &entry,
-        (version, kept),
-        link.as_deref(),
-    )?;
+    let value = knowledge_read_value(state, reader, (space_id, &entry), (token, version)).await?;
     Ok(ReadOutcome::Found(value))
 }
 
@@ -1333,6 +1342,26 @@ async fn read_file_link(
         (&space.namespace, &detail.space),
         (&detail.file.file, task_key),
         (&detail.versions, version, not_kept),
+        link.as_deref(),
+    )
+}
+
+async fn knowledge_read_value(
+    state: &LibraryState,
+    reader: &Caller,
+    (space_id, entry): (&str, &KnowledgeEntry),
+    (token, version): (&str, Option<i64>),
+) -> Result<Value, LinkReadError> {
+    let kept = knowledge_version_kept(state, reader, entry, version)
+        .await
+        .map_err(|error| link_read_error(error.code(), error.into()))?;
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::Knowledge, token);
+    knowledge_link_value(
+        &state.settings().web_base,
+        &space.namespace,
+        entry,
+        (version, kept),
         link.as_deref(),
     )
 }

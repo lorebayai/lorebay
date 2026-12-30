@@ -372,7 +372,9 @@ async fn save_mark(
     let previous = entry.rule;
     let mut model = entry.into_active_model();
     model.rule = Set(rule);
-    model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
+    model.latest_version = Set(Some(
+        next_version(write.transaction(), *model.id.as_ref()).await?,
+    ));
     model.updated_at = Set(stored_time(now_millis()?)?);
     let entry = KnowledgeRepository::builder()
         .connection(write.transaction())
@@ -428,7 +430,7 @@ pub(super) async fn pass_pending_rule_parents(
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .held_void_parent_ids_for_entry(entry.id)
+            .held_void_parent_ids_for_entry(entry.id, None)
             .await?,
     );
     if let Some(exclude) = exclude_parent {

@@ -13,6 +13,7 @@ import {
 } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { announceSignOut, signOutTarget } from "../../shell/sign-out-signal";
 import {
   dropResume,
   freshSignInUrl,
@@ -110,6 +111,28 @@ export function RequestStepUpClient({
     ],
   );
 
+  const revalidate = useEffectEvent(() => {
+    const current = modelRef.current;
+    const shown =
+      current.kind === "rule" ? current.changes.map((c) => c.id) : [];
+    void rereadRuleStepUpAction({ token: current.token, shown })
+      .then((reread) => {
+        if (!reread.ok) return;
+        if (!reread.value) {
+          setNotFound(true);
+          return;
+        }
+        if (reread.value.kind === "redirect") {
+          window.location.assign(reread.value.href);
+          return;
+        }
+        applyReread(reread.value);
+      })
+      .catch(() => {
+        // Leave the page as it is; the server checks the hash when the person approves.
+      });
+  });
+
   useEffect(() => {
     // Isolated browsers can open the page with navigator.onLine already false.
     const disconnected = () => {
@@ -118,11 +141,18 @@ export function RequestStepUpClient({
     const connected = () => {
       setOffline(false);
     };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
     window.addEventListener("offline", disconnected);
     window.addEventListener("online", connected);
+    window.addEventListener("pageshow", restored);
+    window.addEventListener("lorebay:request-link-refresh", revalidate);
     return () => {
       window.removeEventListener("offline", disconnected);
       window.removeEventListener("online", connected);
+      window.removeEventListener("pageshow", restored);
+      window.removeEventListener("lorebay:request-link-refresh", revalidate);
     };
   }, []);
 
@@ -138,7 +168,7 @@ export function RequestStepUpClient({
 
   function applyReread(
     next: RequestStepUpModel,
-    pressedId: string,
+    pressedId?: string,
     pressed?: {
       detail?: string;
       messageKey?: RuleStepUpRefusal["messageKey"];
@@ -975,13 +1005,27 @@ export function RequestStepUpClient({
 export function RequestStepUpLost({
   token,
   viewerId,
+  viewerEmail: initialEmail,
+  changeAccountHref,
+  homeHref,
+  startHref,
+  webBase,
 }: {
   token: string;
   viewerId: string;
+  viewerEmail?: string;
+  changeAccountHref?: string;
+  homeHref?: string;
+  startHref?: string;
+  webBase?: string;
 }) {
   const t = useTranslations();
   const [kind, setKind] = useState<"rule" | "goal">("rule");
   const [note, setNote] = useState<"other_account" | "other_account_sent">();
+  const [viewerEmail, setViewerEmail] = useState<string | undefined>(
+    initialEmail,
+  );
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const readHeld = useEffectEvent(() => {
     const key = new URL(window.location.href).searchParams.get("resume");
     if (key === null) return;
@@ -994,6 +1038,17 @@ export function RequestStepUpLost({
     stripResumeParam();
     if (inspected.entry.viewerId !== viewerId) {
       setNote(inspected.entry.sent ? "other_account_sent" : "other_account");
+      if (!initialEmail && webBase) {
+        const base = webBase.replace(/\/+$/u, "");
+        void fetch(`${base}/web/me-tab?email=1`)
+          .then(async (response) => {
+            if (response.status !== 200) return;
+            const data = (await response.json()) as { email?: string };
+            if (typeof data.email === "string" && data.email)
+              setViewerEmail(data.email);
+          })
+          .catch(() => undefined);
+      }
     }
   });
   useEffect(() => {
@@ -1005,22 +1060,62 @@ export function RequestStepUpLost({
     };
   }, []);
 
+  const noteText =
+    note === "other_account"
+      ? t("web.stepUp.signInOtherAccount")
+      : note === "other_account_sent"
+        ? t(
+            kind === "goal"
+              ? "web.goalStepUp.signInOtherAccountSent"
+              : "web.requestStepUp.dialog.signInOtherAccountSent",
+            { kind },
+          )
+        : undefined;
+
+  if (note && viewerEmail) {
+    return (
+      <AddressStateView
+        state="other-account"
+        outside="decision"
+        email={viewerEmail}
+        note={note === "other_account_sent" ? noteText : undefined}
+        changeAccountFailed={signOutFailed}
+        onChangeAccount={
+          webBase && changeAccountHref
+            ? () => {
+                setSignOutFailed(false);
+                const { base, basePath } = signOutTarget(webBase);
+                void fetch(base + "/web/sign-out", {
+                  method: "POST",
+                  headers: { "X-Lorebay-Request": "1" },
+                })
+                  .then((response) => {
+                    if (response.status !== 204) {
+                      setSignOutFailed(true);
+                      return;
+                    }
+                    announceSignOut(basePath);
+                    window.location.replace(changeAccountHref);
+                  })
+                  .catch(() => {
+                    setSignOutFailed(true);
+                  });
+              }
+            : undefined
+        }
+        changeAccountHref={!webBase ? changeAccountHref : undefined}
+        homeHref={homeHref}
+      />
+    );
+  }
+
   return (
     <AddressStateView
       state="unknown"
       outside="decision"
-      note={
-        note === "other_account"
-          ? t("web.stepUp.signInOtherAccount")
-          : note === "other_account_sent"
-            ? t(
-                kind === "goal"
-                  ? "web.goalStepUp.signInOtherAccountSent"
-                  : "web.requestStepUp.dialog.signInOtherAccountSent",
-                { kind },
-              )
-            : undefined
-      }
+      note={noteText}
+      backHref={homeHref ?? startHref}
+      backIsHome={Boolean(homeHref)}
     />
   );
 }

@@ -20,6 +20,15 @@ pub struct Model {
     pub reason: String,
     #[sea_orm(column_type = "Text")]
     pub state: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub email_key: Option<String>,
+    pub wait_started_at: Option<DateTimeWithTimeZone>,
+    pub used_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decided_by_name: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decided_reason: Option<String>,
+    pub decided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

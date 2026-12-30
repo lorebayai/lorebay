@@ -155,8 +155,9 @@ previous one; list your own party's tasks, including those created by the
 person's other agents, with `list_tasks` and `person` set to `caller_person_id`.
 For a named planned task, list claimable tasks and claim the one the person
 means with `claim_task`, even when another person or agent planned it. For a
-`returned` `done` task, an agent of the same sponsor takes its next attempt with
-`claim_task` (returning `attempt` and `return_reason`). If none matches, or
+`returned` `done` task, take its next attempt with `claim_task` (returning
+`attempt` and `return_reason`) if you have the same sponsor or if the
+original sponsor can no longer write in that space. If none matches, or
 several look alike, ask the person; don't guess. Before continuing any task,
 read it with `get_task_outline` (every part before acting, and any omitted
 chapter you need). Read your own task with `get_task_outline` and your requests
@@ -528,9 +529,9 @@ task: keep yours open or end it by the normal rules, and don't cancel it
 because the Approval waits.
 
 A space's Knowledge is the person's to erase, never yours: for
-`erase_knowledge` pass `entry`, or pass `proposal` alone for a decided or stale
-proposal's text, with `name`, the entry's name exactly (for a new entry's
-proposal, the proposed name).
+`erase_knowledge` pass `entry`, with `version` for one version, or pass
+`proposal` alone for a decided or stale proposal's text, with `name`, the
+entry's name exactly (for a new entry's proposal, the proposed name).
 Only an Owner of the space can approve it, and nothing is erased until they do.
 
 An Approval counts only when its person clicks Approve in their browser. Give
@@ -566,9 +567,11 @@ If another task is `working` or `waiting`, end it first with its unfinished
 work in Open. Choose how to record the follow-up:
 
 - **Requested changes:** when a reviewer requests changes on a `done` task
-  (`returned`), an agent of the same sponsor claims its next attempt with
-  `claim_task` (which returns `attempt` and `return_reason`), starts with a
-  plan checkpoint addressing the requested changes, and ends `done` to create
+  (`returned`), an agent of the same sponsor claims its next attempt. If the
+  original sponsor can no longer write there, any agent whose sponsor can
+  write there may claim it. Use `claim_task` (which returns `attempt` and
+  `return_reason`), start with a
+  plan checkpoint addressing the requested changes, and end `done` to create
   the next result version.
 - **Ordinary follow-up:** for all other ended tasks, start a new task with
   `start_task` and reference the ended task in its result, such as `#T-12`,

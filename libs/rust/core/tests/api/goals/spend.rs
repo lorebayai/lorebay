@@ -21,7 +21,7 @@ use crate::pins::{mark_content, space_id};
 
 const SHARE_BASIS: &str = "subscription_share";
 
-fn report(amount: f64, unit: &str) -> SpendInput {
+pub(super) fn report(amount: f64, unit: &str) -> SpendInput {
     SpendInput::builder()
         .amount(Some(amount))
         .unit(Some(unit.to_owned()))

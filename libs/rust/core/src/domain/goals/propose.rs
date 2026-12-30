@@ -104,6 +104,7 @@ impl TextInput {
 impl ProposedGoal {
     fn joined(&self) -> NewGoal {
         NewGoal {
+            period: None,
             offer_to: None,
             title: self.title.clone(),
             outcome: self.outcome.joined(),

@@ -1,13 +1,15 @@
 use std::env;
 
 use lorebay_core::{
-    ActorChannel, Caller, DeclineReason, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
-    KnowledgeMarkTarget, KnowledgeTarget, LibraryState, NewKnowledgeEntry, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, SpaceRole, SubmittedPersonRequest, VersionedKnowledgeTarget,
-    approve_person_request, erase_knowledge, mark_knowledge_up_to_date, not_me_request,
-    read_person_request, reject_person_request, submit_person_requests,
+    ActorChannel, Caller, CommentRecordRef, CommentTarget, DeclineReason, DisplayNameChange,
+    EraseKnowledgeInput, KnowledgeChanges, KnowledgeMarkTarget, KnowledgeTarget, LibraryState,
+    NewKnowledgeEntry, PersonRequest, PersonRequestContent, PersonRequestRejection,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestWords, SpaceRole,
+    SubmittedPersonRequest, VersionedKnowledgeTarget, add_pin, approve_person_request,
+    erase_knowledge, mark_knowledge_up_to_date, not_me_request, read_person_request,
+    reject_person_request, submit_person_requests,
 };
+use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 
 use chrono::{Duration, Utc};
 use sea_orm::ConnectionTrait;
@@ -16,11 +18,11 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::Snaps;
-use crate::helpers::{Fixture, SPACE, with_postgres, with_sqlite};
+use crate::helpers::{Fixture, SPACE, add_test_comment, page, with_postgres, with_sqlite};
 use crate::knowledge::create;
 use crate::knowledge::erase_proposal::erase_text;
 use crate::person_requests::relays::{decline, relay_state};
-use crate::person_requests::writes::{member, person};
+use crate::person_requests::writes::{self, member, person};
 
 #[tokio::test]
 async fn erase_knowledge_keeps_duplicate_decision_after_clearing_relay_references() {
@@ -367,6 +369,7 @@ async fn erase_entry(fix: &Fixture, id: String) {
                 &fix.person,
                 SPACE,
                 EraseKnowledgeInput {
+                    version: None,
                     target: Some(KnowledgeTarget::from_reference(id).unwrap()),
                     proposal: None,
                     confirm: true,
@@ -377,6 +380,111 @@ async fn erase_entry(fix: &Fixture, id: String) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn backup_restore_erased_version_restores_current_and_withdraws_proposal() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (_, mut snaps) = Snaps::setup(f);
+        let target = revised_guide(f).await;
+        let mut content = change("K-1");
+        if let PersonRequestContent::Change { target, .. } = &mut content {
+            *target = VersionedKnowledgeTarget::new(
+                KnowledgeTarget::from_reference("K-1".into()).unwrap(),
+                2,
+            )
+            .unwrap();
+        }
+        let pending = submit(f, vec![content]).await;
+        let (restored, state) = snaps.take(&f.database).await;
+        let eraser = writes::person(f, "dana").await.unwrap();
+        writes::member(f, "dana", SpaceRole::Owner).await.unwrap();
+        f.state
+            .run_write(async |w| {
+                erase_knowledge(
+                    w,
+                    &eraser,
+                    SPACE,
+                    EraseKnowledgeInput {
+                        target: Some(target.clone()),
+                        proposal: None,
+                        version: Some(2),
+                        confirm: true,
+                        name: Some("Guide".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(snaps.replay(&restored).await, 1);
+        erased_history_without_name(&state, &f.person, target.clone()).await;
+        let current = lorebay_core::read_knowledge_version(&state, &f.person, SPACE, target, 2)
+            .await
+            .unwrap();
+        assert_eq!(
+            (current.version, current.content.as_deref()),
+            (Some(1), Some("Original"))
+        );
+        assert!(current.not_kept_notice.is_some());
+        let after =
+            read_person_request(&state, &f.person, SPACE, &pending.person_request.details.id)
+                .await
+                .unwrap();
+        assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
+        assert_eq!(
+            after.details.proposals[0].status,
+            PersonRequestStatus::Withdrawn
+        );
+        assert_eq!(snaps.replay(&restored).await, 0);
+    })
+    .await;
+}
+
+async fn revised_guide(f: &Fixture) -> KnowledgeTarget {
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    let target = KnowledgeTarget::from_reference(entry.id).unwrap();
+    let edits = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        None,
+        Some("Revised".into()),
+        None,
+    )
+    .unwrap();
+    f.state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(target.clone(), 1).unwrap(),
+                edits,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    target
+}
+
+async fn erased_history_without_name(
+    state: &LibraryState,
+    person: &Caller,
+    target: KnowledgeTarget,
+) {
+    let history = lorebay_core::list_knowledge_versions(state, person, SPACE, target, page())
+        .await
+        .unwrap();
+    let erased = history.items[0].erased.as_ref().unwrap();
+    assert!(erased.at > 0);
+    assert!(erased.by.is_none());
 }
 
 #[tokio::test]
@@ -445,4 +553,151 @@ async fn restore_proposal_text(f: &Fixture, decided: bool) {
     ] {
         assert!(!serde_json::to_string(&after).unwrap().contains(word));
     }
+}
+
+#[tokio::test]
+async fn backup_restore_version_erasure_erases_pre_approval_proposal() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (_, mut snaps) = Snaps::setup(f);
+        let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+            .await
+            .unwrap();
+        let pending = submit(f, vec![change(&entry.key)]).await;
+        let request = &pending.person_request.details.id;
+        let child = &pending.person_request.details.proposals[0];
+        let (restored, state) = snaps.take(&f.database).await;
+        f.state
+            .run_write(async |w| {
+                approve_person_request(w, &f.person, SPACE, &child.id, (child.hash.clone(), None))
+                    .await
+            })
+            .await
+            .unwrap();
+        f.state
+            .run_write(async |w| {
+                erase_knowledge(
+                    w,
+                    &f.person,
+                    SPACE,
+                    EraseKnowledgeInput {
+                        target: Some(KnowledgeTarget::from_reference(entry.key).unwrap()),
+                        proposal: None,
+                        version: Some(2),
+                        confirm: true,
+                        name: Some("Guide".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(snaps.replay(&restored).await, 1);
+        let after = read_person_request(&state, &f.person, SPACE, request)
+            .await
+            .unwrap();
+        assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
+        assert!(after.details.proposals[0].erased.is_some());
+        assert!(!serde_json::to_string(&after).unwrap().contains("Changed"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn backup_restore_version_erasure_fallback_purges_entry_scopes_and_pins() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_sqlite(async |f, _| fallback_purges_scopes(f).await).await;
+}
+
+async fn fallback_purges_scopes(f: &Fixture) {
+    f.space().await;
+    let (_, mut snaps) = Snaps::setup(f);
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| add_pin(w, &f.person, SPACE, (entry.key.as_str(), None), None).await)
+        .await
+        .unwrap();
+    let pending = submit(f, vec![change(&entry.key)]).await;
+    let request_id = Uuid::parse_str(&pending.person_request.details.id).unwrap();
+    let proposal_id = Uuid::parse_str(&pending.person_request.details.proposals[0].id).unwrap();
+    add_test_comment(
+        f,
+        CommentTarget {
+            space: SPACE,
+            record: CommentRecordRef::Proposal(&proposal_id.to_string()),
+        },
+    )
+    .await;
+    let (restored, state) = snaps.take(&f.database).await;
+    let target = KnowledgeTarget::from_reference(entry.key).unwrap();
+    revise_and_erase_v1(f, target).await;
+    assert_eq!(snaps.replay(&restored).await, 1);
+    snaps.drain(&restored).await;
+    let entry_id = Uuid::parse_str(&entry.id).unwrap();
+    let scopes = [entry_id, proposal_id, request_id].map(|id| Scope {
+        kind: ScopeKind::Record,
+        id,
+    });
+    assert_eq!(
+        covering_tombstones(restored.connection(), &scopes)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+    let after = read_person_request(&state, &f.person, SPACE, &request_id.to_string())
+        .await
+        .unwrap();
+    assert!(matches!(
+        after.details.words,
+        Some(RequestWords::Proposal(words)) if words.erased_at.is_some()
+    ));
+}
+
+async fn revise_and_erase_v1(f: &Fixture, target: KnowledgeTarget) {
+    f.state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(target.clone(), 1).unwrap(),
+                KnowledgeChanges::new(
+                    None,
+                    DisplayNameChange::Keep,
+                    None,
+                    Some("Revised".into()),
+                    None,
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: Some(target),
+                    proposal: None,
+                    version: Some(1),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
 }

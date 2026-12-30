@@ -1,20 +1,21 @@
 use std::iter::once;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::begin_read;
-use lorebay_types::{Clock, Parts, Secret, unix_millis};
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use lorebay_types::{Parts, Secret, unix_millis};
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
 use crate::domain::access::{
     AccessError, AgentVerifyContext, PersonSignIn, missing_sign_in_error, save_use, verify_agent,
 };
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
+use crate::domain::operator::{has_unmarked_waiting_close_in, record_close_use};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, wire_time};
@@ -135,9 +136,7 @@ impl TokenVerifier for ServerTokenVerifier {
                 TokenKind::PersonSignIn => verify_person_token(&self.parts, claims).await,
                 TokenKind::AgentSignIn => verify_agent_token(&self.parts, claims).await,
                 TokenKind::BrowserSession => {
-                    let idle = identity.settings.browser_idle;
-                    match verify_browser_session(&self.parts.connection, claims, idle, clock).await
-                    {
+                    match verify_browser_session(&self.parts, claims).await {
                         Ok(verified) => Ok(Some(verified)),
                         Err(error) => map_verification_refusal(error),
                     }
@@ -147,11 +146,31 @@ impl TokenVerifier for ServerTokenVerifier {
     }
 }
 
+async fn record_session_use(
+    parts: &VerifierParts,
+    account_id: Uuid,
+    needs_close_use: bool,
+    touch: Option<(Uuid, i64)>,
+) -> Result<(), LoginError> {
+    if needs_close_use {
+        record_close_use(&parts.database, account_id, parts.clock.now()).await?;
+    }
+    if let Some((session_id, current)) = touch {
+        save_use(&parts.database, async |write| {
+            let sessions = SessionRepository::builder().connection(write).build();
+            sessions.touch(session_id, stored_time(current)?).await?;
+            Ok(())
+        })
+        .await;
+    }
+    Ok(())
+}
+
 async fn verify_outside_session(
     parts: &VerifierParts,
     token: OutsideToken,
 ) -> Result<Option<Verified>> {
-    let Some(session_key) = token.session_key else {
+    let Some(ref session_key) = token.session_key else {
         return Ok(None);
     };
     let transaction = parts.connection.begin().await?;
@@ -161,12 +180,7 @@ async fn verify_outside_session(
         .by_pair(&token.issuer, &token.subject)
         .await?
     else {
-        if let Err(error) =
-            refuse_deleted_identity(&transaction, &token.issuer, &token.subject).await
-        {
-            return map_verification_refusal(error);
-        }
-        return Ok(None);
+        return refuse_missing_outside_identity(&transaction, &token).await;
     };
     let account = identity.account_id;
     if let Err(error) = refuse_inactive_account(&transaction, account).await {
@@ -175,11 +189,12 @@ async fn verify_outside_session(
     let Some(session) = SessionRepository::builder()
         .connection(&transaction)
         .build()
-        .by_outside_session(account, &session_key)
+        .by_outside_session(account, session_key)
         .await?
     else {
         return Ok(None);
     };
+    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account).await?;
     transaction.commit().await?;
     let now = unix_millis(parts.clock.now())?;
     let settings = &parts.identity.settings;
@@ -187,13 +202,10 @@ async fn verify_outside_session(
         return map_verification_refusal(LoginError::SessionEnded);
     }
     let current = settings.browser_use_at(now);
-    if settings.browser_use_at(wire_time(session.last_used_at)) < current {
-        save_use(&parts.database, async |write| {
-            let sessions = SessionRepository::builder().connection(write).build();
-            let used_at = stored_time(current)?;
-            Ok(sessions.touch(session.id, used_at).await?)
-        })
-        .await;
+    let touch = (settings.browser_use_at(wire_time(session.last_used_at)) < current)
+        .then_some((session.id, current));
+    if let Err(error) = record_session_use(parts, account, needs_close_use, touch).await {
+        return map_verification_refusal(error);
     }
     Ok(Some(
         Verified::builder()
@@ -206,6 +218,16 @@ async fn verify_outside_session(
             .tenant(None)
             .build(),
     ))
+}
+
+async fn refuse_missing_outside_identity(
+    transaction: &DatabaseTransaction,
+    token: &OutsideToken,
+) -> Result<Option<Verified>> {
+    if let Err(error) = refuse_deleted_identity(transaction, &token.issuer, &token.subject).await {
+        return map_verification_refusal(error);
+    }
+    Ok(None)
 }
 
 async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
@@ -293,19 +315,18 @@ async fn refuse_expired_agent_token(
 }
 
 async fn verify_browser_session(
-    connection: &DatabaseConnection,
+    parts: &VerifierParts,
     claims: Claims,
-    idle: Duration,
-    clock: &dyn Clock,
 ) -> Result<Verified, LoginError> {
     if claims.tenant_id.is_some() {
         return Err(LoginError::Unauthorized);
     }
     let account_id = stored_id(&claims.sub).ok_or(LoginError::Unauthorized)?;
     let session_id = stored_id(&claims.sid).ok_or(LoginError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    let cutoff = session_idle_cutoff(now, idle)?;
-    let transaction = connection.begin().await?;
+    let now_sys = parts.clock.now();
+    let now = unix_millis(now_sys).map_err(anyhow::Error::from)?;
+    let cutoff = session_idle_cutoff(now, parts.identity.settings.browser_idle)?;
+    let transaction = parts.connection.begin().await?;
     refuse_inactive_account(&transaction, account_id).await?;
     let repository = SessionRepository::builder()
         .connection(&transaction)
@@ -329,7 +350,9 @@ async fn verify_browser_session(
             });
         }
     };
+    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account_id).await?;
     transaction.commit().await?;
+    record_session_use(parts, account_id, needs_close_use, None).await?;
     Ok(Verified::builder()
         .expires_at(
             i64::try_from(claims.exp)

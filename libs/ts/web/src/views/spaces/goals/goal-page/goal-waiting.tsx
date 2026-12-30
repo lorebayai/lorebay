@@ -144,6 +144,8 @@ interface WaitingConfirmationProps {
   age?: string;
   checkCount: number;
   unconfirmed: number;
+  claimText?: string;
+  hideFigure?: boolean;
   phone: boolean;
   onReview: () => void;
   onNotYet: () => void;
@@ -159,6 +161,8 @@ export function waitingConfirmation(
     age,
     checkCount,
     unconfirmed,
+    claimText,
+    hideFigure,
     phone,
     onReview,
     onNotYet,
@@ -185,6 +189,7 @@ export function waitingConfirmation(
     title: t.rich("web.goalPages.waiting.isGoalAchieved", { goal, v: bdi }),
     short: t("web.goalPages.waiting.isThisGoalAchieved"),
     figure:
+      !hideFigure &&
       unconfirmed === 0 &&
       t.rich("web.goalPages.waiting.checksPassFigure", {
         count: checkCount,
@@ -195,13 +200,14 @@ export function waitingConfirmation(
         ),
       }),
     detail:
-      unconfirmed > 0
+      claimText ??
+      (unconfirmed > 0
         ? t.rich("web.goalPages.waiting.agentSaysPass", {
             agent,
             count: unconfirmed,
             v: bdi,
           })
-        : t("web.goalPages.waiting.confirmingCloses"),
+        : t("web.goalPages.waiting.confirmingCloses")),
     openLabel: t("web.goalPages.waiting.review"),
     actions: (
       <>

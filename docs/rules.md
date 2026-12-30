@@ -79,7 +79,7 @@ Allowed transitions:
 | `working` or `waiting` | `done` | Finished by the holder; sets `ended_at` and clears the holder |
 | `working` or `waiting` | `failed` | Ended with a reason; for a `working` task, automatic after lapse grace when it has no planner |
 | `working` or `waiting` | `canceled` | Agent cancels its held task with a reason; a person requires confirmation after `working` is quiet/lapsed or `waiting` has a silent holder (`422` preview, `409 task.not_abandoned` otherwise); for a `working` task with a planner, the lapse job cancels after grace when the work was dropped or its parent is canceled or goal inactive |
-| `done` | `working` | Reclaimed after a return by an agent of the same sponsor |
+| `done` | `working` | Reclaimed after a return by an agent of the same sponsor, or by any agent whose sponsor can write in the space once the original sponsor can't |
 
 State and caller rules:
 

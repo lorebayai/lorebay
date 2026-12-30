@@ -50,8 +50,12 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
         &self,
         tenant: Uuid,
         goals: &[(Uuid, i64)],
+        through: Option<DateTimeWithTimeZone>,
     ) -> Result<Vec<(Uuid, Uuid, i64)>, DbErr> {
-        use crate::entity::{space_goal_check as check, space_goal_term_check as term_check};
+        use crate::entity::{
+            space_goal_check as check, space_goal_plan as plan, space_goal_plan_item as plan_item,
+            space_goal_term_check as term_check,
+        };
         let mut terms = Condition::any();
         for &(goal, version) in goals {
             terms = terms.add(
@@ -74,9 +78,18 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
                 JoinType::InnerJoin,
                 check::Relation::SpaceGoalTermCheck.def(),
             )
+            .join(
+                JoinType::InnerJoin,
+                space_goal_plan_item_check::Relation::SpaceGoalPlanItem.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                plan_item::Relation::SpaceGoalPlan.def(),
+            )
             .filter(terms)
             .filter(check::Column::TenantId.eq(tenant))
             .filter(space_goal_plan_item_check::Column::Verifies.eq(false))
+            .apply_if(through, |q, at| q.filter(plan::Column::CreatedAt.lte(at)))
             .into_tuple()
             .all(self.connection)
             .await

@@ -459,6 +459,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
         | WriteOperation::DeclineRequest
+        | WriteOperation::HandOffRequest
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::CorrectSuggestion
         | WriteOperation::ReadBackSuggestion
@@ -522,10 +523,12 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddComment
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
+        | WriteOperation::MakeGoalStanding
         | WriteOperation::ChangeGoalGates
         | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::DropGoal
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal

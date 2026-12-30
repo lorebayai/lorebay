@@ -2,10 +2,10 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallTarget, Caller, EraseKnowledgeInput, WriteCall, WriteOperation, erase_knowledge,
+    CallTarget, Caller, EraseKnowledgeInput, WriteCall, WriteOperation, Written, erase_knowledge,
     find_matching_repeat, read_space, write_once,
 };
-use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome};
+use lorebay_http::{IdempotencyKey, KeyedWrite, RecordedOutcome, WriteOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -13,7 +13,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{EntryPath, PreparedInput, suffix_pair};
+use super::{EntryOperation, EntryPath, PreparedInput, suffix_pair};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -22,6 +22,8 @@ use crate::problems::ApiProblem;
 
 const PROPOSAL_ROUTE: &str =
     "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text";
+const VERSION_ROUTE: &str =
+    "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}";
 
 const ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history";
 
@@ -38,6 +40,8 @@ pub(crate) struct EraseKnowledgeRequest {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct EraseKnowledgeResponse {
     outcome: WriteOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 #[utoipa::path(
@@ -60,16 +64,55 @@ pub(crate) async fn erase<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<EraseKnowledgeRequest>,
 ) -> Result<Response, ApiProblem> {
+    erase_selected(state, caller, path, (key, request), None).await
+}
+
+#[utoipa::path(
+    delete, path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}",
+    operation_id = "erase_knowledge_version",
+    params(("namespace" = String, Path), ("space" = String, Path), ("entry" = String, Path), ("version" = i64, Path), ("Idempotency-Key" = Option<String>, Header)),
+    request_body = EraseKnowledgeRequest,
+    responses(
+        (status = 200, body = EraseKnowledgeResponse),
+        (status = 202, description = "Agent's Approval is waiting for its Owner"),
+        (status = 403, description = "access.role_not_allowed", body = ProblemDocument),
+        (status = 404, description = "not_found.generic", body = ProblemDocument),
+        (status = 422, description = "validation.failed with preview; knowledge.confirm_mismatch", body = ProblemDocument),
+    )
+)]
+pub(crate) async fn erase_version<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    (ApiPath(path), number): (ApiPath<EntryPath>, i64),
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<EraseKnowledgeRequest>,
+) -> Result<Response, ApiProblem> {
+    erase_selected(state, caller, path, (key, request), Some(number)).await
+}
+
+async fn erase_selected<S: WebApiState>(
+    state: S,
+    caller: Caller,
+    path: EntryPath,
+    (key, request): (Option<IdempotencyKey>, EraseKnowledgeRequest),
+    version: Option<i64>,
+) -> Result<Response, ApiProblem> {
+    let route = if version.is_some() {
+        VERSION_ROUTE
+    } else {
+        ROUTE
+    };
     let target = path.target()?;
     let (space, ids) = target_ids(&state, &caller, &path).await?;
     perform_erase(
         &state,
         &caller,
-        (space, ROUTE, ids),
+        (space, route, ids),
         key,
         (
-            json!({"entry":path.entry,"name":request.name}),
+            arguments(&path, &request, version),
             EraseKnowledgeInput {
+                version,
                 target: Some(target),
                 proposal: None,
                 confirm: request.confirm,
@@ -118,6 +161,7 @@ pub(crate) async fn erase_proposal<S: WebApiState>(
         (
             json!({"proposal":path.proposal,"name":request.name}),
             EraseKnowledgeInput {
+                version: None,
                 target: None,
                 proposal: Some(path.proposal.to_string()),
                 confirm: request.confirm,
@@ -146,15 +190,16 @@ async fn perform_erase<S: WebApiState>(
         .await
         .map_err(Into::into);
     }
-    // Entry erasure must match the request fingerprint built by prepare_repeat.
+    // Entry and version erasure must match the request fingerprint built by prepare_repeat.
     let body = if input.proposal.is_none() {
-        serde_json::to_value((
-            &arguments["entry"],
-            EraseKnowledgeRequest {
-                confirm: input.confirm,
-                name: input.name.clone(),
-            },
-        ))
+        let request = EraseKnowledgeRequest {
+            confirm: input.confirm,
+            name: input.name.clone(),
+        };
+        match input.version {
+            Some(number) => serde_json::to_value((&arguments["entry"], number, request)),
+            None => serde_json::to_value((&arguments["entry"], request)),
+        }
         .map_err(anyhow::Error::from)?
     } else {
         json!((&arguments, input.confirm))
@@ -166,20 +211,24 @@ async fn perform_erase<S: WebApiState>(
         operation: WriteOperation::EraseKnowledge,
         target: CallTarget::Space(&space),
     };
-    write_once(state.library(), call, async |write| {
-        let entry_id = erase_knowledge(write, caller, &space, input.clone()).await?;
+    let written = write_once(state.library(), call, async |write| {
+        let erased = erase_knowledge(write, caller, &space, input.clone()).await?;
         Ok::<_, ApiProblem>((
-            (),
+            erased.notice.map(|notice| notice.english()),
             RecordedOutcome {
                 status: 200,
                 result_ids: Vec::new(),
-                erasure_entry_id: Some(entry_id),
+                erasure_entry_id: Some(erased.entry_id),
             },
         ))
     })
     .await?;
     Ok(Json(EraseKnowledgeResponse {
         outcome: WriteOutcome::Done,
+        notice: match written {
+            Written::First(notice) => notice,
+            Written::Repeated(_) => None,
+        },
     })
     .into_response())
 }
@@ -200,8 +249,17 @@ pub(super) async fn prepare_repeat<S: WebApiState>(
     let Some(key) = key else {
         return Ok((prepared, None));
     };
-    let Some((prefix, _)) = suffix_pair(&path.entry) else {
+    let Some((prefix, operation)) = suffix_pair(&path.entry) else {
         return Ok((prepared, None));
+    };
+    let version = match operation {
+        EntryOperation::Version(number) => Some(number),
+        _ => None,
+    };
+    let route = if version.is_some() {
+        VERSION_ROUTE
+    } else {
+        ROUTE
     };
     let path = EntryPath {
         space: path.space.clone(),
@@ -211,16 +269,11 @@ pub(super) async fn prepare_repeat<S: WebApiState>(
     let candidate = if caller.is_agent() {
         let body = json!({
             "operation":"erase_knowledge",
-            "arguments":{"entry":path.entry,"name":request.name},
+            "arguments":arguments(&path, request, version),
         });
-        keyed_write(caller, Some(key), ("DELETE", ROUTE, ids), Some(&body))?
+        keyed_write(caller, Some(key), ("DELETE", route, ids), Some(&body))?
     } else {
-        keyed_write(
-            caller,
-            Some(key),
-            ("DELETE", ROUTE, ids),
-            Some(&(&path.entry, request)),
-        )?
+        erasure_claim(caller, Some(key), (route, ids), (&path, request), version)?
     };
     let repeat = find_matching_repeat::<ApiProblem>(
         state.library(),
@@ -239,4 +292,39 @@ async fn target_ids<S: WebApiState>(
     let space = read_space(state.library(), caller, &path.space).await?.id;
     let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
     Ok((space, vec![id]))
+}
+
+fn arguments(
+    path: &EntryPath,
+    request: &EraseKnowledgeRequest,
+    version: Option<i64>,
+) -> serde_json::Value {
+    let mut args = json!({"entry":path.entry,"name":request.name});
+    if let Some(number) = version {
+        args["version"] = json!(number);
+    }
+    args
+}
+
+fn erasure_claim(
+    caller: &Caller,
+    key: Option<IdempotencyKey>,
+    (route, ids): (&str, Vec<Uuid>),
+    (path, request): (&EntryPath, &EraseKnowledgeRequest),
+    version: Option<i64>,
+) -> Result<Option<KeyedWrite>, ApiProblem> {
+    match version {
+        Some(number) => keyed_write(
+            caller,
+            key,
+            ("DELETE", route, ids),
+            Some(&(&path.entry, number, request)),
+        ),
+        None => keyed_write(
+            caller,
+            key,
+            ("DELETE", route, ids),
+            Some(&(&path.entry, request)),
+        ),
+    }
 }

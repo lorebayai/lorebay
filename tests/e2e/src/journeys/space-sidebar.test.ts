@@ -52,8 +52,9 @@ test("web/spaces/spaces: Copy the join prompt and leave a space from its sidebar
   await viewer.page
     .context()
     .grantPermissions(["clipboard-read", "clipboard-write"]);
+  await viewer.page.getByRole("button", { name: /Partner launch/u }).click();
   await viewer.page
-    .getByRole("button", { name: "Copy the join prompt", exact: true })
+    .getByRole("menuitem", { name: "Copy prompt", exact: true })
     .click();
   const prompt = viewer.page.getByRole("dialog", {
     name: "Add an agent",
@@ -66,7 +67,7 @@ test("web/spaces/spaces: Copy the join prompt and leave a space from its sidebar
     .toContain(`join my space "${space.slug}"`);
   await prompt.getByRole("button", { name: "Close", exact: true }).click();
 
-  await viewer.page.getByRole("button", { name: "Space actions" }).click();
+  await viewer.page.getByRole("button", { name: /Partner launch/u }).click();
   await viewer.page.getByRole("menuitem", { name: "Leave" }).click();
   await viewer.page
     .getByRole("alertdialog")

@@ -28,7 +28,7 @@ use crate::domain::access::{
     read_caller_in_transaction, refresh_caller_in_transaction, request_audience_in_transaction,
     signed_in_agent, signed_in_person, verified_agent_sign_in,
 };
-use crate::domain::agents::{holds_current_refresh, is_unattended_run};
+use crate::domain::agents::{agent_has_live_sign_in, holds_current_refresh, is_unattended_run};
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
@@ -644,6 +644,20 @@ impl CallerResolver for SignInResolver {
                 .map(|agent| (agent.id, agent.name))
                 .collect())
         })
+    }
+
+    fn agent_has_live_sign_in<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(agent_has_live_sign_in(
+            transaction,
+            tenant_id,
+            agent_id,
+            self.clock.now(),
+        ))
     }
 
     fn sponsored_agents<'a>(

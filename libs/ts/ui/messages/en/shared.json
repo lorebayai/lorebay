@@ -236,6 +236,7 @@
   },
   "readFirst": {
     "showRest": "Show the rest",
+    "readRest": "Read the rest",
     "endOfText": "End of the text"
   },
   "stepUpGate": {

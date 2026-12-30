@@ -16,52 +16,31 @@ use crate::output::Outcome;
 pub(super) async fn erase(
     store: &Store,
     (supplied, entry, proposal): (Option<String>, Option<String>, Option<String>),
-    name: Option<String>,
+    (version, name): (Option<i64>, Option<String>),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    let (space, path, entry) = erase_path(store, supplied.as_deref(), entry, proposal).await?;
+    let http = Http::new()?;
+    let (space, path, entry) = erase_path(
+        &http,
+        store,
+        supplied.as_deref(),
+        (entry, proposal, version),
+    )
+    .await?;
     let is_proposal = entry.is_none();
     let (target, completion) = if is_proposal {
         ("proposal's target", "Proposal text erased.")
     } else {
         ("entry", "Knowledge erased.")
     };
-    let http = Http::new()?;
-    let name = if store.agent.is_some() {
-        match name {
-            Some(name) => name,
-            None => super::knowledge::read(
-                &space,
-                entry.as_deref().ok_or_else(|| {
-                    Failure::local(
-                        CLI_USAGE,
-                        "Give --name with --proposal when asking for an Approval.",
-                    )
-                })?,
-                None,
-            )
-            .await?
-            .body["name"]
-                .as_str()
-                .ok_or_else(invalid_response)?
-                .to_owned(),
-        }
-    } else {
-        let preview = read_preview(&http, &space.session, &path).await?;
-        super::space_members::print_preview(&preview, mode, yes && name.is_some())?;
-        let prompt = if is_proposal {
-            "Type the name of the entry this proposal targets to erase the proposal's text: "
-        } else {
-            "Type the entry's name to erase it: "
-        };
-        confirmation_name(name, yes, prompt).map_err(|error| {
-            if matches!(mode, OutputMode::Json) {
-                error.local_with_preview(preview)
-            } else {
-                error
-            }
-        })?
-    };
+    let name = resolve_erase_name(
+        &http,
+        store,
+        (&space, &path, entry.as_deref()),
+        name,
+        (yes, mode),
+    )
+    .await?;
     if name.is_empty() {
         return Err(Failure::local(
             KNOWLEDGE_CONFIRM_MISMATCH,
@@ -76,7 +55,50 @@ pub(super) async fn erase(
             Some(&json!({"confirm":true,"name":name})),
         )
         .await?;
-    Ok(Outcome::completion_with_body(body, completion))
+    Ok(Outcome::completion_with_body(body, completion).with_human_notice())
+}
+
+async fn resolve_erase_name(
+    http: &Http,
+    store: &Store,
+    (space, path, entry): (&Space, &str, Option<&str>),
+    name: Option<String>,
+    (yes, mode): (bool, OutputMode),
+) -> Result<String> {
+    if store.agent.is_some() {
+        return match name {
+            Some(name) => Ok(name),
+            None => super::knowledge::read(
+                space,
+                entry.ok_or_else(|| {
+                    Failure::local(
+                        CLI_USAGE,
+                        "Give --name with --proposal when asking for an Approval.",
+                    )
+                })?,
+                None,
+            )
+            .await?
+            .body["name"]
+                .as_str()
+                .ok_or_else(invalid_response)
+                .map(str::to_owned),
+        };
+    }
+    let preview = read_preview(http, &space.session, path).await?;
+    super::space_members::print_preview(&preview, mode, yes && name.is_some())?;
+    let prompt = if entry.is_none() {
+        "Type the name of the entry this proposal targets to erase the proposal's text: "
+    } else {
+        "Type the entry's name to erase it: "
+    };
+    confirmation_name(name, yes, prompt).map_err(|error| {
+        if matches!(mode, OutputMode::Json) {
+            error.local_with_preview(preview)
+        } else {
+            error
+        }
+    })
 }
 
 // Another person can reuse the path while the prompt is open, so preview and erase name IDs.
@@ -135,12 +157,18 @@ fn needs_confirmation() -> Failure {
 }
 
 async fn erase_path(
+    http: &Http,
     store: &Store,
     supplied: Option<&str>,
-    entry: Option<String>,
-    proposal: Option<String>,
+    (entry, proposal, version): (Option<String>, Option<String>, Option<i64>),
 ) -> Result<(Space, String, Option<String>)> {
     if let Some(proposal) = proposal {
+        if version.is_some() {
+            return Err(Failure::local(
+                CLI_USAGE,
+                "Cannot combine --version with --proposal.",
+            ));
+        }
         let (space, id, _) = super::knowledge_proposals::named(store, supplied, &proposal).await?;
         let path = space.path(&[KNOWLEDGE_GROUP, "proposals", &id, "text"])?;
         return Ok((space, path, None));
@@ -152,8 +180,9 @@ async fn erase_path(
     let (space, entry) = if store.agent.is_some() {
         (space, entry)
     } else {
-        pinned(&Http::new()?, &space, &entry).await?
+        pinned(http, &space, &entry).await?
     };
-    let path = space.knowledge_path(&entry, Some("history"))?;
+    let suffix = version.map_or_else(|| "history".to_owned(), |n| format!("versions/{n}"));
+    let path = space.knowledge_path(&entry, Some(&suffix))?;
     Ok((space, path, Some(entry)))
 }

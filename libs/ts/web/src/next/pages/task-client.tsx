@@ -34,6 +34,7 @@ import { refreshErrorCodes } from "./request-decision";
 import { resolveTaskVerdicts } from "./task-verdicts";
 import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { RecentVisit } from "../../shell/recent-visits";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -513,6 +514,7 @@ export function TaskClient({
     reviewRequest: readReviewRequest,
     offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
+    taskShortLink: shortLink,
     requestHref,
     linkHrefs: {
       task: (key) => sceneRouteHref(webBase, scene, "task", key),
@@ -758,6 +760,9 @@ export function TaskClient({
             : undefined)
         }
       />
+      {!focusedRequest?.id && (
+        <RecentVisit kind="task" id={task.task_id} spaceId={scene.spaceId} />
+      )}
       {inlineRequest && (
         <OpenedSignal namespace={namespaceId} request={inlineRequest} />
       )}

@@ -20,11 +20,11 @@ use lorebay_http::{
 use lorebay_jobs::migrations as jobs_migrations;
 use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, ExitCodes, Problem, ProblemDocument};
-use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate};
 use lorebay_types::{Clock, CursorBinding, KeysetPosition, SortKey};
 use sea_orm::{
-    ActiveValue::Set, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
-    PaginatorTrait, Schema,
+    ActiveValue::Set, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait,
+    Schema,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use serde::{Deserialize, Serialize};
@@ -110,12 +110,20 @@ pub async fn notes_database() -> NotesDatabase {
     reason = "the scenario needs its own migrated database"
 )]
 pub async fn notes_database_at(received_at: SystemTime) -> NotesDatabase {
-    let (options, admin, guard) = migrated_database().await;
+    let (options, guard) = migrated_database().await;
+    let admin = options
+        .connect_for_migrations()
+        .await
+        .expect("note table setup needs a read-write connection");
     let schema = Schema::new(admin.get_database_backend());
     admin
         .execute(&schema.create_table_from_entity(note::Entity))
         .await
         .expect("the example write needs a note table");
+    admin
+        .close()
+        .await
+        .expect("note table setup connection closes cleanly");
     let database = Database::connect(&options)
         .await
         .expect("writes need the runtime pool");
@@ -130,7 +138,7 @@ pub async fn notes_database_at(received_at: SystemTime) -> NotesDatabase {
 }
 
 pub async fn rate_limit_database() -> RateLimitDatabase {
-    let (options, _, guard) = migrated_database().await;
+    let (options, guard) = migrated_database().await;
     RateLimitDatabase {
         options,
         _guard: guard,
@@ -141,10 +149,15 @@ pub async fn rate_limit_database() -> RateLimitDatabase {
     clippy::expect_used,
     reason = "the scenario needs its own migrated database"
 )]
-async fn migrated_database() -> (DatabaseOptions, DatabaseConnection, DatabaseGuard) {
+async fn migrated_database() -> (DatabaseOptions, DatabaseGuard) {
+    static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+    static SQLITE: SqliteTemplate = SqliteTemplate::new();
     let (url, guard) = match backend() {
         Backend::Postgres => {
-            let database = postgres().await.expect("each test needs its own database");
+            let database = POSTGRES
+                .copy(migrate_schema)
+                .await
+                .expect("each test needs its own database");
             (
                 database.url(),
                 DatabaseGuard::Postgres {
@@ -153,7 +166,10 @@ async fn migrated_database() -> (DatabaseOptions, DatabaseConnection, DatabaseGu
             )
         }
         Backend::Sqlite => {
-            let file = sqlite().expect("each test needs its own database file");
+            let file = SQLITE
+                .copy(async |path| migrate_schema(&format!("sqlite://{}", path.display())).await)
+                .await
+                .expect("each test needs its own database file");
             (
                 format!("sqlite://{}", file.path().display()),
                 DatabaseGuard::Sqlite { _file: file },
@@ -161,14 +177,16 @@ async fn migrated_database() -> (DatabaseOptions, DatabaseConnection, DatabaseGu
         }
     };
     let options = DatabaseOptions::from_url(url.into()).expect("both test backends are supported");
-    let admin = options
-        .connect_for_migrations()
-        .await
-        .expect("schema setup needs a read-write connection");
-    Migrator::up(&admin, None)
-        .await
-        .expect("the fixture exercises the shipped schema");
-    (options, admin, guard)
+    (options, guard)
+}
+
+async fn migrate_schema(url: &str) -> anyhow::Result<()> {
+    let options = DatabaseOptions::from_url(url.to_owned().into())?;
+    let admin = options.connect_for_migrations().await?;
+    let migrated = Migrator::up(&admin, None).await;
+    admin.close().await?;
+    migrated?;
+    Ok(())
 }
 
 pub fn example_router() -> Router {
