@@ -733,6 +733,7 @@ export const requestDetail = z.object({
   key: z.string().nullable(),
   status: z.enum([
     "approved",
+    "dismissed",
     "pending",
     "rejected",
     "resolved",
