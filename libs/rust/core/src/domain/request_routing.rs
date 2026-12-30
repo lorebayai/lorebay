@@ -1181,7 +1181,7 @@ async fn take_back_lost_holds(
     Ok(())
 }
 
-async fn pending_departure_requests(
+pub(super) async fn pending_departure_requests(
     transaction: &DatabaseTransaction,
     spaces: &[Uuid],
     person: Uuid,
