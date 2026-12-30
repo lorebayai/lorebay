@@ -740,6 +740,18 @@ async fn relayed_offer_and_acceptance_require_goal_read_access() {
     .await;
 }
 
+fn ownership_ask(words: &Option<RequestWords>) -> &str {
+    match words {
+        Some(RequestWords::Ownership { ask, .. }) => ask,
+        other => panic!("expected ownership words, got {other:?}"),
+    }
+}
+
+fn assert_hidden_ownership_ask(ask: &str, key: &str, title: &str) {
+    assert!(ask.contains(key) && !ask.contains(title), "{ask}");
+    assert!(!ask.contains("stays the owner"), "{ask}");
+}
+
 #[tokio::test]
 async fn hidden_goal_ownership_offer_uses_key_only_for_open_and_withdrawn() {
     databases(async |f| {
@@ -760,19 +772,11 @@ async fn hidden_goal_ownership_offer_uses_key_only_for_open_and_withdrawn() {
             })),
             ..Gates::default()
         });
-        let ask_of = |words: &Option<RequestWords>| match words {
-            Some(RequestWords::Ownership { ask, .. }) => ask.clone(),
-            other => panic!("expected ownership words, got {other:?}"),
-        };
         let open = read_person_request(&refused, &f.person, SPACE, "R-1")
             .await
             .unwrap();
-        let open_ask = ask_of(&open.details.words);
-        assert!(
-            open_ask.contains("G-1") && !open_ask.contains(&title),
-            "{open_ask}"
-        );
-        assert!(!open_ask.contains("stays the owner"), "{open_ask}");
+        let open_ask = ownership_ask(&open.details.words);
+        assert_hidden_ownership_ask(open_ask, "G-1", &title);
         let list = list_person_requests(
             &refused,
             &f.person,
@@ -787,7 +791,7 @@ async fn hidden_goal_ownership_offer_uses_key_only_for_open_and_withdrawn() {
             .iter()
             .find(|r| r.key.as_deref() == Some("R-1"))
             .unwrap();
-        assert_eq!(ask_of(&list_open.words), open_ask);
+        assert_eq!(ownership_ask(&list_open.words), open_ask);
         let mut terms = input();
         terms.offer_to = Some(sam.person_id().into());
         set(f, &f.person, SPACE, terms).await.unwrap();
@@ -797,15 +801,7 @@ async fn hidden_goal_ownership_offer_uses_key_only_for_open_and_withdrawn() {
         let withdrawn = read_person_request(&refused, &f.person, SPACE, "R-2")
             .await
             .unwrap();
-        let withdrawn_ask = ask_of(&withdrawn.details.words);
-        assert!(
-            withdrawn_ask.contains("G-2") && !withdrawn_ask.contains(&title),
-            "{withdrawn_ask}"
-        );
-        assert!(
-            !withdrawn_ask.contains("stays the owner"),
-            "{withdrawn_ask}"
-        );
+        assert_hidden_ownership_ask(ownership_ask(&withdrawn.details.words), "G-2", &title);
     })
     .await;
 }
