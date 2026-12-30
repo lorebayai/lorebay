@@ -47,6 +47,7 @@ type GenericErrorStateProps = RootProps & {
   back?: ReactNode;
   home?: ReactNode;
   headingLevel?: HeadingLevel;
+  appearance?: "card" | "shell";
 };
 
 type FullErrorStateProps = RootProps & {
@@ -164,8 +165,12 @@ function ErrorPage({
         "aria-label": loading ? title : undefined,
         children: (
           <>
-            <Seal pose={pose} size="moment" className={styles.seal} />
-            <Heading className={styles.title}>{title}</Heading>
+            <Seal
+              pose={pose}
+              size={appearance === "card" ? "moment" : "empty"}
+              className={styles.seal}
+            />
+            {title ? <Heading className={styles.title}>{title}</Heading> : null}
             {detail}
             {actions}
           </>

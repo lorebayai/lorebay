@@ -672,6 +672,7 @@ function KnowledgeScenario({
             {...scopedNavigation}
             proposals={queue}
             decisions={decisions}
+            approveAll={state === "review-withdrawn" ? false : undefined}
             initial={target}
             otherWaits={review.others.map(({ hours }) => hours)}
             phone={phone}
