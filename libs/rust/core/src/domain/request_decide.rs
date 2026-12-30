@@ -2389,9 +2389,6 @@ async fn decision_words(
         input,
         (&mut cleaner, &write.state().settings().core.texts),
     )?;
-    if relay.as_ref().is_some_and(|relay| relay.channel == "form") {
-        validate_answer_shape(caller, operation, input)?;
-    }
     let mut removed = cleaner.into_removals();
     removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     Ok((relay, removed))
