@@ -1,8 +1,12 @@
 import { stepUpRecords } from "./people-step-up";
+import { reviewRequests } from "./review-evidence";
 import { sampleRuleStepUp } from "./rule-step-up";
 import { requiredFixture } from "./required-fixture";
 import { world } from "@lorebay/ui/story-data";
-import type { GoalStepUpModel } from "../views/spaces/requests/step-up/rule-step-up-model";
+import type {
+  GoalDecisionStepUpModel,
+  GoalStepUpModel,
+} from "../views/spaces/requests/step-up/rule-step-up-model";
 
 const request = stepUpRecords.claimed;
 export const sampleGoalStepUp: GoalStepUpModel = {
@@ -68,6 +72,177 @@ export function goalStepUpReceipt(notYet: boolean): GoalStepUpModel {
       decision: notYet ? "not_yet_goal" : "confirm_goal",
       outcome: notYet ? "The EU page isn't live" : "Goal confirmed achieved",
       version: 2,
+      bound: {},
+      relay: null,
+      not_me: null,
+    },
+  };
+}
+
+const goalDecisionBase = {
+  ...sampleRuleStepUp.oneChange,
+  changes: [] as [],
+  spaceId: requiredFixture(request.target.spaceId, "goal space"),
+  goal: "01950000-0000-7000-8000-000000000041",
+  requestKey: request.requestKey,
+  age: request.age,
+  asker: {
+    kind: "agent" as const,
+    name: request.asker.name,
+    sponsorName: request.asker.sponsor,
+    harness: request.asker.harness,
+    tone: request.asker.tone,
+  },
+  target: {
+    ...request.target,
+    space: request.target.space ?? sampleRuleStepUp.oneChange.target.space,
+  },
+  hears: { kind: "one" as const, name: request.asker.name },
+  opener: { kind: "cli" as const },
+  canApprove: true,
+  canDecline: true,
+  readOnly: false,
+  resolution: null,
+  decidedAt: null,
+  time: "",
+};
+
+export const sampleGoalProposalStepUp: GoalDecisionStepUpModel = {
+  ...goalDecisionBase,
+  kind: "goal-proposal",
+  proposalVersion: 2,
+  isDrop: false,
+  isReversal: false,
+  requiresStepUp: false,
+  opener: null,
+  review: {
+    ...reviewRequests.terms.review,
+    terms: {
+      ...reviewRequests.terms.review.terms,
+      version: 2,
+    },
+  },
+};
+
+export const sampleGoalChangeNoStepUp: GoalDecisionStepUpModel = {
+  ...goalDecisionBase,
+  kind: "goal-change",
+  proposalVersion: 3,
+  termsVersion: 4,
+  isDrop: false,
+  isReversal: false,
+  requiresStepUp: false,
+  opener: null,
+  review: {
+    kind: "goal",
+    change: {
+      ...reviewRequests.goalChange.review.change,
+      freshSignIn: false,
+      difference: [reviewRequests.goalChange.review.change.difference[0] ?? ""],
+      effects: [],
+    },
+  },
+};
+
+export const sampleGoalChangeStepUp: GoalDecisionStepUpModel = {
+  ...goalDecisionBase,
+  kind: "goal-change",
+  proposalVersion: 3,
+  termsVersion: 4,
+  isDrop: false,
+  isReversal: false,
+  requiresStepUp: true,
+  opener: { kind: "tool", name: request.asker.harness ?? "Claude Code" },
+  review: reviewRequests.goalChange.review,
+};
+
+export const sampleGoalDropStepUp: GoalDecisionStepUpModel = {
+  ...goalDecisionBase,
+  kind: "goal-change",
+  proposalVersion: 2,
+  termsVersion: 4,
+  isDrop: true,
+  isReversal: false,
+  requiresStepUp: false,
+  review: {
+    kind: "goal",
+    change: {
+      ...reviewRequests.goalDrop.review.change,
+      version: 2,
+      rationale: "Merging this work into the winter release.",
+    },
+  },
+};
+
+export const sampleGoalReversalStepUp: GoalDecisionStepUpModel = {
+  ...goalDecisionBase,
+  kind: "goal-change",
+  proposalVersion: 4,
+  termsVersion: 3,
+  isDrop: false,
+  isReversal: true,
+  requiresStepUp: false,
+  asker: {
+    kind: "person",
+    name: world.me.name,
+    initials: "MB",
+  },
+  hears: null,
+  opener: null,
+  review: reviewRequests.goalReversal.review,
+};
+
+export const sampleGoalDecisionReadOnly: GoalDecisionStepUpModel = {
+  ...sampleGoalChangeStepUp,
+  canApprove: false,
+  canDecline: false,
+  readOnly: true,
+};
+
+export const sampleGoalDecisionStale: GoalDecisionStepUpModel = {
+  ...sampleGoalChangeStepUp,
+  status: "stale",
+  reason: "G-1 is at terms v5",
+  canApprove: false,
+  canDecline: false,
+  hears: null,
+  review: undefined,
+};
+
+export function goalDecisionReceipt(
+  base: GoalDecisionStepUpModel,
+  options: {
+    decision: "approve_goal" | "decline_goal";
+    channel: string;
+    outcome?: string;
+  },
+): GoalDecisionStepUpModel {
+  return {
+    ...base,
+    status: "resolved",
+    canApprove: false,
+    canDecline: false,
+    hears: null,
+    review: undefined,
+    decidedAt: "2026-11-25T10:42:00.000Z",
+    time: "10:42 AM",
+    resolution: {
+      by: { id: world.me.person, name: world.me.name },
+      resolved_at: "2026-11-25T10:42:00.000Z",
+      channel: options.channel,
+      decision: options.decision,
+      outcome:
+        options.outcome ??
+        (options.decision === "approve_goal"
+          ? base.isDrop
+            ? "Goal dropped"
+            : "Approved"
+          : base.isReversal
+            ? "Dismissed"
+            : "Declined"),
+      version: base.proposalVersion,
+      drops_goal:
+        base.isDrop && options.decision === "approve_goal" ? true : undefined,
       bound: {},
       relay: null,
       not_me: null,

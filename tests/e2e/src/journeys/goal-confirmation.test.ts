@@ -393,3 +393,130 @@ test("core/spaces/goals: Confirm a goal on claimed passes through the step-up pa
     waiting.kill();
   }
 });
+
+test("core/spaces/goals: Approve a check-rewording goal change from Inbox hand-off and CLI", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx || !test.needs("surface.inbox") || !test.needs("surface.step_up"))
+    return;
+  const { org, session, agent, inSpace, show } = ctx;
+  const web = org.web ?? discovery.bases.web;
+  const goal = cliRecord<Goal>(
+    await session.cli.run(
+      "goal",
+      "set",
+      "--outcome",
+      "Launch the partner page",
+      "--check",
+      "The page is live",
+      "--due",
+      "2099-12-31",
+      ...inSpace,
+    ),
+  );
+  toolRecord(
+    await toolWrite(agent, "propose_goal_change", {
+      goal_id: goal.id,
+      version: 1,
+      rationale: "Name the verification check explicitly",
+      checks: [
+        {
+          check: "C-1",
+          wording: { parts: [{ inferred: "The page is live and verified" }] },
+        },
+      ],
+    }),
+  );
+  const inbox = new InboxPage(session.page, web);
+  const pane = session.page.getByLabel("Selected record");
+  await inbox.open(org.slug, "waiting");
+  await inbox.select(goal.title);
+  await expect(
+    pane.getByText(/fresh sign-in on the step-up page/u),
+  ).toBeVisible();
+  await expect(
+    pane.getByRole("link", { name: "Continue to approval" }),
+  ).toBeVisible();
+  await expect(
+    pane.getByRole("button", { name: "Decline", exact: true }),
+  ).toBeVisible();
+  const waiting = await session.cli.spawnWithBrowser(
+    "goal",
+    "approve",
+    goal.key,
+    ...inSpace,
+  );
+  try {
+    await session.page.goto(waiting.url);
+    await expect(
+      session.page.getByText(/Name the verification check explicitly/),
+    ).toBeVisible();
+    await session.page.getByRole("button", { name: "Approve" }).click();
+    await session.page
+      .getByLabel("Password", { exact: true })
+      .fill(ctx.person.password);
+    await session.page.getByRole("button", { name: "Approve" }).click();
+    await expect(session.page.getByText("Goal change approved")).toBeVisible();
+    const decided = await waiting.wait();
+    expect(decided.exitCode).toBe(0);
+    expect(decided.stdout).toMatch(/approved by .+ on the step-up page/);
+    expect((await show(goal.key)).state).toBe("active");
+  } finally {
+    waiting.kill();
+  }
+});
+
+test("core/spaces/goals: Approve a proposed goal directly on its step-up link", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx || !test.needs("surface.step_up")) return;
+  const { org, session, agent, space, inSpace, show } = ctx;
+  const proposed = toolRecord<Goal & { key: string }>(
+    await toolWrite(agent, "propose_goal", {
+      space_id: space.id,
+      title: "Autumn partner guide",
+      outcome: { parts: [{ inferred: "Ship the autumn partner guide" }] },
+      checks: [
+        { wording: { parts: [{ inferred: "The guide is published" }] } },
+      ],
+      due: "2099-12-31",
+    }),
+  );
+  const reqKey = proposed.waiting[0]?.request.key ?? "";
+  const req = cliRecord<{ short_link: string }>(
+    await session.cli.run("request", "show", reqKey, ...inSpace),
+  );
+  await session.page.goto(req.short_link);
+  await expect(
+    session.page.getByText("Ship the autumn partner guide"),
+  ).toBeVisible();
+  await session.page.getByRole("button", { name: "Approve" }).click();
+  await expect(session.page.getByText("Goal approved")).toBeVisible();
+  await expect(
+    session.page.getByText("on the web", { exact: false }),
+  ).toBeVisible();
+  expect((await show(proposed.key)).state).toBe("active");
+  expect(org.slug).toBeTruthy();
+});
