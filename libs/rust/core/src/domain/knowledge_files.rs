@@ -27,7 +27,7 @@ use super::knowledge::{
     latest, named_entry, resolved_display_name,
 };
 use super::knowledge_input::KnowledgeFileChanges;
-use super::people::names_and_former;
+use super::people::people_with_former;
 use super::person_requests::{replay_knowledge_submission, submit_in_space};
 use super::short_links::{LinkKind, short_link};
 use super::space_access::SpaceAccessError;
@@ -543,15 +543,14 @@ pub(super) async fn load_knowledge_attachment(
     caller: &Caller,
     file: &file::Model,
     version: Option<&stored::Model>,
-) -> Result<(FileAttachment, HashMap<String, String>), AgentFileError> {
+) -> Result<(FileAttachment, HashMap<String, (String, bool)>), AgentFileError> {
     let entry = attachment_entry_row(tx, file).await?;
     let name = resolved_display_name(&entry);
     let proposal = load_attachment_proposal(tx, file, entry.id).await?;
     let version = version.ok_or(AgentFileError::NotFound)?;
     let person = version.person_id.ok_or(AgentFileError::NotFound)?;
-    let (people, former) = names_and_former(tx, &caller.tenant_id, &[person.to_string()]).await?;
-    let mut attached_by = file_adder(Some(person), &people)?;
-    attached_by.former = former.contains(&attached_by.id);
+    let people = people_with_former(tx, &caller.tenant_id, &[person.to_string()]).await?;
+    let attached_by = file_adder(Some(person), &people)?;
     let attached_at = ApiTime(
         version
             .completed_at

@@ -33,6 +33,9 @@ and path beside its space.
 When the kind of an Approval says nothing is left to change, the person who
 decides it reads that sentence above the actions.
 
+When an open request moved from another waiter, one quiet inline notice under
+the question says who it moved from or by and why (marking former members).
+
 Plain approvals and goal decisions share the same 520px waiting card (640px on
 their own page): asker tile and asks line (`<agent> asks for your approval`,
 `<agent> says this goal is reached`), the question kept visible at the top, one

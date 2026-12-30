@@ -1452,8 +1452,14 @@ pub(super) enum SpaceGoalUpdateResult {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceMemberSuggestion {
+    AddressedAt,
+    AddressedById,
+    AddressedByKind,
+    AddressedByNumber,
     AuthorPersonId,
     CreatedAt,
+    DeclineReason,
+    DeclinedAt,
     Id,
     LinkToken,
     Number,
@@ -1466,6 +1472,7 @@ pub(super) enum SpaceMemberSuggestion {
     TaskId,
     TenantId,
     UpdatedAt,
+    WithdrawnAt,
     Words,
 }
 #[derive(DeriveIden)]

@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **244** (195 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **248** (199 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -23,10 +23,10 @@ called out in Notes. Errors return `application/problem+json`.
 - [Account and sign-in](#account-and-sign-in) (33)
 - [People and namespace administration](#people-and-namespace-administration) (6)
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
-- [Namespaces and spaces](#namespaces-and-spaces) (36)
+- [Namespaces and spaces](#namespaces-and-spaces) (39)
 - [Goals](#goals) (32)
 - [Tasks](#tasks) (24)
-- [Files and previews](#files-and-previews) (18)
+- [Files and previews](#files-and-previews) (19)
 - [Knowledge](#knowledge) (23)
 - [Personal context](#personal-context) (7)
 - [Requests](#requests) (20)
@@ -160,6 +160,9 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/restore` | `restore_space` | Bearer | Public | 200, 403, 404, 409, 422, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code` | `rotate_join_code` | Bearer | Public | 200, 202, 409, 422, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide` | `hide_setup_card` | Bearer | Internal | 200, 403, 404, 409, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address` | `address_suggestion` | Bearer | Public | 200, 403, 404, 409, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline` | `decline_suggestion` | Bearer | Public | 200, 403, 404, 409, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw` | `withdraw_suggestion` | Bearer | Public | 200, 403, 404, 409, 501 | — |
 | `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/template` | `change_space_template` | Bearer | Internal | 200, 403, 404, 409, 422, 501 | — |
 | `GET` | `/v1/namespaces/{namespace}/views/{view}` | `get_view_choice` | Bearer | Internal | 200, 403, 404, 422, 501 | — |
 | `PATCH` | `/v1/namespaces/{namespace}/views/{view}` | `change_view_choice` | Bearer | Internal | 200, 403, 404, 422, 501 | — |
@@ -240,6 +243,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files` | `list_space_files` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/storage` | `get_file_storage` | Bearer | Public | 200, 401, 402, 403, 404, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/tasks` | `list_space_file_tasks` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/versions` | `trim_file_versions` | Bearer | Public | 200, 202, 403, 404, 409, 422, 501 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}` | `get_space_file` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 500, 501, 503 | — |
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}` | `remove_file` | Bearer | Public | 200, 400, 401, 403, 404, 409, 422, 500 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare` | `get_file_compare` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 503 | — |

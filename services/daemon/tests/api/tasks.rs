@@ -890,5 +890,44 @@ async fn suggest_task_web_reaches_next_mcp_call_and_shows_pickup() {
     );
     let picked = read(&server, &person, "T-1").await;
     assert_eq!(picked["suggestions"][0]["receipts"][1]["kind"], "picked_up");
+    assert_checkpoint_and_address(&server, &person, &agent, &task, &sent).await;
     server.stop().await;
+}
+
+async fn assert_checkpoint_and_address(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    task: &Value,
+    sent: &Value,
+) {
+    let checkpoint = call_tool(
+        server,
+        agent,
+        "add_checkpoint",
+        json!({"task_id":task["task_id"], "headline":"Started with one region"}),
+    )
+    .await;
+    assert!(
+        checkpoint["next"]
+            .as_str()
+            .unwrap()
+            .contains(sent["key"].as_str().unwrap()),
+        "{checkpoint}"
+    );
+    let addressed = call_tool(
+        server,
+        agent,
+        "address_suggestion",
+        json!({"suggestion_id":sent["id"], "by":checkpoint["checkpoint"]["id"]}),
+    )
+    .await;
+    assert_eq!(addressed["outcome"], "done");
+    assert_eq!(addressed["receipts"][2]["kind"], "addressed");
+    assert_eq!(
+        addressed["receipts"][2]["by"]["id"],
+        checkpoint["checkpoint"]["id"]
+    );
+    let after = read(server, person, "T-1").await;
+    assert_eq!(after["suggestions"][0]["receipts"][2]["kind"], "addressed");
 }

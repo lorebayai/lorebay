@@ -181,15 +181,16 @@ Usage: `lorebay file compare [OPTIONS] <FILE> <FROM> <TO>`
 
 ### `lorebay file delete`
 
-Permanently delete one file version, with a reason
+Permanently delete a file version or trim older versions, with a reason
 
-Usage: `lorebay file delete [OPTIONS] --reason <REASON> <FILE>`
+Usage: `lorebay file delete [OPTIONS] --reason <REASON> [FILE]`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `<FILE>` | Yes | File key, ID, name, address or short link |
-| `--space <SPACE>` | No | Space containing the file |
+| `[FILE]` | No | File key, ID, name, address or short link |
+| `--space <SPACE>` | No | Space containing the file or versions to trim |
 | `--version <VERSION>` | No | Version to delete (required unless the file link names ?v=) |
+| `--superseded` | No | Trim counted older versions that no check, result or pin holds |
 | `--reason <REASON>` | Yes |  |
 | `--yes` | No | Confirm after printing the deletion preview |
 
@@ -1953,6 +1954,18 @@ Usage: `lorebay task accept [OPTIONS] --version <VERSION> <TASK>`
 | `--version <VERSION>` | Yes | Result version you read, such as v1 or 1 |
 | `--after <AFTER>` | No | Latest review revision you read (defaults to 0) [default: 0] |
 
+### `lorebay task address`
+
+Record that a picked-up suggestion was addressed by a checkpoint or result decision
+
+Usage: `lorebay task address [OPTIONS] --by <ID> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the suggestion |
+| `--by <ID>` | Yes | Checkpoint or result decision ID |
+
 ### `lorebay task ask-sponsor`
 
 Ask a quiet task's agent sponsor a question
@@ -2059,6 +2072,18 @@ Conditional requirement: `--of` is required when `--reason duplicate`.
 | `--reason <REASON>` | Yes | Reason for declining the task [possible values: duplicate, not_needed, wrong_approach] |
 | `--of <OF>` | No | Duplicate task key, ID, address or short link in the same space |
 | `--after <AFTER>` | No | Latest review revision you read (defaults to 0) [default: 0] |
+
+### `lorebay task decline-suggestion`
+
+Decline a picked-up suggestion with a reason
+
+Usage: `lorebay task decline-suggestion [OPTIONS] --reason <REASON> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the suggestion |
+| `--reason <REASON>` | Yes | Why the suggestion wasn't taken up |
 
 ### `lorebay task finish`
 
@@ -2225,6 +2250,17 @@ Usage: `lorebay task verify [OPTIONS] <--pass|--fail> <TASK> <ITEM>`
 | `--evidence <EVIDENCE>` | No | Link to verification evidence |
 | `--note <NOTE>` | No | Verification note |
 | `--version <VERSION>` | No | Result version; defaults to the latest version |
+
+### `lorebay task withdraw`
+
+Withdraw an unpicked-up suggestion you or your agent sent
+
+Usage: `lorebay task withdraw [OPTIONS] <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the suggestion |
 
 ## Server executable (`lorebayd`)
 

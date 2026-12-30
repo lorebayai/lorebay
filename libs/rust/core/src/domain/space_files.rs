@@ -23,7 +23,7 @@ use super::key::{ItemRef, KeyKind, format_key, parse_key};
 use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::names_and_former;
+use super::people::{PeopleFlags, names_and_former, people_with_former};
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
@@ -564,7 +564,7 @@ async fn attached_file_detail(
         Option<&space_agent_file_version::Model>,
         SpaceIdentity,
     ),
-    (attached_to, people): (FileAttachment, HashMap<String, String>),
+    (attached_to, people): (FileAttachment, HashMap<String, (String, bool)>),
 ) -> Result<AgentFileDetail, AgentFileError> {
     let names = HashMap::new();
     let (versions, _, former) = file_history(state, tx, (&file, None), &names).await?;
@@ -599,7 +599,7 @@ async fn load_check_attachment(
         Option<&space_agent_file_version::Model>,
         Uuid,
     ),
-) -> Result<(FileAttachment, HashMap<String, String>), AgentFileError> {
+) -> Result<(FileAttachment, HashMap<String, (String, bool)>), AgentFileError> {
     let goal = GoalRepository::builder()
         .connection(tx)
         .build()
@@ -629,10 +629,8 @@ async fn load_check_attachment(
         .and_then(|v| v.completed_at)
         .or_else(|| finding.as_ref().map(|f| f.created_at))
         .ok_or(AgentFileError::NotFound)?;
-    let (people, former) =
-        names_and_former(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
-    let mut attached_by = file_adder(Some(attacher_id), &people)?;
-    attached_by.former = former.contains(&attached_by.id);
+    let people = people_with_former(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
+    let attached_by = file_adder(Some(attacher_id), &people)?;
     let attachment = FileAttachment {
         kind: AttachmentKind::Check,
         goal: Some(AttachmentGoal {
@@ -672,23 +670,8 @@ pub(super) async fn file_history(
     let tenant = file.tenant_id.to_string();
     // A link has no versions.
     let Some(latest) = file.latest_version else {
-        let marks = vendor_marks(
-            state,
-            tx,
-            file.tenant_id,
-            shown.as_slice(),
-            state.read_time(),
-        )
-        .await?;
-        let found = shown.and_then(|id| marks.get(&id));
-        let sponsor: Vec<_> = found
-            .map(|mark| mark.sponsor_id)
-            .into_iter()
-            .chain(file.recorded_for_person_id)
-            .map(|id| id.to_string())
-            .collect();
-        let (people, former) = names_and_former(tx, &tenant, &sponsor).await?;
-        return Ok((Vec::new(), agent_mark(found, &people, &former)?, former));
+        let (mark, former) = link_history_mark(state, tx, (file, shown), &tenant).await?;
+        return Ok((Vec::new(), mark, former));
     };
     let rows = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -717,17 +700,57 @@ pub(super) async fn file_history(
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
-    let (people, former) = names_and_former(tx, &tenant, &people).await?;
-    let mark = agent_mark(shown_mark, &people, &former)?;
+    let people_map = people_with_former(tx, &tenant, &people).await?;
+    let (names_only, former) = split_people_map(&people_map);
+    let mark = agent_mark(shown_mark, &names_only, &former)?;
     let versions = versions
         .into_iter()
         .map(|(row, tombstone)| {
-            let mut version = FileVersion::from_row(row, tombstone, names, &people, &marks)?;
+            let mut version = FileVersion::from_row(row, tombstone, names, &people_map, &marks)?;
             version.mark_former(&former);
             Ok(version)
         })
         .collect::<Result<_, AgentFileError>>()?;
     Ok((versions, mark, former))
+}
+
+async fn link_history_mark(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    (file, shown): (&space_agent_file::Model, Option<Uuid>),
+    tenant: &str,
+) -> Result<(Option<Box<AgentMark>>, HashSet<String>), AgentFileError> {
+    let marks = vendor_marks(
+        state,
+        tx,
+        file.tenant_id,
+        shown.as_slice(),
+        state.read_time(),
+    )
+    .await?;
+    let found = shown.and_then(|id| marks.get(&id));
+    let sponsor: Vec<_> = found
+        .map(|mark| mark.sponsor_id)
+        .into_iter()
+        .chain(file.recorded_for_person_id)
+        .map(|id| id.to_string())
+        .collect();
+    let (people, former) = names_and_former(tx, tenant, &sponsor).await?;
+    Ok((agent_mark(found, &people, &former)?, former))
+}
+
+fn split_people_map(
+    people_map: &HashMap<String, (String, bool)>,
+) -> (HashMap<String, String>, HashSet<String>) {
+    let mut names_only = HashMap::with_capacity(people_map.len());
+    let mut former = HashSet::new();
+    for (id, (name, left)) in people_map {
+        names_only.insert(id.clone(), name.clone());
+        if *left {
+            former.insert(id.clone());
+        }
+    }
+    (names_only, former)
 }
 
 async fn history_tombstones<'a>(
@@ -796,7 +819,7 @@ impl FileVersion {
         row: &FileVersionHistoryRow,
         tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
         names: &HashMap<Uuid, String>,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         marks: &HashMap<Uuid, AgentVendorMark>,
     ) -> Result<Self, AgentFileError> {
         let missing = || DbErr::Type("Incomplete file version".into());
@@ -805,7 +828,7 @@ impl FileVersion {
             let by = row
                 .deleted_by
                 .or(row.removed_by)
-                .and_then(|id| people.get(&id.to_string()).map(String::as_str));
+                .and_then(|id| people.get(&id.to_string()).map(|(name, _)| name.as_str()));
             let mut tombstone_values = erased_values_with_by(Some(number), erased_at, by);
             if let Some(reason) = &row.delete_reason {
                 tombstone_values.insert("reason".into(), Value::String(reason.clone()));
@@ -857,7 +880,7 @@ pub(super) fn file_summary(
     file: space_agent_file::Model,
     stored: Option<&space_agent_file_version::Model>,
     task_number: i64,
-    (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    (names, people): (&HashMap<Uuid, String>, &PeopleFlags),
     settings: &crate::LibrarySettings,
 ) -> Result<SpaceFileSummary, AgentFileError> {
     let task_key = format_key(KeyKind::Task, task_number);
@@ -1842,7 +1865,7 @@ fn task_file_group(
     task: &space_task::Model,
     files: &[space_agent_file::Model],
     (versions, turned_down, reports): (&FileVisibility, &TurnedDown, &LinkReports),
-    (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    (names, people): (&HashMap<Uuid, String>, &PeopleFlags),
     (identity, settings): (&SpaceIdentity, &crate::LibrarySettings),
 ) -> Result<TaskFileGroup, AgentFileError> {
     let files = files

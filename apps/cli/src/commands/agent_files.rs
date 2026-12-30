@@ -47,16 +47,16 @@ pub(super) async fn run(
             space,
             file,
             version,
+            superseded,
             reason,
             yes,
         } => {
-            delete(
-                store,
-                (space.as_deref(), &file),
-                (version, reason),
-                (mode, yes),
-            )
-            .await
+            if superseded {
+                return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
+            }
+            let file = file.ok_or_else(invalid_response)?;
+            let target = (space.as_deref(), file.as_str());
+            delete(store, target, (version, reason), (mode, yes)).await
         }
         AgentFileCommand::Download {
             space,

@@ -1078,6 +1078,7 @@ impl ServerBuilder {
                     entitlements,
                     core.texts.rules as u64,
                 ),
+                lorebay_core::trim_purge_functions(),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
                 lorebay_core::tenant_purge_functions(),

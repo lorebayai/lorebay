@@ -21,6 +21,7 @@ mod content;
 mod context;
 mod exports;
 mod feed;
+mod file_trim;
 mod goals;
 mod knowledge;
 mod knowledge_erase;

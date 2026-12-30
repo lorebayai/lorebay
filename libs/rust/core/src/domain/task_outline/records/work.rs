@@ -12,6 +12,7 @@ use crate::domain::agent_file_reports::LinkReports;
 use crate::domain::agent_file_stores::{file_scopes, version_scopes};
 use crate::domain::agent_files::file_person_names;
 use crate::domain::agent_names::agent_names_for_caller;
+use crate::domain::people::PeopleFlags;
 use crate::domain::space_files::{FileVisibility, file_summary};
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::domain::task_results::build_result_versions;
@@ -187,7 +188,7 @@ impl OutlineRead<'_> {
         (records, header): (&mut ChapterRecords<'_>, &mut TaskOutlineHeader),
         (file, version): (&file::Model, &version::Model),
         (covered, turned_down): (&CoveredMap, &TurnedDown),
-        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+        (agents, people): (&HashMap<Uuid, String>, &PeopleFlags),
     ) -> Result<(), TaskError> {
         let Some(at) = version.completed_at.map(wire_time) else {
             return Ok(());

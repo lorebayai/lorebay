@@ -13,13 +13,13 @@ use uuid::Uuid;
 
 use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::file_scopes;
-use super::agent_files::{export_file_person_names, file_display_name, file_person_names};
-use super::agent_names::agent_names_for_reader;
+use super::agent_files::{file_display_name, file_person_names};
+use super::agent_names::{agent_names_for_reader, former_person_name};
 use super::export_build::load_export_people;
 use super::file_gone::{FILE_GONE_DELETED, FILE_GONE_ERASED, erased_values, gone_line};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key, parse_key};
-use super::people::people_names;
+use super::people::people_with_former;
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
 use super::task_input::validate_one_line_form;
 use super::task_passages::ResolvedPassage;
@@ -1006,12 +1006,18 @@ async fn deliverable_people_for_files<'a, C: ConnectionTrait>(
     files: &[space_agent_file::Model],
     versions: impl IntoIterator<Item = &'a space_agent_file_version::Model>,
     export: bool,
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
+    let mut loaded = file_person_names(connection, tenant_id, files, versions).await?;
     if export {
-        export_file_person_names(connection, tenant_id, files, versions).await
-    } else {
-        file_person_names(connection, tenant_id, files, versions).await
+        for row in files {
+            if let Some(id) = row.recorded_for_person_id {
+                loaded
+                    .entry(id.to_string())
+                    .or_insert_with(|| ("a former member".to_owned(), true));
+            }
+        }
     }
+    Ok(loaded)
 }
 
 async fn load_deliverable_people<C: ConnectionTrait>(
@@ -1019,7 +1025,7 @@ async fn load_deliverable_people<C: ConnectionTrait>(
     tenant_id: &str,
     rows: &[space_task_result_deliverable::Model],
     export: bool,
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
     let by_ids: Vec<String> = rows
         .iter()
         .filter(|row| {
@@ -1040,7 +1046,7 @@ async fn load_deliverable_people<C: ConnectionTrait>(
             .collect();
         return load_export_people(connection, tenant_id, uuids).await;
     }
-    people_names(connection, tenant_id, &by_ids).await
+    people_with_former(connection, tenant_id, &by_ids).await
 }
 
 async fn load_snapshot_versions(
@@ -1072,7 +1078,7 @@ fn file_deliverable(
     file: space_agent_file::Model,
     number: i64,
     agents: &HashMap<Uuid, String>,
-    (people, settings): (&HashMap<String, String>, &crate::LibrarySettings),
+    (people, settings): (&HashMap<String, (String, bool)>, &crate::LibrarySettings),
 ) -> Result<SpaceFileSummary, TaskError> {
     file_summary(file, version, number, (agents, people), settings).map_err(deliverable_file_error)
 }
@@ -1092,13 +1098,35 @@ async fn snapshot_tombstones<'a>(
     FileVisibility::load_covered(connection, scopes).await
 }
 
+fn apply_deleted_version_values(
+    version_row: &space_agent_file_version::Model,
+    people: &HashMap<String, (String, bool)>,
+    values: &mut Map<String, Value>,
+    line_values: &mut Map<String, Value>,
+) {
+    if let Some(by_id) = version_row.deleted_by {
+        values.insert("by_id".into(), Value::String(by_id.to_string()));
+        if let Some((by, former)) = people.get(&by_id.to_string()) {
+            values.insert("by".into(), Value::String(by.clone()));
+            if *former {
+                values.insert("by_former".into(), Value::Bool(true));
+            }
+            line_values.insert("by".into(), Value::String(former_person_name(by, *former)));
+        }
+    }
+    if let Some(reason) = &version_row.delete_reason {
+        values.insert("reason".into(), Value::String(reason.clone()));
+        line_values.insert("reason".into(), Value::String(reason.clone()));
+    }
+}
+
 fn covered_deliverable(
     row: &space_task_result_deliverable::Model,
     tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
     (file, version_row, people): (
         &space_agent_file::Model,
         Option<&space_agent_file_version::Model>,
-        &HashMap<String, String>,
+        &HashMap<String, (String, bool)>,
     ),
 ) -> Result<ResultDeliverable, TaskError> {
     let (code, erased_at) = tombstone.unwrap_or((FILE_GONE_DELETED, None));
@@ -1107,17 +1135,10 @@ fn covered_deliverable(
         .and_then(|number| u64::try_from(number).ok())
         .filter(|number| *number > 0);
     let mut values = erased_values(version, erased_at);
+    let mut line_values = values.clone();
     let name = if code == FILE_GONE_DELETED {
         if let Some(row) = version_row {
-            if let Some(by_id) = row.deleted_by {
-                values.insert("by_id".into(), Value::String(by_id.to_string()));
-                if let Some(by) = people.get(&by_id.to_string()) {
-                    values.insert("by".into(), Value::String(by.clone()));
-                }
-            }
-            if let Some(reason) = &row.delete_reason {
-                values.insert("reason".into(), Value::String(reason.clone()));
-            }
+            apply_deleted_version_values(row, people, &mut values, &mut line_values);
         }
         file_display_name(file)
     } else {
@@ -1128,7 +1149,7 @@ fn covered_deliverable(
         short_link: None,
         name,
         role: TombstoneDeliverableRole::from_db(&row.role)?,
-        tombstone: gone_line(code, &values).english(),
+        tombstone: gone_line(code, &line_values).english(),
         tombstone_code: code.to_owned(),
         tombstone_values: values,
     }))
@@ -1136,7 +1157,7 @@ fn covered_deliverable(
 
 fn tombstone_deliverable(
     row: space_task_result_deliverable::Model,
-    by_people: &HashMap<String, String>,
+    by_people: &HashMap<String, (String, bool)>,
 ) -> Result<ResultDeliverable, TaskError> {
     let code = row
         .tombstone_code
@@ -1149,6 +1170,7 @@ fn tombstone_deliverable(
         })
         .unwrap_or_default();
     values.remove("by");
+    values.remove("by_former");
     if let Some(version) = row
         .file_version_number
         .and_then(|number| u64::try_from(number).ok())
@@ -1156,19 +1178,28 @@ fn tombstone_deliverable(
     {
         values.insert("version".to_owned(), Value::Number(version.into()));
     }
+    let mut line_values = values.clone();
     if code == FILE_GONE_ERASED {
         values.remove("by_id");
-    } else if let Some(name) = values
+        line_values.remove("by_id");
+    } else if let Some((name, former)) = values
         .get("by_id")
         .and_then(Value::as_str)
         .and_then(|id| by_people.get(id))
     {
         values.insert("by".to_owned(), Value::String(name.clone()));
+        if *former {
+            values.insert("by_former".to_owned(), Value::Bool(true));
+        }
+        line_values.insert(
+            "by".to_owned(),
+            Value::String(former_person_name(name, *former)),
+        );
     }
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         short_link: None,
-        tombstone: gone_line(&code, &values).english(),
+        tombstone: gone_line(&code, &line_values).english(),
         tombstone_code: code,
         tombstone_values: values,
         name: row.deleted_name.unwrap_or_else(|| "File".to_owned()),
