@@ -80,7 +80,7 @@ const agentRows = world.agents.slice(0, 3).map((agent): HomeAgent => ({
   ...agent,
   state: "Working",
 }));
-const latestResults = storyLatestResults.map((result): ResultCard => ({
+const latestResults = storyLatestResults.map((result, index): ResultCard => ({
   id: result.id,
   title: result.title,
   agent: result.agent.name,
@@ -96,6 +96,11 @@ const latestResults = storyLatestResults.map((result): ResultCard => ({
   ageMinutes: result.ageMinutes,
   goal: result.goal,
   file: result.file.name,
+  ...(index === 1 && world.people[0]
+    ? {
+        cantOpenNotice: `${world.people[0].name} can't open this · Nov 18`,
+      }
+    : {}),
 }));
 const live = storyLiveNowInput(asOf)
   .items.filter(({ kind }) => kind !== "quiet")
