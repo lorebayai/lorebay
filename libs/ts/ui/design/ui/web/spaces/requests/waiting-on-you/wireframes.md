@@ -33,6 +33,20 @@ and path beside its space.
 When the kind of an Approval says nothing is left to change, the person who
 decides it reads that sentence above the actions.
 
+Plain approvals and goal decisions share the same 520px waiting card (640px on
+their own page): asker tile and asks line (`<agent> asks for your approval`,
+`<agent> says this goal is reached`), the question kept visible at the top, one
+quiet `surface-sunken` block for the agent's name/value pairs (label at start,
+value at end, wrapping when long) or goal checks with their source and evidence
+links, the consequence line while open and decidable (`After you approve,
+<agent> can go ahead. Lorebay itself does nothing.` when the server confirms it
+does not act itself), closed `See details` below what is decided (sheet on a
+phone), and two equal buttons (`Decline` and `Approve`, or `Not yet` and
+`Confirm`) side by side on a computer with main last and stacked main-first on
+a phone. Long approval text keeps `"Show the rest"` inside a card and
+`"Read the rest"` on a full page until the end is shown, while `Decline` stays
+enabled.
+
 The empty heading reads `Nothing is waiting on you in <name>.` with the
 current namespace's name, centered with a 112px seal, one line, and one button
 (tabs stay, Display hides). An open request for an agent to join that the
@@ -265,3 +279,19 @@ Stories in Storybook
 - Waiting on you on a phone, every kind
 - Question · no target · phone
 - Approval · nothing left to change · phone
+
+## Request result changes form, agent gone
+
+The changes form shows the disconnected-agent sentence above the reason field. The closed `Tag (optional)` row opens the tag selector. The action is `Ask for changes`.
+
+## Request result changes form, agent gone on a phone
+
+The same sentence stays with the reason field on the phone form. `Ask for changes` is the main action.
+
+## Batch decline stops partway through
+
+One warning in the request pane counts recorded declines, names any changes already approved, and distinguishes an unconfirmed decline from the changes left waiting because they were never sent. The failed send can be retried on its own.
+
+## Standalone request page · Knowledge batch revised while declining
+
+The confirmation names every revised change and keeps the typed reason. Show the new version closes the confirmation and scrolls to the first revised change, placing focus on its heading control.

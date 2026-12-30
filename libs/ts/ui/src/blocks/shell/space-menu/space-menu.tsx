@@ -19,10 +19,10 @@ import styles from "./space-menu.module.css";
 
 export type SpaceMenuProps = {
   spaceName: string;
-  peopleCount: number;
-  agentCount: number;
+  peopleCount?: number;
+  agentCount?: number;
   onOpenMembers: () => void;
-  onOpenJoinPrompt: () => void;
+  onOpenJoinPrompt?: () => void;
   /** Absent when the viewer cannot leave the space. */
   onLeave?: () => void;
   /** Renders the phone sheet's head, for a switcher's `currentSpaceMenu`. */
@@ -31,6 +31,7 @@ export type SpaceMenuProps = {
 
 export type SpaceMenuFootProps = Pick<SpaceMenuProps, "onLeave"> & {
   onOpenSettings?: () => void;
+  onOpenJoinPrompt?: () => void;
 };
 
 export function SpaceMenu({
@@ -45,15 +46,22 @@ export function SpaceMenu({
   const t = useTranslations();
   const formats = useFormats();
   const title = useId();
-  const people = t("ui.blocks.spaceMenu.people", {
-    number: peopleCount,
-    count: formats.number(peopleCount),
-  });
-  const agents = t("ui.blocks.spaceMenu.agents", {
-    number: agentCount,
-    count: formats.number(agentCount),
-  });
-  const copyJoinPrompt = t("ui.blocks.spaceMenu.copyJoinPrompt");
+  const hasCounts = peopleCount !== undefined && agentCount !== undefined;
+  const people =
+    peopleCount !== undefined
+      ? t("ui.blocks.spaceMenu.people", {
+          number: peopleCount,
+          count: formats.number(peopleCount),
+        })
+      : undefined;
+  const agents =
+    agentCount !== undefined
+      ? t("ui.blocks.spaceMenu.agents", {
+          number: agentCount,
+          count: formats.number(agentCount),
+        })
+      : undefined;
+  const copyPrompt = t("ui.blocks.spaceMenu.copyPrompt");
   const spaceActions = t("ui.blocks.spaceMenu.spaceActions");
 
   if (phone)
@@ -62,45 +70,55 @@ export function SpaceMenu({
         <MenuGroupLabel id={title} className={styles.title}>
           {spaceName}
         </MenuGroupLabel>
-        <div className={styles.row}>
-          <span className={styles.counts}>
-            <MenuItem
-              value="members"
-              className={styles.people}
-              onSelect={onOpenMembers}
-            >
-              {people}
-            </MenuItem>
-            <span aria-hidden="true">·</span>
-            <span>{agents}</span>
-          </span>
-          <MenuItem
-            value="join-prompt"
-            className={styles.copy}
-            aria-label={copyJoinPrompt}
-            onSelect={onOpenJoinPrompt}
-          >
-            <Icon icon={Copy} />
-          </MenuItem>
-        </div>
+        {(hasCounts || onOpenJoinPrompt) && (
+          <div className={styles.row}>
+            {hasCounts && (
+              <span className={styles.counts}>
+                <MenuItem
+                  value="members"
+                  className={styles.people}
+                  onSelect={onOpenMembers}
+                >
+                  {people}
+                </MenuItem>
+                <span aria-hidden="true">·</span>
+                <span>{agents}</span>
+              </span>
+            )}
+            {onOpenJoinPrompt && (
+              <MenuItem
+                value="join-prompt"
+                className={styles.copy}
+                aria-label={copyPrompt}
+                onSelect={onOpenJoinPrompt}
+              >
+                <Icon icon={Copy} />
+              </MenuItem>
+            )}
+          </div>
+        )}
       </MenuGroup>
     );
 
   return (
     <div role="group" aria-label={spaceName} className={styles.row}>
-      <span className={styles.counts}>
-        <Link render={<button type="button" />} onClick={onOpenMembers}>
-          {people}
-        </Link>
-        <span aria-hidden="true">·</span>
-        <span>{agents}</span>
-      </span>
+      {hasCounts && (
+        <span className={styles.counts}>
+          <Link render={<button type="button" />} onClick={onOpenMembers}>
+            {people}
+          </Link>
+          <span aria-hidden="true">·</span>
+          <span>{agents}</span>
+        </span>
+      )}
       <span className={styles.actions}>
-        <IconButton
-          icon={Copy}
-          label={copyJoinPrompt}
-          onClick={onOpenJoinPrompt}
-        />
+        {onOpenJoinPrompt && (
+          <IconButton
+            icon={Copy}
+            label={copyPrompt}
+            onClick={onOpenJoinPrompt}
+          />
+        )}
         {onLeave && (
           <Menu presentation="popover">
             <MenuTrigger
@@ -118,11 +136,21 @@ export function SpaceMenu({
   );
 }
 
-/** The phone sheet's foot, for a switcher's `currentSpaceFoot`. */
-export function SpaceMenuFoot({ onLeave, onOpenSettings }: SpaceMenuFootProps) {
+/** The space switcher menu's foot, for `currentSpaceFoot`. */
+export function SpaceMenuFoot({
+  onLeave,
+  onOpenSettings,
+  onOpenJoinPrompt,
+}: SpaceMenuFootProps) {
   const t = useTranslations();
   return (
     <>
+      {onOpenJoinPrompt && (
+        <MenuItem value="join-prompt" onSelect={onOpenJoinPrompt}>
+          <Icon icon={Copy} />
+          {t("ui.blocks.spaceMenu.copyPrompt")}
+        </MenuItem>
+      )}
       {onOpenSettings && (
         <MenuItem value="settings" onSelect={onOpenSettings}>
           <Icon icon={Settings} />

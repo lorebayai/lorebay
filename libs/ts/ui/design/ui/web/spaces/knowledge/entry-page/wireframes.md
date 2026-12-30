@@ -55,3 +55,11 @@ Stories in Storybook
 - Erase an entry for good · phone
 - Erase a version
 - Erase Proposal
+
+## Remove dialog closes when entry changes
+
+A new version closes the confirmation and leaves a warning by the entry with its name and new version. The notice says if the entry is gone, access to remove it changed, or the reply to a submitted removal could not be confirmed.
+
+## Remove dialog closes when entry changes on a phone
+
+The confirmation sheet closes and the same warning appears on the entry view.

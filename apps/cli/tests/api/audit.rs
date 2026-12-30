@@ -8,7 +8,7 @@ use crate::helpers::{
     create_task, list_items, next_command, run_list_hint,
 };
 
-const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_person_former,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_former,target_short_link,space_id,space_slug,space_name\r\n";
+const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_person_former,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_former,target_short_link,space_id,space_slug,space_name,actor_operator_name,actor_operator_reason\r\n";
 
 #[tokio::test]
 async fn audit_list_reads_filters_exports_and_refuses() {

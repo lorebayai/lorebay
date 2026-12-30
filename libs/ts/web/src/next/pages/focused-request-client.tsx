@@ -16,6 +16,7 @@ import { useForgetKeptDraft } from "../../shell/kept-draft";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { RecentVisit } from "../../shell/recent-visits";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import { notMeRequestAction } from "../actions/request";
@@ -169,7 +170,7 @@ function withSettledProposals(
   const live = review?.kind === "knowledge" ? review.proposals : [];
   if (!live.length && status !== "pending") return request;
   const proposals = live.map((proposal) => {
-    if (proposal.state !== "open") return proposal;
+    if (proposal.state !== "open" || proposal.takenBackBy) return proposal;
     const done = settled[proposal.id];
     return done && done.change.hash === proposal.change.hash ? done : proposal;
   });
@@ -961,12 +962,21 @@ export function FocusedRequestClient({
   );
   return (
     <>
-      {variant === "page" && currentModel.writeTarget.space && (
-        <Opening
-          namespace={currentModel.writeTarget.namespace}
-          space={currentModel.writeTarget.space}
-          object={{ kind: "request", id: currentModel.writeTarget.request }}
-        />
+      {currentModel.writeTarget.space && (
+        <>
+          {variant === "page" && (
+            <Opening
+              namespace={currentModel.writeTarget.namespace}
+              space={currentModel.writeTarget.space}
+              object={{ kind: "request", id: currentModel.writeTarget.request }}
+            />
+          )}
+          <RecentVisit
+            kind="request"
+            id={currentModel.writeTarget.request}
+            spaceId={currentModel.writeTarget.space}
+          />
+        </>
       )}
       {currentModel.waitsOnReader && (
         <OpenedSignal

@@ -137,6 +137,11 @@ const environment = z.object({
     MAX_LIST_PAGE,
     defaultWebSettings.lists.searchAfter,
   ),
+  WEB__LISTS__RECENT_VISITS: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.recentVisits,
+  ),
   WEB__LIVE__RECONNECT_FIRST: duration(
     100,
     3_600_000,
@@ -337,6 +342,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       auditRows: values.WEB__LISTS__AUDIT_ROWS,
       spacesAtOnce: values.WEB__LISTS__SPACES_AT_ONCE,
       searchAfter: values.WEB__LISTS__SEARCH_AFTER,
+      recentVisits: values.WEB__LISTS__RECENT_VISITS,
     }),
     live: Object.freeze({
       reconnectFirstMs: values.WEB__LIVE__RECONNECT_FIRST,

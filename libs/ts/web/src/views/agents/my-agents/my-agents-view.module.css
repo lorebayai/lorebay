@@ -13,6 +13,12 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.workspace[data-single]:not([data-empty]) {
+  inline-size: 100%;
+  max-inline-size: 55rem;
+  margin-inline: auto;
+}
+
 .header {
   grid-column: 1 / -1;
   display: flex;
@@ -227,9 +233,11 @@
 .answers {
   display: grid;
   gap: var(--space-xs);
+  inline-size: 100%;
   max-inline-size: 32rem;
+  margin-inline: auto;
   padding-block: var(--space-sm) var(--space-md);
-  padding-inline: var(--row-text-inset) var(--space-sm);
+  padding-inline: var(--space-md);
 }
 
 .failedRecovery {
@@ -266,6 +274,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  padding-block-end: 4px;
   gap: var(--space-2xs);
 }
 

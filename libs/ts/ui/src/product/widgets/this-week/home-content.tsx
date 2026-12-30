@@ -204,11 +204,7 @@ export function HomeThisWeek({
       </button>
     );
   }
-  const agenda = fullList
-    ? dates
-    : phone
-      ? upcoming.slice(0, 3)
-      : upcoming.slice(0, 1);
+  const agenda = fullList ? dates : upcoming.slice(0, 3);
   return (
     <div className={css.weekPicture}>
       {!phone && !fullList && (

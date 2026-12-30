@@ -30,6 +30,8 @@ pub struct Model {
     pub applied_by: Uuid,
     pub person_request_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    pub erased_by: Option<Uuid>,
+    pub erased_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

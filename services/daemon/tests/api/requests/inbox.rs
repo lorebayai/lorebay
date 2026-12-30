@@ -676,3 +676,64 @@ async fn assert_goal_inbox_record(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn declined_goal_offer_notifies_offerer_and_current_owner_once() -> Result<()> {
+    let server = Server::configured_with_users(
+        &[
+            (TEST_USERNAME, TEST_PASSWORD),
+            ("bob", TEST_PASSWORD),
+            ("priya", TEST_PASSWORD),
+        ],
+        |_| {},
+    )
+    .await;
+    let alice = login(&server, TEST_USERNAME).await;
+    let bob = login(&server, "bob").await;
+    let priya = login(&server, "priya").await;
+    create_space(&server, &alice, "Annual plans").await;
+    for member in ["bob", "priya"] {
+        add_member(&server, &alice, "annual-plans", member).await?;
+    }
+    let goals = "/v1/namespaces/team/spaces/annual-plans/goals";
+    let inbox = "/v1/namespaces/team/inbox?kind=goals";
+    let goal = json!({"title":"Launch plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
+    for (key, owner) in [("G-1", &bob), ("G-2", &alice)] {
+        let path = format!("{goals}/{key}");
+        for (actor, path, body) in [
+            (owner, goals.to_owned(), goal.clone()),
+            (&alice, format!("{path}/offer"), json!({"to":"priya"})),
+            (
+                &priya,
+                format!("{path}/decline"),
+                json!({"reason":"Capacity this week"}),
+            ),
+        ] {
+            request(&server, actor, Method::POST, &path, body)
+                .await
+                .error_for_status()?;
+        }
+        for recipient in [&alice, owner] {
+            let token = recipient["access_token"].as_str().unwrap();
+            let page =
+                wait_for_inbox_update(&server, token, inbox, |item| item["record_key"] == key)
+                    .await
+                    .with_context(|| format!("Declined offer Goal update for {key}"))?;
+            let items: Vec<_> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["record_key"] == key)
+                .collect();
+            ensure!(items.len() == 1, "One update per recipient: {items:?}");
+            ensure!(items[0]["kind"] == "goal", "{items:?}");
+            ensure!(
+                items[0]["text"] == format!("priya declined {key} Launch plan · Annual plans"),
+                "{items:?}"
+            );
+            assert_goal_inbox_record(&server, token, items[0]["id"].as_str().unwrap(), key).await?;
+        }
+    }
+    server.stop().await;
+    Ok(())
+}

@@ -249,6 +249,49 @@ export const ReadOnly: Story = {
   args: { model: sampleRuleStepUp.readOnly },
 };
 
+export const HandbookChangeOpen: Story = {
+  args: { model: sampleRuleStepUp.handbookChange },
+};
+
+export const HandbookChangeOpenPhone: Story = {
+  globals: phoneViewport,
+  args: { model: sampleRuleStepUp.handbookChange, phone: true },
+};
+
+const singleRemovalModel = {
+  ...sampleRuleStepUp.oneChange,
+  changes: sampleRuleStepUp.oneChange.changes.map((change) =>
+    change.kind === "open"
+      ? {
+          ...change,
+          proposal: {
+            ...change.proposal,
+            before: {
+              name: "Crew plan claims",
+              path: change.proposal.entry.path,
+              summary: "What an agent may claim about Crew.",
+              rule: true,
+            },
+            previousBody: "Crew: up to 25 users; phone support is Fleet-only.",
+            change: {
+              ...change.proposal.change,
+              entry: null,
+            },
+          },
+        }
+      : change,
+  ),
+};
+
+export const SingleRemoval: Story = {
+  args: { model: singleRemovalModel },
+};
+
+export const SingleRemovalPhone: Story = {
+  globals: phoneViewport,
+  args: { model: singleRemovalModel, phone: true },
+};
+
 export const NoLongerARule: Story = {
   args: { model: sampleRuleStepUp.noLongerARule },
 };

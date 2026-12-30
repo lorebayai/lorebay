@@ -17,7 +17,8 @@ export type AuditActorRecord =
   | { kind: "person"; person: AuditPerson }
   | { kind: "agent"; agent: AuditAgent }
   | { kind: "token"; person: AuditPerson; token: { id: string; name: string } }
-  | { kind: "lorebay" };
+  | { kind: "lorebay" }
+  | { kind: "operator"; name: string; reason: string };
 export type AuditTarget = (
   | { kind: "person"; person: AuditPerson }
   | { kind: "agent"; agent: AuditAgent }
@@ -95,6 +96,7 @@ function actorPerson(actor: AuditActorRecord) {
     case "agent":
       return actor.agent.sponsor;
     case "lorebay":
+    case "operator":
       return undefined;
   }
 }
@@ -126,6 +128,15 @@ export function auditActor(
       };
     case "lorebay":
       return { name: t("brand"), initials: "L", system: true };
+    case "operator":
+      return {
+        name: t("web.audit.identity.operatorActor", {
+          name: isolate(t, actor.name),
+          reason: isolate(t, actor.reason),
+        }),
+        initials: initials(actor.name),
+        system: true,
+      };
   }
 }
 
