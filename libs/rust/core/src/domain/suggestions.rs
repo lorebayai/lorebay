@@ -787,15 +787,6 @@ async fn require_suggestion_recipient(
     }
     let suggestion = Value::Text(format_key(KeyKind::Suggestion, row.number));
     if matches!(owner, SuggestionOwner::Goal(_)) && owner_agent.is_none() {
-        if let Some(id) = row.recipient_agent_id {
-            let agent = agent_name_for_suggestion(tx, row.space_id, caller, id).await?;
-            return Err(SuggestionError::NotRecipient(message!(
-                messages,
-                "core-suggestion-not-recipient",
-                suggestion = suggestion,
-                agent = Value::Text(agent)
-            )));
-        }
         return Err(SuggestionError::NotRecipient(message!(
             messages,
             "core-suggestion-not-pursuer",

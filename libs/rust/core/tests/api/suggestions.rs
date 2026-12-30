@@ -2129,6 +2129,28 @@ async fn assert_goal_takeover_suggestion_decline(
         })
         .await
         .unwrap();
+    let released = state
+        .run_write(async |write| {
+            read_back_suggestion(
+                write,
+                &f.agent,
+                suggestion_target(&s3.id),
+                ReadBackSuggestionInput::builder()
+                    .as_line("Keep task 1, drop M1")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    let problem = lorebay_core::GoalError::Suggestion(Box::new(released))
+        .problem()
+        .unwrap();
+    assert_eq!(problem.code.code, "suggestion.not_recipient");
+    assert_eq!(
+        problem.detail.english(),
+        format!("Only G-1's pursuing agent can answer {}.", s3.key)
+    );
     state
         .run_write(async |write| pursue_goal(write, harbor, goal_at("G-1")).await)
         .await
