@@ -23,14 +23,16 @@ locally over HTTPS.
 
   ```bash
   install -m 0755 lorebay /usr/local/bin/
-  cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
+  cargo install --locked --git https://github.com/lorebayai/lorebay \
+    --tag v0.1.4 lorebay-cli
   lorebay login --device --server https://lorebay.example.com
   lorebay space create Team
   ```
 
 - **Contribute:** set up tools in
   [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools); pull request and
-  merge-queue jobs live in [pull-request.yml](.github/workflows/pull-request.yml).
+  merge-queue jobs live in
+  [pull-request.yml](.github/workflows/pull-request.yml).
 
 ## Repository layout
 
