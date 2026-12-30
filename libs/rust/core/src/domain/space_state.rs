@@ -376,13 +376,18 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | SetPersonalContext
         | SubmitPersonRequest => ArchiveRule::Private,
         SuggestTask
+        | WithdrawSuggestion
+        | AddressSuggestion
+        | DeclineSuggestion
         | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal
@@ -578,14 +583,19 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | SetPersonalContext
         | SubmitPersonRequest => HoldRule::Private,
         SuggestTask
+        | WithdrawSuggestion
+        | AddressSuggestion
+        | DeclineSuggestion
         | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddMember
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal

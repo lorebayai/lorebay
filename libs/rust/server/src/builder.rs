@@ -1181,6 +1181,7 @@ impl ServerBuilder {
                 file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::knowledge_erasure_purge_functions(core.texts.rules as u64),
+                lorebay_core::trim_purge_functions(),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
                 lorebay_core::tenant_purge_functions(),

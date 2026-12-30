@@ -385,3 +385,10 @@ pub(crate) use goal_update::GoalUpdateRepository;
 
 mod goal_update_result;
 pub(crate) use goal_update_result::GoalUpdateResultRepository;
+
+mod trim_plan;
+mod trim_plan_version;
+mod trim_run;
+pub(crate) use trim_plan::TrimPlanRepository;
+pub(crate) use trim_plan_version::TrimPlanVersionRepository;
+pub(crate) use trim_run::TrimRunRepository;

@@ -10,6 +10,62 @@ use crate::helpers::{
 };
 
 #[tokio::test]
+async fn goal_standing_and_period_spend_from_terminal() {
+    let (server, space, agent) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let converted = server
+        .run(&[
+            "goal", "standing", "G-1", "--space", &space, "--period", "week", "--json",
+        ])
+        .await;
+    assert_success(&converted);
+    assert_eq!(body(&converted)["kind"], "standing");
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let pursued = server
+        .json(
+            Method::POST,
+            &format!("{path}/pursue"),
+            json!(null),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let id = pursued["pursuer"]["agent"]["id"].as_str().unwrap();
+    let env = agent_shell(
+        &server,
+        Some(&agent),
+        (Some(id), Some(&space)),
+        "standing-spend",
+    )
+    .await;
+    assert_success(
+        &run_shell(
+            &server,
+            &env,
+            &[
+                "goal",
+                "spend",
+                "G-1",
+                "--amount",
+                "10",
+                "--unit",
+                "usd",
+                "--basis",
+                "estimated",
+                "--spend-period",
+                "1",
+                "--spend-period-amount",
+                "10",
+            ],
+        )
+        .await,
+    );
+    assert_eq!(
+        get(&server, &path).await["spend"]["other_units"][0]["amount"].as_f64(),
+        Some(10.0)
+    );
+}
+
+#[tokio::test]
 async fn goal_set_list_and_show_answer_as_the_web_api() {
     let (server, space) = knowledge_context().await;
     let empty = server.run(&["goal", "list", "--space", &space]).await;
@@ -1458,6 +1514,94 @@ async fn propose_goal_drop_with_plan() -> (Server, String, Value) {
 
 #[tokio::test]
 async fn goal_change_relay_infers_version_without_decision_controls() {
+    let (server, space, _) = relayed_goal_change("approve", &[]).await.unwrap();
+    let saved = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(saved["terms"]["version"], 2);
+    assert_eq!(saved["title"], "Small launch");
+}
+
+#[tokio::test]
+async fn request_not_me_names_a_relayed_goal_approval() {
+    let (server, space, key) = relayed_goal_change("approve", &[]).await.unwrap();
+    let undone = server
+        .run(&["request", "not-me", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&undone);
+    let text = String::from_utf8_lossy(&undone.stdout);
+    assert!(
+        text.starts_with(&format!("{key}'s approval was taken back.\n")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn request_not_me_names_a_relayed_goal_decline() {
+    let (server, space, key) =
+        relayed_goal_change("decline", &["--reason", "Keep the current scope"])
+            .await
+            .unwrap();
+    let undone = server
+        .run(&["request", "not-me", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&undone);
+    let text = String::from_utf8_lossy(&undone.stdout);
+    assert!(
+        text.starts_with(&format!("{key}'s decline was taken back.\n")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn request_not_me_names_a_relayed_goal_dismissal_with_a_reason() {
+    let (server, space, original) = relayed_goal_change("approve", &[]).await.unwrap();
+    assert_success(&goal_command(&server, &space, "change", &["--cadence", "monthly"]).await);
+    assert_success(
+        &server
+            .run(&["request", "not-me", &original, "--space", &space, "--yes"])
+            .await,
+    );
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let tokens = server.agent("Scout").await;
+    let agent = find_agent_id(&server, "Scout").await;
+    let relayer = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent), Some(&space)),
+        "dismiss-reversal",
+    )
+    .await;
+    let declined = run_shell(
+        &server,
+        &relayer,
+        &[
+            "goal",
+            "decline",
+            "G-1",
+            "--reason",
+            "Keep the shorter title",
+            "--quote",
+            "Keep the shorter title",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&declined);
+    let undone = server
+        .run(&["request", "not-me", key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&undone);
+    let text = String::from_utf8_lossy(&undone.stdout);
+    assert!(
+        text.starts_with(&format!("{key}'s dismissal was taken back.\n")),
+        "{text}"
+    );
+}
+
+async fn relayed_goal_change(
+    decision: &str,
+    options: &[&str],
+) -> serde_json::Result<(Server, String, String)> {
     let server = Server::signed_in().await;
     let space = create(&server, "Launch relay").await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
@@ -1487,7 +1631,7 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
     .await;
     assert_success(&proposed);
     let goal = body(&proposed);
-    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let key: String = serde_json::from_value(goal["waiting"][0]["request"]["key"].clone())?;
     let tokens = server.agent("Juno").await;
     let agent_id = find_agent_id(&server, "Juno").await;
     let relayer = agent_shell(
@@ -1497,26 +1641,21 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
         "relayer",
     )
     .await;
-    let detail = run_shell(&server, &relayer, &["request", "show", key, "--json"]).await;
+    let detail = run_shell(&server, &relayer, &["request", "show", &key, "--json"]).await;
     assert_success(&detail);
     assert_eq!(body(&detail)["decisions"], json!([]));
-    let approved = run_shell(
-        &server,
-        &relayer,
-        &[
-            "goal",
-            "approve",
-            "G-1",
-            "--quote",
-            "Approve the smaller launch",
-            "--json",
-        ],
-    )
-    .await;
-    assert_success(&approved);
-    let saved = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
-    assert_eq!(saved["terms"]["version"], 2);
-    assert_eq!(saved["title"], "Small launch");
+    let mut args = vec![
+        "goal",
+        decision,
+        "G-1",
+        "--quote",
+        "I have decided",
+        "--json",
+    ];
+    args.extend_from_slice(options);
+    let decided = run_shell(&server, &relayer, &args).await;
+    assert_success(&decided);
+    Ok((server, space, key))
 }
 
 #[tokio::test]

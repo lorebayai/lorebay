@@ -52,6 +52,21 @@ enum Source<'a> {
     Transition(&'a BTreeMap<Uuid, FactName>),
 }
 
+/// Records a member withdrawing an unpicked-up suggestion.
+pub const SUGGESTION_WITHDRAWN: EventKind = EventKind {
+    name: "suggestion.withdrawn",
+    version: 1,
+};
+/// Records an agent addressing a member's suggestion.
+pub const SUGGESTION_ADDRESSED: EventKind = EventKind {
+    name: "suggestion.addressed",
+    version: 1,
+};
+/// Records an agent declining a member's suggestion.
+pub const SUGGESTION_DECLINED: EventKind = EventKind {
+    name: "suggestion.declined",
+    version: 1,
+};
 /// Records the first delivery of a member's suggestion.
 pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
     name: "suggestion.picked_up",
@@ -653,6 +668,7 @@ const CORE_KINDS: &[EventKind] = &[
     SPEND_REPORT_ADDED,
     GOAL_UPDATE_ADDED,
     GOAL_UPDATE_MISSED,
+    GOAL_PERIOD_ENDED,
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
@@ -731,8 +747,11 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SUGGESTION_ADDRESSED,
+    SUGGESTION_DECLINED,
     SUGGESTION_PICKED_UP,
     SUGGESTION_SENT,
+    SUGGESTION_WITHDRAWN,
     SPACE_ARCHIVED,
     SPACE_DELETED,
     SPACE_HOLD_CHANGED,
@@ -790,6 +809,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
         WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
         WriteOperation::SuggestTask => "SuggestTask",
+        WriteOperation::WithdrawSuggestion => "WithdrawSuggestion",
+        WriteOperation::AddressSuggestion => "AddressSuggestion",
+        WriteOperation::DeclineSuggestion => "DeclineSuggestion",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -797,6 +819,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
+        WriteOperation::MakeGoalStanding => "MakeGoalStanding",
+        WriteOperation::AddGoalPeriods => "AddGoalPeriods",
         WriteOperation::ChangeGoal => "ChangeGoal",
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
@@ -972,13 +996,19 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordKnowledgeReads => None,
         WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
         WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::WithdrawSuggestion => Some(SUGGESTION_WITHDRAWN),
+        WriteOperation::AddressSuggestion => Some(SUGGESTION_ADDRESSED),
+        WriteOperation::DeclineSuggestion => Some(SUGGESTION_DECLINED),
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::RecordStepUpOpener => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
-        WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::MakeGoalStanding
+        | WriteOperation::ChangeGoal
+        | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::AddGoalPeriods => Some(GOAL_PERIOD_ENDED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
@@ -1251,6 +1281,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddPin
+        | WriteOperation::MakeGoalStanding
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
@@ -1387,6 +1419,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::SuggestTask
+        | WriteOperation::WithdrawSuggestion
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -2281,5 +2316,11 @@ pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
 /// A pursued update period passed its grace time without an update.
 pub const GOAL_UPDATE_MISSED: EventKind = EventKind {
     name: "goal.update_missed",
+    version: 1,
+};
+
+/// A standing goal period settled after its due time.
+pub const GOAL_PERIOD_ENDED: EventKind = EventKind {
+    name: "goal.period_ended",
     version: 1,
 };

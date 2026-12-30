@@ -4,7 +4,7 @@ Generated from the server's registered MCP tool definitions via
 `dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
 to regenerate.
 
-Total default tools: **78**.
+Total default tools: **81**.
 
 Every tool accepts two optional registry selectors (omitted from the
 per-tool tables below):
@@ -30,6 +30,7 @@ links, see [Rules](../rules.md).
 | [`add_goal_update`](#add_goal_update) | Write | `goal_id`, `headline`, `health` | Post a goal update as its pursuing agent. |
 | [`add_round`](#add_round) | Write | `goal_id`, `headline` | Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). |
 | [`add_spend_report`](#add_spend_report) | Write | `goal_id` | Record your cumulative spend on a goal you pursue or hold work under. |
+| [`address_suggestion`](#address_suggestion) | Write | `suggestion_id`, `by` | Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). |
 | [`answer_goal`](#answer_goal) | Write | `goal_id`, `answer` | Relay your person's answer to a blocked goal with quote. |
 | [`answer_request`](#answer_request) | Write | `request_id` | Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. |
 | [`approve_goal`](#approve_goal) | Write | `goal_id`, `version` | Relay your person's approval of the exact goal proposal version by goal_id, version and their exact words in quote. |
@@ -47,6 +48,7 @@ links, see [Rules](../rules.md).
 | [`decline_goal`](#decline_goal) | Write | `goal_id`, `reason` | Relay your person's decline of a goal proposal or ownership offer by goal_id, reason and quote. |
 | [`decline_knowledge`](#decline_knowledge) | Write | `proposal_id`, `hash` | Record your person's own decline of a Knowledge proposal in their name, with their exact words in quote. |
 | [`decline_request`](#decline_request) | Write | `request_id` | Record your person's own no to an Approval that asks them, or dismiss a Question whose source task finished Done, in their name, with their exact words in quote. |
+| [`decline_suggestion`](#decline_suggestion) | Write | `suggestion_id`, `reason` | Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. |
 | [`decline_task`](#decline_task) | Write | `task_id`, `version`, `reason` | Relay your person's decline on a Done task's result version in their name, with reason duplicate, not_needed, or wrong_approach and their exact words in quote. |
 | [`finish_task`](#finish_task) | Write (destructive) | `task_id`, `state` | End a held Working or Waiting task as done or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). |
 | [`get_file`](#get_file) | Read | `file_id` | Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). |
@@ -101,6 +103,7 @@ links, see [Rules](../rules.md).
 | [`upload_file`](#upload_file) | Write | — | Save a file on a task you hold. |
 | [`verify_task`](#verify_task) | Write | `task_id`, `item`, `pass` | Record a pass or failure on one Verified item (key such as V-1, or ID) of a finished task's latest result using task_id. |
 | [`withdraw_request`](#withdraw_request) | Write | `request_id` | Withdraw your own request by request_id, or only its open proposal by proposal_id. |
+| [`withdraw_suggestion`](#withdraw_suggestion) | Write | `suggestion_id` | Withdraw an unpicked-up suggestion sent by you or your person, by suggestion_id. |
 
 ## `accept_goal`
 
@@ -133,7 +136,7 @@ Relay your person's acceptance on a Done task's result version in their name, wi
 
 **Annotations:** Write
 
-Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -170,7 +173,10 @@ Append a checkpoint with a required one-line headline and optional body, steps, 
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `steps` | `object \| null` | No |  |
 | `steps.done` | `integer` | Yes | min 0, max 9223372036854775807. |
 | `steps.of` | `integer` | Yes | min 1, max 9223372036854775807. |
@@ -217,7 +223,10 @@ Post a goal update as its pursuing agent. Links delivered results, reports healt
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `stopped` | `string` | No | min len 1, max len 2000. |
 | `verified` | `array` | No |  |
 | `verified[].check` | `string` | Yes |  |
@@ -255,7 +264,10 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `used` | `array` | No |  |
 | `used[].task_id` | `string` | Yes |  |
 | `used[].version` | `integer` | Yes | min 1. |
@@ -264,7 +276,7 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 
 **Annotations:** Write
 
-Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Standing goals also need period and exactly one of period_amount or unsplit. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -273,7 +285,22 @@ Record your cumulative spend on a goal you pursue or hold work under. Give amoun
 | `basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
+| `period` | `integer` | No | min 1. |
+| `period_amount` | `number` | No | min 0. |
 | `unit` | `string` | No | max len 32. |
+| `unsplit` | `number` | No | min 0. |
+
+## `address_suggestion`
+
+**Annotations:** Write
+
+Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `by` | `string (uuid)` | Yes |  |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `suggestion_id` | `string (uuid)` | Yes |  |
 
 ## `answer_goal`
 
@@ -584,6 +611,18 @@ Record your person's own no to an Approval that asks them, or dismiss a Question
 | `request_id` | `string` | Yes | Request ID from list_requests. |
 | `version` | `integer` | No | min 1. |
 
+## `decline_suggestion`
+
+**Annotations:** Write
+
+Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `reason` | `string` | Yes | min len 1, max len 2000. |
+| `suggestion_id` | `string (uuid)` | Yes |  |
+
 ## `decline_task`
 
 **Annotations:** Write
@@ -644,7 +683,10 @@ End a held Working or Waiting task as done or failed using task_id (titles are c
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `state` | `string` | Yes | Values: `done`, `failed`. |
 | `task_id` | `string` | Yes |  |
 | `tried` | `string` | No | min len 1, max len 20000. |
@@ -1483,3 +1525,14 @@ Withdraw your own request by request_id, or only its open proposal by proposal_i
 | `idempotency_key` | `string (uuid)` | No |  |
 | `proposal_id` | `string (uuid)` | No |  |
 | `request_id` | `string (uuid)` | Yes |  |
+
+## `withdraw_suggestion`
+
+**Annotations:** Write
+
+Withdraw an unpicked-up suggestion sent by you or your person, by suggestion_id. Refused with suggestion.already_picked_up after pickup. Returns outcome done and the suggestion with its Withdrawn receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `suggestion_id` | `string (uuid)` | Yes |  |

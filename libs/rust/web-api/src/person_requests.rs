@@ -11,9 +11,9 @@ use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage, AppliedKnowledgeVersion,
     ApprovalEdit, ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
-    OnceOutcome, ProposalEditState, RequestDecision, RequestHold, RequestRead, RequestReceipts,
-    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
-    WriteOperation, Written, approval_words, approve_person_request_with_edit,
+    OnceOutcome, ProposalEditState, ProposalRelay, RequestDecision, RequestHold, RequestRead,
+    RequestReceipts, RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait,
+    WriteCall, WriteOperation, Written, approval_words, approve_person_request_with_edit,
     list_agent_waiting_requests, present_person_request, read_request_step_up,
     record_step_up_opener, write_once, write_once_or_release,
 };
@@ -383,6 +383,10 @@ pub(crate) struct RequestHandOffResponse {
     #[schema(required = true)]
     by: Option<PersonRequestPerson>,
     reason: String,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     at: ApiTime,
     #[schema(required = true)]
     not_me: Option<serde_json::Value>,
@@ -395,6 +399,18 @@ pub(crate) struct RequestHandOffResponse {
     reason = "each flag is an independent field of the answer"
 )]
 pub(crate) struct KnowledgeProposalResponse {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relayed: Option<ProposalRelay>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_code: Option<String>,
+    #[builder(default = serde_json::Map::new())]
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    channel_values: serde_json::Map<String, serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     erased: Option<KnowledgeProposalErasure>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -991,6 +1007,8 @@ impl TryFrom<RequestHandOff> for RequestHandOffResponse {
             to: hand_off.to,
             by: hand_off.by,
             reason: hand_off.reason,
+            reason_code: hand_off.reason_code,
+            reason_values: hand_off.reason_values,
             at: api_time(hand_off.at)?,
             not_me: hand_off.not_me,
         })
@@ -1015,6 +1033,10 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
     fn try_from(proposal: KnowledgeProposal) -> Result<Self, Self::Error> {
         Ok(Self {
             erased: proposal.erased,
+            relayed: proposal.relayed,
+            channel: proposal.channel,
+            channel_code: proposal.channel_code,
+            channel_values: proposal.channel_values,
             id: proposal.id,
             action: proposal.action.into(),
             status: proposal.status.into(),

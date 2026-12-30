@@ -183,6 +183,8 @@ pub struct ProxyCapacity {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct PacesCapacity {
+    /// `100ms` to `1m`; `1s` by default, between trim claims.
+    pub trim: Option<DurationText>,
     /// `1s` to `5m`; `15s` by default.
     pub task_times: Option<DurationText>,
     /// `1s` to `5m`; `15s` by default.
@@ -443,6 +445,7 @@ impl Capacity {
     /// The keys Core reads.
     pub(crate) fn core(&self) -> lorebay_core::CapacityConfig {
         lorebay_core::CapacityConfig::builder()
+            .trim(self.advanced.paces.trim.clone())
             .lapse_batch(self.advanced.batches.lapse)
             .export_batch(self.advanced.batches.export)
             .export_index_batch(self.advanced.batches.export_index)

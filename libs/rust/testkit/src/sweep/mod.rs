@@ -277,6 +277,8 @@ macro_rules! isolation_sweep {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
             AddAccountEvent => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            MakeGoalStanding => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing"),
+            AddGoalPeriods => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ChangeGoal => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}"),
             ChangeGoalGates => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates"),
             DropGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop"),
@@ -315,6 +317,9 @@ macro_rules! isolation_sweep {
             AddComment => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"),
             AddExportContents => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             SuggestTask => $crate::IsolationWriteDriver::Tool("suggest_task"),
+            WithdrawSuggestion => $crate::IsolationWriteDriver::Tool("withdraw_suggestion"),
+            AddressSuggestion => $crate::IsolationWriteDriver::Tool("address_suggestion"),
+            DeclineSuggestion => $crate::IsolationWriteDriver::Tool("decline_suggestion"),
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),
             AddMember => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
             AddPerson => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/people"),
