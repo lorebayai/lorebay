@@ -3696,6 +3696,7 @@ dependencies = [
  "lorebay-problem",
  "lorebay-testkit",
  "lorebay-types",
+ "opentelemetry",
  "percent-encoding",
  "pin-project-lite",
  "reqwest",
@@ -3707,6 +3708,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-opentelemetry",
  "typed-builder",
  "utoipa",
  "uuid",
@@ -4014,7 +4016,9 @@ dependencies = [
  "lorebay-config",
  "opentelemetry",
  "opentelemetry-otlp",
+ "opentelemetry-proto",
  "opentelemetry_sdk",
+ "prost",
  "serde",
  "thiserror",
  "tokio",
@@ -4023,6 +4027,7 @@ dependencies = [
  "tracing-subscriber",
  "typed-builder",
  "url",
+ "uuid",
  "wiremock",
 ]
 

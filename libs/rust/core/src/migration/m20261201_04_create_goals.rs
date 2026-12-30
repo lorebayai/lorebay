@@ -182,6 +182,7 @@ fn terms() -> TableCreateStatement {
         .col(boolean(ReopenedFromAchieved).default(false))
         .col(uuid(MadeByPersonId))
         .col(uuid_null(DecisionId))
+        .col(boolean(Edited).default(false))
         .col(uuid_null(TakesBackDecisionId))
         .col(text(MadeChannel))
         .col(timestamp_with_time_zone(MadeAt))
@@ -1060,6 +1061,7 @@ async fn create_goal_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             ],
         ))
         .await?;
+    create_goal_tenant_indexes(manager).await?;
     manager
         .create_index(index(
             "space_goal_round_pursuit_id_number_idx",
@@ -1086,6 +1088,43 @@ async fn create_goal_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "space_goal_health_due_at_id_idx",
             SpaceGoal::Table,
             [SpaceGoal::HealthDueAt, SpaceGoal::Id],
+        ))
+        .await?;
+    Ok(())
+}
+
+async fn create_goal_tenant_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(index(
+            "space_goal_period_tenant_id_goal_id_number_idx",
+            SpaceGoalPeriod::Table,
+            [
+                SpaceGoalPeriod::TenantId,
+                SpaceGoalPeriod::GoalId,
+                SpaceGoalPeriod::Number,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_pursuit_tenant_id_goal_id_started_at_idx",
+            SpaceGoalPursuit::Table,
+            [
+                SpaceGoalPursuit::TenantId,
+                SpaceGoalPursuit::GoalId,
+                SpaceGoalPursuit::StartedAt,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_round_tenant_id_goal_id_number_idx",
+            SpaceGoalRound::Table,
+            [
+                SpaceGoalRound::TenantId,
+                SpaceGoalRound::GoalId,
+                SpaceGoalRound::Number,
+            ],
         ))
         .await?;
     Ok(())

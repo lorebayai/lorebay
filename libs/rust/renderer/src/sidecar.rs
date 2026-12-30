@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use lorebay_http::serve;
+use lorebay_http::{ConnectionLimits, ListenerKind, serve};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -63,8 +63,8 @@ pub async fn serve_sidecar(
         listener,
         api::router(state),
         shutdown,
-        lorebay_http::HttpLimits::default().accept_retry,
-        lorebay_http::ConnectionLimits::default(),
+        ListenerKind::Render,
+        ConnectionLimits::default(),
     )
     .await;
     stop.cancel();

@@ -317,8 +317,8 @@ async fn assert_not_me_hold_and_voided_refusal(
             json!({"decision":my_verdict}),
         )
         .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::CONFLICT,
+        "request.already_decided",
     )
     .await;
 }

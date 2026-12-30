@@ -68,6 +68,7 @@ pub struct SecondStepRoute;
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct VerifierParts {
     pub released: Released,
+    pub org_objectors: Option<crate::OrgObjectorsHook>,
     pub connection: DatabaseConnection,
     pub database: Database,
     pub clock: Arc<dyn Clock>,
@@ -79,6 +80,7 @@ pub(crate) struct VerifierParts {
 impl VerifierParts {
     pub(crate) fn from_parts(parts: &Parts) -> Result<Self> {
         Ok(Self::builder()
+            .org_objectors(parts.get::<crate::OrgObjectorsHook>())
             .connection(
                 parts
                     .get::<DatabaseConnection>()

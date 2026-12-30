@@ -459,6 +459,7 @@ pub(super) enum SpaceRequestAssignment {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestOpener {
+    Edit,
     PersonId,
     RequestId,
     SentAt,
@@ -1276,6 +1277,7 @@ pub(super) enum SpaceGoalTerms {
     CreatedAt,
     Deadline,
     DecisionId,
+    Edited,
     Gates,
     GoalId,
     Id,

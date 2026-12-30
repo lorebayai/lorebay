@@ -152,6 +152,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
         | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::RecordStepUpOpener
         | WriteOperation::RefuseAgentFile

@@ -2196,15 +2196,15 @@ fn repeat_roles(
         HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
         LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
         NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, RecordKnowledgeReads, RecordRequestPickup,
-        RecordSpaceContextDelivery, RecordStepUpOpener, RecordSuggestionPickup, RefuseAgentFile,
-        RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment,
-        RemoveFile, RemoveMember, RemovePerson, RemovePin, ReportFile, RestoreFile,
-        RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
-        ReviewTask, RevisePersonRequest, RevokeExports, RevokeToken, RollBackKnowledgeEntry,
-        RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
-        SuggestTask, UpToDateKnowledge, VerifyTask, WithdrawPersonRequest, WithdrawReport,
-        WithdrawRequest, WithdrawSuggestion,
+        ProposePersonalContext, PursueGoal, RecordKeyOutcome, RecordKnowledgeReads,
+        RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
+        RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
+        ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
+        ReportFile, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask,
+        ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports, RevokeToken,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, SuggestTask, UpToDateKnowledge, VerifyTask,
+        WithdrawPersonRequest, WithdrawReport, WithdrawRequest, WithdrawSuggestion,
     };
     match operation {
         WriteOperation::MakeGoalStanding
@@ -2379,6 +2379,7 @@ fn repeat_roles(
         | MarkUnusedAgentSignIn
         | PassPersonRequest
         | HandOffRequest
+        | RecordKeyOutcome
         | RecordSuggestionPickup
         | RecordRequestPickup
         | MarkRequestOpened

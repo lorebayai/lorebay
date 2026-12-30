@@ -20,6 +20,7 @@ pub mod hand_off;
 pub mod oauth_client;
 pub mod oauth_code;
 pub mod operator_act;
+pub mod operator_act_recipient;
 pub mod person_sign_in;
 pub mod personal_token;
 pub mod refresh_token_history;

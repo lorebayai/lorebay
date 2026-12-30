@@ -64,6 +64,8 @@ pub(crate) struct StepUpInput {
     pub hash: Option<String>,
     #[builder(default = None)]
     pub version: Option<i64>,
+    #[builder(default = None)]
+    pub edit_hash: Option<String>,
     pub password: Option<Secret<String>>,
     pub key: Option<IdempotencyKey>,
 }
@@ -531,18 +533,14 @@ fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
 
 fn step_up_target(input: &StepUpInput) -> Result<StepUpTarget<'_>, StepUpError> {
     if let Some(version) = input.version {
-        if input.decision != "approve"
-            || input.proposal.is_some()
-            || input.hash.is_some()
-            || version < 1
-        {
-            return Err(PersonRequestError::Validation {
-                field: "version",
-                detail: message!(messages, "auth-validation-failed-step-up-goal-field"),
-            }
-            .into());
+        return goal_change_target(input, version);
+    }
+    if input.edit_hash.is_some() {
+        return Err(PersonRequestError::Validation {
+            field: "edit_hash",
+            detail: message!(messages, "auth-validation-failed-step-up-goal-field"),
         }
-        return Ok(StepUpTarget::GoalChange { version });
+        .into());
     }
     match input.decision.as_str() {
         "confirm" => {
@@ -677,7 +675,8 @@ fn keyed_step_up(
         if input.goal.is_some() {
             body["goal"] = json!(true);
         }
-        if let StepUpTarget::GoalChange { version } = target {
+        if let StepUpTarget::GoalChange { version, edit_hash } = target {
+            body["edit_hash"] = json!(edit_hash);
             body["version"] = json!(version);
         }
         RequestDigest::of(&call, &body)
@@ -692,4 +691,28 @@ fn keyed_step_up(
         .digest(digest)
         .received_at(state.clock.now())
         .build())
+}
+
+fn goal_change_target(input: &StepUpInput, version: i64) -> Result<StepUpTarget<'_>, StepUpError> {
+    if input.decision != "approve"
+        || input.proposal.is_some()
+        || input.hash.is_some()
+        || version < 1
+    {
+        return Err(PersonRequestError::Validation {
+            field: "version",
+            detail: message!(messages, "auth-validation-failed-step-up-goal-field"),
+        }
+        .into());
+    }
+    if let Some(hash) = &input.edit_hash {
+        validate_proposal_hash(hash).map_err(|error| PersonRequestError::Validation {
+            field: "edit_hash",
+            detail: error.message(),
+        })?;
+    }
+    Ok(StepUpTarget::GoalChange {
+        version,
+        edit_hash: input.edit_hash.as_deref(),
+    })
 }

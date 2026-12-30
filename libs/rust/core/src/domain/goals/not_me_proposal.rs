@@ -200,6 +200,12 @@ async fn apply(
         }
         apply_due_void(&mut after, goal.owner_person_id);
         after.target_version += 1;
+        let draft = super::change::draft(write.transaction(), &goal)
+            .await
+            .map_err(anyhow::Error::from)?;
+        super::revise::store(write, caller, (&goal, &after), (Some(&draft), None, ""))
+            .await
+            .map_err(anyhow::Error::from)?;
         PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()

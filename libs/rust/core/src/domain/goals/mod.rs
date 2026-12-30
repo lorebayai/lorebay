@@ -34,6 +34,7 @@ pub(crate) use departure::{
     goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals, preview_passing_goals_with_targets,
 };
+pub use edit_review::{EditReview, GoalEditReviewInput, GoalEdits, review_goal_edits};
 pub use findings::{
     GoalFileCommit, add_finding, goal_check_id, read_finding, read_finding_or_store,
     start_finding_file,
@@ -61,7 +62,9 @@ pub use propose::{
     TextInputPart, propose_goal,
 };
 pub(crate) use propose_change::authorize_change_proposal_repeat;
-pub use propose_change::{ProposedGoalChange, ProposedGoalCheckChange, propose_goal_change};
+pub use propose_change::{
+    ProposedGoalChange, ProposedGoalCheckChange, ProposedGoalFields, propose_goal_change,
+};
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
@@ -83,6 +86,7 @@ pub use write::set_goal;
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries_with_updates;
+pub(in crate::domain) use revise::revise as revise_goal_request;
 
 mod bearings;
 mod block;
@@ -102,6 +106,7 @@ mod decide;
 mod departure;
 mod difference;
 mod draft_serde;
+mod edit_review;
 mod findings;
 mod finish;
 mod health;
@@ -123,6 +128,7 @@ mod pursuit;
 mod read;
 mod requests;
 mod reversing;
+mod revise;
 mod rounds;
 mod standing_reads;
 pub use standing_reads::{GoalStanding, GoalStandingPeriod};
@@ -134,6 +140,7 @@ mod update_reads;
 mod verifying;
 mod words;
 pub(in crate::domain) use update_reads::{load as load_goal_updates, missed_update_notes};
+pub(in crate::domain) use words::collect_text_ids;
 mod update_notice;
 mod update_types;
 mod updates;
@@ -1136,6 +1143,7 @@ pub struct GoalPassedOn {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalProposed {
+    pub versions: Vec<i64>,
     pub by: GoalProposedBy,
     pub at: ApiTime,
     pub words: String,
@@ -1431,6 +1439,7 @@ pub struct NewGoalCheck {
 /// A measured target in the requested unit.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalTarget {
     /// The current display name, or the name of the measured quantity.
     pub name: String,
@@ -1450,6 +1459,7 @@ pub struct NewGoalTarget {
 /// A budget amount and optional words.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalBudget {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
@@ -1461,8 +1471,9 @@ pub struct NewGoalBudget {
 }
 
 /// Words for a gate and its deciding person.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalGate {
     /// The words describing what this check or gate requires.
     pub wording: String,
@@ -1873,15 +1884,20 @@ pub struct GoalChanges {
 }
 
 /// An edit to a current check, or a new check without a reference.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalCheckChange {
     /// A current check key or ID; omission adds a check.
     pub check: Option<String>,
     /// The replacement check words.
     pub wording: Option<String>,
     /// Omission preserves evidence wording; inner None clears it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "lorebay_http::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub evidence_needed: Option<Option<String>>,
     /// The replacement evaluation kind.
     pub kind: Option<GoalCheckKind>,
@@ -1892,8 +1908,9 @@ pub struct GoalCheckChange {
 }
 
 /// Gate changes resolved against the current terms before applying them.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateChanges {
     /// A gate to append.
     pub add: Option<NewGoalGate>,
@@ -1904,8 +1921,9 @@ pub struct GoalGateChanges {
 }
 
 /// An edit to one current ask-first gate.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateEdit {
     /// The gate ID or current one-based position.
     pub gate: String,
@@ -2056,4 +2074,17 @@ fn drop_preview_msg(goal: &str) -> Message {
         "core-validation-failed-goal-drop-preview",
         goal = MessageValue::Text(goal.into())
     )
+}
+
+impl GoalChanges {
+    pub(super) fn has_changes(&self) -> bool {
+        self.title.is_some()
+            || self.outcome.is_some()
+            || self.constraints.is_some()
+            || self.due.is_some()
+            || self.cadence.is_some()
+            || self.budget.is_some()
+            || !self.checks.is_empty()
+            || !self.remove.is_empty()
+    }
 }
