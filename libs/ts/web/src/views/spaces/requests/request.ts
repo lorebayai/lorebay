@@ -136,7 +136,8 @@ export type Request = {
   note?: string;
   fold?: readonly Request[];
   askBefore?: string;
-  goalAction?: "confirm" | "ownership" | "provide" | "proposal";
+  goalAction?:
+    "confirm" | "ownership" | "provide" | "proposal" | "change" | "dismiss";
   achievementChecks?: readonly {
     key: string;
     wording: GoalText;

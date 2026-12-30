@@ -4,7 +4,7 @@
 
 .rowLayout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, auto);
   align-items: center;
   gap: 6px var(--space-sm);
   padding-block: 10px;
@@ -16,10 +16,10 @@
 }
 
 .rowHeading {
-  min-inline-size: 0;
-  overflow-x: auto;
-  overflow-wrap: normal;
-  scrollbar-width: thin;
+  min-inline-size: 5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rowName {
@@ -30,14 +30,19 @@
   color: var(--color-on-surface-muted);
 }
 
-.rowHeading small {
+.rowDetails {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+.rowDetails small {
   display: block;
   margin-block-start: var(--space-3xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }
 
-.rowHeading .reason {
+.rowDetails .reason {
   color: var(--color-on-surface);
 }
 
@@ -50,9 +55,22 @@
   white-space: nowrap;
 }
 
-.rowState {
-  grid-area: 1 / 2;
+.rowStatus {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-self: end;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.rowState {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .newState {
@@ -81,6 +99,40 @@
   align-items: center;
   gap: 10px;
   min-inline-size: 0;
+}
+
+.rowStatus .progress {
+  grid-column: auto;
+  flex: 0 1 auto;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.rowStatus .pips {
+  flex: 0 0 auto;
+  min-inline-size: 48px;
+}
+
+.rowStatus .fraction {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container goal-row (inline-size < 20rem) {
+  .rowLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rowStatus {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    justify-self: start;
+    gap: var(--space-2xs);
+  }
 }
 
 .fraction {
@@ -356,17 +408,6 @@
     grid-template-columns:
       minmax(2.6em, max-content) minmax(0, 1fr)
       minmax(3.4em, max-content);
-  }
-}
-
-@container goal-row (inline-size < 17rem) {
-  .rowLayout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .rowState {
-    grid-area: auto;
-    justify-self: start;
   }
 }
 

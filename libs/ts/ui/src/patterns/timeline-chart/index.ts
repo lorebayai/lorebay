@@ -14,4 +14,6 @@ export {
   type TimelineChartLabels,
   type TimelineChartPeriod,
   type TimelineChartWindow,
+  type TimelineChartWord,
+  type TimelineChartWordTone,
 } from "./timeline-chart-data";
