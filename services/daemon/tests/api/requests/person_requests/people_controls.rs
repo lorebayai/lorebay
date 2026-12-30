@@ -1,11 +1,97 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use url::Url;
+use uuid::Uuid;
+
+use crate::accounts::database_accounts::restart_on_database_accounts;
 
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, connect_personal_agent,
-    create_password_session_for, create_space, list_page, namespace_path, request,
+    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, connect_personal_agent,
+    create_password_session_for, create_space, list_page, namespace_path, request, two_people,
     two_people_with_personal_spaces,
 };
+
+async fn setup() -> (Server, Value, Value, String) {
+    let server = database_people().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let agent = authorize_for(&server, &owner, "Scout").await;
+    let people = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
+    let bob = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (server, owner, agent, bob)
+}
+
+async fn person(server: &Server, owner: &Value, id: &str) -> Value {
+    list_page(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("former", "true")],
+    )
+    .await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap()
+        .clone()
+}
+
+async fn waiting(response: reqwest::Response) -> Value {
+    let status = response.status();
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    body
+}
+
+#[tokio::test]
+async fn approve_request_keeps_configured_server_admin() {
+    let (server, owner, agent, bob) = setup().await;
+    let path = namespace_path(&format!("/people/{bob}"));
+    let changes = [
+        (Method::DELETE, json!({})),
+        (Method::PATCH, json!({"role":"member"})),
+    ];
+    let mut approvals = Vec::new();
+    for (method, body) in &changes {
+        approvals.push(
+            waiting(request(&server, &agent, method.clone(), &path, body.clone()).await).await,
+        );
+    }
+    let server = restart_on_database_accounts(server.stop().await, &["alice", "bob"]).await;
+    for ((method, body), raised) in changes.into_iter().zip(approvals) {
+        assert_problem(
+            request(&server, &agent, method, &path, body).await,
+            StatusCode::CONFLICT,
+            "server.configured_admin",
+        )
+        .await;
+        assert_problem(
+            server
+                .browser_post("alice", &approval_path(&raised), &json!({}))
+                .await,
+            StatusCode::CONFLICT,
+            "server.configured_admin",
+        )
+        .await;
+        assert_eq!(
+            read_request(&server, &owner, &raised).await["status"],
+            "pending"
+        );
+    }
+    let person = person(&server, &owner, &bob).await;
+    assert!(person["removed_at"].is_null());
+    assert_eq!(person["role"], "admin");
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn ask_to_remove_person_refuses_users_file_and_personal_namespace() {
@@ -54,6 +140,26 @@ async fn ask_to_remove_person_refuses_users_file_and_personal_namespace() {
     server.stop().await;
 }
 
+fn approval_path(raised: &Value) -> String {
+    namespace_path(&format!(
+        "/requests/{}/approve",
+        raised["request"]["id"].as_str().unwrap()
+    ))
+}
+
+async fn read_request(server: &Server, owner: &Value, raised: &Value) -> Value {
+    list_page(
+        server,
+        owner,
+        &namespace_path(&format!(
+            "/requests/{}",
+            raised["request"]["id"].as_str().unwrap()
+        )),
+        &[],
+    )
+    .await
+}
+
 async fn own_id(server: &Server, owner: &Value) -> String {
     list_page(
         server,
@@ -70,4 +176,53 @@ async fn own_id(server: &Server, owner: &Value) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+async fn database_people() -> Server {
+    let seeded = two_people().await;
+    let mut server = restart_on_database_accounts(seeded.stop().await, &["alice", "bob"]).await;
+    for line in server.printed_lines() {
+        let address = Url::parse(line.split_once(": ").unwrap().1).unwrap();
+        let code = address
+            .query_pairs()
+            .find(|(key, _)| key == "code")
+            .unwrap()
+            .1
+            .into_owned();
+        let response = server
+            .internal(Method::PATCH, "/v1/me/password", "127.0.0.1")
+            .header("Lorebay-Device", DEVICE_A)
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({"password":TEST_PASSWORD, "code":code}))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let server = restart_on_database_accounts(server.stop().await, &["alice"]).await;
+    let owner = server.tokens().await;
+    let people = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
+    let bob = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &namespace_path(&format!("/people/{bob}")),
+            json!({"role":"member"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    server
 }
