@@ -46,27 +46,19 @@ import { DotValues } from "@lorebay/ui/ltr-value";
 
 export function WidgetOptions({
   title,
-  spaces,
   prefs,
-  savedScopes = [],
   onPrefs,
   orders = [],
   filters = [],
 }: {
   title: string;
-  spaces: readonly HomeSpace[];
   prefs: Preferences;
-  savedScopes?: readonly string[];
   onPrefs: (prefs: Preferences) => void;
   orders?: readonly Option[];
   filters?: readonly Filter[];
 }) {
   const t = useTranslations();
-  if (!orders.length && !filters.length && !spaces.length) return null;
-  const savedChoice = "__saved";
-  const selectedSpace =
-    prefs.space ??
-    (savedScopes.length > 1 ? savedChoice : (savedScopes[0] ?? ""));
+  if (!orders.length && !filters.length) return null;
   return (
     <Menu>
       <MenuTrigger
@@ -91,37 +83,6 @@ export function WidgetOptions({
               {orders.map(({ value, label }) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-        )}
-        {spaces.length > 0 && (
-          <MenuGroup>
-            {orders.length > 0 && <MenuSeparator />}
-            <MenuGroupLabel>{t("web.home.widgets.space")}</MenuGroupLabel>
-            <MenuRadioGroup
-              value={selectedSpace}
-              onValueChange={(space) => {
-                onPrefs({
-                  ...prefs,
-                  space: space === savedChoice ? undefined : space,
-                });
-              }}
-            >
-              <MenuRadioItem value="">
-                {t("web.home.widgets.allSpaces")}
-              </MenuRadioItem>
-              {savedScopes.length > 1 && (
-                <MenuRadioItem value={savedChoice}>
-                  {t("web.home.widgets.savedSpaces", {
-                    count: savedScopes.length,
-                  })}
-                </MenuRadioItem>
-              )}
-              {spaces.map(({ id, name }) => (
-                <MenuRadioItem value={id} key={id}>
-                  {name}
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -159,7 +120,6 @@ export function WidgetOptions({
 export function WidgetCard({
   kind,
   spaces,
-  showSpaceFilter = true,
   title: suppliedTitle,
   children,
   onOpen,
@@ -170,7 +130,6 @@ export function WidgetCard({
   orders,
   filters,
   scopes,
-  savedScopes,
   onClear,
   onRetry,
   loading = false,
@@ -179,7 +138,6 @@ export function WidgetCard({
 }: {
   kind: WidgetKind;
   spaces: readonly HomeSpace[];
-  showSpaceFilter?: boolean;
   title?: string;
   children: ReactNode;
   onOpen?: () => void;
@@ -190,7 +148,6 @@ export function WidgetCard({
   filters?: readonly Filter[];
   onPrefs?: (prefs: Preferences) => void;
   scopes?: readonly string[];
-  savedScopes?: readonly string[];
   onClear?: (scope: string) => void;
   /** The widget couldn't load; this replaces its children with the failure. */
   onRetry?: () => void;
@@ -249,9 +206,7 @@ export function WidgetCard({
   const menu = onPrefs && !preview && (
     <WidgetOptions
       title={title}
-      spaces={showSpaceFilter ? spaces : []}
       prefs={prefs}
-      savedScopes={savedScopes}
       onPrefs={onPrefs}
       orders={orders}
       filters={filters}
@@ -470,6 +425,7 @@ export function HomeAnswer({
       <InlineDecision
         request={request}
         phone={phone}
+        phoneSummary={phone}
         shortcuts={shortcuts}
         navigation={navigation}
         answerLayout={phone ? "phone" : undefined}
@@ -501,6 +457,9 @@ export function WaitingContents({
   navigation,
   phone,
   hideTotal,
+  hideMore,
+  total,
+  spaceName,
   preview,
   readOnly = false,
   quiet = false,
@@ -523,6 +482,9 @@ export function WaitingContents({
   navigation: RouteNavigation;
   phone: boolean;
   hideTotal?: boolean;
+  hideMore?: boolean;
+  total?: number;
+  spaceName?: string;
   preview?: boolean;
   readOnly?: boolean;
   quiet?: boolean;
@@ -541,20 +503,22 @@ export function WaitingContents({
         )}
       </div>
     );
-  const more = requests.length - 1;
+  const shownTotal =
+    total !== undefined ? Math.max(total, requests.length) : requests.length;
+  const more = shownTotal - 1;
   return (
     <div className={css.waitBody} data-phone={phone || undefined}>
       {!hideTotal && (
         <p
           className={css.waitNumber}
           aria-label={t("web.home.widgets.waitingCountLabel", {
-            number: requests.length,
-            count: format.number(requests.length),
+            number: shownTotal,
+            count: format.number(shownTotal),
           })}
         >
-          <strong>{format.number(requests.length)}</strong>
+          <strong>{format.number(shownTotal)}</strong>
           <span>
-            {t("web.home.widgets.waitingRequests", { count: requests.length })}
+            {t("web.home.widgets.waitingRequests", { count: shownTotal })}
           </span>
         </p>
       )}
@@ -571,6 +535,10 @@ export function WaitingContents({
                 actor={actor}
                 asks={first.kind === "Question"}
               />
+              {spaceName && <span>{spaceName}</span>}
+              {first.blocking && (
+                <strong>{t("web.home.widgets.blocking")}</strong>
+              )}
               <time>{first.age}</time>
             </div>
             <h3 tabIndex={-1} data-home-question dir="auto">
@@ -619,7 +587,7 @@ export function WaitingContents({
           <Receipt receipt={statusReceipt} />
         </div>
       )}
-      {more > 0 && !preview && inboxHref && (
+      {more > 0 && !hideMore && !preview && inboxHref && (
         <footer className={css.waitFoot}>
           <a
             href={inboxHref}

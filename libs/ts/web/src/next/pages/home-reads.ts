@@ -10,6 +10,7 @@ import type { HomeAnswers } from "./home-data";
 
 export type HomeReads = {
   queue: Request[];
+  waitingTotal?: number;
   agents: HomeAgent[];
   contributors: Record<string, HomeContributor>;
   changes: HomeChange[];
@@ -54,6 +55,7 @@ export function joinHome(
   const queue = waiting?.queue ?? [];
   return {
     queue,
+    waitingTotal: waiting?.total,
     agents: (agents?.agents ?? []).map((agent) => ({
       ...agent,
       requestId:

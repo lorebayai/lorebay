@@ -68,7 +68,15 @@
 }
 
 .failedAgents {
+  display: grid;
+  gap: var(--space-xs);
   min-inline-size: 0;
+}
+
+.failedAgentsCount {
+  margin: 0;
+  color: var(--color-danger);
+  font: var(--type-label-md);
 }
 
 .slot {

@@ -168,6 +168,9 @@ async function readPage(address: string) {
     : mode === "ready" && inboxBanner
       ? undefined
       : read;
+  const homeUpkeep = await attempt(address, mode === "ready", async () =>
+    host.slots.homeUpkeep?.(ctx),
+  );
   const homeEmpty = await attempt(
     address,
     mode === "personal" && !(start && "connect" in start),
@@ -194,6 +197,7 @@ async function readPage(address: string) {
     owner,
     inboxBanner,
     lostAccess,
+    homeUpkeep: homeUpkeep.ok ? homeUpkeep.value : undefined,
     homeEmpty: homeEmpty.ok ? homeEmpty.value : undefined,
     ...start,
   };

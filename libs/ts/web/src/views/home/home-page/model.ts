@@ -88,6 +88,9 @@ export type HomeEdit = {
   onSave: HomeLayoutChange;
   /** Set after a refused Save once both the current layout and the draft contain the refreshed layout. */
   layoutChanged?: boolean;
+  /** Shown when an instant save fails; paired with `onRetrySave`. */
+  saveError?: string;
+  onRetrySave?: () => void;
   onCancel: () => void;
   /** Resets the draft widgets to the template, keeping the draft's pin order. */
   onReset: (draft: HomeLayout) => void;
@@ -124,6 +127,8 @@ export function linkedRequests(requests: readonly Request[]) {
 
 export type HomeQueue = {
   requests: readonly Request[];
+  /** Server-reported total across the selection (may exceed the first page length). */
+  total?: number;
   pending?: ReadonlySet<string>;
   receipts?: Readonly<Record<string, HomeReceipt>>;
   latestReceipt?: HomeReceipt;

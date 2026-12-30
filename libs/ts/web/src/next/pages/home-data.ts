@@ -253,7 +253,7 @@ async function readWaiting(context: HomeContext) {
   const asked: Record<string, string> = {};
   for (const row of answer.items)
     if (row.asker.kind === "agent") asked[row.asker.id] ??= row.id;
-  return { queue, batches, asked };
+  return { queue, total: answer.head.total, batches, asked };
 }
 
 async function readChanges(context: HomeContext): Promise<HomeChange[]> {
@@ -557,7 +557,6 @@ function doneWeeks(
       ? points.map((point) => ({
           spaceId: space.id,
           weekOf: isoDay(point.start),
-          goalsAchieved: 0,
           resultsAccepted: point.accepted,
         }))
       : [];

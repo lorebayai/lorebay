@@ -122,6 +122,8 @@ export interface HomeClientProps {
   lostAccess?: { message?: string };
   /** The Host's content below a personal Home with no card. */
   homeEmpty?: ReactNode;
+  /** Resolved upkeep slot shown inside Edit layout. */
+  homeUpkeep?: ReactNode;
   /** The server's line under the Connect your AI card. */
   inboxEmpty?: ReactNode;
 }
@@ -224,6 +226,7 @@ export function HomeClient({
   connectUnread,
   inboxBanner,
   lostAccess,
+  homeUpkeep,
   homeEmpty,
   inboxEmpty,
 }: HomeClientProps) {
@@ -238,16 +241,19 @@ export function HomeClient({
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
+  const [saveError, setSaveError] = useState<string>();
   const [receipts, setReceipts] = useState<Record<string, HomeReceipt>>({});
-  // Remembers removed cards while the list stays open so re-enabling omits id (avoids 404).
+  // Remembers removed cards while the list stays open so re-enabling restores size/scope/position.
   const removedRef = useRef<
     Map<string, { widget: HomeWidgetAnswer; index: number }>
   >(new Map());
   const inFlightSave = useRef(false);
+  const latestBaseRef = useRef(layout);
   const pendingSave = useRef<{
     widgets: readonly HomeWidgetAnswer[];
     pins?: readonly string[];
     template?: string;
+    replaced?: boolean;
   } | null>(null);
   const holdMove = useContext(HoldMove);
   const editingLayout = editing !== undefined;
@@ -378,22 +384,29 @@ export function HomeClient({
     return { id, kind: code, size, from_space: null, filters };
   }
 
-  /** Puts a template's widgets in the draft; nothing is written until Save. */
+  /** Puts a template's widgets in the draft and queues the instant save. */
   function applyTemplate(key: string) {
     const chosen = templates.find((template) => template.key === key);
     if (!chosen) return;
+    const nextDraft = chosen.widgets.map(({ kind, size }, index) =>
+      added(kind, size, index),
+    );
+    removedRef.current.clear();
     setEditing(
       (old) =>
         old && {
           ...old,
           template: key,
           replaced: true,
-          draft: chosen.widgets.map(({ kind, size }, index) =>
-            added(kind, size, index),
-          ),
+          draft: nextDraft,
           panel: null,
         },
     );
+    enqueueSave({
+      widgets: nextDraft,
+      template: key,
+      replaced: true,
+    });
   }
 
   async function save(
@@ -417,40 +430,74 @@ export function HomeClient({
     });
   }
 
-  async function flushSaveQueue(base: HomeLayoutAnswer) {
+  function enqueueSave(next: {
+    widgets: readonly HomeWidgetAnswer[];
+    pins?: readonly string[];
+    template?: string;
+    replaced?: boolean;
+  }) {
+    pendingSave.current = next;
+    setSaveError(undefined);
+    void flushSaveQueue();
+  }
+
+  const hasPending = () => pendingSave.current !== null;
+
+  async function flushSaveQueue() {
     if (inFlightSave.current) return;
     inFlightSave.current = true;
-    let current = base;
     try {
       while (pendingSave.current) {
         const next = pendingSave.current;
         pendingSave.current = null;
-        const result = await save(
-          current,
-          next.widgets,
-          next.template,
-          next.pins,
-        );
+        let result: HomeWriteResult;
+        try {
+          result = await save(
+            latestBaseRef.current,
+            next.widgets,
+            next.template,
+            next.pins,
+          );
+        } catch {
+          pendingSave.current ??= next;
+          setSaveError(t("web.shell.home.saveError"));
+          break;
+        }
         const answer = "home" in result ? result.home.layout : null;
         if (result.ok && answer) {
-          current = answer;
+          latestBaseRef.current = answer;
           keep(answer);
+          const hasMore = hasPending();
           setEditing((old) =>
             old
-              ? {
-                  ...old,
-                  base: answer,
-                  draft: answer.widgets,
-                  layoutChanged: false,
-                }
+              ? hasMore
+                ? { ...old, base: answer, layoutChanged: false }
+                : {
+                    ...old,
+                    base: answer,
+                    draft: answer.widgets,
+                    replaced: false,
+                    layoutChanged: false,
+                  }
               : old,
           );
+          if (!hasMore) setSaveError(undefined);
           continue;
         }
         if (!result.ok && result.code === "changed" && answer) {
+          latestBaseRef.current = answer;
           adopt(answer);
+          pendingSave.current = null;
+          setSaveError(undefined);
           setEditing((old) => old && { ...old, layoutChanged: true });
+          break;
         }
+        if (!result.ok && result.code === "limit") {
+          setSaveError(t("web.shell.home.tooMany", { limit: homeWidgetLimit }));
+          break;
+        }
+        pendingSave.current ??= next;
+        setSaveError(t("web.shell.home.saveError"));
         break;
       }
     } finally {
@@ -466,16 +513,22 @@ export function HomeClient({
     panel: editing.panel,
     itemCount: editing.draft.length,
     layoutChanged: editing.layoutChanged,
+    saveError,
+    onRetrySave: () => {
+      if (pendingSave.current) {
+        setSaveError(undefined);
+        void flushSaveQueue();
+      }
+    },
     onItemsChange: (items) => {
       const next = merge(editing.draft, items);
       const nextIds = new Set(next.map(({ id }) => id));
       editing.draft.forEach((widget, index) => {
         if (!nextIds.has(widget.id))
-          removedRef.current.set(widget.kind, { widget, index });
+          removedRef.current.set(widget.id, { widget, index });
       });
       setEditing((old) => old && { ...old, draft: next });
-      pendingSave.current = { widgets: next, template: editing.template };
-      void flushSaveQueue(editing.base);
+      enqueueSave({ widgets: next, template: editing.template });
       return true;
     },
     onSave: async (next) => {
@@ -488,13 +541,16 @@ export function HomeClient({
       const current = "home" in result ? result.home.layout : null;
       if (result.ok && current) {
         removedRef.current.clear();
+        latestBaseRef.current = current;
         keep(current);
         setEditing(undefined);
         retry();
         return { current: viewLayout(current) };
       }
       if (!result.ok && result.code === "changed") {
-        adopt(result.home.layout ?? editing.base);
+        const servedLayout = result.home.layout ?? editing.base;
+        latestBaseRef.current = servedLayout;
+        adopt(servedLayout);
         setEditing((old) => old && { ...old, layoutChanged: true });
         return false;
       }
@@ -517,34 +573,35 @@ export function HomeClient({
     onAdd: (kind, spaceId) => {
       const code = homeWidgetCode(kind);
       if (!code || !widgetKind(kind)) return false;
-      setEditing((old) => {
-        if (!old) return old;
-        const remembered = removedRef.current.get(code);
-        removedRef.current.delete(code);
-        const widget = remembered
-          ? {
-              ...added(
-                code,
-                remembered.widget.size,
-                old.draft.length,
-                remembered.widget.filters,
-              ),
-              from_space: remembered.widget.from_space,
-            }
-          : added(
+      const entries = [...removedRef.current.entries()];
+      const match = [...entries]
+        .reverse()
+        .find(([, entry]) => entry.widget.kind === code);
+      const remembered = match?.[1];
+      if (match) removedRef.current.delete(match[0]);
+      const baseDraft = editing.draft;
+      const widget = remembered
+        ? {
+            ...added(
               code,
-              "m",
-              old.draft.length,
-              spaceId && takesSpaces(kind) ? { spaces: [spaceId] } : {},
-            );
-        const draft = [...old.draft];
-        if (remembered)
-          draft.splice(Math.min(remembered.index, draft.length), 0, widget);
-        else draft.push(widget);
-        pendingSave.current = { widgets: draft, template: old.template };
-        void flushSaveQueue(old.base);
-        return { ...old, draft };
-      });
+              remembered.widget.size,
+              baseDraft.length,
+              remembered.widget.filters,
+            ),
+            from_space: remembered.widget.from_space,
+          }
+        : added(
+            code,
+            "m",
+            baseDraft.length,
+            spaceId && takesSpaces(kind) ? { spaces: [spaceId] } : {},
+          );
+      const draft = [...baseDraft];
+      if (remembered)
+        draft.splice(Math.min(remembered.index, draft.length), 0, widget);
+      else draft.push(widget);
+      setEditing((old) => (old ? { ...old, draft } : old));
+      enqueueSave({ widgets: draft, template: editing.template });
       return true;
     },
   };
@@ -640,6 +697,7 @@ export function HomeClient({
       mode={mode}
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
+      homeUpkeep={homeUpkeep}
       homeEmpty={homeEmpty}
       emptyCard={
         start && (
@@ -687,6 +745,8 @@ export function HomeClient({
       savedPreferences={savedPreferences(saved.widgets)}
       edit={edit}
       onStartEdit={(panel) => {
+        latestBaseRef.current = saved;
+        setSaveError(undefined);
         setEditing({
           base: saved,
           template: saved.template,
@@ -742,9 +802,15 @@ export function HomeClient({
       spaces={frame.spaces}
       queue={{
         requests: reads.queue,
+        total: reads.waitingTotal,
         receipts,
         onAnswer: async (request, label, held, optionId) => {
-          const version = request.submittedVersion ?? 0;
+          const version = request.answerVersion;
+          if (version === undefined) {
+            const href = requestHref(request);
+            if (href) open(href);
+            return true;
+          }
           const result = await answerRequestAction({
             namespace: namespace.id,
             space: request.target.spaceId,
@@ -753,11 +819,9 @@ export function HomeClient({
             ...(optionId ? { option: optionId } : { text: label }),
             idempotencyKey: newIdempotencyKey(),
           });
-          if (!result.ok) return false;
-          const undoVersion =
-            typeof result.value === "object" && "version" in result.value
-              ? Number(result.value.version)
-              : version + 1;
+          if (!result.ok) {
+            throw new SaveRefused(t("web.shell.home.saveError"));
+          }
           setReceipts((current) => ({
             ...current,
             [request.id]: held
@@ -769,7 +833,7 @@ export function HomeClient({
                       namespace: namespace.id,
                       space: request.target.spaceId,
                       request: request.targetRequestId ?? request.id,
-                      version: undoVersion,
+                      version,
                       undo: true,
                       idempotencyKey: newIdempotencyKey(),
                     });
