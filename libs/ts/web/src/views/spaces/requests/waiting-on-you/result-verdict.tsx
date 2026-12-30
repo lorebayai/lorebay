@@ -193,7 +193,9 @@ export function ResultVerdictActions({
           variant: "required",
           options: changeTags(t),
           tagDisclosure: agentGone
-            ? t("web.requests.reasonForm.tagDisclosure")
+            ? t("web.requests.reasonForm.optionalLabel", {
+                label: t("web.requests.reasonForm.tag"),
+              })
             : undefined,
           placeholder: t("web.requests.resultVerdict.ownWordsPlaceholder"),
           hint:

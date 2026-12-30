@@ -27,13 +27,11 @@ export function CompactVerdictEffect({ scene }: { scene: Scene }) {
   const t = useTranslations();
   return (
     <p className={css.line}>
-      {scene.agentGone
-        ? t("web.tasks.reviewSheet.agentGone", { agent: scene.agent })
-        : t.rich("web.tasks.taskReview.compactVerdictEffect", {
-            agent: scene.agent,
-            sponsor: scene.sponsor,
-            bdi: (chunks) => <bdi>{chunks}</bdi>,
-          })}
+      {t.rich("web.tasks.taskReview.compactVerdictEffect", {
+        agent: scene.agent,
+        sponsor: scene.sponsor,
+        bdi: (chunks) => <bdi>{chunks}</bdi>,
+      })}
     </p>
   );
 }
@@ -125,7 +123,7 @@ export function Verdict({
                   t("web.tasks.taskReview.spaceAcceptanceAuthority")}
               </p>
             )}
-          {mode === "changes" && version > 0 && !scene.agentGone && (
+          {mode === "changes" && version > 0 && (
             <p className={css.line}>
               {t.rich("web.tasks.taskReview.returningVersionTo", {
                 version,
@@ -134,7 +132,7 @@ export function Verdict({
               })}
             </p>
           )}
-          {mode === "decline" && version > 0 && !scene.agentGone && (
+          {mode === "decline" && version > 0 && (
             <p className={css.line}>
               {t("web.tasks.taskReview.decliningVersion", { version })}
             </p>
@@ -164,16 +162,13 @@ export function Verdict({
                   decline: view.resultEditorKey,
                 }}
                 asker={scene.agent}
-                agentGone={scene.agentGone}
                 currentTaskKey={scene.key}
                 phone={view.phone}
                 disabled={view.pendingVerdict}
                 error={mode ? view.decisionError : undefined}
                 onClearError={view.clearDecisionError}
                 stacked={!inline}
-                compactTaskKey={
-                  view.embedded && !scene.agentGone ? scene.key : undefined
-                }
+                compactTaskKey={view.embedded ? scene.key : undefined}
                 alternate={
                   !!(
                     view.embedded &&
@@ -183,7 +178,7 @@ export function Verdict({
                 }
                 confirmation={standalone || view.phone}
                 version={version}
-                named={!!view.nameVerdictVersion && !scene.agentGone}
+                named={!!view.nameVerdictVersion}
                 canAccept={canAccept && !isAccepted}
                 canRequestChanges={!isReturned}
                 mode={mode}
@@ -207,16 +202,14 @@ export function Verdict({
               <CompactVerdictEffect scene={scene} />
             ) : (
               <p className={css.line}>
-                {scene.agentGone
-                  ? t("web.tasks.reviewSheet.closes")
-                  : t.rich("web.tasks.taskReview.acceptingEffect", {
-                      namedVersion:
-                        view.nameVerdictVersion && version > 1 ? "yes" : "no",
-                      version,
-                      standalone: standalone ? "yes" : "no",
-                      agent: scene.agent,
-                      bdi: (chunks) => <bdi>{chunks}</bdi>,
-                    })}
+                {t.rich("web.tasks.taskReview.acceptingEffect", {
+                  namedVersion:
+                    view.nameVerdictVersion && version > 1 ? "yes" : "no",
+                  version,
+                  standalone: standalone ? "yes" : "no",
+                  agent: scene.agent,
+                  bdi: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </p>
             ))}
         </>

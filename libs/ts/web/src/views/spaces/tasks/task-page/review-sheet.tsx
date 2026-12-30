@@ -583,11 +583,7 @@ export function ReviewSheetBody({
                   variant="detail"
                   className={css.phoneChangesMoreTrigger}
                 >
-                  {t(
-                    agentGone
-                      ? "web.tasks.reviewSheet.disclosure"
-                      : "web.tasks.taskReview.more",
-                  )}
+                  {t("web.tasks.taskReview.more")}
                 </DisclosureTrigger>
                 <DisclosurePanel>
                   <div className={css.phoneChangesMoreBody}>
@@ -611,7 +607,7 @@ export function ReviewSheetBody({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="touch"
+                        size={phone ? "touch" : "sm"}
                         disabled={pending}
                         onClick={() => {
                           onDraftChange({ ...draft, picked: "declined" });

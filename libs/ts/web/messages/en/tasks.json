@@ -3,8 +3,7 @@
     "hearsNextChat": "⁨{agent}⁩ gets your words the next time you open a chat with it.",
     "hearsNextCall": "⁨{agent}⁩ gets your words at its next call.",
     "agentGone": "⁨{agent}⁩ is disconnected. Another agent takes the next attempt.",
-    "closes": "Closes this review.",
-    "disclosure": "Disclosure"
+    "closes": "Closes this review."
   },
   "cancelTask": {
     "confirm": "Cancel task",

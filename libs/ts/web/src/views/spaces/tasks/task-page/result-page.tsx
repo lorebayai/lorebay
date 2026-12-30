@@ -526,6 +526,11 @@ function ResultDecisionBar({
       {showActions && !view.canAccept && view.acceptanceAuthority && (
         <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
       )}
+      {showActions && view.canRequestChanges && view.scene.agentGone && (
+        <p className={css.authorityNote}>
+          {t("web.tasks.reviewSheet.agentGone", { agent: view.scene.agent })}
+        </p>
+      )}
       {showActions && (view.canRequestChanges || showPrimary) && (
         <div className={css.decisionRow} data-phone={view.phone || undefined}>
           {view.canRequestChanges && (

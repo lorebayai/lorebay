@@ -266,6 +266,11 @@
   --disclosure-height: var(--space-target-touch);
 }
 
+.editor[data-phone] .tagDisclosureTrigger {
+  font: var(--type-label-button);
+  text-align: start;
+}
+
 .fullChoice {
   --select-width: 100%;
 

@@ -87,7 +87,7 @@ Story: Request changes.
 
 ## Request changes, agent gone
 
-The sheet says `Harbor is disconnected. Another agent takes the next attempt.` in plain text above the reason. A closed `Disclosure` holds tags and `Decline`. The review's acceptance choice says `Closes this review.`
+The sheet says `Harbor is disconnected. Another agent takes the next attempt.` in plain text above the reason. The closed `More` row holds tags and `Decline`. The review's acceptance choice says `Closes this review.`
 
 ## Request changes, agent gone on a phone
 
@@ -95,11 +95,11 @@ The same sentence stays visible above the reason in a bottom sheet with a handle
 
 ## Compact verdict, agent gone
 
-The compact record has the disconnected-agent sentence beside its result verdicts.
+The result page shows the disconnected-agent sentence above the verdict actions in its compact review bar.
 
 ## Compact verdict, agent gone on a phone
 
-The same line stays with the result, and the verdicts remain available to the reviewer.
+The same line stays above the stacked verdict actions on the result page.
 
 ## Decline
 

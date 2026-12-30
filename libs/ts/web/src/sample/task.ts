@@ -240,8 +240,8 @@ const baseVariants = {
     ask: undefined,
   },
   "changes-agent-gone": { ...scenes.review, agentGone: true },
-  "compact-verdict": scenes.delivered,
-  "compact-verdict-gone": { ...scenes.delivered, agentGone: true },
+  "compact-verdict": scenes.review,
+  "compact-verdict-gone": { ...scenes.review, agentGone: true },
   "ask-for-review": scenes.delivered,
   "panel-working": scenes.working,
   "working-steps": {
@@ -1202,10 +1202,7 @@ function baseTaskSample(
     ).find((edge) => edge === state && !reconnected) ?? "ready";
   return {
     layout:
-      state === "panel" ||
-      state === "panel-working" ||
-      state.startsWith("compact-verdict") ||
-      fileState === "panel"
+      state === "panel" || state === "panel-working" || fileState === "panel"
         ? "panel"
         : "page",
     scene,

@@ -160,6 +160,7 @@ function FocusedReasonFields({
         rows={3}
         required={form.variant === "required"}
         disabled={disabled}
+        placeholder={form.placeholder}
         value={value.text}
         onValueChange={(text, details) => {
           if (!setValue({ ...value, text })) details.cancel();
@@ -233,7 +234,10 @@ function FocusedReasonFields({
             className={css.tagDisclosure}
             defaultOpen={value.selectedId !== null}
           >
-            <DisclosureTrigger variant="line">
+            <DisclosureTrigger
+              variant="line"
+              className={css.tagDisclosureTrigger}
+            >
               {form.tagDisclosure}
             </DisclosureTrigger>
             <DisclosurePanel>{options}</DisclosurePanel>

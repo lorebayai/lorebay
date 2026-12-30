@@ -280,10 +280,7 @@
 }
 
 .phoneChangesMoreTrigger {
-  inline-size: fit-content;
   min-block-size: var(--space-target-touch);
-  margin-inline: auto;
-  padding-inline: var(--space-sm);
   color: var(--color-on-surface-muted);
   font: var(--type-label-button);
 }

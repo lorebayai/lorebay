@@ -52,7 +52,6 @@
     "characterCount": "{count, number} of {limit, number} characters",
     "editTooLong": "That edit was too long. Use fewer characters.",
     "tag": "Tag",
-    "tagDisclosure": "Disclosure",
     "reason": "Reason",
     "optionalLabel": "{label} (optional)",
     "noTag": "No tag",

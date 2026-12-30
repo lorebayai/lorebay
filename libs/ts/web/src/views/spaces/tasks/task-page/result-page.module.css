@@ -635,7 +635,7 @@
 }
 
 .returnedGuidance > h2 {
-  font-weight: var(--font-weight-semibold);
+  font-weight: 600;
 }
 
 .returnedGuidance[data-phone] {
