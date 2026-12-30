@@ -9,7 +9,7 @@ use lorebay_core::{
 use lorebay_http::ApiTime;
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::DatabaseTransaction;
-use serde_json::json;
+use serde_json::{Map, json};
 use uuid::Uuid;
 
 use super::access::AgentCaller;
@@ -297,10 +297,13 @@ fn disconnected_moment(
                 ))
                 .build(),
         )
-        .metadata(serde_json::Map::from_iter([(
-            "reason".into(),
-            json!(ending.reason),
-        )]))
+        .metadata({
+            let mut metadata = Map::from_iter([("reason".into(), json!(ending.reason))]);
+            if let Some(act_id) = ending.operator_act {
+                metadata.insert("operator_act".into(), json!(act_id));
+            }
+            metadata
+        })
         .build())
 }
 
@@ -382,13 +385,19 @@ async fn connection_moment(
                 .build()
         }))
         .refs(connection_refs(connection.id, None))
-        .metadata(serde_json::Map::from_iter([
-            ("reason".into(), json!(ending.reason)),
-            (
-                "agents".into(),
-                json!(agents.iter().map(|agent| agent.id).collect::<Vec<_>>()),
-            ),
-        ]))
+        .metadata({
+            let mut metadata = Map::from_iter([
+                ("reason".into(), json!(ending.reason)),
+                (
+                    "agents".into(),
+                    json!(agents.iter().map(|agent| agent.id).collect::<Vec<_>>()),
+                ),
+            ]);
+            if let Some(act_id) = ending.operator_act {
+                metadata.insert("operator_act".into(), json!(act_id));
+            }
+            metadata
+        })
         .build();
     let names = connection_names(transaction, connection, agents, ending.actor).await?;
     Ok((event, names))

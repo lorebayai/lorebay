@@ -381,6 +381,7 @@ fn account_change() -> TableCreateStatement {
         .col(text(AccountChange::Kind))
         .col(big_integer(AccountChange::Revision))
         .col(uuid_null(AccountChange::FinishedTenantId))
+        .col(uuid_null(AccountChange::OperatorActId))
         .col(text_null(AccountChange::ReleaseSlug))
         .check((
             "account_change_release_slug_check",

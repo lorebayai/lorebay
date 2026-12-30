@@ -140,6 +140,7 @@ impl DeliveryWorker {
             to,
             subject: &content.subject,
             unsubscribe,
+            reply_to: None,
         };
         render_email(envelope, &content.text, &footer, &context, &locale)
             .map_err(|_| unrenderable())

@@ -1,13 +1,12 @@
 use std::iter::once;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::begin_read;
-use lorebay_types::{Clock, Parts, Secret, unix_millis};
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use lorebay_types::{Parts, Secret, unix_millis};
+use sea_orm::TransactionTrait;
 use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
@@ -15,12 +14,14 @@ use crate::domain::access::{
     AccessError, AgentVerifyContext, PersonSignIn, missing_sign_in_error, save_use, verify_agent,
 };
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
+use crate::domain::operator::{has_unmarked_waiting_close_in, mark_waiting_close_used_in};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::domain::token::{Claims, DecodedToken, TokenKind};
 use crate::entity::session;
 use crate::oidc_verifier::OutsideToken;
+use crate::repository::account::AccountRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
 
@@ -135,9 +136,7 @@ impl TokenVerifier for ServerTokenVerifier {
                 TokenKind::PersonSignIn => verify_person_token(&self.parts, claims).await,
                 TokenKind::AgentSignIn => verify_agent_token(&self.parts, claims).await,
                 TokenKind::BrowserSession => {
-                    let idle = identity.settings.browser_idle;
-                    match verify_browser_session(&self.parts.connection, claims, idle, clock).await
-                    {
+                    match verify_browser_session(&self.parts, claims).await {
                         Ok(verified) => Ok(Some(verified)),
                         Err(error) => map_verification_refusal(error),
                     }
@@ -180,18 +179,34 @@ async fn verify_outside_session(
     else {
         return Ok(None);
     };
+    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account).await?;
     transaction.commit().await?;
-    let now = unix_millis(parts.clock.now())?;
+    let now_sys = parts.clock.now();
+    let now = unix_millis(now_sys)?;
     let settings = &parts.identity.settings;
     if !session_is_live(&session, now, settings.browser_idle)? {
         return map_verification_refusal(LoginError::SessionEnded);
     }
     let current = settings.browser_use_at(now);
-    if settings.browser_use_at(wire_time(session.last_used_at)) < current {
+    let needs_hour = settings.browser_use_at(wire_time(session.last_used_at)) < current;
+    if needs_hour || needs_close_use {
         save_use(&parts.database, async |write| {
-            let sessions = SessionRepository::builder().connection(write).build();
-            let used_at = stored_time(current)?;
-            Ok(sessions.touch(session.id, used_at).await?)
+            if needs_close_use
+                && AccountRepository::builder()
+                    .connection(write)
+                    .build()
+                    .lock_key_share(account)
+                    .await?
+                    .is_some()
+            {
+                mark_waiting_close_used_in(write, account, now_sys).await?;
+            }
+            if needs_hour {
+                let sessions = SessionRepository::builder().connection(write).build();
+                let used_at = stored_time(current)?;
+                sessions.touch(session.id, used_at).await?;
+            }
+            Ok(())
         })
         .await;
     }
@@ -293,19 +308,18 @@ async fn refuse_expired_agent_token(
 }
 
 async fn verify_browser_session(
-    connection: &DatabaseConnection,
+    parts: &VerifierParts,
     claims: Claims,
-    idle: Duration,
-    clock: &dyn Clock,
 ) -> Result<Verified, LoginError> {
     if claims.tenant_id.is_some() {
         return Err(LoginError::Unauthorized);
     }
     let account_id = stored_id(&claims.sub).ok_or(LoginError::Unauthorized)?;
     let session_id = stored_id(&claims.sid).ok_or(LoginError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    let cutoff = session_idle_cutoff(now, idle)?;
-    let transaction = connection.begin().await?;
+    let now_sys = parts.clock.now();
+    let now = unix_millis(now_sys).map_err(anyhow::Error::from)?;
+    let cutoff = session_idle_cutoff(now, parts.identity.settings.browser_idle)?;
+    let transaction = parts.connection.begin().await?;
     refuse_inactive_account(&transaction, account_id).await?;
     let repository = SessionRepository::builder()
         .connection(&transaction)
@@ -329,7 +343,23 @@ async fn verify_browser_session(
             });
         }
     };
+    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account_id).await?;
     transaction.commit().await?;
+    if needs_close_use {
+        save_use(&parts.database, async |write| {
+            if AccountRepository::builder()
+                .connection(write)
+                .build()
+                .lock_key_share(account_id)
+                .await?
+                .is_some()
+            {
+                mark_waiting_close_used_in(write, account_id, now_sys).await?;
+            }
+            Ok(())
+        })
+        .await;
+    }
     Ok(Verified::builder()
         .expires_at(
             i64::try_from(claims.exp)

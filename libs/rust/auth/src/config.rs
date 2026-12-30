@@ -27,8 +27,9 @@ pub(crate) use history::{
     DEFAULT_ENDED_SESSIONS, DEFAULT_ENDED_SIGN_INS, DEFAULT_OLD_SETUP_LINKS, DEFAULT_UNUSED_DEVICES,
 };
 pub(crate) use sign_in::{
-    DAY, DEFAULT_DEVICE_STARTS, DEFAULT_EMAILS_PER_ADDRESS_PER_DAY, DEFAULT_REGISTRATIONS_PER_HOUR,
-    DEFAULT_TRIES_PER_HOUR, DEFAULT_WRONG_CODES, HOUR, MINUTE, window,
+    DAY, DEFAULT_DEVICE_STARTS, DEFAULT_EMAILS_PER_ADDRESS_PER_DAY, DEFAULT_OPERATOR_WAIT,
+    DEFAULT_REGISTRATIONS_PER_HOUR, DEFAULT_TRIES_PER_HOUR, DEFAULT_WRONG_CODES, HOUR, MINUTE,
+    window,
 };
 
 mod agents;
@@ -64,7 +65,7 @@ pub struct Settings {
 
     pub account_changes: Duration,
     pub sign_in_clean_up: Duration,
-    /// From `sign_in`: `SignInConfig::check` sets these sixteen, to `clock`, over the defaults.
+    /// From `sign_in`: `SignInConfig::check` sets these seventeen, to `clock`, over the defaults.
     pub browser_idle: Duration,
     pub cli_idle: Duration,
     pub access_token_lifetime: Duration,
@@ -74,6 +75,7 @@ pub struct Settings {
     pub authorization_code: Duration,
     pub step: Duration,
     pub first_sign_in: Duration,
+    pub operator_wait: Duration,
     pub password: PasswordSettings,
     pub links: LinkSettings,
     pub device: DeviceSettings,
@@ -247,6 +249,7 @@ impl Default for Settings {
             authorization_code: Duration::from_secs(300),
             step: Duration::from_secs(600),
             first_sign_in: Duration::from_secs(86_400),
+            operator_wait: DEFAULT_OPERATOR_WAIT,
             password: PasswordSettings::default(),
             links: LinkSettings::default(),
             device: DeviceSettings::default(),
