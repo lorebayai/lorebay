@@ -31,6 +31,13 @@ export class TaskPage {
     await this.page.goto(address.href);
   }
 
+  async chooseLiveView(mode: "Outline" | "Canvas"): Promise<void> {
+    const radio = this.page.getByRole("radio", { name: mode });
+    if ((await radio.isVisible()) && !(await radio.isChecked())) {
+      await radio.click();
+    }
+  }
+
   /** Expects the person among the faces of those looking, within ten seconds. */
   async expectLooking(name: string): Promise<void> {
     const faces = this.page.getByRole("button", { name: /looking$/u });

@@ -318,6 +318,7 @@ export interface AppFrameProps {
     sidebar: ReactNode;
     current?: "me" | false;
     onOpenMe: (origin: HTMLElement) => void;
+    onCloseMe?: () => void;
   };
   children:
     | ReactNode
@@ -1021,13 +1022,16 @@ export function AppFrame({
               if (meOpen || phoneMeOpen) {
                 clearMeHistoryFlag();
                 setMeOpen(false);
+                settingsNavigation?.onCloseMe?.();
               }
               openInbox();
             }
           : meOpen || phoneMeOpen
-            ? () => {
+            ? (event) => {
+                if (!isPlainClick(event)) return;
                 clearMeHistoryFlag();
                 setMeOpen(false);
+                settingsNavigation?.onCloseMe?.();
               }
             : undefined,
   }));
@@ -1058,6 +1062,7 @@ export function AppFrame({
       if (isPlainClick(event)) {
         clearMeHistoryFlag();
         setMeOpen(false);
+        settingsNavigation?.onCloseMe?.();
       }
       inner?.(event);
     };
@@ -1624,8 +1629,7 @@ export function AppFrame({
         hideDesktopHeader={hideDesktopHeader}
         phoneWorkspaceFooter={resolvedPhoneFooter}
         phonePage={
-          phonePage ??
-          (meOpen && showMe && !settingsNavigation ? "full" : undefined)
+          phonePage ?? ((meOpen || phoneMeOpen) && showMe ? "full" : undefined)
         }
         phoneTabs={phoneTabs}
         areasLabel={t("web.shell.frame.areas")}

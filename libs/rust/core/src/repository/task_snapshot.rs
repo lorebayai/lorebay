@@ -5,7 +5,7 @@ use crate::entity::space_task::{Column, Entity};
 use crate::entity::space_task_result as result;
 use crate::entity::{space_person_request as request, space_request_hold as hold};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement, SimpleExpr};
 use sea_orm::{ColumnTrait, Condition, DbBackend, Iterable};
 use uuid::Uuid;
 
@@ -165,20 +165,25 @@ fn project_lease(
     }
 }
 
-fn holding(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement {
+pub(super) fn holding_from(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement {
     let mut query = linked();
     query
-        .expr(Expr::val(1))
         .and_where(effective_request_status(now.to_utc(), picks).eq("pending"))
         // A due Not me closes an answer its task has moved past, so the task waits on nothing.
-        .and_where(
-            Expr::col((request::Entity, request::Column::Status))
-                .ne("resolved")
-                .or(Expr::col((request::Entity, request::Column::TargetVersion))
-                    .gte(Expr::col((Entity, Column::ResultRevision)))
-                    .and(Expr::exists(finished_since_answer()).not())),
-        )
+        .and_where(not_superseded_not_me())
         .to_owned()
+}
+
+pub(super) fn not_superseded_not_me() -> SimpleExpr {
+    Expr::col((request::Entity, request::Column::Status))
+        .ne("resolved")
+        .or(Expr::col((request::Entity, request::Column::TargetVersion))
+            .gte(Expr::col((Entity, Column::ResultRevision)))
+            .and(Expr::exists(finished_since_answer()).not()))
+}
+
+fn holding(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement {
+    holding_from(now, picks).expr(Expr::val(1)).to_owned()
 }
 
 fn finished_since_answer() -> SelectStatement {
