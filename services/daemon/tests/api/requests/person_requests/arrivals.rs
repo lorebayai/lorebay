@@ -1000,7 +1000,8 @@ async fn approve_join(server: &Server, agent: &str, space: &str) {
         json!({"space":space}),
     )
     .await;
-    let waiting = body(waiting, StatusCode::ACCEPTED).await;
+    assert_eq!(waiting.status(), StatusCode::ACCEPTED);
+    let waiting: Value = waiting.json().await.unwrap();
     assert_eq!(waiting["interval"], 1);
     let browser = create_password_session_ok(server, DEVICE_A).await;
     let response = server
