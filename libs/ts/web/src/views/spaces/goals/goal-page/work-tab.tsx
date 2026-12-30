@@ -30,6 +30,8 @@ export interface WorkTabProps {
   }[];
   finished?: readonly WorkItem[];
   results?: readonly WorkItem[];
+  questions?: readonly WorkItem[];
+  summary?: readonly string[];
 }
 
 function WorkRow({
@@ -78,10 +80,23 @@ function WorkRows({
   );
 }
 
-export function WorkTab({ mapHref, lanes, finished, results }: WorkTabProps) {
+export function WorkTab({
+  mapHref,
+  lanes,
+  finished,
+  results,
+  questions,
+  summary,
+}: WorkTabProps) {
   const t = useTranslations();
   const active = lanes.filter(({ tasks }) => tasks.length);
   const idle = lanes.filter(({ tasks }) => !tasks.length);
+  const empty =
+    !lanes.length &&
+    !finished?.length &&
+    !results?.length &&
+    !questions?.length &&
+    !summary?.length;
   return (
     <section className={css.tabBody} aria-label={t("web.goalPages.work.label")}>
       {mapHref && (
@@ -93,9 +108,9 @@ export function WorkTab({ mapHref, lanes, finished, results }: WorkTabProps) {
           />
         </ul>
       )}
-      {!lanes.length && !finished?.length && !results?.length && (
-        <p className={css.empty}>{t("web.goalPages.work.empty")}</p>
-      )}
+      {!!summary?.length && <p className={css.empty}>{summary.join(" · ")}</p>}
+      {!!questions?.length && <WorkRows items={questions} />}
+      {empty && <p className={css.empty}>{t("web.goalPages.work.empty")}</p>}
       {active.map(({ id, byline, liveHref, tasks }) => (
         <section key={id}>
           <h2 className={css.byline}>

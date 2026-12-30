@@ -63,7 +63,12 @@ export function OwnAgentByline({ approval }: { approval: OwnAgentApproval }) {
   const { asker } = approval;
   return (
     <p className={css.byline}>
-      <AgentMark name={asker.name} harness={asker.harness} tone={asker.tone} />
+      <AgentMark
+        name={asker.name}
+        harness={asker.harness}
+        tone={asker.tone}
+        badge="corner"
+      />
       <span dir="auto">
         {t.rich("web.requests.ownAgent.forSponsor", {
           sponsor: asker.sponsor,

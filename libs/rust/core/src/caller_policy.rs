@@ -268,6 +268,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskQuestion
             | WriteOperation::AskSponsor
             | WriteOperation::DeclineRequest
+            | WriteOperation::HandOffRequest
             | WriteOperation::RecordSuggestionPickup
             | WriteOperation::SuggestTask
             | WriteOperation::RecordRequestPickup

@@ -454,6 +454,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | WithdrawReport
         | OkAgent
         | PassPersonRequest
+        | HandOffRequest
         | MarkRequestOpened
         | RecordSpaceContextDelivery
         | CreateStepUp
@@ -649,6 +650,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | MovePin
         | OkAgent
         | PassPersonRequest
+        | HandOffRequest
         | RecordRequestPickup
         | MarkRequestOpened
         | CreateStepUp

@@ -72,9 +72,13 @@ async fn goals_answer_the_same_through_web_api_and_mcp() {
     let refused = call_error(&server, &agent, "list_goals", json!({"cursor":"invalid"})).await;
     assert_eq!(refused["errors"][0]["field"], "cursor");
     assert_eq!(refused["detail"], "Send a cursor this list returned.");
-    assert_eq!(
-        call_error(&server, &agent, "get_goal", json!({"goal_id":"G-1"})).await["code"],
-        "not_found.generic"
+    let by_key = call_error(&server, &agent, "get_goal", json!({"goal_id":"G-1"})).await;
+    assert_eq!(by_key["code"], "validation.failed");
+    assert_eq!(by_key["errors"][0]["field"], "goal_id");
+    let said = by_key["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        said.contains("a goal's key") && said.contains("list_goals"),
+        "{said}"
     );
     server.stop().await;
 }
@@ -675,6 +679,30 @@ async fn task_spend_records_once_and_requires_a_goal() {
     assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let refused: Value = refused.json().await.unwrap();
     assert_eq!(refused["errors"][0]["field"], "spend");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn add_spend_report_takes_fraction_and_refuses_negative_amount() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let report = |amount: f64| json!({"goal_id":goal["id"], "amount":amount, "unit":"usd", "basis":"metered", "as_of":"2026-01-01T00:00:00Z"});
+    call(&server, &agent, "add_spend_report", report(12.5)).await;
+    let refused = call_error(&server, &agent, "add_spend_report", report(-1.0)).await;
+    assert_eq!(refused["errors"][0]["field"], "amount");
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["spend"]["other_units"][0]["amount"], 12.5);
     server.stop().await;
 }
 

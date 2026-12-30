@@ -128,7 +128,7 @@ function unique<T extends string>(values: readonly T[]): T[] {
   return [...new Set(values)];
 }
 
-function toneFor(id: string): (typeof tones)[number] {
+export function toneFor(id: string): (typeof tones)[number] {
   let hash = 0;
   for (let index = 0; index < id.length; index++) {
     hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
@@ -1144,7 +1144,7 @@ function signInPostsLine(
   });
 }
 
-function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
+export function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
   const code = signIn.tool.software_id;
   if (code === "codex" || code === "claude-code") return code;
   const base = signIn.tool.name

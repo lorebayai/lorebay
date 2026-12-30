@@ -61,7 +61,7 @@ const kindMeta = [
     heading: "ui.spaceOverview.sinceYouLooked.kindHeadingPeopleAndLiveViews",
   },
 ] as const;
-const limits = { S: 3, M: 5, L: 8, phone: 3 };
+const limits = { S: 3, M: 3, L: 3, phone: 3 };
 const healthRank = { off: 0, risk: 1, on: 2 } as const;
 
 export type SinceYouLookedKind = (typeof kindMeta)[number]["id"];

@@ -170,6 +170,7 @@ notifications-goal-health-off-track = Off track
 notifications-goal-health-changed = { $goal } is { $health } · { $space }
 notifications-goal-health-failed = { $goal } is { $health } · { $checks } failed · { $space }
 notifications-goal-health-cleared = { $goal } is no longer { $health } · { $space }
+notifications-goal-offer-declined = { $actor } declined { $goal } · { $space }
 notifications-goal-ready-to-confirm = { $goal }: { $summary } · { $space }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.
 notifications-space-removed-canceled = { $count ->

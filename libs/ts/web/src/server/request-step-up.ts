@@ -2,6 +2,7 @@ import { agentName } from "../agent-name";
 import "server-only";
 
 import { host } from "@host";
+import { cache } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import type { Translate } from "@lorebay/ui/messages";
@@ -13,6 +14,7 @@ import { newIdempotencyKey } from "../shell/action-result";
 import { WebApiError } from "./caller";
 import { withPageQuery } from "../routes/web-address";
 import { getNamespace } from "../api/namespaces";
+import { getGoal } from "../api/objects";
 import {
   getPersonRequest,
   type PersonRequestDetail,
@@ -180,7 +182,22 @@ function requestAsTitle(proposal: RequestKnowledgeProposal): string {
   return newName || proposedPath || proposal.target.title;
 }
 
+const readRuleStepUpOnce = cache((token: string, allowClosed: boolean) =>
+  readRuleStepUpImpl(token, { allowClosed }),
+);
+
 export async function readRuleStepUp(
+  token: string,
+  options: { allowClosed?: boolean; shown?: readonly string[] } = {},
+): Promise<
+  RequestStepUpModel | { kind: "redirect"; href: string } | undefined
+> {
+  if (!options.shown?.length)
+    return readRuleStepUpOnce(token, Boolean(options.allowClosed));
+  return readRuleStepUpImpl(token, options);
+}
+
+async function readRuleStepUpImpl(
   token: string,
   options: { allowClosed?: boolean; shown?: readonly string[] } = {},
 ): Promise<
@@ -276,9 +293,20 @@ export async function readRuleStepUp(
       };
     }
     let preview: GoalStepUpModel["preview"];
+    let goalRevision: number | undefined;
+    let goalTitle: string | undefined;
+    let goalKey: string | undefined;
     const goal = request.target?.id;
     if (!goal) return undefined;
     if (!closed) {
+      const goalRecord = await call(getGoal, {
+        namespace: resolved.namespaceId,
+        space: resolved.spaceId,
+        goal,
+      });
+      goalRevision = goalRecord.revision;
+      goalTitle = goalRecord.title;
+      goalKey = goalRecord.key;
       try {
         await call(
           targetWrites.confirm_goal,
@@ -306,6 +334,7 @@ export async function readRuleStepUp(
       kind: "goal",
       changes: [],
       goal,
+      goalRevision,
       preview,
       token,
       namespaceId: resolved.namespaceId,
@@ -327,7 +356,7 @@ export async function readRuleStepUp(
               {
                 kind: "unlisted_open",
                 id: request.id,
-                title: request.target?.title ?? "",
+                title: goalTitle ?? request.target?.title ?? "",
               },
             ],
             viewerPersonId,
@@ -335,8 +364,8 @@ export async function readRuleStepUp(
       opener: request.step_up?.opener ?? null,
       waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
       target: {
-        title: request.target?.title ?? space.name,
-        objectKey: request.target?.key ?? undefined,
+        title: goalTitle ?? request.target?.title ?? space.name,
+        objectKey: goalKey ?? request.target?.key ?? undefined,
         space: space.name,
       },
       inboxHref: isReleased("inbox", released)
@@ -510,7 +539,7 @@ export async function readRuleStepUp(
       space: space.name,
     },
     inboxHref: isReleased("inbox", released)
-      ? inboxAddress(resolved.namespaceSlug).href
+      ? inboxAddress(resolved.namespaceSlug, request.id).href
       : undefined,
     ...(batch?.kind === "knowledge" && batch.entries
       ? { knowledgeEntries: batch.entries }

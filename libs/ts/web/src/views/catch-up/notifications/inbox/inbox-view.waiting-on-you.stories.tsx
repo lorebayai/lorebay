@@ -547,6 +547,16 @@ export const RequestingResultChangesPhone = {
   name: "Request result changes form · phone",
 };
 
+export const RequestingResultChangesGone = {
+  ...scenario("requesting-result-changes-gone"),
+  name: "Request result changes form, agent gone",
+};
+
+export const RequestingResultChangesGonePhone = {
+  ...scenario("requesting-result-changes-gone", true),
+  name: "Request result changes form, agent gone on a phone",
+};
+
 export const DecliningResult = {
   ...scenario("declining-result"),
   name: "Decline result form",

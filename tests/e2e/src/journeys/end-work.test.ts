@@ -149,7 +149,14 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
       org.web ?? discovery.bases.web,
     );
     const loads = countPageLoads(asking.key);
-    await session.page
+    const details = card.getByRole("button", {
+      name: "See details",
+      exact: true,
+    });
+    if ((await details.getAttribute("aria-expanded")) !== "true") {
+      await details.click();
+    }
+    await card
       .getByRole("link", { name: new RegExp(question.key, "u") })
       .first()
       .click();

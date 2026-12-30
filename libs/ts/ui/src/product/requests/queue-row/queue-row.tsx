@@ -18,7 +18,7 @@ import { partClassName } from "../../../styles/part-class-name";
 import { KindMark, type ActivityKind, type KindActor } from "../kind-mark";
 import { personInitials } from "../../shared/person-initials";
 import { CircleAlert, ChevronRight } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useRef, type MouseEvent, type ReactNode } from "react";
 import { useQueuePreview } from "./queue-preview";
 import css from "./queue-row.module.css";
 
@@ -30,16 +30,25 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   waitingWords?: readonly string[];
   detail: ReactNode;
   detailError?: boolean;
-  detailSuffix?: string;
+  detailSuffix?: ReactNode;
   pressed: boolean;
   choose: (keyboard: boolean) => void;
   onUndo?: () => void;
   outcomeCue?: boolean;
   href?: string;
+  onLinkClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
   actor: KindActor;
   phone?: boolean;
   variant?: "compact";
   unread?: boolean;
+  unreadLabel?: string;
+  waiting?: boolean;
+  waitingLabel?: string;
+  phoneOutcome?: ReactNode;
+  accessibleSuffix?: ReactNode;
+  read?: boolean;
+  reserveDot?: boolean;
+  allRow?: boolean;
   /** Numeric wait age in minutes; waits under 24h hide unless showAge is on. */
   minutes?: number;
   space?: string;
@@ -80,10 +89,19 @@ export function QueueRow({
   onUndo,
   outcomeCue,
   href,
+  onLinkClick,
   actor,
   phone,
   variant,
   unread,
+  unreadLabel,
+  waiting,
+  waitingLabel,
+  phoneOutcome,
+  accessibleSuffix,
+  read,
+  reserveDot,
+  allRow,
   minutes,
   space,
   showSpace,
@@ -113,7 +131,12 @@ export function QueueRow({
   const content =
     variant === "compact" ? (
       <>
-        {unread && <span className={css.unreadDot} aria-hidden="true" />}
+        {(unread || reserveDot) && (
+          <span
+            className={unread ? css.unreadDot : css.dotSpacer}
+            aria-hidden="true"
+          />
+        )}
         <span className={css.compactMark} aria-hidden="true">
           {actor.type === "person" ? (
             <Avatar size="md" className={css.compactTile}>
@@ -146,6 +169,15 @@ export function QueueRow({
             {phone && actor.name && (
               <VisuallyHidden> · {actor.name}</VisuallyHidden>
             )}
+            {phone && !phoneOutcome && (accessibleSuffix ?? detailSuffix) && (
+              <VisuallyHidden>
+                {" · "}
+                {accessibleSuffix ?? detailSuffix}
+              </VisuallyHidden>
+            )}
+            {unread && unreadLabel && (
+              <VisuallyHidden> · {unreadLabel}</VisuallyHidden>
+            )}
             {preview && (
               <strong
                 className={css.shortenedWords}
@@ -168,26 +200,36 @@ export function QueueRow({
               role={detailError ? "alert" : undefined}
             >
               {detailError && <Icon icon={CircleAlert} />}
-              {(!phone || detailError || outcomeCue) && <span>{detail}</span>}
-              {showSpace && space && (
+              {(!phone || detailError || outcomeCue) && (
+                <span className={css.detailText}>{detail}</span>
+              )}
+              {!phone && detailSuffix && (
                 <span className={css.quietSuffix}>
-                  {(!phone || detailError || outcomeCue) && " · "}
+                  <span aria-hidden="true"> · </span>
+                  <span data-row-status="">{detailSuffix}</span>
+                </span>
+              )}
+              {phone && (detailError || outcomeCue) && detailSuffix && (
+                <span className={css.quietSuffix}>
+                  <span aria-hidden="true"> · </span>
+                  <span data-row-status="">{detailSuffix}</span>
+                </span>
+              )}
+              {!detailError && !outcomeCue && showSpace && space && (
+                <span className={css.quietSuffix}>
+                  {!phone && " · "}
                   <bdi>{space}</bdi>
                 </span>
               )}
-              {phone && showKind && (
+              {phone && !detailError && !outcomeCue && showKind && (
                 <span className={css.quietSuffix}>
-                  {(detailError || outcomeCue || (showSpace && space)) && " · "}
+                  {showSpace && space && " · "}
                   {t(activityKindKeys[kind])}
                 </span>
               )}
-              {phone && showAge && shownWhen && (
+              {phone && !detailError && !outcomeCue && showAge && shownWhen && (
                 <span className={css.quietSuffix}>
-                  {(detailError ||
-                    outcomeCue ||
-                    (showSpace && space) ||
-                    showKind) &&
-                    " · "}
+                  {((showSpace && space) || showKind) && " · "}
                   <bdi>{shownWhen}</bdi>
                 </span>
               )}
@@ -195,6 +237,19 @@ export function QueueRow({
           )}
         </span>
         <span className={css.compactEnd}>
+          {phone && waiting && (
+            <span
+              className={css.waitingDot}
+              role="img"
+              aria-label={waitingLabel}
+              data-row-status=""
+            />
+          )}
+          {phone && !waiting && phoneOutcome && (
+            <span className={css.phoneOutcome} data-row-status="">
+              {phoneOutcome}
+            </span>
+          )}
           {!phone && showKind && (
             <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
           )}
@@ -237,6 +292,15 @@ export function QueueRow({
             {phone && actor.name && (
               <VisuallyHidden> · {actor.name}</VisuallyHidden>
             )}
+            {phone && !phoneOutcome && (accessibleSuffix ?? detailSuffix) && (
+              <VisuallyHidden>
+                {" · "}
+                {accessibleSuffix ?? detailSuffix}
+              </VisuallyHidden>
+            )}
+            {unread && unreadLabel && (
+              <VisuallyHidden> · {unreadLabel}</VisuallyHidden>
+            )}
             {preview && (
               <strong
                 className={css.shortenedWords}
@@ -278,6 +342,8 @@ export function QueueRow({
         "data-has-undo": onUndo ? "" : undefined,
         "data-phone": phone || undefined,
         "data-unread": unread || undefined,
+        "data-read": read || undefined,
+        "data-reserve-dot": reserveDot || undefined,
         "data-variant": variant,
         children: (
           <>
@@ -285,8 +351,10 @@ export function QueueRow({
               <a
                 href={href}
                 data-queue-row={id}
+                data-all-row={allRow ? id : undefined}
                 className={css.indexItem}
-                onClick={() => {
+                onClick={(event) => {
+                  onLinkClick?.(event);
                   choose(false);
                 }}
               >
@@ -296,6 +364,7 @@ export function QueueRow({
               <button
                 type="button"
                 data-queue-row={id}
+                data-all-row={allRow ? id : undefined}
                 aria-pressed={pressed}
                 className={css.indexItem}
                 onClick={() => {

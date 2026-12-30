@@ -3,6 +3,7 @@ use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ArgMatches;
+use lorebay_types::{target_sentence, tool_beside};
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -18,13 +19,14 @@ use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
     VALIDATION_FAILED,
 };
-use crate::credentials::{Credential, Store, WriteTarget};
+use crate::credentials::{Credential, Session, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
+use super::knowledge_health::space_by_ids;
 use super::pages::{parse_date, person_name};
 use super::records::{self, RecordKind};
 use super::space_members;
@@ -110,13 +112,41 @@ pub(super) fn health_line(health: &Value) -> String {
     }
 }
 
-pub(super) fn check_lines(terms: &Value) -> Vec<String> {
+fn direction_words(target: &Value) -> &'static str {
+    if target["direction"] == "at_most" {
+        "at most"
+    } else {
+        "at least"
+    }
+}
+
+fn check_wording(check: &Value, proposed: bool) -> String {
+    let words = attributed_text(&check["wording"]);
+    let target = &check["target"];
+    if proposed || !target.is_object() {
+        return words;
+    }
+    let sentence = escape_markers(&target_sentence(
+        &display_value(&target["name"]),
+        direction_words(target),
+        target["target"].as_f64().unwrap_or_default(),
+        &display_value(&target["unit"]),
+    ));
+    // Lorebay's own sentence isn't an agent's inference; a proposal keeps its marks.
+    if words == format!("[inferred: {sentence}]") {
+        sentence
+    } else {
+        words
+    }
+}
+
+pub(super) fn check_lines(terms: &Value, proposed: bool) -> Vec<String> {
     let mut lines = Vec::new();
     for check in terms["checks"].as_array().into_iter().flatten() {
         let mut line = format!(
             "{} · {} · {} · wording version {}",
             display_value(&check["key"]),
-            attributed_text(&check["wording"]),
+            check_wording(check, proposed),
             display_value(&check["state_line"]),
             display_value(&check["wording_version"])
         );
@@ -143,17 +173,13 @@ pub(super) fn check_lines(terms: &Value) -> Vec<String> {
         }
         if check["target"].is_object() {
             let target = &check["target"];
-            let direction = if target["direction"] == "at_most" {
-                "at most"
-            } else {
-                "at least"
-            };
             lines.push(format!(
-                "  Target: {}: {} → {} {} ({direction})",
+                "  Target: {}: {} → {} {} ({})",
                 display_value(&target["name"]),
                 display_value(&target["baseline"]),
                 display_value(&target["target"]),
-                display_value(&target["unit"])
+                display_value(&target["unit"]),
+                direction_words(target)
             ));
         }
         for finding in check["findings"].as_array().into_iter().flatten() {
@@ -289,22 +315,9 @@ async fn run_existing(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Check(options) => check(store, options, mode).await,
-        GoalCommand::Confirm {
-            target,
-            yes,
-            quote,
-            no_wait,
-        } => confirm_named(store, &target, (yes, quote.as_deref(), mode, no_wait)).await,
-        GoalCommand::NotYet {
-            target,
-            reason,
-            quote,
-        } => not_yet_named(store, &target, (&reason, quote.as_deref())).await,
-        GoalCommand::Drop {
-            target,
-            reason,
-            yes,
-        } => drop_named(store, &target, &reason, yes, mode).await,
+        command @ (GoalCommand::Confirm { .. }
+        | GoalCommand::NotYet { .. }
+        | GoalCommand::Drop { .. }) => run_decision(command, store, mode).await,
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
@@ -341,21 +354,43 @@ async fn run_catalog(command: GoalCommand, store: &Store, matches: &ArgMatches) 
     }
 }
 
+async fn run_decision(command: GoalCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
+    match command {
+        GoalCommand::Confirm {
+            target,
+            yes,
+            quote,
+            no_wait,
+        } => confirm_named(store, &target, (yes, quote.as_deref(), mode, no_wait)).await,
+        GoalCommand::NotYet {
+            target,
+            reason,
+            quote,
+            revision,
+        } => not_yet_named(store, &target, (&reason, quote.as_deref(), revision)).await,
+        GoalCommand::Drop {
+            target,
+            reason,
+            yes,
+            revision,
+        } => drop_named(store, &target, (&reason, yes, mode, revision)).await,
+        _ => Err(usage("Choose a supported goal command.")),
+    }
+}
+
 async fn drop_named(
     store: &Store,
     target: &GoalReference,
-    reason: &str,
-    yes: bool,
-    mode: OutputMode,
+    choice: (&str, bool, OutputMode, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
-    drop_goal(&space, &goal, reason, yes, mode).await
+    drop_goal((&space, &goal), choice).await
 }
 
 async fn not_yet_named(
     store: &Store,
     target: &GoalReference,
-    choice: (&str, Option<&str>),
+    choice: (&str, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
     not_yet((&space, &goal), None, choice).await
@@ -772,25 +807,101 @@ async fn reopen(store: &Store, target: &GoalReference) -> Result<Outcome> {
     Ok(terms_outcome(body, None))
 }
 
-async fn drop_goal(
+async fn observe_goal_revision(
+    http: &Http,
     space: &Space,
-    goal: &str,
-    reason: &str,
-    yes: bool,
-    mode: OutputMode,
-) -> Result<Outcome> {
-    let http = Http::new()?;
-    let (space, id) =
-        super::pin_target(&http, space, Some((&space.path(&[GOALS, goal])?, "id"))).await?;
-    let id = id.ok_or_else(invalid_response)?;
-    let path = space.path(&[GOALS, &id, "drop"])?;
-    let result = http
-        .authorized_without_key(
+    (goal, verb): (&str, &str),
+    (revision, request): (Option<i64>, Option<&str>),
+) -> Result<(Space, WriteTarget)> {
+    let current = http
+        .authorized(
             &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"reason": reason, "confirm": false})),
+            Method::GET,
+            &space.path(&[GOALS, goal])?,
+            None,
         )
+        .await?;
+    let id = current["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    let revision = match revision {
+        Some(revision) => revision,
+        None => current["revision"]
+            .as_i64()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(invalid_response)?,
+    };
+    let space = space_by_ids(http, space, required_text(&current["space"], "id")?).await?;
+    let path = space.path(&[GOALS, &id.to_string(), verb])?;
+    let target = WriteTarget::builder()
+        .id(id)
+        .version(Some(revision))
+        .path(Some(path))
+        .label(request.map(str::to_owned))
+        .build();
+    Ok((space, target))
+}
+
+fn revision_input(mut input: Value, revision: Option<i64>) -> Value {
+    if let Some(revision) = revision {
+        input["revision"] = json!(revision);
+    }
+    input
+}
+
+fn goal_target_path(space: &Space, target: &WriteTarget, verb: &str) -> Result<String> {
+    match target.path.as_deref() {
+        Some(path) => Ok(path.to_owned()),
+        None => space.path(&[GOALS, &target.id.to_string(), verb]),
+    }
+}
+
+async fn drop_goal(
+    (space, goal): (&Space, &str),
+    (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let http = Http::new()?;
+    let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
+        Some(target) => (space.clone(), target),
+        None => observe_drop_target(&http, (space, goal), (reason, yes, mode, revision)).await?,
+    };
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.version != target.version {
+        return Err(bound_elsewhere());
+    }
+    let result = async {
+        let path = goal_target_path(&space, &target, "drop")?;
+        let input = revision_input(json!({"reason": reason, "confirm": true}), target.version);
+        let body = http
+            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .await?;
+        let lines = vec![record_line(&body)];
+        Ok(Outcome::new(
+            body,
+            GoalLines::builder().lines(lines).build(),
+        ))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+async fn observe_drop_target(
+    http: &Http,
+    (space, goal): (&Space, &str),
+    (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
+) -> Result<(Space, WriteTarget)> {
+    let (space, target) =
+        observe_goal_revision(http, space, (goal, "drop"), (revision, None)).await?;
+    let path = goal_target_path(&space, &target, "drop")?;
+    let input = revision_input(json!({"reason": reason, "confirm": false}), target.version);
+    let result = http
+        .authorized_without_key(&space.session, Method::POST, &path, Some(&input))
         .await;
     let preview = match result {
         Err(Failure::Server { body, .. })
@@ -823,19 +934,7 @@ async fn drop_goal(
             })?;
         }
     }
-    let body = http
-        .authorized(
-            &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"reason": reason, "confirm": true})),
-        )
-        .await?;
-    let lines = vec![record_line(&body)];
-    Ok(Outcome::new(
-        body,
-        GoalLines::builder().lines(lines).build(),
-    ))
+    Ok((space, target))
 }
 
 /// What the call without confirmation answers: the preview, or what the confirmation waits for.
@@ -1049,26 +1148,73 @@ fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result
 pub(super) async fn not_yet(
     (space, goal): (&Space, &str),
     request: Option<&str>,
+    (reason, quote, revision): (&str, Option<&str>, Option<i64>),
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let http = Http::new()?;
+    let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
+        Some(target) => (space.clone(), target),
+        None => observe_goal_revision(&http, space, (goal, "not-yet"), (revision, request)).await?,
+    };
+    send_not_yet(&http, &space, (target, request), (reason, quote)).await
+}
+
+/// Resends a saved Not yet write using its bound path and request ID.
+pub(super) async fn not_yet_saved(
+    session: &Session,
+    target: WriteTarget,
     (reason, quote): (&str, Option<&str>),
 ) -> Result<Outcome> {
-    let path = space.path(&[GOALS, goal, "not-yet"])?;
-    let mut input = json!({"request": request, "reason": reason});
-    if let Some(quote) = quote {
-        input["quote"] = json!(quote);
+    let http = Http::new()?;
+    let space = Space {
+        session: session.clone(),
+        slug: String::new(),
+        id: None,
+    };
+    send_not_yet(&http, &space, (target, None), (reason, quote)).await
+}
+
+async fn send_not_yet(
+    http: &Http,
+    space: &Space,
+    (target, request): (WriteTarget, Option<&str>),
+    (reason, quote): (&str, Option<&str>),
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.version != target.version {
+        return Err(bound_elsewhere());
     }
-    let body = Http::new()?
-        .authorized(&space.session, Method::POST, &path, Some(&input))
+    let result = async {
+        let path = goal_target_path(space, &target, "not-yet")?;
+        let request = target.label.as_deref().or(request);
+        let mut input = revision_input(
+            json!({"request": request, "reason": reason}),
+            target.version,
+        );
+        if let Some(quote) = quote {
+            input["quote"] = json!(quote);
+        }
+        let body = http
+            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .await?;
+        if body["outcome"] == OUTCOME_WAITING {
+            let line = body["detail"]
+                .as_str()
+                .ok_or_else(invalid_response)?
+                .to_owned();
+            return Ok(Outcome::sentence(body, line));
+        }
+        let mut lines = vec![record_line(&body)];
+        lines.extend(not_yet_line(&body));
+        Ok(goal_outcome(body, lines))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    if body["outcome"] == OUTCOME_WAITING {
-        let line = body["detail"]
-            .as_str()
-            .ok_or_else(invalid_response)?
-            .to_owned();
-        return Ok(Outcome::sentence(body, line));
-    }
-    let mut lines = vec![record_line(&body)];
-    lines.extend(not_yet_line(&body));
-    Ok(goal_outcome(body, lines))
+    result
 }
 
 fn not_yet_line(body: &Value) -> Option<String> {
@@ -1343,7 +1489,7 @@ fn verifier_lines(body: &Value) -> Vec<String> {
             let mut agent = display_value(&verifier["agent"]["name"]);
             if let Some(vendor) = verifier["agent"]["vendor"]
                 .as_str()
-                .filter(|vendor| !vendor.is_empty())
+                .and_then(|vendor| tool_beside(&agent, vendor))
             {
                 agent = format!("{agent} ({vendor})");
             }
@@ -1559,6 +1705,10 @@ async fn set_goal_input(
     ];
     if matches!(creation, GoalCreation::Proposed(_)) {
         lines = goal_lines(&body);
+    } else {
+        let checks = body["terms"]["checks"].as_array().into_iter().flatten();
+        let targets: Vec<_> = checks.filter(|check| check["target"].is_object()).collect();
+        lines.extend(check_lines(&json!({ "checks": targets }), false));
     }
     Ok(Outcome::new(
         body,
@@ -1793,9 +1943,12 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     if !terms["budget"].is_null() {
         lines.push(attributed_text(&terms["budget"]["words"]));
     }
-    lines.extend(check_lines(terms));
+    lines.extend(check_lines(terms, body["proposed"].is_object()));
     lines.extend(gate_lines(body));
-    lines.push(health_line(&body["health"]));
+    // A proposed goal's health reason is the proposal's credit, which is printed above.
+    if body["proposed"]["words"].is_null() || body["health"]["health"] != "proposed" {
+        lines.push(health_line(&body["health"]));
+    }
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));
     }

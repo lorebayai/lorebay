@@ -55,6 +55,8 @@ const eventKeys = new Map<string, Parameters<Translate>[0]>([
   ["file.uploaded", "web.audit.event.fileUploaded"],
   ["file.restored", "web.audit.event.fileRestored"],
   ["file.linked", "web.audit.event.fileLinked"],
+  ["file.reported", "web.audit.event.fileReported"],
+  ["file.report_withdrawn", "web.audit.event.fileReportWithdrawn"],
   ["file.version_deleted", "web.audit.event.fileVersionDeleted"],
   ["file.store_ended", "web.audit.event.fileStoreEnded"],
   ["request.created", "web.audit.event.requestCreated"],

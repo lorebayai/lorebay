@@ -42,7 +42,7 @@ pub(super) async fn read(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    value(get_goal_by_id(state, caller, &args.id("goal_id")?, args.optional_i64("v")).await?)
+    value(get_goal_by_id(state, caller, &args.goal_id()?, args.optional_i64("v")).await?)
 }
 
 pub(super) async fn pursue(
@@ -50,7 +50,7 @@ pub(super) async fn pursue(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
     let call = args.write_call(caller, WriteOperation::PursueGoal, target);
     let written = write_once(state, call, async |write| {
@@ -75,7 +75,7 @@ pub(super) async fn bearings(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let target = PursuitTarget {
         path_space: None,
         goal_id: &goal_id,
@@ -88,7 +88,7 @@ pub(super) async fn done_condition(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let target = PursuitTarget {
         path_space: None,
         goal_id: &goal_id,
@@ -101,7 +101,7 @@ pub(super) async fn dead_ends(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let target = PursuitTarget {
         path_space: None,
         goal_id: &goal_id,
@@ -115,7 +115,7 @@ pub(super) async fn bind(
     args: &Arguments,
 ) -> Result<Value, ToolError> {
     let goal_mode = args.string("goal_mode")?;
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
     let call = args.write_call(caller, WriteOperation::BindGoal, target);
     let written = write_once(state, call, async |write| {
@@ -168,7 +168,7 @@ pub(super) async fn add_finding(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let check_id = args.id("check_id")?;
     let input = args.ask_input::<NewFinding>()?;
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
@@ -227,7 +227,7 @@ pub(super) async fn add_round(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let parsed = args.ask_input::<RoundArguments>()?;
     let input = NewRound {
         headline: parsed.headline,
@@ -364,7 +364,7 @@ pub(super) async fn revise_plan(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let input = plan_input(args)?;
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
     let call = args.write_call(caller, WriteOperation::RevisePlan, target);
@@ -399,6 +399,7 @@ pub(super) async fn not_yet(
     let input = GoalNotYetAnswer {
         from_step_up_page: false,
         request: args.optional_string("request"),
+        revision: None,
         reason: args.string("reason")?,
         quote: args.optional_string("quote"),
     };
@@ -450,7 +451,7 @@ async fn write_goal(
     (args, operation): (&Arguments, WriteOperation),
     write: impl AsyncFnOnce(&mut Write<'_>, PursuitTarget<'_>) -> Result<Goal, GoalError> + Clone,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
     let call = args.write_call(caller, operation, target);
     let written = write_once(state, call, async |context| {
@@ -594,7 +595,7 @@ pub(super) async fn add_spend_report(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let parsed = args.ask_input::<SpendArguments>()?;
     let input = lorebay_core::SpendInput {
         amount: parsed.amount,
@@ -663,7 +664,7 @@ pub(super) async fn add_goal_update(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     let mut input = args.ask_input::<lorebay_core::NewGoalUpdate>()?;
     for check in &mut input.verified {
         check.check = id_only(take(&mut check.check));
@@ -703,7 +704,7 @@ pub(super) async fn history(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let goal_id = args.id("goal_id")?;
+    let goal_id = args.goal_id()?;
     value(
         lorebay_core::get_goal_history(
             state,

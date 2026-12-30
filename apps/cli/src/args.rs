@@ -16,6 +16,8 @@ pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "other",
 ];
 
+const GOAL_REVISION_HELP: &str =
+    "Goal revision (top-level revision in goal show --json, not terms version)";
 const QUOTE_HELP: &str =
     "Exact words of the person you work for (required for agents; not accepted from people)";
 const RECORD_HELP: &str =
@@ -168,6 +170,13 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = "Skip the confirmation prompt")]
         yes: bool,
     },
+    /// Report that a link doesn't open for you.
+    Report {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+    },
     /// Copy a version of a Done task's file as its new latest version.
     Restore {
         #[arg(long, help = "Space containing the file")]
@@ -202,6 +211,13 @@ pub(crate) enum AgentFileCommand {
     Storage {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
+    },
+    /// Take back your report on a link.
+    WithdrawReport {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
     },
 }
 
@@ -386,6 +402,8 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, help = "Confirm dropping without a prompt")]
         yes: bool,
+        #[arg(long, help = GOAL_REVISION_HELP)]
+        revision: Option<i64>,
     },
     /// Add, edit or remove ask-first gates.
     Gate(GoalGate),
@@ -419,6 +437,8 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+        #[arg(long, help = GOAL_REVISION_HELP)]
+        revision: Option<i64>,
     },
     /// Offer a goal to a new owner; you keep it until they accept.
     Offer {
@@ -1082,7 +1102,7 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         changes: KnowledgeEdits,
     },
-    /// Erase an entry or a decided proposal's text for good, as the space's Owner.
+    /// Erase an entry, one version, or a decided proposal's text for good, as the space's Owner.
     Erase {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -1092,6 +1112,13 @@ pub(crate) enum KnowledgeCommand {
             help = "Entry path, key, ID, text reference, address or short link"
         )]
         entry: Option<String>,
+        #[arg(
+            long,
+            requires = "entry",
+            conflicts_with = "proposal",
+            help = "Version to erase"
+        )]
+        version: Option<i64>,
         #[arg(long, help = "Decided proposal ID or request reference")]
         proposal: Option<String>,
         #[arg(long, help = "Entry's exact name")]
@@ -1585,6 +1612,8 @@ pub(crate) enum PersonRequestCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+        #[arg(long, help = GOAL_REVISION_HELP)]
+        revision: Option<i64>,
     },
     /// Revise your own pending request, keeping its key.
     Revise {

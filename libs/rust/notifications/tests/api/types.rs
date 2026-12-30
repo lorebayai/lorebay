@@ -299,6 +299,35 @@ fn directory_names() -> BTreeMap<Uuid, MessageValue> {
     values(stored_directory_names())
 }
 
+#[test]
+fn offer_declined_renders_goal_and_link() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut context = context(&directory_names())?;
+    context
+        .space_paths
+        .insert(SPACE, "/acme/spaces/annual-plans".into());
+    context
+        .names
+        .insert(PAT, MessageValue::Text("Launch plan".into()));
+    let mut event = moment("goal.offer_declined", "DeclineGoal", Default::default())?;
+    event.actor = Some(person_actor(SAM));
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("goal", PAT, Some("G-1"))))
+        .build();
+    let notice = registry.types_for("goal.offer_declined", 1).unwrap();
+    let fields = notice.handler.fields(&event).context("Goal fields")?;
+    let text = registry
+        .render(&notice.key, &fields, &context)
+        .context("Goal update")?;
+    assert_eq!(text.subject, "Sam declined G-1 Launch plan · Annual plans");
+    assert_eq!(
+        link(&text).as_deref(),
+        Some("https://lorebay.example.com/team/acme/spaces/annual-plans/goals/G-1")
+    );
+    Ok(())
+}
+
 fn stored_directory_names() -> BTreeMap<Uuid, String> {
     BTreeMap::from([
         (TENANT, "Acme".into()),

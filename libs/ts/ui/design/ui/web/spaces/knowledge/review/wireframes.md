@@ -159,3 +159,7 @@ Stories in Storybook
 
 - Erased proposal ·
   Phone
+
+## Withdrawn batch with a recorded decline
+
+The request keeps its withdrawal reason. Each change starts with its title and what happened to it. A recorded decline retains the reviewer’s name when supplied and the reason. A taken-back decision is marked as taken back.

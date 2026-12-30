@@ -35,9 +35,10 @@ use crate::entity::{
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeMarkRepository, KnowledgeProposalRepository, MemberRepository, PersonRepository,
-    PersonRequestRepository, RequestHoldRepository, RequestRelayRepository, ResolvedPick,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, TenantRepository,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeVersionRepository,
+    MemberRepository, PersonRepository, PersonRequestRepository, RequestHoldRepository,
+    RequestRelayRepository, ResolvedPick, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
 use crate::{CallTarget, LibrarySettings, RelaySignIn, TargetKind, WriteOperation};
@@ -115,6 +116,7 @@ pub struct NotMeTask {
 }
 
 const APPROVE_KNOWLEDGE: &str = "approve_knowledge";
+const DECLINE_KNOWLEDGE: &str = "decline_knowledge";
 
 /// The tasks, results and agents that decide whether anybody still waits on a request.
 struct Askers {
@@ -253,7 +255,8 @@ struct NotMeReadContext {
     now: DateTime<Utc>,
     reader: space_person::Model,
     entries: HashMap<Uuid, entry::Model>,
-    versions: HashSet<(Uuid, i64)>,
+    proposals: HashMap<Uuid, proposal::Model>,
+    versions: HashMap<(Uuid, i64), bool>,
     knowledge_relays: HashMap<(Uuid, i64), relay::Model>,
     mark_relays: HashMap<Uuid, (relay::Model, Uuid)>,
     requests: HashMap<Uuid, request::Model>,
@@ -471,7 +474,7 @@ async fn not_me_read_context(
     targets: &[DecisionTarget],
 ) -> Result<NotMeReadContext, PersonRequestError> {
     let pairs = request_pairs(targets);
-    let knowledge_pairs = knowledge_pairs(targets);
+    let mut knowledge_pairs = knowledge_pairs(targets);
     let mark_relays = load_mark_relays(c, tenant, targets).await?;
     let knowledge_relays = RequestRelayRepository::builder()
         .connection(c)
@@ -484,7 +487,7 @@ async fn not_me_read_context(
             .map(|(id, _)| *id)
             .chain(knowledge_relays.iter().filter_map(|row| row.request_id)),
     );
-    let (requests, decisions, erased_proposals) =
+    let (requests, proposals, decisions, erased_proposals) =
         not_me_requests(c, tenant, reader.id, &ids).await?;
     let relays: HashMap<_, _> = RequestRelayRepository::builder()
         .connection(c)
@@ -494,6 +497,7 @@ async fn not_me_read_context(
         .into_iter()
         .filter_map(|relay| Some(((relay.request_id?, relay.id), relay)))
         .collect();
+    knowledge_pairs.extend(relay_knowledge_pairs(&relays, &proposals));
     let entry_ids = unique_uuids(
         knowledge_pairs
             .iter()
@@ -515,6 +519,7 @@ async fn not_me_read_context(
         holds,
         now,
         entries,
+        proposals,
         versions,
         knowledge_relays,
         mark_relays,
@@ -526,17 +531,47 @@ async fn not_me_read_context(
     })
 }
 
+fn relay_knowledge_pairs(
+    relays: &HashMap<(Uuid, Uuid), relay::Model>,
+    proposals: &HashMap<Uuid, proposal::Model>,
+) -> impl Iterator<Item = (Uuid, i64)> {
+    relays
+        .values()
+        .filter_map(move |relay| match relay.operation.as_str() {
+            APPROVE_KNOWLEDGE => relay.knowledge_id.zip(relay.version),
+            DECLINE_KNOWLEDGE => relay.proposal_id.and_then(|id| {
+                let proposal = proposals.get(&id)?;
+                Some((proposal.knowledge_id, proposal.base_version?))
+            }),
+            _ => None,
+        })
+}
+
 async fn existing_versions(
     c: &impl ConnectionTrait,
     pairs: &[(Uuid, i64)],
-) -> Result<HashSet<(Uuid, i64)>, PersonRequestError> {
-    let mut versions = HashSet::new();
+) -> Result<HashMap<(Uuid, i64), bool>, PersonRequestError> {
+    let mut versions = HashMap::new();
     let repository = crate::repository::KnowledgeVersionRepository::builder()
         .connection(c)
         .build();
-    for chunk in pairs.chunks(RESULT_BATCH) {
-        let rows = repository.by_pairs(chunk).await?;
-        versions.extend(rows.into_iter().map(|row| (row.knowledge_id, row.version)));
+    let pairs: BTreeSet<_> = pairs.iter().copied().collect();
+    for chunk in pairs.into_iter().collect::<Vec<_>>().chunks(RESULT_BATCH) {
+        let rows = repository.by_pairs_with_predecessors(chunk).await?;
+        versions.extend(
+            rows.iter()
+                .filter(|row| chunk.contains(&(row.knowledge_id, row.version)))
+                .filter(|row| row.erased_at.is_none())
+                .map(|row| {
+                    let has_previous = row.version == 1
+                        || rows.iter().any(|previous| {
+                            previous.knowledge_id == row.knowledge_id
+                                && previous.version < row.version
+                                && previous.erased_at.is_none()
+                        });
+                    ((row.knowledge_id, row.version), has_previous)
+                }),
+        );
     }
     Ok(versions)
 }
@@ -558,6 +593,7 @@ async fn not_me_holds(
 
 type ExactRequestDecisions = (
     HashMap<Uuid, request::Model>,
+    HashMap<Uuid, proposal::Model>,
     HashSet<(Uuid, Uuid)>,
     HashSet<Uuid>,
 );
@@ -569,6 +605,7 @@ async fn not_me_requests(
     ids: &[Uuid],
 ) -> Result<ExactRequestDecisions, PersonRequestError> {
     let mut requests = Vec::new();
+    let mut proposals = HashMap::new();
     let mut decisions = HashSet::new();
     let mut erased_proposals = HashSet::new();
     for chunk in ids.chunks(RESULT_BATCH) {
@@ -579,22 +616,20 @@ async fn not_me_requests(
                 .by_ids(chunk)
                 .await?,
         );
-        let children = KnowledgeProposalRepository::builder()
+        for (child, _) in KnowledgeProposalRepository::builder()
             .connection(c)
             .build()
             .children(chunk)
-            .await?;
-        decisions.extend(
-            children
-                .iter()
-                .filter_map(|(child, _)| child.decision_id.map(|id| (child.request_id, id))),
-        );
-        erased_proposals.extend(
-            children
-                .iter()
-                .filter(|(child, _)| child.erased_at.is_some())
-                .map(|(child, _)| child.id),
-        );
+            .await?
+        {
+            if let Some(id) = child.decision_id {
+                decisions.insert((child.request_id, id));
+            }
+            if child.erased_at.is_some() {
+                erased_proposals.insert(child.id);
+            }
+            proposals.insert(child.id, child);
+        }
     }
     let spaces: Vec<_> = requests
         .iter()
@@ -604,14 +639,15 @@ async fn not_me_requests(
         .into_iter()
         .collect();
     let allowed = not_me_read_spaces(c, tenant, reader, &spaces).await?;
-    let requests = requests
+    let requests: HashMap<_, _> = requests
         .into_iter()
         .filter(|row| {
             row.tenant_id == tenant && row.space_id.is_some_and(|id| allowed.contains(&id))
         })
         .map(|row| (row.id, row))
         .collect();
-    Ok((requests, decisions, erased_proposals))
+    proposals.retain(|_, child| requests.contains_key(&child.request_id));
+    Ok((requests, proposals, decisions, erased_proposals))
 }
 
 async fn not_me_read_spaces(
@@ -672,7 +708,7 @@ impl NotMeReadContext {
             }
             DecisionTarget::Knowledge { entry_id, version } => {
                 if !self.entries.contains_key(&entry_id)
-                    || !self.versions.contains(&(entry_id, version))
+                    || !self.versions.contains_key(&(entry_id, version))
                 {
                     return Err(NotMeRead::NotFound);
                 }
@@ -692,6 +728,28 @@ impl NotMeReadContext {
         }
     }
 
+    fn erased_knowledge_target(&self, relay: &relay::Model) -> bool {
+        if relay.voided_at.is_some() {
+            return false;
+        }
+        match relay.operation.as_str() {
+            APPROVE_KNOWLEDGE => relay
+                .knowledge_id
+                .zip(relay.version)
+                .is_none_or(|pair| self.versions.get(&pair) != Some(&true)),
+            DECLINE_KNOWLEDGE => relay.proposal_id.is_none_or(|id| {
+                self.proposals.get(&id).is_none_or(|proposal| {
+                    proposal.base_version.is_some_and(|version| {
+                        !self
+                            .versions
+                            .contains_key(&(proposal.knowledge_id, version))
+                    })
+                })
+            }),
+            _ => false,
+        }
+    }
+
     fn read(
         &self,
         target: DecisionTarget,
@@ -707,9 +765,10 @@ impl NotMeReadContext {
             Ok(pair) => pair,
             Err(early) => return Ok(early),
         };
-        if relay
-            .proposal_id
-            .is_some_and(|id| self.erased_proposals.contains(&id))
+        if self.erased_knowledge_target(relay)
+            || relay
+                .proposal_id
+                .is_some_and(|id| self.erased_proposals.contains(&id))
             || relay.person_id != self.reader.id
             || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()
@@ -1138,6 +1197,7 @@ async fn not_me_proposal(
         || locked.proposal.status != "rejected"
         || locked.proposal.decision_id != Some(relay.id)
         || !matches!(locked.parent.status.as_str(), "pending" | "resolved")
+        || base_version_erased(write.transaction(), &locked.proposal).await?
     {
         return Err(PersonRequestError::NotFound);
     }
@@ -1150,6 +1210,21 @@ async fn not_me_proposal(
     let context = relay_context(write, caller, target, act).await?;
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     finish_not_me(write, caller, locked, relay, removed).await
+}
+
+async fn base_version_erased(
+    tx: &sea_orm::DatabaseTransaction,
+    proposal: &proposal::Model,
+) -> Result<bool, DbErr> {
+    let Some(version) = proposal.base_version else {
+        return Ok(false);
+    };
+    Ok(KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .find_by_number(&proposal.knowledge_id.to_string(), version)
+        .await?
+        .is_none_or(|row| row.erased_at.is_some()))
 }
 
 /// Settles a due hold, and takes back the one still counting on this decision for an Undo or a

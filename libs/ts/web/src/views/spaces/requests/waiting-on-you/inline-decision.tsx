@@ -37,6 +37,7 @@ interface InlineDecisionProps {
   holdKeyboardPicks?: boolean;
   askerTint?: 1 | 2 | 3;
   answerLayout?: AnswerOptionsProps["layout"];
+  phoneSummary?: boolean;
   chatHint?: string;
   dialog?: boolean;
   navigation: RouteNavigation;
@@ -58,6 +59,7 @@ function RequestDecision({
   override,
   askerTint,
   answerLayout,
+  phoneSummary,
   chatHint,
   holdKeyboardPicks = false,
   dialog,
@@ -118,6 +120,7 @@ function RequestDecision({
       <AnswerOptions
         variant="stacked"
         layout={answerLayout}
+        phoneSummary={phoneSummary}
         shortcuts={shortcuts}
         options={
           request.optionOnly

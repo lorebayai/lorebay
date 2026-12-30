@@ -38,7 +38,5 @@ check this crate's entities.
 
 ## Configuration
 
-| Key | Default | Description |
-| --- | --- | --- |
-| `http.trusted_proxies` | None | A list or comma-separated value of IP addresses and CIDR networks. By default, no forwarded hop names the client. |
-| `http.accept_language_entries` | `10` | How many `Accept-Language` entries a request is read to, 1 to 100. |
+See [HTTP](../../../docs/configuration.md#http) in the configuration reference
+for `http.trusted_proxies` and `http.accept_language_entries`.

@@ -732,9 +732,15 @@ export async function readKnowledgeReviewData({
     const key = `${entry}:${String(r ?? "")}`;
     let read = entryReads.get(key);
     if (!read) {
-      read = safeGet(() =>
-        call(readKnowledge, { namespace, space, entry, ...(r ? { r } : {}) }),
-      );
+      read = safeGet(async () => {
+        const value = await call(readKnowledge, {
+          namespace,
+          space,
+          entry,
+          ...(r ? { r } : {}),
+        });
+        return value.not_kept_notice ? undefined : value;
+      });
       entryReads.set(key, read);
     }
     return read;
