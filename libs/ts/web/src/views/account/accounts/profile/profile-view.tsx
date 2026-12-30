@@ -8,6 +8,7 @@ import {
   refusalText,
 } from "../../../../shell/action-result";
 import { routePath } from "../../../../routes";
+import { SettingsHeaderAction } from "../../../../shell/settings-frame";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
@@ -171,13 +172,6 @@ export function ProfileLoading({ rows }: { rows: number }) {
         aria-label={t("web.account.profile.loading")}
         aria-busy="true"
       >
-        <div className={styles.loadingIdentity} aria-hidden="true">
-          <Skeleton shape="circle" className={styles.loadingAvatar} />
-          <div className={styles.loadingName}>
-            <Skeleton />
-            <Skeleton />
-          </div>
-        </div>
         {Array.from({ length: rows }, (_, row) => (
           <div key={row} className={styles.loadingRow} aria-hidden="true">
             <Skeleton />
@@ -194,11 +188,13 @@ function ProfileContent({
   props,
   compact,
   profile,
+  menuRef,
   onPhotoLayout,
 }: {
   props: Extract<ProfileViewProps, { state: "ready" | "offline-cached" }>;
   compact: boolean;
   profile: RefObject<HTMLDivElement | null>;
+  menuRef: RefObject<HTMLButtonElement | null>;
   onPhotoLayout: (layout: PhotoLayout) => void;
 }) {
   const t = useTranslations();
@@ -310,11 +306,13 @@ function ProfileContent({
       const target =
         profile.current?.querySelector<HTMLElement>(
           `[data-profile-edit="${previous}"]`,
-        ) ?? profile.current?.querySelector<HTMLElement>("[data-profile-menu]");
+        ) ??
+        menuRef.current ??
+        profile.current?.querySelector<HTMLElement>("[data-profile-menu]");
       target?.focus({ preventScroll: true });
     }
     previousPanel.current = active;
-  }, [active, profile]);
+  }, [active, menuRef, profile]);
 
   const close = () => {
     if (!busy) props.onPanelChange(null);
@@ -494,121 +492,74 @@ function ProfileContent({
           </Notice>
         )}
         <div className={styles.cards}>
+          {hasPhoneMenu && (
+            <SettingsHeaderAction>
+              <Menu presentation="popover">
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      ref={menuRef}
+                      data-profile-menu=""
+                      icon={MoreHorizontal}
+                      label={t("web.account.profile.heading")}
+                    />
+                  }
+                />
+                <MenuContent align="end">
+                  {canMenuZone && (
+                    <MenuItem
+                      value="zone"
+                      disabled={blocked}
+                      label={`${fieldLabels.zone}, ${timeZoneLabel(account.zone)}`}
+                      onSelect={() => {
+                        if (!blocked) props.onPanelChange("zone");
+                      }}
+                    >
+                      <span className={styles.menuZoneItem}>
+                        <span>{fieldLabels.zone}</span>
+                        <span className={styles.menuZoneValue}>
+                          {timeZoneLabel(account.zone)}
+                        </span>
+                      </span>
+                    </MenuItem>
+                  )}
+                  {canMenuExport && exportHref && (
+                    <MenuItem
+                      value="export"
+                      label={t("web.account.profile.export.action")}
+                      render={<a href={exportHref} />}
+                      onClick={(event) => {
+                        follow(event, exportHref);
+                      }}
+                    >
+                      {t("web.account.profile.export.action")}
+                    </MenuItem>
+                  )}
+                  {canMenuDelete && (
+                    <MenuItem
+                      value="delete"
+                      disabled={blocked}
+                      label={t(
+                        deletionRefusal
+                          ? "web.account.profile.delete.inspectAction"
+                          : "web.account.profile.deleteRow.action",
+                      )}
+                      onSelect={() => {
+                        if (!blocked) props.onPanelChange("delete");
+                      }}
+                    >
+                      {t(
+                        deletionRefusal
+                          ? "web.account.profile.delete.inspectAction"
+                          : "web.account.profile.deleteRow.action",
+                      )}
+                    </MenuItem>
+                  )}
+                </MenuContent>
+              </Menu>
+            </SettingsHeaderAction>
+          )}
           <SettingsTray>
-            {compact ? (
-              <div className={styles.phoneIdentity}>
-                {hasPhoneMenu && (
-                  <div className={styles.phoneMenuWrap}>
-                    <Menu presentation="popover">
-                      <MenuTrigger
-                        render={
-                          <IconButton
-                            data-profile-menu=""
-                            icon={MoreHorizontal}
-                            label={t("web.account.profile.heading")}
-                          />
-                        }
-                      />
-                      <MenuContent align="end">
-                        {canMenuZone && (
-                          <MenuItem
-                            value="zone"
-                            disabled={blocked}
-                            label={`${fieldLabels.zone}, ${timeZoneLabel(account.zone)}`}
-                            onSelect={() => {
-                              if (!blocked) props.onPanelChange("zone");
-                            }}
-                          >
-                            <span className={styles.menuZoneItem}>
-                              <span>{fieldLabels.zone}</span>
-                              <span className={styles.menuZoneValue}>
-                                {timeZoneLabel(account.zone)}
-                              </span>
-                            </span>
-                          </MenuItem>
-                        )}
-                        {canMenuExport && exportHref && (
-                          <MenuItem
-                            value="export"
-                            label={t("web.account.profile.export.action")}
-                            render={<a href={exportHref} />}
-                            onClick={(event) => {
-                              follow(event, exportHref);
-                            }}
-                          >
-                            {t("web.account.profile.export.action")}
-                          </MenuItem>
-                        )}
-                        {canMenuDelete && (
-                          <MenuItem
-                            value="delete"
-                            disabled={blocked}
-                            label={t(
-                              deletionRefusal
-                                ? "web.account.profile.delete.inspectAction"
-                                : "web.account.profile.deleteRow.action",
-                            )}
-                            onSelect={() => {
-                              if (!blocked) props.onPanelChange("delete");
-                            }}
-                          >
-                            {t(
-                              deletionRefusal
-                                ? "web.account.profile.delete.inspectAction"
-                                : "web.account.profile.deleteRow.action",
-                            )}
-                          </MenuItem>
-                        )}
-                      </MenuContent>
-                    </Menu>
-                  </div>
-                )}
-                <Avatar
-                  size="profile"
-                  className={styles.avatar}
-                  aria-hidden="true"
-                >
-                  {account.photo && <AvatarImage src={account.photo} alt="" />}
-                  <AvatarFallback>
-                    {profileInitial(account.name)}
-                  </AvatarFallback>
-                </Avatar>
-                {action(
-                  "photo",
-                  t("web.account.profile.changePhoto"),
-                  t("web.account.profile.changePhoto"),
-                  styles.photoAction,
-                )}
-              </div>
-            ) : (
-              <div className={styles.identity}>
-                <Avatar
-                  size="profile"
-                  className={styles.avatar}
-                  aria-hidden="true"
-                >
-                  {account.photo && <AvatarImage src={account.photo} alt="" />}
-                  <AvatarFallback>
-                    {profileInitial(account.name)}
-                  </AvatarFallback>
-                </Avatar>
-                <h3 dir="auto">{account.name}</h3>
-                <div className={styles.identityActions}>
-                  {action(
-                    "photo",
-                    t("web.account.profile.changePhoto"),
-                    t("web.account.profile.changePhoto"),
-                    styles.photoAction,
-                  )}
-                  {action(
-                    "name",
-                    editFieldLabels.name,
-                    t("web.account.profile.editAction"),
-                    styles.editName,
-                  )}
-                </div>
-              </div>
-            )}
             <SettingsRows
               className={styles.rows}
               render={
@@ -618,26 +569,74 @@ function ProfileContent({
               <div
                 className={styles.record}
                 data-slot="settings-row-group"
-                data-hidden={!compact || undefined}
+                key="photo"
+              >
+                <SettingsRow
+                  variant="profile"
+                  label={t("web.account.profile.fields.photo")}
+                  value={
+                    <Avatar size="md" aria-hidden="true">
+                      {account.photo && (
+                        <AvatarImage src={account.photo} alt="" />
+                      )}
+                      <AvatarFallback>
+                        {profileInitial(account.name)}
+                      </AvatarFallback>
+                    </Avatar>
+                  }
+                  onActivate={
+                    compact && !offline && props.onSavePhoto
+                      ? () => {
+                          props.onPanelChange("photo");
+                        }
+                      : undefined
+                  }
+                  activateId={
+                    compact && props.onSavePhoto ? "photo" : undefined
+                  }
+                  activateDisabled={compact ? blocked : undefined}
+                  action={
+                    !compact
+                      ? action(
+                          "photo",
+                          t("web.account.profile.changePhoto"),
+                          t("web.account.profile.changePhoto"),
+                          styles.rowAction,
+                        )
+                      : undefined
+                  }
+                />
+              </div>
+              <div
+                className={styles.record}
+                data-slot="settings-row-group"
                 key="name"
               >
-                {compact ? (
-                  <SettingsRow
-                    variant="profile"
-                    label={fieldLabels.name}
-                    value={<bdi>{account.name}</bdi>}
-                    onActivate={
-                      canEditField("name")
-                        ? () => {
-                            props.onPanelChange("name");
-                          }
-                        : undefined
-                    }
-                    activateId="name"
-                    activateLabel={editFieldLabels.name}
-                    activateDisabled={blocked}
-                  />
-                ) : null}
+                <SettingsRow
+                  variant="profile"
+                  label={fieldLabels.name}
+                  value={<bdi>{account.name}</bdi>}
+                  onActivate={
+                    compact && canEditField("name")
+                      ? () => {
+                          props.onPanelChange("name");
+                        }
+                      : undefined
+                  }
+                  activateId={compact ? "name" : undefined}
+                  activateLabel={compact ? editFieldLabels.name : undefined}
+                  activateDisabled={compact ? blocked : undefined}
+                  action={
+                    !compact
+                      ? action(
+                          "name",
+                          editFieldLabels.name,
+                          t("web.account.profile.editAction"),
+                          styles.rowAction,
+                        )
+                      : undefined
+                  }
+                />
               </div>
               {visibleFields.map((field) => {
                 const showRow = !compact || offline || field !== "zone";
@@ -846,7 +845,10 @@ function ProfileContent({
               if (!offline) props.onDelete?.(action, typed);
             }}
             finalFocus={() =>
-              profile.current?.querySelector("[data-profile-edit=delete]") ??
+              profile.current?.querySelector<HTMLElement>(
+                "[data-profile-edit=delete]",
+              ) ??
+              menuRef.current ??
               null
             }
           />
@@ -924,8 +926,9 @@ function ProfileDeleteSignIn(
 
 export function ProfileView(props: ProfileViewProps) {
   const t = useTranslations();
-  const { frame, state, compact } = props;
+  const { state, compact } = props;
   const profile = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLButtonElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();
   const offlinePhotoSave = {
     field: "photo",
@@ -962,17 +965,11 @@ export function ProfileView(props: ProfileViewProps) {
           props={props}
           compact={compact}
           profile={profile}
+          menuRef={menuRef}
           onPhotoLayout={setPhotoLayout}
         />
       );
-    if (state === "loading")
-      return (
-        <ProfileLoading
-          rows={
-            compact ? 3 : isReleased("account_deletion", frame.released) ? 5 : 4
-          }
-        />
-      );
+    if (state === "loading") return <ProfileLoading rows={compact ? 4 : 5} />;
     if ("onBack" in props)
       return (
         <AddressStateView

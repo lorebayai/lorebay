@@ -405,7 +405,12 @@
 }
 
 .effectLines {
+  margin: 0;
   white-space: pre-line;
+}
+
+.effectLines p {
+  margin: 0;
 }
 
 .roleEffects {
