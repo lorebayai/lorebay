@@ -1584,14 +1584,11 @@ async fn assert_answers_history_policy(fixture: &Fixture) {
         })
         .await
         .unwrap();
-    let request = pending.details.id.parse::<Uuid>().unwrap();
-    index_feed(fixture, 2, |record| record.id == request).await;
-
-    let allowed = feed_lines(fixture, &state, "answers").await;
+    let allowed = answer_feed_words(fixture, &state, &fixture.person, &pending.details.id, 1).await;
     assert!(
         allowed
             .iter()
-            .any(|line| line.kind == "answer" && line.text.starts_with("Approved Original title")),
+            .any(|line| line.starts_with("Approved Original title")),
         "{allowed:?}"
     );
     let denied = fixture.state_with(Gates {
