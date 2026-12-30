@@ -406,6 +406,23 @@ pub async fn omit_exit_codes(mut response: Response) -> Response {
 
 const SECOND: Duration = Duration::from_secs(1);
 
+#[derive(Clone, Copy, Debug)]
+struct RenderedProblemCode(&'static str);
+
+pub(crate) fn problem_code(response: &Response) -> Option<&'static str> {
+    if let Some(problem) = response.extensions().get::<Box<Problem>>() {
+        return Some(if problem_status(problem.code).is_some() {
+            problem.code.code
+        } else {
+            server_internal().code.code
+        });
+    }
+    response
+        .extensions()
+        .get::<RenderedProblemCode>()
+        .map(|code| code.0)
+}
+
 fn problem_status(code: ErrorCode) -> Option<StatusCode> {
     StatusCode::from_u16(code.status)
         .ok()
@@ -468,6 +485,9 @@ fn render_problem(
         Some(status) => (status, *problem),
         None => (StatusCode::INTERNAL_SERVER_ERROR, server_internal()),
     };
+    response
+        .extensions_mut()
+        .insert(RenderedProblemCode(problem.code.code));
     fill_server_problem_detail(&mut problem, &settings.host);
     if let Some(ProblemNotice(notice)) = notice {
         prepend_problem_notice(&mut problem, &notice);

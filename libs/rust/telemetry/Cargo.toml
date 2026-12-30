@@ -20,8 +20,11 @@ tracing-opentelemetry = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "registry", "tracing-log"] }
 typed-builder = { workspace = true }
 url = { workspace = true, features = ["serde"] }
+uuid = { workspace = true }
 
 [dev-dependencies]
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
+prost = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 wiremock = { workspace = true }
 
