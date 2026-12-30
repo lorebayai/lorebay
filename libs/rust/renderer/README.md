@@ -58,7 +58,7 @@ See [Preview renderer configuration](../../../docs/configuration.md#preview-rend
 for `.env` and `LOREBAY_RENDERER__*` loading, keys, defaults and ranges.
 
 `output` covers what the renderer converts; the server shows CSV and plain text
-itself, at [200 rows or 5,000 lines](../../../docs/configuration.md#preview-renderer).
+itself, at 200 rows or 5,000 lines.
 A source over its limit is refused with 422 `render.unrenderable`, reason
 `source_too_large`. When all slots are occupied or shutdown interrupts a render
 before its response starts, the sidecar returns 503 `render.busy` with
