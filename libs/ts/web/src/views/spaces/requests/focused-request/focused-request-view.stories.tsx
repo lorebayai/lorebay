@@ -11,6 +11,7 @@ import {
   lateKnowledgeChange,
   focusedLongApproval,
   focusedOpsSpace,
+  focusedPassedOnQuestion,
   focusedQuill,
   focusedRecoverySample,
   focusedRelayedReceipt,
@@ -936,6 +937,27 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
   },
+};
+
+export const PassedOnPage: Story = {
+  name: "Standalone request page · passed on after departure",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedPassedOnQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+  },
+};
+
+export const PassedOnPagePhone: Story = {
+  name: "Phone · standalone passed on after departure",
+  args: {
+    ...PassedOnPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const LongApprovalPageJaPhone: Story = {

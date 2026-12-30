@@ -273,29 +273,7 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
             .unwrap();
         f.space().await;
         let task = f.task("Store evidence").await;
-        let suggestions = f.state_with(Gates {
-            surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
-            ..Gates::default()
-        });
-        suggestions
-            .run_write(async |write| {
-                lorebay_core::suggest_task(
-                    write,
-                    &f.person,
-                    target(&task),
-                    lorebay_core::SuggestTaskInput::builder()
-                        .words("Keep the rollout evidence")
-                        .on(vec![
-                            lorebay_core::SuggestionAnchorInput::builder()
-                                .record(task.key.clone())
-                                .build(),
-                        ])
-                        .build(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        seed_and_withdraw_suggestion(f, &task).await;
         seed_goal_and_knowledge(f).await;
         let live = create_named_space(f, "Live").await;
         f.join_agent(&f.agent, &live.id).await;
@@ -321,6 +299,46 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
         drain_space_consumers(store, &consumers).await;
     })
     .await;
+}
+
+async fn seed_and_withdraw_suggestion(f: &Fixture, task: &CreatedTask) {
+    let suggestions = f.state_with(Gates {
+        surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    });
+    let sent = suggestions
+        .run_write(async |write| {
+            lorebay_core::suggest_task(
+                write,
+                &f.person,
+                target(task),
+                lorebay_core::SuggestTaskInput::builder()
+                    .words("Keep the rollout evidence")
+                    .on(vec![
+                        lorebay_core::SuggestionAnchorInput::builder()
+                            .record(task.key.clone())
+                            .build(),
+                    ])
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    suggestions
+        .run_write(async |write| {
+            lorebay_core::withdraw_suggestion(
+                write,
+                &f.person,
+                lorebay_core::SuggestionTarget {
+                    path_space: None,
+                    suggestion_id: &sent.id,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
 }
 
 async fn seed_file_versions(
@@ -446,6 +464,7 @@ async fn revise_once(f: &Fixture, request: &str) {
     f.state
         .run_write(async |write| {
             let revision = PersonRequestRevision {
+                goal: None,
                 proposal_id: proposal,
                 changes: None,
                 rationale: None,

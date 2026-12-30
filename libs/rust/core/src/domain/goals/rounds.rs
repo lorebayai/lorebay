@@ -552,7 +552,7 @@ async fn record_findings(
     if items.is_empty() {
         return Ok((Vec::new(), super::confirmation::Synced::default()));
     }
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()

@@ -737,8 +737,7 @@ async fn left_path_opens_entry_history_and_versions_until_moved_back() {
         without_health_fields(read(&server, &alice, &format!("{root}/orders/discounts")).await),
         expected_moved
     );
-    let mut expected_r1 = first;
-    expected_r1["path"] = json!("pricing/discounts");
+    let mut expected_r1 = first.clone();
     expected_r1["moved_notice"] = json!("This entry moved to pricing/discounts.");
     assert_eq!(
         read(&server, &alice, &format!("{root}/orders/discounts?r=1")).await,
@@ -762,6 +761,23 @@ async fn left_path_opens_entry_history_and_versions_until_moved_back() {
         .await
     );
     assert_eq!(history["items"][0]["previous_path"], "orders/discounts");
+    let renamed = change(
+        &server,
+        &alice,
+        &format!("{root}/pricing/discounts"),
+        json!({"name":"Partner discounts"}),
+    )
+    .await;
+    assert_eq!(
+        read(&server, &alice, &format!("{root}/pricing/discounts?r=1")).await,
+        first
+    );
+    assert_eq!(
+        without_health_fields(
+            read(&server, &alice, &format!("{root}/pricing/discounts?r=3")).await
+        ),
+        renamed
+    );
     assert_moved_back_clears_notice(&server, &alice, &root).await;
     server.stop().await;
 }

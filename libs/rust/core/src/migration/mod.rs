@@ -22,6 +22,7 @@ mod m20261201_26_create_view_choices;
 
 mod m20261201_27_create_org_joins;
 
+/// Core's numbered database migrations, applied via `OssMigrator` or `lorebay_database::migrate`.
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20261201_01_create_tenants::Migration),

@@ -321,7 +321,7 @@ fn add_spend_report(texts: &TextSettings) -> (ToolName, Tool) {
     )
 }
 
-fn propose_goal_change(texts: &TextSettings) -> (ToolName, Tool) {
+pub(super) fn propose_goal_change(texts: &TextSettings) -> (ToolName, Tool) {
     let mut schema = propose_goal(texts).1.input_schema.as_ref().clone();
     schema.remove("required");
     let mut properties = serde_json::Value::Object(schema)["properties"].clone();

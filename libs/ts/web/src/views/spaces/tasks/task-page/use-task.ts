@@ -166,6 +166,7 @@ export interface AnswerRecord {
   taskId: string;
   spaceId: string;
   requestVersion?: number;
+  holdId?: string;
   optionId?: string;
   words: string;
   reason?: string;

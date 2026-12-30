@@ -17,7 +17,9 @@ use http_body::{Body as HttpBody, Frame, SizeHint};
 use hyper_rustls::{HttpsConnectorBuilder, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use lorebay_http::{Config, HttpLimits, ProblemResponse, public_client_address, server_internal};
+use lorebay_http::{
+    Config, HttpLimits, HttpRoute, ProblemResponse, public_client_address, server_internal,
+};
 use lorebay_types::Bases;
 use rustls::crypto::aws_lc_rs;
 use tokio::net::TcpStream;
@@ -160,7 +162,7 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
     {
         return next.run(request).await;
     }
-    match proxy.forward(request).await {
+    let mut response = match proxy.forward(request).await {
         Ok(response) => response,
         Err(error) => {
             tracing::error!(
@@ -169,7 +171,9 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
             );
             ProblemResponse::from(server_internal()).into_response()
         }
-    }
+    };
+    response.extensions_mut().insert(HttpRoute::WEB);
+    response
 }
 
 fn strip_headers(headers: &mut HeaderMap) {

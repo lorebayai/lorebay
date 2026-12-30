@@ -3831,6 +3831,7 @@ async fn void_relayed_decision(
         quote: None,
         hold: None,
         undo: None,
+        held: None,
         confirm,
         preview,
     };

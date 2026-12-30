@@ -9,7 +9,7 @@ use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::account_link::{self, RECOVERY};
-use crate::domain::operator::invalidate_waiting_close_in;
+use crate::domain::operator::invalidate_waiting_acts_in;
 use crate::domain::sign_up_discard;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account;
@@ -144,7 +144,7 @@ impl AccountInbound {
                 _ => error.into(),
             })?;
 
-        invalidate_waiting_close_in(transaction, account_id, self.state.clock.now()).await?;
+        invalidate_waiting_acts_in(transaction, account_id, self.state.clock.now()).await?;
         record_email_change(&self.state, transaction, account_id, previous, now).await?;
         let record = account_scoped_record(
             WriteOperation::ChangeProfile,

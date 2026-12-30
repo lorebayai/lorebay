@@ -379,6 +379,8 @@ goal-health-ended = { $state ->
    *[dropped] Dropped
 }
 
+core-validation-failed-goal-drop-edit = A proposed drop can't be edited. Approve it or decline it.
+goal-edited-before-approving = Edited by { $owner } before approving
 goal-health-spend-ahead = { $spent }% of budget spent, { $time }% of time gone
 goal-health-no-check-passed = No check passed at { $share }% of time
 goal-health-failed-in-row = { $count } tasks in a row failed on { $check }
@@ -499,7 +501,9 @@ request-withdrawn-goal-offer-owner = The person offered { $goal } already owns i
 request-withdrawn-already-owns-goal = { $name } already owns the goal.
 goal-offer-cannot-withdraw = An ownership offer cannot be withdrawn as a request.
 goal-offer-words = { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-words-hidden = { $offerer } asks you to own { $goal }.
 goal-offer-withdrawn-words = { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-withdrawn-words-hidden = { $offerer } offered you ownership of { $goal }.
 goal-offer-decide-as-goal = Use the goal ownership decision to accept or decline this offer.
 goal-history-offered = { $offerer } offered ownership of the goal.
 goal-history-owner-changed = { $person } took over from { $previous }.

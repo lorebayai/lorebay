@@ -12,8 +12,9 @@ use uuid::Uuid;
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::agent_shell::read_names;
 use crate::args::{
-    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
-    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
+    GoalChange, GoalCheck, GoalCommand, GoalEditOptions, GoalFilters, GoalGate, GoalPlan,
+    GoalPropose, GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions,
+    OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -48,6 +49,7 @@ pub(super) async fn run(
             propose(store, *options, goal_matches(matches, "propose")?).await
         }
         GoalCommand::Approve {
+            edit,
             target,
             version,
             quote,
@@ -57,6 +59,7 @@ pub(super) async fn run(
                 (&space, &goal),
                 None,
                 ("approve", version, None, quote.as_deref()),
+                edit_body(&space, &edit, goal_matches(matches, "approve")?).await?,
             )
             .await
         }
@@ -252,6 +255,7 @@ async fn decline_named(
         (&space, &goal),
         None,
         ("decline", version, Some(reason.as_str()), quote.as_deref()),
+        None,
     )
     .await
 }
@@ -549,7 +553,7 @@ async fn goal_named(store: &Store, target: &GoalReference) -> Result<(Space, Str
 
 async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target_goal).await?;
-    let mut request = change_body(&options)?;
+    let mut request = change_body(&options.edit)?;
     let mut checks = changed_checks(matches)?;
     bind_people(
         &space,
@@ -618,7 +622,7 @@ fn cleared_lines(before: &Value, after: &Value) -> Vec<String> {
         .collect()
 }
 
-fn change_body(options: &GoalChange) -> Result<Value> {
+fn change_body(options: &GoalEditOptions) -> Result<Value> {
     let mut request = json!({"remove": options.remove});
     for (field, value) in [
         ("title", &options.title),
@@ -2097,7 +2101,7 @@ fn usage(text: impl Into<String>) -> Failure {
     Failure::local(CLI_USAGE, text)
 }
 
-fn mark_proposal(body: &mut Value) {
+pub(super) fn mark_proposal(body: &mut Value) {
     for key in ["outcome", "constraints"] {
         if let Some(value) = body.get_mut(key) {
             mark_field(value);
@@ -2106,14 +2110,24 @@ fn mark_proposal(body: &mut Value) {
     if body["budget"].is_object() {
         mark_field(&mut body["budget"]["words"]);
     }
-    for check in body["checks"].as_array_mut().into_iter().flatten() {
+    for check in body
+        .get_mut("checks")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         for key in ["wording", "evidence_needed"] {
             if let Some(value) = check.get_mut(key) {
                 mark_field(value);
             }
         }
     }
-    for gate in body["gates"].as_array_mut().into_iter().flatten() {
+    for gate in body
+        .get_mut("gates")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         mark_field(&mut gate["wording"]);
     }
 }
@@ -2128,12 +2142,18 @@ pub(super) async fn decide_proposal(
     (space, goal): (&Space, &str),
     request: Option<&str>,
     (action, version, reason, quote): (&str, Option<i64>, Option<&str>, Option<&str>),
+    edit: Option<Value>,
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let target = proposal_target((space, goal), version, &write).await?;
         let mut body = json!({"version":target.version,"request":request,"quote":quote});
+        if let Some(edit) = &edit {
+            body.as_object_mut()
+                .ok_or_else(invalid_response)?
+                .extend(edit.as_object().ok_or_else(invalid_response)?.clone());
+        }
         if let Some(reason) = reason {
             body["reason"] = json!(reason);
         }
@@ -2353,7 +2373,7 @@ async fn propose_change(
     };
     let (space, goal) = goal_named(store, &target).await?;
     let change = change_from_proposal(&options, target);
-    let mut request = change_body(&change)?;
+    let mut request = change_body(&change.edit)?;
     let mut checks = changed_checks(matches)?;
     let mut people = People::builder().build();
     bind_people(&space, &mut people, &mut checks, "decider").await?;
@@ -2404,21 +2424,23 @@ fn change_from_proposal(options: &GoalPropose, target: GoalReference) -> GoalCha
     GoalChange {
         target_goal: target,
         version: options.version,
-        title: options.title.clone(),
-        outcome: options.outcome.clone(),
-        constraints: options.constraints.clone(),
-        due: options.due.clone(),
-        cadence: options.cadence.clone(),
-        budget: options.budget.clone(),
-        no_budget: options.no_budget,
-        check: options.check.clone(),
-        target: options.target.clone(),
-        edit_check: options.edit_check.clone(),
-        wording: options.wording.clone(),
-        kind: options.kind.clone(),
-        decided_by: options.decided_by.clone(),
-        evidence: options.evidence.clone(),
-        remove: options.remove.clone(),
+        edit: GoalEditOptions {
+            title: options.title.clone(),
+            outcome: options.outcome.clone(),
+            constraints: options.constraints.clone(),
+            due: options.due.clone(),
+            cadence: options.cadence.clone(),
+            budget: options.budget.clone(),
+            no_budget: options.no_budget,
+            check: options.check.clone(),
+            target: options.target.clone(),
+            edit_check: options.edit_check.clone(),
+            wording: options.wording.clone(),
+            kind: options.kind.clone(),
+            decided_by: options.decided_by.clone(),
+            evidence: options.evidence.clone(),
+            remove: options.remove.clone(),
+        },
     }
 }
 
@@ -2510,6 +2532,34 @@ pub(super) async fn acknowledge(
         json!({"request":request,"by":by,"quote":quote}),
     )
     .await
+}
+
+pub(super) async fn edit_body(
+    space: &Space,
+    options: &GoalEditOptions,
+    matches: &ArgMatches,
+) -> Result<Option<Value>> {
+    let mut body = change_body(options)?;
+    let mut checks = changed_checks(matches)?;
+    bind_people(
+        space,
+        &mut People::builder().build(),
+        &mut checks,
+        "decider",
+    )
+    .await?;
+    if !checks.is_empty() {
+        body["checks"] = json!(checks);
+    }
+    if options.remove.is_empty() {
+        body.as_object_mut()
+            .ok_or_else(invalid_response)?
+            .remove("remove");
+    }
+    Ok(body
+        .as_object()
+        .is_some_and(|body| !body.is_empty())
+        .then_some(body))
 }
 
 pub(super) async fn block_action(
