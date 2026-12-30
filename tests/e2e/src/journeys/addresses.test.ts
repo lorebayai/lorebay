@@ -11,6 +11,7 @@ import {
   personAt,
 } from "../flows";
 import { expectGenericPage } from "../pages/notices";
+import { loginOf } from "../target";
 
 test("web/shell/navigation: Open the Inbox address, an unknown address and a namespace I'm not in", async ({
   target,
@@ -52,7 +53,7 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
     await expectGenericPage(signedIn);
   });
 
-  await test.step("an outsider sees the generic page for a private space with no metadata or wrong-account copy", async () => {
+  await test.step("an outsider sees the exact same generic page for a missing address and a private space with no leaks", async () => {
     const privateSpace = cliRecord<{ slug: string }>(
       await owner.cli.run(
         "space",
@@ -67,11 +68,90 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
     if (test.needs("surface.space_pages")) {
       await expect(owner.page.getByText("Secret Merger").first()).toBeVisible();
     }
-    await outsider.page.goto(spaceUrl.href);
+
+    const missingUrl = at(web, `no-such-page-${randomUUID()}`);
+    const missingResponse = await outsider.page.goto(missingUrl.href);
     await expectGenericPage(outsider.page);
-    await expect(outsider.page.getByText("Secret Merger")).toHaveCount(0);
+    const missingText = (
+      await outsider.page.locator("main").innerText()
+    ).trim();
+
+    const privateResponse = await outsider.page.goto(spaceUrl.href);
+    await expectGenericPage(outsider.page);
+    const privateText = (
+      await outsider.page.locator("main").innerText()
+    ).trim();
+
+    expect(privateResponse?.status()).toBe(missingResponse?.status());
+    expect(privateText).toBe(missingText);
+    for (const secret of [
+      "Secret Merger",
+      personAt(org, 0).username,
+      loginOf(personAt(org, 0)),
+      loginOf(personAt(org, 1)),
+      "This is for another account",
+      "You signed in as someone else",
+    ]) {
+      await expect(outsider.page.getByText(secret)).toHaveCount(0);
+    }
+  });
+
+  await test.step("an unrelated request return omits wrong-account copy and email, while a matching held return shows it", async () => {
+    const outsiderEmail = loginOf(personAt(org, 1));
+    const unrelatedToken = `r-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    const unrelatedUrl = at(web, `r/${unrelatedToken}?resume=missing-key`);
+    await outsider.page.goto(unrelatedUrl.href);
+    await expectGenericPage(outsider.page);
     await expect(
       outsider.page.getByText("This is for another account"),
     ).toHaveCount(0);
+    await expect(outsider.page.getByText(outsiderEmail)).toHaveCount(0);
+
+    if (
+      test.needs("surface.step_up") &&
+      test.needs("surface.short_links") &&
+      test.needs("surface.profile") &&
+      outsiderEmail.includes("@")
+    ) {
+      const heldToken = `r-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+      const resumeKey = randomUUID();
+      await outsider.page.evaluate(
+        ({ prefix, key, token }) => {
+          window.sessionStorage.setItem(
+            `${prefix}${key}`,
+            JSON.stringify({
+              action: "approveRule",
+              key,
+              token,
+              namespaceId: "00000000-0000-0000-0000-000000000001",
+              spaceId: "00000000-0000-0000-0000-000000000002",
+              requestId: "00000000-0000-0000-0000-000000000003",
+              viewerId: "00000000-0000-0000-0000-000000000099",
+              approveKey: "held-key",
+              proposal: "held-proposal",
+              hash: "held-hash",
+              shown: [],
+              sent: false,
+              made: Date.now(),
+            }),
+          );
+        },
+        {
+          prefix: "lorebay:fresh-resume:",
+          key: resumeKey,
+          token: heldToken,
+        },
+      );
+      await outsider.page.goto(
+        at(web, `r/${heldToken}?resume=${resumeKey}`).href,
+      );
+      await expect(
+        outsider.page.getByText("We can't open this page"),
+      ).toBeVisible();
+      await expect(outsider.page.getByText(outsiderEmail)).toBeVisible();
+      await expect(
+        outsider.page.getByRole("button", { name: "Change account" }),
+      ).toBeVisible();
+    }
   });
 });

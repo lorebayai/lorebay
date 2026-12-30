@@ -26,4 +26,10 @@ export async function expectGenericPage(page: Page): Promise<void> {
       exact: true,
     }),
   ).toBeVisible();
+  await expect(
+    page.getByText(
+      "The link may be old, or you may not have access. Ask the person who sent it.",
+      { exact: true },
+    ),
+  ).toBeVisible();
 }
