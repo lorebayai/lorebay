@@ -84,8 +84,8 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput,
-    TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
+    OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, TargetKind, TaskSettings,
+    TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -2841,7 +2841,8 @@ async fn complete_read(
             _ => None,
         });
     }
-    if !read.suggestions.is_empty() && super::suggestions::is_shared_channel(state, tx, caller).await?
+    if !read.suggestions.is_empty()
+        && super::suggestions::is_shared_channel(state, tx, caller).await?
     {
         let address = super::suggestions::task_suggestion_address_for_slug(
             state,
