@@ -250,8 +250,7 @@ a.row:active:not([aria-current]) {
   padding: 0 var(--space-md) var(--space-md);
 }
 
-.identity,
-.effectAgent {
+.identity {
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
@@ -259,8 +258,7 @@ a.row:active:not([aria-current]) {
   overflow-wrap: anywhere;
 }
 
-.identity > :first-child,
-.effectAgent > :first-child {
+.identity > :first-child {
   flex: none;
 }
 
@@ -351,16 +349,6 @@ a.row:active:not([aria-current]) {
   block-size: var(--space-target-touch);
   transform: translateY(-50%);
   content: "";
-}
-
-.effectAgent {
-  align-items: start;
-  color: var(--color-on-surface);
-}
-
-.effectCounts {
-  display: block;
-  color: var(--color-on-surface-muted);
 }
 
 .effectLines {

@@ -742,6 +742,12 @@ async fn file_list_prints_files_of_each_task() {
         .await;
     assert_success(&narrowed);
     assert_eq!(list_items(&narrowed), files[2..]);
+    let task_short = files[2]["task"]["short_link"].as_str().unwrap();
+    let by_link = server
+        .run(&["file", "list", "--task", task_short, "--json"])
+        .await;
+    assert_success(&by_link);
+    assert_eq!(list_items(&by_link), files[2..]);
     server.login_as(SECOND_USERNAME).await;
     let refused = server
         .run_as(
@@ -1060,4 +1066,55 @@ async fn file_delete_returns_not_found_when_previewed_space_is_replaced() {
     assert_success(&shown);
     assert_eq!(body(&shown)["version"], 1);
     assert!(body(&shown)["tombstone"].is_null());
+}
+
+#[tokio::test]
+async fn file_delete_and_restore_use_versioned_short_link() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(&server, &space, &agent, "Done task", "Report ready").await;
+    let task_id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/tasks/{task_id}", space_path(&space));
+    server
+        .json(
+            Method::POST,
+            &format!("{path}/upload"),
+            json!({"name":"report.txt", "description":"v2", "content":"v2", "encoding":"utf-8", "size":2}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    server
+        .json(
+            Method::POST,
+            &format!("{path}/finish"),
+            json!({"state":"done", "result":{"headline":"Done"}}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let key = task["files"][0]["key"].as_str().unwrap();
+    let shown = server
+        .run(&["file", "show", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&shown);
+    let versioned = format!("{}?v=1", body(&shown)["short_link"].as_str().unwrap());
+    let restored = server.run(&["file", "restore", &versioned, "--json"]).await;
+    assert_success(&restored);
+    assert_eq!(body(&restored)["version"], 3);
+    let deleted = server
+        .run(&[
+            "file", "delete", &versioned, "--reason", "Old", "--yes", "--json",
+        ])
+        .await;
+    assert_success(&deleted);
+    let deleted_body = body(&deleted);
+    assert_eq!(deleted_body["version"], 3);
+    assert!(
+        deleted_body["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["number"] == 1 && v["tombstone_code"] == "file_gone.deleted"),
+        "{deleted_body}"
+    );
 }

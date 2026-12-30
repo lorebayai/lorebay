@@ -13,7 +13,6 @@
 .now {
   display: grid;
   gap: var(--space-xl);
-  padding-block-start: var(--space-md);
 }
 
 .now[data-working] {
@@ -138,27 +137,28 @@
   display: grid;
   gap: var(--space-md);
   justify-items: start;
-  padding: var(--space-lg);
+  padding: var(--space-lg) var(--space-xl);
   background: var(--color-surface-raised);
-  border: 1px solid var(--color-outline-subtle);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
 }
 
 .failedCardHead {
   display: flex;
-  gap: var(--space-xs);
+  gap: var(--space-md);
   align-items: center;
   min-inline-size: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 600;
 }
 
 .failedCardTitle {
   margin: 0;
   overflow-wrap: anywhere;
-  font: var(--type-headline-lg);
-  font-variation-settings: var(--type-headline-lg-variation);
-  letter-spacing: var(--type-headline-lg-tracking);
+  font: var(--type-task-phone-status);
+  font-variation-settings: var(--type-task-phone-status-variation);
+  letter-spacing: var(--type-task-phone-status-tracking);
   text-wrap: balance;
 }
 
@@ -487,7 +487,6 @@
 
 .delivered {
   min-inline-size: 0;
-  padding-block-start: var(--space-sm);
 }
 
 /* The words start at the title's edge, not in a centered column. */
@@ -673,4 +672,77 @@
 
 .sponsorQuestions small {
   display: block;
+}
+
+.phoneStatusHeading {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-on-surface);
+  font: var(--type-task-phone-status);
+  font-variation-settings: var(--type-task-phone-status-variation);
+  letter-spacing: var(--type-task-phone-status-tracking);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.phoneQuestionHeading {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-on-surface);
+  font: var(--type-task-phone-question);
+  font-variation-settings: var(--type-task-phone-question-variation);
+  letter-spacing: var(--type-task-phone-question-tracking);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.phoneMuted {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-lg);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.phoneSideEffect {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.phoneProgress {
+  inline-size: min(var(--task-phone-progress-width), 100%);
+  block-size: var(--task-phone-progress-height);
+  margin-block-start: var(--space-2xs);
+  overflow: hidden;
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--color-outline-subtle);
+  border-radius: var(--radius-full);
+}
+
+.phoneProgress > i {
+  display: block;
+  block-size: 100%;
+  background: var(--color-primary);
+  border-radius: var(--radius-full);
+}
+
+.phoneBlockers {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  margin-block-start: var(--space-xs);
+  text-align: start;
+}
+
+.phoneExtra {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.phonePromptReveal {
+  display: grid;
+  gap: var(--space-xs);
+  justify-items: start;
 }

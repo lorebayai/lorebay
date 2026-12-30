@@ -67,6 +67,7 @@ function consentTool(
     reportedName: tool.reported_name,
     mark: tool.vendor.code ?? undefined,
     verified: !tool.reported_name && tool.vendor.strength === "verified",
+    strength: tool.reported_name ? "self_described" : tool.vendor.strength,
     returnsTo: uri
       ? local
         ? { kind: "computer" }

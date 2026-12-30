@@ -32,6 +32,7 @@ pub struct Model {
     pub next_knowledge_number: i64,
     pub next_agent_file_number: i64,
     pub next_person_request_number: i64,
+    pub next_suggestion_number: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
@@ -66,6 +67,8 @@ pub enum Relation {
     SpaceAgentDelivery,
     #[sea_orm(has_many = "super::space_agent_file::Entity")]
     SpaceAgentFile,
+    #[sea_orm(has_many = "super::space_agent_file_report::Entity")]
+    SpaceAgentFileReport,
     #[sea_orm(has_many = "super::space_comment::Entity")]
     SpaceComment,
     #[sea_orm(has_many = "super::space_comment_target::Entity")]
@@ -183,6 +186,12 @@ impl Related<super::space_agent_delivery::Entity> for Entity {
 impl Related<super::space_agent_file::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceAgentFile.def()
+    }
+}
+
+impl Related<super::space_agent_file_report::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFileReport.def()
     }
 }
 

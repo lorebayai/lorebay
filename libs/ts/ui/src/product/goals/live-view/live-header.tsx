@@ -7,7 +7,12 @@ import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { Link } from "../../../primitives/link";
 import { CapabilityLine } from "../../../patterns/capability-line";
-import { PhoneSheetAction } from "../../../patterns/phone-sheet";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+  PhoneSheetTrigger,
+} from "../../../patterns/phone-sheet";
 import {
   Menu,
   MenuContent,
@@ -27,7 +32,9 @@ import {
 import { prefersReducedMotion } from "../../../primitives/sheet-motion/use-sheet-motion";
 import { cx } from "../../../styles/cx";
 import {
+  ArrowLeft,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleAlert,
   Ellipsis,
@@ -102,6 +109,18 @@ export type StandingRhythm = {
   pace: string;
 };
 
+export interface LiveOutlineHeader {
+  backHref?: string;
+  backLabel?: string;
+  onBack?: () => void;
+  byline?: { actor: RoadActor; text: ReactNode };
+  alert?: string;
+  extraMenu?: ReactNode;
+  extraSheet?: ReactNode;
+  onOpenCanvas?: () => void;
+  mapLabel?: string;
+}
+
 export interface LiveHeaderProps {
   scene: LiveHeaderRecord;
   standingRhythm?: StandingRhythm;
@@ -120,6 +139,7 @@ export interface LiveHeaderProps {
   onPlan: () => void;
   onCopyLink: (href: string) => void;
   notice?: ReactNode;
+  outline?: LiveOutlineHeader;
 }
 
 export function LiveHeader(props: LiveHeaderProps | TaskLiveHeaderProps) {
@@ -296,6 +316,8 @@ function LiveHeaderTools({
   onHistory,
   onCopyLink,
   extraAction,
+  extraMenu,
+  extraSheet,
 }: {
   menuLabel: string;
   phone: boolean;
@@ -307,6 +329,8 @@ function LiveHeaderTools({
   onHistory: () => void;
   onCopyLink: (href: string) => void;
   extraAction?: { label: ReactNode; run: () => void; icon?: LucideIcon };
+  extraMenu?: ReactNode;
+  extraSheet?: ReactNode;
 }) {
   const t = useTranslations();
   const desktopPin = !phone && pin;
@@ -330,47 +354,53 @@ function LiveHeaderTools({
   const pauseLabel = t(
     paused ? "ui.goalLive.liveHeader.resume" : "ui.goalLive.liveHeader.pause",
   );
+  const sheetActions = (
+    <>
+      {extraSheet}
+      <PhoneSheetAction
+        icon={Copy}
+        onClick={copyLink}
+        data-testid="live-copy-link"
+      >
+        {t("ui.goalLive.liveHeader.copyLink")}
+      </PhoneSheetAction>
+      <PhoneSheetAction onClick={onHistory}>
+        {t("ui.goalLive.liveHeader.history")}
+      </PhoneSheetAction>
+      {togglePaused && (
+        <PhoneSheetAction onClick={togglePaused}>{pauseLabel}</PhoneSheetAction>
+      )}
+      {extraAction && (
+        <PhoneSheetAction
+          icon={extraAction.icon}
+          onClick={extraAction.run}
+          data-testid="live-extra-action"
+        >
+          <span>{extraAction.label}</span>
+        </PhoneSheetAction>
+      )}
+    </>
+  );
   return (
     <div className={local.viewTools} data-pin={desktopPin ? "" : undefined}>
       {viewSwitch}
       {desktopPin && <PinIconButton {...desktopPin} />}
-      {phone && pin ? (
-        <PinMoreSheet
-          {...pin}
-          trigger={trigger}
-          actions={
-            <>
-              <PhoneSheetAction
-                icon={Copy}
-                onClick={copyLink}
-                data-testid="live-copy-link"
-              >
-                {t("ui.goalLive.liveHeader.copyLink")}
-              </PhoneSheetAction>
-              <PhoneSheetAction onClick={onHistory}>
-                {t("ui.goalLive.liveHeader.history")}
-              </PhoneSheetAction>
-              {togglePaused && (
-                <PhoneSheetAction onClick={togglePaused}>
-                  {pauseLabel}
-                </PhoneSheetAction>
-              )}
-              {extraAction && (
-                <PhoneSheetAction
-                  icon={extraAction.icon}
-                  onClick={extraAction.run}
-                  data-testid="live-extra-action"
-                >
-                  <span>{extraAction.label}</span>
-                </PhoneSheetAction>
-              )}
-            </>
-          }
-        />
+      {phone ? (
+        pin ? (
+          <PinMoreSheet {...pin} trigger={trigger} actions={sheetActions} />
+        ) : (
+          <PhoneSheet>
+            <PhoneSheetTrigger render={trigger} />
+            <PhoneSheetContent title={menuLabel}>
+              {sheetActions}
+            </PhoneSheetContent>
+          </PhoneSheet>
+        )
       ) : (
         <Menu>
           <MenuTrigger render={trigger} />
           <MenuContent align="end">
+            {extraMenu}
             <MenuItem onClick={onHistory}>
               {t("ui.goalLive.liveHeader.history")}
             </MenuItem>
@@ -396,6 +426,116 @@ function LiveHeaderTools({
   );
 }
 
+function CompactOutlineHeader({
+  title,
+  phone,
+  outline,
+  presence,
+  readerPresence,
+  tools,
+  notice,
+  rhythm,
+  task,
+}: {
+  title: string;
+  phone: boolean;
+  outline: LiveOutlineHeader;
+  presence?: readonly AvatarStackPerson[];
+  readerPresence?: string;
+  tools: ReactNode;
+  notice?: ReactNode;
+  rhythm?: ReactNode;
+  task?: boolean;
+}) {
+  const t = useTranslations();
+  if (phone) {
+    return (
+      <header
+        className={local.compactHeader}
+        data-phone=""
+        data-phone-header=""
+        data-outlined=""
+        data-task-header={task ? "" : undefined}
+      >
+        <div className={local.compactPhoneBar}>
+          {outline.backHref ? (
+            <Link
+              href={outline.backHref}
+              onClick={outline.onBack}
+              className={local.compactBackButton}
+              aria-label={outline.backLabel ?? title}
+            >
+              <Icon icon={ArrowLeft} />
+            </Link>
+          ) : null}
+          <h1
+            className={local.compactPhoneTitle}
+            tabIndex={-1}
+            data-live-goal-status={!task ? "" : undefined}
+          >
+            {title}
+          </h1>
+          {tools}
+        </div>
+        {outline.alert && (
+          <div className={local.compactPhoneStatus}>{outline.alert}</div>
+        )}
+        {notice}
+        {rhythm}
+      </header>
+    );
+  }
+  return (
+    <header
+      className={local.compactHeader}
+      data-outlined=""
+      data-task-header={task ? "" : undefined}
+    >
+      <div className={local.compactInner}>
+        {outline.backHref && outline.backLabel && (
+          <Link
+            href={outline.backHref}
+            onClick={outline.onBack}
+            className={local.backPath}
+          >
+            <Icon icon={ChevronLeft} />
+            <span>{outline.backLabel}</span>
+          </Link>
+        )}
+        <div className={local.titleRow}>
+          <h1 tabIndex={-1} data-live-goal-status={!task ? "" : undefined}>
+            {title}
+          </h1>
+          {tools}
+        </div>
+        {(outline.byline || Boolean(presence?.length) || readerPresence) && (
+          <div className={local.compactByline}>
+            {outline.byline && (
+              <span className={local.compactBylineActor}>
+                <RecordMark actor={outline.byline.actor} size="sm" badge />
+                <span>
+                  {outline.byline.text}
+                  {readerPresence && ` · ${readerPresence}`}
+                </span>
+              </span>
+            )}
+            {Boolean(presence?.length) && (
+              <AvatarStack
+                people={presence ?? []}
+                label={t("ui.goalLive.liveHeader.looking", {
+                  number: presence?.length ?? 0,
+                })}
+              />
+            )}
+          </div>
+        )}
+        {notice}
+        {rhythm}
+      </div>
+    </header>
+  );
+}
+
 function GoalHeading({
   scene,
   standingRhythm,
@@ -414,6 +554,7 @@ function GoalHeading({
   onPlan,
   onCopyLink,
   notice,
+  outline,
 }: LiveHeaderProps) {
   const t = useTranslations();
   const [pursuitOpen, setPursuitOpen] = useState(false);
@@ -429,6 +570,103 @@ function GoalHeading({
       setOutlined={setOutlined}
     />
   );
+  const rhythmLine = !loading && standingRhythm && (
+    <p className={local.rhythm}>
+      <strong>{t("ui.goalLive.liveHeader.rhythm")}</strong>{" "}
+      {[
+        t("ui.goalLive.liveHeader.rhythmHeld", {
+          held: standingRhythm.held,
+          periods: standingRhythm.periods,
+        }),
+        ...standingRhythm.exceptions.map(({ period, state, detail }) =>
+          state === "failed"
+            ? detail
+              ? t("ui.goalLive.liveHeader.rhythmFailedDetail", {
+                  period,
+                  detail,
+                })
+              : t("ui.goalLive.liveHeader.rhythmFailed", { period })
+            : detail
+              ? t("ui.goalLive.liveHeader.rhythmMissingDetail", {
+                  period,
+                  detail,
+                })
+              : t("ui.goalLive.liveHeader.rhythmMissing", { period }),
+        ),
+        standingRhythm.pace,
+      ].join(" · ")}
+    </p>
+  );
+  if (outlined && !grid?.shown && outline && !loading) {
+    return (
+      <CompactOutlineHeader
+        title={scene.goal}
+        phone={phone}
+        outline={outline}
+        readerPresence={scene.readerPresence}
+        rhythm={rhythmLine}
+        notice={
+          notice || (
+            <LiveViewNotice
+              scene={scene}
+              phone={phone}
+              paused={paused}
+              resume={() => {
+                setPaused(false);
+              }}
+              history={onHistory}
+            />
+          )
+        }
+        tools={
+          (showControls || scene.reopened) && (
+            <LiveHeaderTools
+              menuLabel={t("ui.goalLive.liveHeader.goalMenu")}
+              phone={phone}
+              pin={showControls && scene.liveHref ? pin : undefined}
+              viewSwitch={phone ? undefined : viewSwitch}
+              liveHref={scene.liveHref}
+              paused={paused}
+              setPaused={scene.ended ? undefined : setPaused}
+              onHistory={onHistory}
+              onCopyLink={onCopyLink}
+              extraMenu={outline.extraMenu}
+              extraSheet={
+                <>
+                  {outline.extraSheet}
+                  {phone && grid && (
+                    <PhoneSheetAction
+                      onClick={() => {
+                        grid.onShow(true);
+                      }}
+                    >
+                      {t("ui.goalLive.liveHeader.grid")}
+                    </PhoneSheetAction>
+                  )}
+                  {outline.onOpenCanvas && outline.mapLabel && (
+                    <PhoneSheetAction onClick={outline.onOpenCanvas}>
+                      {outline.mapLabel}
+                    </PhoneSheetAction>
+                  )}
+                </>
+              }
+              extraAction={
+                !scene.ended && scene.pursuit !== "unassigned"
+                  ? {
+                      label: t.rich("ui.goalLive.liveHeader.howToStop", {
+                        agent: scene.agent,
+                        v: bdi,
+                      }),
+                      run: onStop,
+                    }
+                  : undefined
+              }
+            />
+          )
+        }
+      />
+    );
+  }
   const pursuitContent = (
     <>
       {scene.pursuit === "unassigned" ? (
@@ -699,33 +937,7 @@ function GoalHeading({
             history={onHistory}
           />
         ))}
-      {!loading && standingRhythm && (
-        <p className={local.rhythm}>
-          <strong>{t("ui.goalLive.liveHeader.rhythm")}</strong>{" "}
-          {[
-            t("ui.goalLive.liveHeader.rhythmHeld", {
-              held: standingRhythm.held,
-              periods: standingRhythm.periods,
-            }),
-            ...standingRhythm.exceptions.map(({ period, state, detail }) =>
-              state === "failed"
-                ? detail
-                  ? t("ui.goalLive.liveHeader.rhythmFailedDetail", {
-                      period,
-                      detail,
-                    })
-                  : t("ui.goalLive.liveHeader.rhythmFailed", { period })
-                : detail
-                  ? t("ui.goalLive.liveHeader.rhythmMissingDetail", {
-                      period,
-                      detail,
-                    })
-                  : t("ui.goalLive.liveHeader.rhythmMissing", { period }),
-            ),
-            standingRhythm.pace,
-          ].join(" · ")}
-        </p>
-      )}
+      {rhythmLine}
     </LiveHeaderFrame>
   );
 }
@@ -754,6 +966,7 @@ export interface TaskLiveHeaderProps {
   onFullScreen?: () => void;
   notice?: ReactNode;
   summary?: ReactNode;
+  outline?: LiveOutlineHeader;
 }
 
 function TaskHeading({
@@ -770,8 +983,58 @@ function TaskHeading({
   onFullScreen,
   notice,
   summary,
+  outline,
 }: TaskLiveHeaderProps) {
   const t = useTranslations();
+  if (outlined && outline && !loading) {
+    return (
+      <CompactOutlineHeader
+        task
+        title={task.title}
+        phone={phone}
+        outline={outline}
+        presence={task.presence}
+        notice={notice}
+        tools={
+          <LiveHeaderTools
+            menuLabel={t("ui.goalLive.liveHeader.taskMenu")}
+            phone={phone}
+            pin={task.liveHref ? pin : undefined}
+            viewSwitch={
+              !phone && (
+                <LiveViewSwitch outlined={outlined} setOutlined={setOutlined} />
+              )
+            }
+            liveHref={task.liveHref}
+            paused={paused}
+            setPaused={setPaused}
+            onHistory={onHistory}
+            onCopyLink={onCopyLink}
+            extraMenu={outline.extraMenu}
+            extraSheet={
+              <>
+                {outline.extraSheet}
+                {outline.onOpenCanvas && outline.mapLabel && (
+                  <PhoneSheetAction onClick={outline.onOpenCanvas}>
+                    {outline.mapLabel}
+                  </PhoneSheetAction>
+                )}
+              </>
+            }
+            extraAction={
+              onFullScreen && !phone
+                ? {
+                    label: t("ui.goalLive.liveHeader.fullScreen"),
+                    run: onFullScreen,
+                    icon: Maximize,
+                  }
+                : undefined
+            }
+          />
+        }
+      />
+    );
+  }
   return (
     <LiveHeaderFrame
       phone={phone}

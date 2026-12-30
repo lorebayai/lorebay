@@ -8,7 +8,8 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskPassageError,
-    TaskStateError, TaskTextError, TenantError, ViewChoiceError, mark_general_role_refusal,
+    TaskStateError, TaskTextError, TenantError, ViewChoiceError, WebTaskGroupError,
+    mark_general_role_refusal,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -155,6 +156,13 @@ pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
     title: "Task canceled",
     exit_code: 1,
 };
+pub(crate) const SUGGESTION_TOO_MANY: ErrorCode = ErrorCode {
+    code: "suggestion.too_many",
+    status: 429,
+    title: "Too many suggestions",
+    exit_code: 1,
+};
+
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,
@@ -659,6 +667,12 @@ impl From<TaskGroupError> for ApiProblem {
     }
 }
 
+impl From<WebTaskGroupError> for ApiProblem {
+    fn from(error: WebTaskGroupError) -> Self {
+        Self::invalid(WebTaskGroupError::FIELD, "invalid", error.message())
+    }
+}
+
 impl From<TaskError> for ApiProblem {
     fn from(error: TaskError) -> Self {
         match error {
@@ -1054,6 +1068,18 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
             .into(),
         )
     }));
+    if preview.requests_withdrawn > 0 {
+        items.push(PreviewItem::Record(
+            [
+                ("kind".into(), serde_json::json!("withdrawn_requests")),
+                (
+                    "count".into(),
+                    serde_json::json!(preview.requests_withdrawn),
+                ),
+            ]
+            .into(),
+        ));
+    }
     items
 }
 
@@ -1085,3 +1111,31 @@ const GOAL_DECIDER_NOT_ALLOWED: ErrorCode = ErrorCode {
     title: "Decider not allowed",
     exit_code: 1,
 };
+
+impl From<lorebay_core::SuggestionError> for ApiProblem {
+    fn from(error: lorebay_core::SuggestionError) -> Self {
+        use lorebay_core::SuggestionError;
+        match error {
+            SuggestionError::Task(error) => error.into(),
+            SuggestionError::Access(error) => error.into(),
+            SuggestionError::Caller(error) => error.into(),
+            error @ SuggestionError::TooMany { retry_at, .. } => {
+                let mut problem = Problem::builder()
+                    .code(SUGGESTION_TOO_MANY)
+                    .detail(error.message())
+                    .build();
+                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
+                    "retry_at".into(),
+                    serde_json::json!(retry_at),
+                )])) {
+                    problem.members = members;
+                }
+                problem.into()
+            }
+            error @ SuggestionError::Unsupported => {
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
+            }
+            error => Self::internal(&error),
+        }
+    }
+}
