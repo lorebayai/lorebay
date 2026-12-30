@@ -39,6 +39,7 @@ export interface ListPagePagination {
 type BaseProps = Omit<PartProps<"section">, "title" | "children"> & {
   title: ReactNode;
   breadcrumb?: ReactNode;
+  display?: ReactNode;
   actions?: ReactNode;
 };
 
@@ -144,6 +145,7 @@ function GroupedPage({
   variant,
   title,
   breadcrumb,
+  display,
   actions,
   presets,
   filters,
@@ -160,6 +162,13 @@ function GroupedPage({
     loadingLabel,
     ...sectionProps
   } = stateAndProps;
+  const headerActions =
+    display != null || actions != null ? (
+      <>
+        {display}
+        {actions}
+      </>
+    ) : undefined;
   const childrenForPage = (
     <>
       {breadcrumb != null && (
@@ -169,7 +178,7 @@ function GroupedPage({
         <PageHeader
           variant="list"
           title={title}
-          actions={actions}
+          actions={headerActions}
           presets={state === "empty" ? undefined : presets}
         />
         {state !== "empty" &&
@@ -223,6 +232,7 @@ function TabbedPage({
   variant,
   title,
   breadcrumb,
+  display,
   actions,
   search,
   tabsLabel,
@@ -243,11 +253,12 @@ function TabbedPage({
       <div className={styles.body}>
         <header className={styles.tabbedHeader}>
           <h1 className={styles.title}>{title}</h1>
-          {(search != null || actions != null) && (
+          {(search != null || display != null || actions != null) && (
             <div className={styles.tabbedActions}>
               {search != null && (
                 <div className={styles.tabSearch}>{search}</div>
               )}
+              {display}
               {actions}
             </div>
           )}

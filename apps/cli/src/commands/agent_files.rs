@@ -111,11 +111,16 @@ async fn show_named(store: &Store, space: Option<&str>, file: &str) -> Result<Ou
 async fn restore_named(
     store: &Store,
     (space, file): (Option<&str>, &str),
-    version: i64,
+    version: Option<i64>,
 ) -> Result<Outcome> {
     let (space, file, link_version) = locate(store, space, file).await?;
-    records::merge_version(link_version, Some(version))?;
-    restore(&space, store, &file, version).await
+    let version = required_version(link_version, version)?;
+    restore(&space, &space.session.store, &file, version).await
+}
+
+fn required_version(link: Option<i64>, flag: Option<i64>) -> Result<i64> {
+    records::merge_version(link, flag)?
+        .ok_or_else(|| Failure::local(CLI_USAGE, "Pass --version <N>, or a file link with ?v=<N>."))
 }
 
 async fn compare(
@@ -524,9 +529,10 @@ async fn remove_command(
         ));
     }
     if let Credential::Agent(agent) = &space.session.sign_in.credential {
-        return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
+        return agent_shell::refuse_person_only(&space.session.store, agent, "file remove", None)
+            .await;
     }
-    remove(&space, store, &file, (yes, mode)).await
+    remove(&space, &space.session.store, &file, (yes, mode)).await
 }
 
 async fn remove(
@@ -789,7 +795,20 @@ async fn list(
     task: Option<String>,
     page: Page,
 ) -> Result<Outcome> {
-    let space = Space::required(store, input, FILE_GROUP).await?;
+    let (space, task) = match task {
+        Some(task) => {
+            let named = records::named(store, input, &task, RecordKind::Task).await?;
+            let (space, task) = Space::item(
+                &named.store,
+                named.space.as_deref(),
+                &named.item,
+                FILE_GROUP,
+            )
+            .await?;
+            (space, Some(task))
+        }
+        None => (Space::required(store, input, FILE_GROUP).await?, None),
+    };
     let mut command = format!("file list --space {}", space.argument());
     let mut query = Vec::new();
     if let Some(task) = task {
@@ -1349,11 +1368,11 @@ fn invalid_download() -> Failure {
 async fn delete(
     store: &Store,
     (space, file): (Option<&str>, &str),
-    (version, reason): (i64, String),
+    (version, reason): (Option<i64>, String),
     (mode, yes): (OutputMode, bool),
 ) -> Result<Outcome> {
     let (space, file, linked) = locate(store, space, file).await?;
-    records::merge_version(linked, Some(version))?;
+    let version = required_version(linked, version)?;
     let http = Http::new()?;
     if store.agent.is_some() {
         let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;

@@ -129,6 +129,7 @@ export function Agent({
   bareName = name,
   label = false,
   small = false,
+  tileSize,
   labelContent,
   suffix,
   harness,
@@ -138,6 +139,7 @@ export function Agent({
   bareName?: string;
   label?: boolean;
   small?: boolean;
+  tileSize?: "sm" | "md";
   labelContent?: ReactNode;
   suffix?: ReactNode;
   harness?: string;
@@ -153,6 +155,7 @@ export function Agent({
     <span className={css.identity}>
       <span
         className={css.agentTile}
+        data-tile-size={tileSize ?? (small ? "sm" : "md")}
         title={name}
         role={label ? undefined : "img"}
         aria-label={
@@ -168,7 +171,7 @@ export function Agent({
       >
         <Tile
           tone={tone}
-          size={small ? "sm" : "md"}
+          size={tileSize ?? (small ? "sm" : "md")}
           letter={(Array.from(bareName.trim())[0] ?? "?").toUpperCase()}
           aria-hidden="true"
         />

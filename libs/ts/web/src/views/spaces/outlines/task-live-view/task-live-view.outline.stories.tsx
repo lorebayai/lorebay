@@ -2,6 +2,7 @@ import { expect, userEvent, within } from "storybook/test";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { taskLiveSample } from "../../../../sample/task-live";
 import { TaskLiveStory } from "../../../../sample/task-live-story";
 
 const meta = {
@@ -24,12 +25,48 @@ export const OutlinePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+const quietScene = {
+  ...taskLiveSample("outline"),
+  status: "Quiet" as const,
+  quietWords: "Quiet for 20 minutes",
+};
+
+export const OutlineQuiet: Story = {
+  name: "Task live view outline quiet",
+  args: {
+    state: "outline",
+    scene: quietScene,
+    askSponsor: {
+      label: "Ask Elena Ortiz",
+      onClick: () => undefined,
+    },
+  },
+};
+
+export const OutlineQuietPhone: Story = {
+  name: "Task live view outline quiet on a phone",
+  args: {
+    state: "outline",
+    phone: true,
+    scene: quietScene,
+    askSponsor: {
+      label: "Ask Elena Ortiz",
+      onClick: () => undefined,
+    },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const OutlineChapterMenuPhone: Story = {
   name: "Task live view chapter menu on a phone",
   args: { state: "outline", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
+    const nowTrigger =
+      canvasElement.querySelector<HTMLElement>("[data-story-now]");
+    await expect(nowTrigger).not.toBeNull();
+    if (nowTrigger) await userEvent.click(nowTrigger);
     const allRecords = await page.findByRole("button", {
       name: "All records",
     });
@@ -48,14 +85,16 @@ export const OutlineObjectMenuPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const filesToggle = await page.findByRole("button", {
-      name: /^Latest files/u,
+    const menu = await page.findByRole("button", {
+      name: "Live view options",
     });
-    await userEvent.click(filesToggle);
-    const region = await page.findByRole("region", {
-      name: /^Latest files/iu,
+    await userEvent.click(menu);
+    const filesAction = await page.findByRole("button", {
+      name: /^Files$/u,
     });
-    const openFile = await within(region).findByRole("button", {
+    await userEvent.click(filesAction);
+    const dialog = await page.findByRole("dialog");
+    const openFile = await within(dialog).findByRole("button", {
       name: /Crew FAQ/u,
     });
     await userEvent.click(openFile);

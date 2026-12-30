@@ -247,7 +247,7 @@
 
 .held {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--request-row-held-gap-size);
   min-inline-size: 0;
   color: var(--color-on-surface-muted);
@@ -260,6 +260,9 @@
 
 .heldText {
   min-inline-size: 0;
+  max-block-size: min(28dvh, 10rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
 

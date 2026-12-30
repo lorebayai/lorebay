@@ -622,12 +622,59 @@ export function PinnedList({
   );
 }
 
+export type PinMenuItemsProps = Pick<
+  RecordPinControls,
+  "targets" | "onTargetChange"
+> & {
+  origin: RefObject<HTMLButtonElement | null>;
+};
+
+export function PinMenuItems({
+  targets,
+  onTargetChange,
+  origin,
+}: PinMenuItemsProps) {
+  const t = useTranslations();
+  const changeTarget = useTargetChange(onTargetChange, origin);
+  if (!targets.length) return null;
+  return (
+    <MenuGroup>
+      <MenuGroupLabel>{t("ui.shared.pinMoreSheet.pin")}</MenuGroupLabel>
+      {targets.map((target) => (
+        <MenuCheckboxItem
+          key={target.id}
+          value={target.id}
+          checked={target.pinned}
+          disabled={target.disabled}
+          onCheckedChange={(checked) => {
+            changeTarget(target, checked);
+          }}
+        >
+          <span className={styles.targetText}>
+            {targetActionRich(t, target)}
+            {target.pinned && target.pinnedBy && (
+              <small className={styles.pinnedBy}>
+                {t.rich("ui.shared.pinButton.pinnedBy", {
+                  name: target.pinnedBy,
+                  v: bdi,
+                })}
+              </small>
+            )}
+          </span>
+          <MenuItemIndicator />
+        </MenuCheckboxItem>
+      ))}
+    </MenuGroup>
+  );
+}
+
 export type PinMoreSheetProps = RecordPinControls &
   Pick<PhoneSheetProps, "open" | "defaultOpen" | "onOpenChange"> & {
     className?: string;
     children?: (trigger: ReactNode) => ReactNode;
     trigger?: ReactElement;
     actions?: ReactNode;
+    actionsFirst?: boolean;
     onCopyLink?: () => void;
     onArchive?: () => void;
   };
@@ -640,6 +687,7 @@ export function PinMoreSheet({
   className,
   trigger: triggerElement,
   actions,
+  actionsFirst = false,
   onCopyLink,
   onArchive,
   ...openProps
@@ -660,6 +708,64 @@ export function PinMoreSheet({
     />
   );
 
+  const pinGroup = (
+    <div role="group" aria-labelledby={id} className={styles.sheetGroup}>
+      <span id={id} className={styles.sheetLabel}>
+        {t("ui.shared.pinMoreSheet.pin")}
+      </span>
+      {targets.map((target) => (
+        <PhoneSheetAction
+          key={target.id}
+          icon={Pin}
+          disabled={target.disabled}
+          onClick={() => {
+            changeTarget(target, !target.pinned);
+          }}
+        >
+          <span className={styles.targetText}>
+            {targetActionRich(t, target)}
+            {target.pinned && target.pinnedBy && (
+              <small className={styles.pinnedBy}>
+                {t.rich("ui.shared.pinButton.pinnedBy", {
+                  name: target.pinnedBy,
+                  v: bdi,
+                })}
+              </small>
+            )}
+          </span>
+          {target.pinned && <Icon icon={Check} className={styles.check} />}
+        </PhoneSheetAction>
+      ))}
+    </div>
+  );
+  const actionList =
+    actions === undefined ? (
+      <>
+        <PhoneSheetAction
+          icon={Copy}
+          onClick={(event) => {
+            if (onCopyLink) onCopyLink();
+            else event.preventDefault();
+          }}
+        >
+          {t("ui.shared.pinMoreSheet.copyLink")}
+        </PhoneSheetAction>
+        <hr />
+        <PhoneSheetAction
+          icon={Archive}
+          onClick={(event) => {
+            if (onArchive) onArchive();
+            else event.preventDefault();
+          }}
+        >
+          {t("ui.shared.pinMoreSheet.archive")}
+        </PhoneSheetAction>
+      </>
+    ) : (
+      actions
+    );
+  const hasActions = actions === undefined || Boolean(actions);
+
   return (
     <PhoneSheet {...openProps}>
       {children ? children(trigger) : trigger}
@@ -674,59 +780,18 @@ export function PinMoreSheet({
         initialFocus="content"
         finalFocus={() => triggerButton.current}
       >
-        <div role="group" aria-labelledby={id} className={styles.sheetGroup}>
-          <span id={id} className={styles.sheetLabel}>
-            {t("ui.shared.pinMoreSheet.pin")}
-          </span>
-          {targets.map((target) => (
-            <PhoneSheetAction
-              key={target.id}
-              icon={Pin}
-              disabled={target.disabled}
-              onClick={() => {
-                changeTarget(target, !target.pinned);
-              }}
-            >
-              <span className={styles.targetText}>
-                {targetActionRich(t, target)}
-                {target.pinned && target.pinnedBy && (
-                  <small className={styles.pinnedBy}>
-                    {t.rich("ui.shared.pinButton.pinnedBy", {
-                      name: target.pinnedBy,
-                      v: bdi,
-                    })}
-                  </small>
-                )}
-              </span>
-              {target.pinned && <Icon icon={Check} className={styles.check} />}
-            </PhoneSheetAction>
-          ))}
-        </div>
-        {(actions === undefined || Boolean(actions)) && <hr />}
-        {actions === undefined ? (
+        {actionsFirst ? (
           <>
-            <PhoneSheetAction
-              icon={Copy}
-              onClick={(event) => {
-                if (onCopyLink) onCopyLink();
-                else event.preventDefault();
-              }}
-            >
-              {t("ui.shared.pinMoreSheet.copyLink")}
-            </PhoneSheetAction>
-            <hr />
-            <PhoneSheetAction
-              icon={Archive}
-              onClick={(event) => {
-                if (onArchive) onArchive();
-                else event.preventDefault();
-              }}
-            >
-              {t("ui.shared.pinMoreSheet.archive")}
-            </PhoneSheetAction>
+            {hasActions && actionList}
+            {hasActions && <hr />}
+            {pinGroup}
           </>
         ) : (
-          actions
+          <>
+            {pinGroup}
+            {hasActions && <hr />}
+            {actionList}
+          </>
         )}
       </PhoneSheetContent>
     </PhoneSheet>

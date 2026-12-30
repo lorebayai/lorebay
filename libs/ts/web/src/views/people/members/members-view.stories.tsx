@@ -159,17 +159,32 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/Priya Nair loses access to Rowanfield/u),
-    ).toBeVisible();
-    await context.userEvent.click(
-      dialog.getByRole("button", { name: "See what changes" }),
-    );
-    await expect(
-      dialog.getByText("You become the owner of 1 private space", {
+      dialog.getByText(/Priya Nair loses access to Rowanfield/u, {
         normalizer: visibleText,
       }),
     ).toBeVisible();
-    await context.userEvent.click(dialog.getByRole("button", { name: "Back" }));
+    await expect(dialog.getByText("Customer research")).toBeVisible();
+    await expect(
+      dialog.getByText("Elena Ortiz (can read it now)", {
+        normalizer: visibleText,
+      }),
+    ).toBeVisible();
+    await expect(dialog.getByText("1 private space")).toBeVisible();
+    await expect(
+      dialog.getByText(/1 request is withdrawn\./u, {
+        normalizer: visibleText,
+      }),
+    ).toBeVisible();
+    await context.userEvent.click(
+      dialog.getByRole("button", { name: /^Show \d+ more$/u }),
+    );
+    const firstNew = dialog
+      .getByText("1 request", { exact: true })
+      .closest("li");
+    await expect(firstNew).toBeVisible();
+    await expect(firstNew).toHaveFocus();
+    await expect(dialog.getByText("Also ends")).toBeVisible();
+    await expect(dialog.getByText("Planned tasks returned")).toBeVisible();
   },
 };
 
@@ -206,30 +221,36 @@ export const RemoveMember: Story = {
   args: { addressedUsername: "priya" },
   play: async (context) => {
     const dialog = await openRemoval(context);
+    for (const part of [
+      /Priya Nair loses access to Rowanfield now/u,
+      /Quill stops and 1 task is canceled\./u,
+      /1 request is withdrawn\./u,
+    ]) {
+      await expect(
+        dialog.getByText(part, { normalizer: visibleText }),
+      ).toBeVisible();
+    }
+    await expect(dialog.getByText("Customer research")).toBeVisible();
     await expect(
-      dialog.getByText("Priya Nair loses access to Rowanfield.", {
+      dialog.getByText("Elena Ortiz (can read it now)", {
         normalizer: visibleText,
       }),
     ).toBeVisible();
-    for (const effect of [
-      "Quill",
-      "1 goal loses its agent",
-      "1 task canceled",
-      "1 planned task returned to Planned",
-      "1 task request withdrawn",
-      "1 goal · Launch FAQ",
-      "1 request · Crew copy review",
-      "You become the owner of Crew launch and Ops & support",
-      "Elena Ortiz becomes the owner of Customer research",
-    ]) {
-      await expect(
-        dialog.getByText(effect, { normalizer: visibleText }),
-      ).toBeVisible();
-    }
-    await expect(
-      dialog.getAllByText("Jordan Ellis", { exact: true }),
-    ).toHaveLength(2);
+    await expect(dialog.getByText("Launch FAQ")).toBeVisible();
+    await expect(dialog.getByText("1 private space")).toBeVisible();
     await expect(dialog.queryByText("Alex Novak", { exact: true })).toBeNull();
+    await context.userEvent.click(
+      dialog.getByRole("button", { name: /^Show \d+ more$/u }),
+    );
+    const firstNew = dialog
+      .getByText("1 request", { exact: true })
+      .closest("li");
+    await expect(firstNew).toBeVisible();
+    await expect(firstNew).toHaveFocus();
+    await expect(dialog.getByText("1 private goal")).toBeVisible();
+    await expect(dialog.getByText("Also ends")).toBeVisible();
+    await expect(dialog.getByText("Planned tasks returned")).toBeVisible();
+    await expect(dialog.getByText("Goals losing their agent")).toBeVisible();
   },
 };
 
@@ -245,13 +266,14 @@ export const RemoveMemberNoWork: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(
-        "Dana Brooks loses access to Rowanfield, and their work stays as a former member’s.",
-        { normalizer: visibleText },
-      ),
+      dialog.getByText("Dana Brooks loses access to Rowanfield now.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await expect(dialog.queryByText("What stops")).toBeNull();
     await expect(dialog.queryByText("Who takes over")).toBeNull();
+    await expect(dialog.queryByText("Passes on")).toBeNull();
+    await expect(dialog.queryByText("Also ends")).toBeNull();
   },
 };
 

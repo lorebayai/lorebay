@@ -137,7 +137,7 @@ async fn ask(
             return Err(bound_elsewhere());
         }
         let current = preview(&http, session, &path).await?;
-        if current == reviewed {
+        if preview_signature(&current) == preview_signature(&reviewed) {
             return Ok((labels, current));
         }
         reviewed = current;
@@ -401,6 +401,8 @@ fn describe(item: &Value) -> Option<String> {
         }
         Some("requests") => passing(item, count, &space),
         Some("private_requests") => private_requests(item, count),
+        Some("goal") => passing_goal(item, &space),
+        Some("private_goals") => private_goals(item),
         Some("private_space_owners") => return private_owner_lines(item),
         Some("credentials") => {
             format!(
@@ -462,6 +464,82 @@ fn private_requests(item: &Value, count: u64) -> String {
         parts.push(format!("{unassigned} left unassigned"));
     }
     parts.join(" · ")
+}
+
+fn passing_goal(item: &Value, space: &str) -> String {
+    let title = output::safe(item["title"].as_str().unwrap_or_default());
+    let recipient = output::safe(item["recipient"]["name"].as_str().unwrap_or_default());
+    let username = item["recipient"]["username"]
+        .as_str()
+        .filter(|name| !name.is_empty());
+    let person = match username {
+        Some(handle) => format!("{recipient} (@{})", output::safe(handle)),
+        None => recipient,
+    };
+    format!("Goal {title} in {space} passes to {person}")
+}
+
+fn private_goals(item: &Value) -> String {
+    let goals = number(item, "goals");
+    let spaces = many(number(item, "spaces"), "private space");
+    let verb = if goals == 1 { "passes" } else { "pass" };
+    format!(
+        "{} in {spaces} {verb} to each space's Owner",
+        many(goals, "goal")
+    )
+}
+
+fn preview_signature(preview: &Value) -> Vec<Value> {
+    let mut keys: Vec<Value> = items(preview).map(item_signature).collect();
+    keys.sort_by_key(Value::to_string);
+    keys
+}
+
+fn item_signature(item: &Value) -> Value {
+    match item["kind"].as_str() {
+        Some("goal") => json!([
+            "goal",
+            item["space_id"],
+            item["goal_id"],
+            item["recipient"]["id"],
+        ]),
+        Some("private_goals") => json!(["private_goals", item["goals"], item["spaces"]]),
+        Some("requests") => json!([
+            "requests",
+            item["space_id"],
+            item["recipient"]["id"],
+            item["count"],
+        ]),
+        Some("space_owners") => {
+            let mut owners: Vec<&str> = items(&item["owners"])
+                .filter_map(|owner| owner["id"].as_str())
+                .collect();
+            owners.sort_unstable();
+            let mut gaining: Vec<&str> = items(&item["gaining_owner_ids"])
+                .filter_map(Value::as_str)
+                .collect();
+            gaining.sort_unstable();
+            json!([
+                "space_owners",
+                item["space_id"],
+                item["private"],
+                owners,
+                gaining,
+            ])
+        }
+        Some("agent") => json!([
+            "agent",
+            item["agent_id"],
+            item["tasks_canceled"],
+            item["planned_tasks_returned"],
+            item["requests_withdrawn"],
+            item["goals_released"],
+        ]),
+        Some("withdrawn_requests") => {
+            json!(["withdrawn_requests", item["space_id"], item["count"]])
+        }
+        _ => item.clone(),
+    }
 }
 
 fn number(item: &Value, field: &str) -> u64 {

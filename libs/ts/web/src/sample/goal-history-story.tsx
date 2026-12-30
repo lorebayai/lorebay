@@ -234,6 +234,7 @@ function GoalHistoryScenario({
         spaceId={available ? activeSpace?.id : undefined}
         section={available ? "goals" : undefined}
         spacePageLayout={available}
+        phonePage={phone ? "full" : undefined}
         breadcrumb={
           available
             ? {

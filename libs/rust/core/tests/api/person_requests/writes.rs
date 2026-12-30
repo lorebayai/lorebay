@@ -1,3 +1,4 @@
+use crate::goals;
 use chrono::{TimeDelta, Timelike, Utc};
 use lorebay_core::{
     AgentIdentity, ApprovePersonRequestOutcome, AskQuestion, Caller, CancelTaskInput, CreatedTask,
@@ -22,6 +23,7 @@ use lorebay_core::{
     remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
+use lorebay_core::{PrivateGoalsPreview, set_goal};
 use lorebay_http::PageSizes;
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -1201,6 +1203,7 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
     let closed = create_space_as_owner(state, &bob, NewSpace::new("Kitchen".into(), None)?).await?;
     add_space_member(state, &bob, &closed.id, "carol", SpaceRole::Admin).await?;
     let viewer_id = viewer.person_id();
+    add_space_member(state, &bob, &open.id, viewer_id, SpaceRole::Contributor).await?;
     add_space_member(state, &bob, &closed.id, viewer_id, SpaceRole::Viewer).await?;
     remove_space_member(
         state,
@@ -1210,21 +1213,21 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
         RemovalConfirmation::Confirmed,
     )
     .await?;
-    let cap = SpaceRoleCapInput::new(Some(SpaceRole::Admin), "Team policy")?;
-    state
-        .run_write(async |write| {
-            change_space_role_cap(
-                write,
-                &dave.tenant_id,
-                TenantKind::Org,
-                &dave.person_id,
-                cap,
-                true,
-            )
-            .await
-        })
+    cap_member_role(state, &dave, SpaceRole::Admin).await?;
+    // Visible goal with no pending requests, plus a hidden goal in a private space.
+    let visible_goal = state
+        .run_write(async |w| set_goal(w, &bob, &open.id, goals::input()).await)
         .await?;
-    assert_departure_owner_preview(fixture, &bob, (&open.id, &carol)).await?;
+    state
+        .run_write(async |w| set_goal(w, &bob, &private.id, goals::input()).await)
+        .await?;
+    assert_departure_owner_preview(
+        fixture,
+        &bob,
+        (&open.id, &carol),
+        &visible_goal.id.to_string(),
+    )
+    .await?;
     state
         .run_write(async |write| remove_person(write, &bob.tenant_id, &bob.person_id).await)
         .await?;
@@ -1238,6 +1241,28 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
         ],
     )
     .await
+}
+
+async fn cap_member_role(
+    state: &LibraryState,
+    person: &Caller,
+    role: SpaceRole,
+) -> anyhow::Result<()> {
+    let cap = SpaceRoleCapInput::new(Some(role), "Team policy")?;
+    state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &person.tenant_id,
+                TenantKind::Org,
+                &person.person_id,
+                cap,
+                true,
+            )
+            .await
+        })
+        .await?;
+    Ok(())
 }
 
 async fn add_withdrawn_offer_space(
@@ -1302,6 +1327,7 @@ async fn assert_departure_owner_preview(
     fixture: &Fixture,
     departing: &Caller,
     (space_id, owner): (&str, &Caller),
+    visible_goal_id: &str,
 ) -> anyhow::Result<()> {
     let visible_offer_space =
         add_withdrawn_offer_space(&fixture.state, &fixture.person, "Shared work", departing)
@@ -1321,6 +1347,19 @@ async fn assert_departure_owner_preview(
     );
     assert_eq!(named.owners.len(), 1);
     assert_eq!(named.owners[0].id, owner.person_id);
+    assert!(!named.private);
+    assert!(!named.gains_access);
+    assert!(named.gaining_owner_ids.is_empty());
+    assert_eq!(preview.passing_goals.len(), 1);
+    assert_eq!(preview.passing_goals[0].goal_id, visible_goal_id);
+    assert_eq!(preview.passing_goals[0].recipient.id, owner.person_id);
+    assert_eq!(
+        preview.private_goals,
+        Some(PrivateGoalsPreview {
+            goals: 1,
+            spaces: 1,
+        })
+    );
     let hidden = preview.private_space_owners.unwrap();
     assert_eq!((hidden.spaces, hidden.yours), (2, 1));
     assert!(preview.private_requests.is_none());
