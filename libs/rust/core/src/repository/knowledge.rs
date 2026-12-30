@@ -137,7 +137,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
-    pub async fn live_in_spaces_by_ids(
+    pub async fn published_in_spaces_by_ids(
         &self,
         tenant_id: Uuid,
         space_ids: &[Uuid],
@@ -156,7 +156,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
                         .filter(Column::TenantId.eq(tenant_id))
                         .filter(Column::SpaceId.is_in(space_chunk.iter().copied()))
                         .filter(Column::Id.is_in(id_chunk.iter().copied()))
-                        .filter(Column::DeletedAt.is_null())
+                        .filter(Column::LatestVersion.is_not_null())
                         .all(self.connection)
                         .await?,
                 );

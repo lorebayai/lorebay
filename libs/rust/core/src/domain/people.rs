@@ -302,8 +302,8 @@ impl RoleChange {
     }
 }
 
-/// The product supplies a stable person ID; re-adding a removed person restores only their record.
-/// A returning person keeps their name and takes the given username.
+/// The product supplies a stable person ID; re-adding a removed person restores only their record, resets `created_at` and clears `left`.
+/// A returning person keeps their name and takes the given username; removal keeps historical names.
 pub async fn add_person(
     write: &mut Write<'_>,
     tenant: &str,

@@ -23,6 +23,10 @@ work-end-control-target-gone = [qaa] The target no longer exists.
 request-withdrawn-task-claimed = [qaa] { $task } was claimed by { $agent }
 request-withdrawn-task-deleted = [qaa] the task was deleted
 request-withdrawn-not-me = [qaa] taken back by { $name } (Not me)
+export-request-withdrawn-by = [qaa] Withdrawn by { $name } at { $at }.
+export-request-withdrawn-at = [qaa] Withdrawn at { $at }.
+export-request-closed-at = [qaa] Closed at { $at }.
+export-request-reason = [qaa] Reason: { $reason }
 request-withdrawn-offered-again = [qaa] { $task } was offered again
 request-withdrawn-offerer-is-next-owner = [qaa] it would have passed back to { $name }, who offered it
 
