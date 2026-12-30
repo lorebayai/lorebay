@@ -1606,7 +1606,10 @@ fn effect_values(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<Approva
             ("Withdrawn", agent.withdrawn_requests),
         ] {
             for key in keys {
-                effects.push_str(&format!("\n{label}: {} {}", key.key, key.title));
+                effects.push_str(&format!("\n{label}: {}", key.key));
+                if !key.title.is_empty() {
+                    effects.push_str(&format!(" {}", key.title));
+                }
             }
         }
         value(format!("Agent {}{agent_verb}", agent.agent_name), effects)

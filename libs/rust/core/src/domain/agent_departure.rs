@@ -288,8 +288,11 @@ pub async fn agent_departure_approval_values(
                     message!(
                         messages,
                         "request-agent-departure-key",
-                        key = MessageValue::Text(key.key.clone()),
-                        title = MessageValue::Text(key.title.clone()),
+                        work = MessageValue::Text(if key.title.is_empty() {
+                            key.key.clone()
+                        } else {
+                            format!("{} {}", key.key, key.title)
+                        }),
                         space = MessageValue::Text(space.name.clone())
                     )
                     .english(),

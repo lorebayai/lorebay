@@ -269,7 +269,8 @@ fn print_agent_work(item: &Value) -> Result<()> {
         for work in item[field].as_array().into_iter().flatten() {
             let key = output::safe(work["key"].as_str().unwrap_or_default());
             let title = output::safe(work["title"].as_str().unwrap_or_default());
-            output::hint(&format!("  {label}: {key} {title}"))?;
+            let separator = if title.is_empty() { "" } else { " " };
+            output::hint(&format!("  {label}: {key}{separator}{title}"))?;
         }
     }
     Ok(())
