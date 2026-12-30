@@ -93,12 +93,15 @@ function WeekCounts({
     count > 99
       ? t("ui.homeOnlyWidgets.doneLately.overCap", { max: 99 })
       : format.number(count);
-  const goals = {
-    value: formatValue(goalsAchieved),
-    label: t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
-      count: goalsAchieved,
-    }),
-  };
+  const goals =
+    goalsAchieved !== undefined
+      ? {
+          value: formatValue(goalsAchieved),
+          label: t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
+            count: goalsAchieved,
+          }),
+        }
+      : undefined;
   const results = {
     value: formatValue(resultsAccepted),
     label: t("ui.homeOnlyWidgets.doneLately.resultsAccepted", {
@@ -108,13 +111,17 @@ function WeekCounts({
   return (
     <StatFigure
       className={styles.pair}
-      name={t("ui.homeOnlyWidgets.doneLately.weekCountsName", {
-        goalsCount: goalsAchieved,
-        resultsCount: resultsAccepted,
-      })}
+      name={
+        goalsAchieved !== undefined
+          ? t("ui.homeOnlyWidgets.doneLately.weekCountsName", {
+              goalsCount: goalsAchieved,
+              resultsCount: resultsAccepted,
+            })
+          : results.label
+      }
       variant="pair"
       comparison={t("ui.homeOnlyWidgets.doneLately.thisWeekSinceMonday")}
-      items={[goals, results]}
+      items={goals ? [goals, results] : [results]}
       data-muted={stale || undefined}
     />
   );
@@ -421,7 +428,7 @@ export function DoneLately(input: DoneLatelyProps) {
       }
     >
       {showBody &&
-        (totals.goalsAchieved > 0 || totals.resultsAccepted > 0 ? (
+        ((totals.goalsAchieved ?? 0) > 0 || totals.resultsAccepted > 0 ? (
           <div className={styles.body}>
             <WeekCounts {...totals} stale={stale} />
             {!compact && (
