@@ -90,6 +90,7 @@
 }
 .cantOpen {
   display: inline-flex;
+  min-inline-size: 0;
   align-items: flex-start;
   gap: var(--space-3xs);
   color: var(--color-danger);
@@ -99,6 +100,11 @@
 .cantOpen > svg {
   flex: none;
   margin-block-start: 0.15em;
+}
+
+.cantOpen > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .paper[data-draft] > :first-child {

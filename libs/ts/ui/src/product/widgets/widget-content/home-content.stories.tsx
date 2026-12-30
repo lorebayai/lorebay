@@ -201,6 +201,23 @@ export const LatestResultsFullList: Story = {
     </Surface>
   ),
 };
+export const LatestResultsPhone: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <Surface title="Latest results" phone>
+      <HomeLatestResults
+        {...shared}
+        size="M"
+        phone
+        data={{
+          latestResults,
+          today: storyLatestResultsInput.today,
+          historicalArrivals: storyLatestResultsInput.historicalArrivals,
+        }}
+      />
+    </Surface>
+  ),
+};
 export const ThisWeek: Story = {
   render: () => (
     <Surface title="This week">

@@ -24,7 +24,6 @@ import {
   FileText,
   FileX,
   Layers,
-  Link2Off,
   Mail,
   RotateCcw,
   Waypoints,
@@ -568,6 +567,7 @@ function Drafts({
                     }
                     size={size === undefined ? undefined : format.size(size)}
                     unscanned={unscanned}
+                    cantOpenNotice={cantOpenNotice}
                     href={href ?? url}
                     target={url ? "_blank" : undefined}
                     rel={url ? "noopener noreferrer" : undefined}
@@ -585,12 +585,6 @@ function Drafts({
                         : { kind: "pdf", draw: "doc", title: "", sub: "" }
                     }
                   />
-                  {cantOpenNotice && (
-                    <p className={css.draftCantOpen}>
-                      <Link2Off size={12} aria-hidden="true" />
-                      <span>{cantOpenNotice}</span>
-                    </p>
-                  )}
                 </li>
               );
             },

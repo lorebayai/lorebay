@@ -6,7 +6,7 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { ChevronRight, Download, Pin } from "lucide-react";
+import { ChevronRight, Download, Link2Off, Pin } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
@@ -36,6 +36,7 @@ export type FileTileProps = Omit<PartProps<"a">, "children"> & {
   /** The file's verdict when it differs from its result's verdict. */
   verdict?: Exclude<StatusState<"review">, "delivered">;
   unscanned?: boolean;
+  cantOpenNotice?: string;
   pinned?: { at: string; newer?: { version: string; href: string } };
   /** Wraps long names instead of clamping and middle-truncating them. */
   wrapName?: boolean;
@@ -136,6 +137,7 @@ export function FileTile({
   plain,
   verdict,
   unscanned,
+  cantOpenNotice,
   pinned,
   wrapName = false,
   onDownload,
@@ -154,6 +156,12 @@ export function FileTile({
       </span>
     ) : null;
   const scanNotice = unscanned && !preparing ? <ScanNotice /> : null;
+  const cantOpen = cantOpenNotice ? (
+    <span className={styles.cantOpen}>
+      <Link2Off size={12} aria-hidden="true" />
+      <span>{cantOpenNotice}</span>
+    </span>
+  ) : null;
   const summary = [
     pinned ? undefined : version,
     preparing ? undefined : size,
@@ -208,6 +216,7 @@ export function FileTile({
                       )}
                       {status}
                       {scanNotice}
+                      {cantOpen}
                     </>
                   ) : (
                     (status || summary) && (
@@ -279,6 +288,7 @@ export function FileTile({
         </Button>
       )}
       {!row && scanNotice}
+      {!row && cantOpen}
     </div>
   );
 }
