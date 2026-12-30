@@ -199,13 +199,11 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
         tenant: Uuid,
         space: Uuid,
         task: Uuid,
-        recipient: Uuid,
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.eq(space))
             .filter(Column::TaskId.eq(task))
-            .filter(Column::RecipientAgentId.eq(recipient))
             .filter(Column::PickedUpAt.is_not_null())
             .filter(Column::WithdrawnAt.is_null())
             .filter(Column::AddressedAt.is_null())

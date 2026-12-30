@@ -1130,7 +1130,7 @@ fn withdraw_suggestion() -> (ToolName, Tool) {
 fn address_suggestion() -> (ToolName, Tool) {
     tool(
         ToolName::AddressSuggestion,
-        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Recipient agent only. Returns outcome done and the suggestion with its Addressed receipt.",
+        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt.",
         json!({"suggestion_id":{"type":"string","format":"uuid"},"by":{"type":"string","format":"uuid"}}),
         &["suggestion_id", "by"],
         false,
@@ -1141,7 +1141,7 @@ fn decline_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::DeclineSuggestion,
         format!(
-            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Recipient agent only. Returns outcome done and the suggestion with its Declined receipt.",
+            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt.",
             texts.reason
         ),
         json!({"suggestion_id":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason}}),

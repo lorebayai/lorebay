@@ -287,6 +287,7 @@ core-suggestions-unsupported = Suggestions aren't available on this server.
 core-suggestion-not-found = Suggestion not found
 core-suggestion-already-picked-up = { $suggestion } was picked up at { $at }, so it can't be withdrawn.
 core-suggestion-not-recipient = { $suggestion } went to { $agent }.
+core-suggestion-not-recipient-holder = { $suggestion } is on { $task }, held by { $agent }.
 core-suggestion-state-invalid = { $suggestion } can't be answered in its current state.
 core-suggestion-state-invalid-unpicked = { $suggestion } hasn't been picked up yet.
 core-suggestion-state-invalid-withdrawn = { $suggestion } was withdrawn.

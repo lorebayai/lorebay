@@ -332,7 +332,7 @@ pub async fn address_suggestion(
         .begin_operation(caller, WriteOperation::AddressSuggestion, target.into())
         .await??;
     let (row, task) = open_suggestion_for_write(write, caller, target).await?;
-    require_suggestion_recipient(write.transaction(), caller, &row).await?;
+    require_suggestion_recipient(write.transaction(), caller, &task, &row).await?;
     if !can_answer_row(&row) {
         return Err(state_error_for_row(&row));
     }
@@ -369,7 +369,7 @@ pub async fn decline_suggestion(
         .begin_operation(caller, WriteOperation::DeclineSuggestion, target.into())
         .await??;
     let (row, task) = open_suggestion_for_write(write, caller, target).await?;
-    require_suggestion_recipient(write.transaction(), caller, &row).await?;
+    require_suggestion_recipient(write.transaction(), caller, &task, &row).await?;
     let (reason, removed) =
         decline_reason_words(input.reason, write.state().settings().core.texts.reason)?;
     if !can_answer_row(&row) {
@@ -459,31 +459,47 @@ fn require_suggestion_author(
 async fn require_suggestion_recipient(
     tx: &DatabaseTransaction,
     caller: &Caller,
+    task: &space_task::Model,
     row: &suggestion::Model,
 ) -> Result<(), SuggestionError> {
-    if caller.is_agent() && caller.agent_id() == row.recipient_agent_id {
+    let owner_agent = task.holder.or(task.agent_id).or(row.recipient_agent_id);
+    if caller.is_agent() && caller.agent_id() == owner_agent {
         return Ok(());
     }
-    if caller.is_agent() && row.recipient_agent_id.is_none() {
+    if caller.is_agent() && owner_agent.is_none() {
         return Err(SuggestionError::StateInvalid(message!(
             messages,
             "core-suggestion-state-invalid-unpicked",
             suggestion = Value::Text(format_key(KeyKind::Suggestion, row.number))
         )));
     }
-    let agent = match row.recipient_agent_id {
+    let takeover_holder = task.holder.filter(|id| Some(*id) != row.recipient_agent_id);
+    let lookup_id = takeover_holder.or(owner_agent);
+    let agent = match lookup_id {
         Some(id) => agent_names_for_caller(tx, from_ref(&row.space_id), caller)
             .await?
             .remove(&id)
             .unwrap_or_else(|| message!(messages, "core-suggestion-default-agent").english()),
         None => message!(messages, "core-suggestion-default-agent").english(),
     };
-    Err(SuggestionError::NotRecipient(message!(
-        messages,
-        "core-suggestion-not-recipient",
-        suggestion = Value::Text(format_key(KeyKind::Suggestion, row.number)),
-        agent = Value::Text(agent)
-    )))
+    let suggestion = Value::Text(format_key(KeyKind::Suggestion, row.number));
+    let detail = if takeover_holder.is_some() {
+        message!(
+            messages,
+            "core-suggestion-not-recipient-holder",
+            suggestion = suggestion,
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+            agent = Value::Text(agent)
+        )
+    } else {
+        message!(
+            messages,
+            "core-suggestion-not-recipient",
+            suggestion = suggestion,
+            agent = Value::Text(agent)
+        )
+    };
+    Err(SuggestionError::NotRecipient(detail))
 }
 
 async fn load_suggestion_for_caller(
@@ -692,13 +708,13 @@ pub(super) async fn next_unanswered_suggestion(
     if !state.settings().released.contains(SUGGESTIONS_SURFACE) {
         return Ok(None);
     }
-    let Some(agent_id) = caller.agent_id() else {
+    if caller.agent_id().is_none() {
         return Ok(None);
-    };
+    }
     let Some(row) = MemberSuggestionRepository::builder()
         .connection(tx)
         .build()
-        .oldest_unanswered_for_task(task.tenant_id, task.space_id, task.id, agent_id)
+        .oldest_unanswered_for_task(task.tenant_id, task.space_id, task.id)
         .await?
     else {
         return Ok(None);

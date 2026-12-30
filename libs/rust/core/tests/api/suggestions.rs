@@ -1423,6 +1423,7 @@ async fn assert_shared_decline_concealed(
     );
 }
 
+#[tokio::test]
 async fn withdraw_suggestion_refuses_shared_and_unattended_relays() {
     databases(async |f| {
         f.space().await;
@@ -1464,7 +1465,7 @@ async fn withdraw_suggestion_refuses_shared_and_unattended_relays() {
 }
 
 #[tokio::test]
-async fn checkpoint_next_skips_suggestions_picked_up_by_previous_agent_after_takeover() {
+async fn takeover_holder_sees_checkpoint_next_and_answers_prior_suggestions() {
     databases(async |f| {
         f.space().await;
         let clock = Arc::new(StepClock::at(SystemTime::now()));
@@ -1481,8 +1482,9 @@ async fn checkpoint_next_skips_suggestions_picked_up_by_previous_agent_after_tak
         lorebay_core::record_agent_call(&state, &f.agent)
             .await
             .unwrap();
-        let task = new_task(&state, &f.agent, "Takeover next check").await;
-        let s1 = send(&state, &f.person, &task, "First agent suggestion").await;
+        let task = new_task(&state, &f.agent, "Takeover answer check").await;
+        let s1 = send(&state, &f.person, &task, "First prior suggestion").await;
+        let s2 = send(&state, &f.person, &task, "Second prior suggestion").await;
         deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
 
         let other_agent = f.agent_named(&f.person, "Second agent").await;
@@ -1495,22 +1497,100 @@ async fn checkpoint_next_skips_suggestions_picked_up_by_previous_agent_after_tak
             .await
             .unwrap();
 
-        let cp_before = append(&state, &other_agent, &task, "Before second suggestion").await;
-        assert!(cp_before.next.is_none(), "{:?}", cp_before.next);
-
-        let s2 = send(&state, &f.person, &task, "Second agent suggestion").await;
-        deliver_ordinary_arrivals(&state, &other_agent)
-            .await
-            .unwrap();
-        let cp_after = append(&state, &other_agent, &task, "After second suggestion").await;
-        assert!(
-            cp_after
-                .next
-                .as_deref()
-                .is_some_and(|next| next.contains(&s2.key) && !next.contains(&s1.key)),
-            "{:?}",
-            cp_after.next
-        );
+        assert_takeover_holder_answers(&state, &f.agent, &other_agent, &task, (&s1, &s2)).await;
     })
     .await;
+}
+
+async fn assert_takeover_holder_answers(
+    state: &LibraryState,
+    previous_agent: &Caller,
+    holder_agent: &Caller,
+    task: &CreatedTask,
+    (s1, s2): (&Suggestion, &Suggestion),
+) {
+    let cp = append(state, holder_agent, task, "Took over with picked-up work").await;
+    assert!(
+        cp.next
+            .as_deref()
+            .is_some_and(|next| next.contains(&s1.key) && next.contains(&s1.id)),
+        "{:?}",
+        cp.next
+    );
+    let displaced = state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                previous_agent,
+                suggestion_target(&s1.id),
+                AddressSuggestionInput::builder()
+                    .by(cp.checkpoint.id.clone())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(displaced.code(), "suggestion.not_recipient");
+
+    let addressed = state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                holder_agent,
+                suggestion_target(&s1.id),
+                AddressSuggestionInput::builder()
+                    .by(cp.checkpoint.id)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .expect_full()
+        .clone();
+    assert_eq!(addressed.receipts.last().unwrap().kind, "addressed");
+    assert_takeover_holder_declines_second(state, holder_agent, task, s2).await;
+}
+
+async fn assert_takeover_holder_declines_second(
+    state: &LibraryState,
+    holder_agent: &Caller,
+    task: &CreatedTask,
+    s2: &Suggestion,
+) {
+    let cp_mid = append(
+        state,
+        holder_agent,
+        task,
+        "Addressed first prior suggestion",
+    )
+    .await;
+    assert!(
+        cp_mid
+            .next
+            .as_deref()
+            .is_some_and(|next| next.contains(&s2.key)),
+        "{:?}",
+        cp_mid.next
+    );
+    let declined = state
+        .run_write(async |write| {
+            decline_suggestion(
+                write,
+                holder_agent,
+                suggestion_target(&s2.id),
+                DeclineSuggestionInput::builder()
+                    .reason("Handled in the takeover plan")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .expect_full()
+        .clone();
+    assert_eq!(declined.receipts.last().unwrap().kind, "declined");
+    let cp_done = append(state, holder_agent, task, "All prior suggestions handled").await;
+    assert!(cp_done.next.is_none(), "{:?}", cp_done.next);
 }
