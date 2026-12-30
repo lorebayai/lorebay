@@ -2354,14 +2354,8 @@ async fn decide_locked(
         validate_host_parts(write, &row, operation, &input)?;
         check_held(caller, &row, hold.as_ref(), &input)?;
         check_version(write, &row, input.version).await?;
-        Box::pin(act(
-            write,
-            caller,
-            &mut row,
-            (operation, now),
-            (input, hold, relay),
-        ))
-        .await?;
+        let decision = (input, hold, relay);
+        Box::pin(act(write, caller, &mut row, (operation, now), decision)).await?;
     } else {
         write.finish_without_record();
     }

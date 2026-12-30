@@ -11,11 +11,10 @@ use lorebay_core::{
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn,
     RelayVendor, RequestAnswer, SpaceHoldScope, SpaceRole, TextSettings, VersionedKnowledgeTarget,
     WaitingRequestFilters, add_space_member, answer_request, answer_request_in_form,
-    answer_request_in_namespace, approve_person_request, change_space_hold, create_task,
-    delete_knowledge_entry, get_goal, list_agent_waiting_requests, list_person_requests,
-    not_me_knowledge, not_me_request, read_decisions_in, read_events, read_form_offer,
-    read_not_me_states, read_person_request, reject_person_request, set_goal,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    answer_request_in_namespace, change_space_hold, create_task, delete_knowledge_entry, get_goal,
+    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
+    read_decisions_in, read_events, read_form_offer, read_not_me_states, read_person_request,
+    reject_person_request, set_goal, submit_person_request, withdraw_person_request,
 };
 use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
@@ -31,8 +30,8 @@ use crate::task_claims::StepClock;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target, title,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, title, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::{questions, writes};
 use crate::knowledge::create;
