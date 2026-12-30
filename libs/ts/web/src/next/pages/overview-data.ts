@@ -265,7 +265,9 @@ async function readTasks(context: OverviewContext) {
   const failedCount =
     failed.groups?.find(({ group }) => group === "needs_a_look")?.count ??
     failed.items.length;
-  const failedRecords = failed.items.flatMap((task) => atWork(task, context) ?? []);
+  const failedRecords = failed.items.flatMap(
+    (task) => atWork(task, context) ?? [],
+  );
   const failedIds = new Set(failedRecords.map(({ id }) => id));
   const records = [
     ...failedRecords,

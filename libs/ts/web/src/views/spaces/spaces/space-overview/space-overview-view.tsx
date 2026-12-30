@@ -471,7 +471,10 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       hasFailed &&
       widgets.agents &&
       !baseItems.some(({ kind }) => kind === "agents")
-        ? [{ id: "agents-forced", kind: "agents", size: "M" as const }, ...baseItems]
+        ? [
+            { id: "agents-forced", kind: "agents", size: "M" as const },
+            ...baseItems,
+          ]
         : baseItems;
     return withAgents.filter((item) => {
       const widget = widgets[item.kind];
@@ -493,109 +496,115 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         {t("web.spaceOverview.overview.editLayout")}
       </Button>
     ) : null;
-  const layoutEditorNode = editorData && (() => {
-    const catalog = editorData.catalog;
-    const onIds = new Set(draft.map(({ kind }) => kind));
-    const onEntries: LayoutListEntry[] = draft.map((item) => ({
-      id: item.id,
-      kind: item.kind,
-      label: widgets[item.kind]?.title ?? item.kind,
-      on: true,
-      lockedOn: item.kind === "agents" && hasFailed,
-    }));
-    const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
-      .flatMap((group) => group.widgets)
-      .filter((item) => !onIds.has(item.id))
-      .map((item) => ({
-        id: `off:${item.id}`,
-        kind: item.id,
-        label: item.title,
-        on: false,
+  const layoutEditorNode =
+    editorData &&
+    (() => {
+      const catalog = editorData.catalog;
+      const onIds = new Set(draft.map(({ kind }) => kind));
+      const onEntries: LayoutListEntry[] = draft.map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        label: widgets[item.kind]?.title ?? item.kind,
+        on: true,
+        lockedOn: item.kind === "agents" && hasFailed,
       }));
-    const sets = (catalog?.templates ?? []).map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      description: entry.description,
-      active: entry.id === editorData.template,
-      changes: templateChanges(
-        draft.map((item) => ({
-          key: item.id,
-          id: item.kind,
-          size: item.size,
-        })),
-        {
-          id: entry.id,
-          name: entry.name,
-          items: entry.items.map((item) => ({
+      const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
+        .flatMap((group) => group.widgets)
+        .filter((item) => !onIds.has(item.id))
+        .map((item) => ({
+          id: `off:${item.id}`,
+          kind: item.id,
+          label: item.title,
+          on: false,
+        }));
+      const sets = (catalog?.templates ?? []).map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        description: entry.description,
+        active: entry.id === editorData.template,
+        changes: templateChanges(
+          draft.map((item) => ({
+            key: item.id,
             id: item.kind,
             size: item.size,
           })),
-        },
-      ),
-    }));
-    const ownTemplate = catalog?.templates.find(
-      (entry) => entry.id === editorData.template,
-    );
-    return (
-      <LayoutList
-        open
-        phone={props.phone}
-        mode="manual"
-        saving={editorData.saving}
-        saveDisabled={editorData.saveDisabled}
-        error={editorData.afterToolbar}
-        entries={[...onEntries, ...offEntries]}
-        sets={sets}
-        onOpenChange={(next) => {
-          if (!next && !editorData.saving) editorData.cancel();
-        }}
-        onToggle={(id, on) => {
-          if (on) {
-            const kind = id.replace(/^off:/u, "");
-            const next = [
-              ...draft,
-              { id: `${kind}-${crypto.randomUUID()}`, kind, size: "M" as const },
-            ];
+          {
+            id: entry.id,
+            name: entry.name,
+            items: entry.items.map((item) => ({
+              id: item.kind,
+              size: item.size,
+            })),
+          },
+        ),
+      }));
+      const ownTemplate = catalog?.templates.find(
+        (entry) => entry.id === editorData.template,
+      );
+      return (
+        <LayoutList
+          open
+          phone={props.phone}
+          mode="manual"
+          saving={editorData.saving}
+          saveDisabled={editorData.saveDisabled}
+          error={editorData.afterToolbar}
+          entries={[...onEntries, ...offEntries]}
+          sets={sets}
+          onOpenChange={(next) => {
+            if (!next && !editorData.saving) editorData.cancel();
+          }}
+          onToggle={(id, on) => {
+            if (on) {
+              const kind = id.replace(/^off:/u, "");
+              const next = [
+                ...draft,
+                {
+                  id: `${kind}-${crypto.randomUUID()}`,
+                  kind,
+                  size: "M" as const,
+                },
+              ];
+              setDraft(next);
+              editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
+            } else {
+              const next = draft.filter((item) => item.id !== id);
+              setDraft(next);
+              editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
+            }
+          }}
+          onReorder={(orderedIds) => {
+            const byId = new Map(draft.map((item) => [item.id, item]));
+            const next = orderedIds.flatMap((id) => {
+              const found = byId.get(id);
+              return found ? [found] : [];
+            });
             setDraft(next);
             editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
-          } else {
-            const next = draft.filter((item) => item.id !== id);
-            setDraft(next);
-            editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
+          }}
+          onApplySet={(id) => {
+            const picked = catalog?.templates.find((entry) => entry.id === id);
+            if (picked) editorData.save(picked.items, picked.id, true);
+          }}
+          onReset={
+            ownTemplate
+              ? () => {
+                  editorData.save(ownTemplate.items, ownTemplate.id, true);
+                }
+              : undefined
           }
-        }}
-        onReorder={(orderedIds) => {
-          const byId = new Map(draft.map((item) => [item.id, item]));
-          const next = orderedIds.flatMap((id) => {
-            const found = byId.get(id);
-            return found ? [found] : [];
-          });
-          setDraft(next);
-          editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
-        }}
-        onApplySet={(id) => {
-          const picked = catalog?.templates.find((entry) => entry.id === id);
-          if (picked) editorData.save(picked.items, picked.id, true);
-        }}
-        onReset={
-          ownTemplate
-            ? () => {
-                editorData.save(ownTemplate.items, ownTemplate.id, true);
-              }
-            : undefined
-        }
-        onVersions={
-          isReleased("layout_versions", navigation.released)
-            ? editorData.onVersions
-            : undefined
-        }
-        onCancel={editorData.cancel}
-        onSave={() => {
-          editorData.save(draft, editorData.template, false);
-        }}
-      />
-    );
-  })();
+          onVersions={
+            isReleased("layout_versions", navigation.released)
+              ? editorData.onVersions
+              : undefined
+          }
+          onCancel={editorData.cancel}
+          onSave={() => {
+            editorData.save(draft, editorData.template, false);
+          }}
+        />
+      );
+    })();
   const canvas = (
     <div className={css.page} data-phone={props.phone || undefined}>
       <div className={css.intro}>

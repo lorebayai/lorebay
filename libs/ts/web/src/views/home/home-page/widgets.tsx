@@ -311,7 +311,11 @@ export function WidgetCard({
     </>
   );
   return (
-    <section className={css.homeCard} data-kind={kind} data-waiting={waiting || undefined}>
+    <section
+      className={css.homeCard}
+      data-kind={kind}
+      data-waiting={waiting || undefined}
+    >
       <Card className={waiting ? css.raisedWidget : css.traySheet}>
         <header className={css.raisedHead}>
           <Icon icon={IconType} />

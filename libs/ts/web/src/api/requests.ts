@@ -735,7 +735,7 @@ export const requestDetail = z.object({
   requested_by: z.string(),
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
-  asker: askerWith(member).optional(),
+  asker: asker.optional(),
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),

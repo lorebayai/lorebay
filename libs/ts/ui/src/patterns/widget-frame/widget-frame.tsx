@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { ChevronRight, X, type LucideIcon } from "lucide-react";
-import { useId, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { useId, type ComponentPropsWithRef, type ReactNode } from "react";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
@@ -36,7 +36,7 @@ export type WidgetFrameSeeAll = { label: string } & (
 );
 
 export type WidgetFrameProps = Omit<
-  ComponentPropsWithoutRef<"section">,
+  ComponentPropsWithRef<"section">,
   "title" | "className" | "children"
 > & {
   className?: string;

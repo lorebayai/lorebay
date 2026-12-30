@@ -340,7 +340,7 @@ export function LayoutList({
           <div className={css.section}>
             <SortableList
               label={heading}
-              zones={[{ id: "on", label: heading }]}
+              zones={[{ id: "on", label: heading, emptyLabel: "" }]}
               items={sortableEntries}
               disabled={controlsDisabled}
               hideZoneHeading
@@ -490,7 +490,9 @@ export function LayoutList({
       }}
     >
       {!isControlled && (
-        <PopoverTrigger render={trigger ? (trigger as React.ReactElement) : defaultTrigger} />
+        <PopoverTrigger
+          render={trigger ? (trigger as React.ReactElement) : defaultTrigger}
+        />
       )}
       <PopoverContent
         align="end"

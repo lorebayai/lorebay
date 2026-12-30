@@ -143,7 +143,8 @@
   padding-inline: var(--space-md);
 }
 
-.frame[data-size="phone"][data-state="empty"] .card:has(> .content > .emptyContent) {
+.frame[data-size="phone"][data-state="empty"]
+  .card:has(> .content > .emptyContent) {
   padding-block: calc((var(--space-sm) + var(--space-xs)) / 2);
 }
 

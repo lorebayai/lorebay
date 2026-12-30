@@ -26,6 +26,7 @@ import {
   type HomeLayout,
   type HomeMode,
   type HomePanel,
+  type HomeReceipt,
   type HomeWidgetStatus,
 } from "../../views/home/home-page/model";
 import type { PersonalUpdate } from "../../views/home/personal-namespace/personal-namespace-model";
@@ -237,9 +238,7 @@ export function HomeClient({
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
-  const [receipts, setReceipts] = useState<
-    Record<string, { id?: string; text: string; onUndo?: () => Promise<boolean> }>
-  >({});
+  const [receipts, setReceipts] = useState<Record<string, HomeReceipt>>({});
   // Remembers removed cards while the list stays open so re-enabling omits id (avoids 404).
   const removedRef = useRef<
     Map<string, { widget: HomeWidgetAnswer; index: number }>
@@ -250,8 +249,6 @@ export function HomeClient({
     pins?: readonly string[];
     template?: string;
   } | null>(null);
-  const latestRevision = useRef(layout.revision);
-  latestRevision.current = Math.max(latestRevision.current, saved.revision);
   const holdMove = useContext(HoldMove);
   const editingLayout = editing !== undefined;
   useEffect(
@@ -428,14 +425,25 @@ export function HomeClient({
       while (pendingSave.current) {
         const next = pendingSave.current;
         pendingSave.current = null;
-        const result = await save(current, next.widgets, next.template, next.pins);
+        const result = await save(
+          current,
+          next.widgets,
+          next.template,
+          next.pins,
+        );
         const answer = "home" in result ? result.home.layout : null;
         if (result.ok && answer) {
           current = answer;
-          latestRevision.current = answer.revision;
           keep(answer);
           setEditing((old) =>
-            old ? { ...old, base: answer, draft: answer.widgets, layoutChanged: false } : old,
+            old
+              ? {
+                  ...old,
+                  base: answer,
+                  draft: answer.widgets,
+                  layoutChanged: false,
+                }
+              : old,
           );
           continue;
         }
@@ -459,11 +467,11 @@ export function HomeClient({
     itemCount: editing.draft.length,
     layoutChanged: editing.layoutChanged,
     onItemsChange: (items) => {
-      if (!editing) return false;
       const next = merge(editing.draft, items);
       const nextIds = new Set(next.map(({ id }) => id));
       editing.draft.forEach((widget, index) => {
-        if (!nextIds.has(widget.id)) removedRef.current.set(widget.kind, { widget, index });
+        if (!nextIds.has(widget.id))
+          removedRef.current.set(widget.kind, { widget, index });
       });
       setEditing((old) => old && { ...old, draft: next });
       pendingSave.current = { widgets: next, template: editing.template };
@@ -747,16 +755,16 @@ export function HomeClient({
           });
           if (!result.ok) return false;
           const undoVersion =
-            result.value && typeof result.value === "object" && "version" in result.value
+            typeof result.value === "object" && "version" in result.value
               ? Number(result.value.version)
               : version + 1;
           setReceipts((current) => ({
             ...current,
-            [request.id]: {
-              id: request.id,
-              text: label,
-              onUndo: held
-                ? async () => {
+            [request.id]: held
+              ? {
+                  id: request.id,
+                  text: label,
+                  onUndo: async () => {
                     const undone = await answerRequestAction({
                       namespace: namespace.id,
                       space: request.target.spaceId,
@@ -767,9 +775,9 @@ export function HomeClient({
                     });
                     if (undone.ok) retry();
                     return undone.ok;
-                  }
-                : undefined,
-            },
+                  },
+                }
+              : { id: request.id, text: label },
           }));
           retry();
           return true;

@@ -366,9 +366,7 @@ export function SortableList({
     const headings = host.querySelectorAll<HTMLElement>("[data-sort-heading]");
     const destinations = zones.map(({ id }, index) => ({
       id,
-      headingHeight: hideZoneHeading
-        ? 0
-        : (headings.item(index)?.offsetHeight ?? 0),
+      headingHeight: hideZoneHeading ? 0 : headings.item(index).offsetHeight,
       count: items.filter((item) => item.zone === id && item.id !== entry.id)
         .length,
     }));
