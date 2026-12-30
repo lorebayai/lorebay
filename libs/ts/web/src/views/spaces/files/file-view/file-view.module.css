@@ -282,7 +282,13 @@
   min-inline-size: 0;
 }
 .paper {
-  max-inline-size: 53rem;
+  max-inline-size: 800px;
+  margin-inline: auto;
+  padding: var(--space-xl);
+  background: var(--color-surface-raised);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sheet);
 }
 .compareTools {
   margin-block-end: var(--space-sm);
@@ -447,7 +453,8 @@
   border-radius: 0;
   padding: var(--space-md);
 }
-.root[data-phone] .sourceText pre {
+.root[data-phone] .sourceText pre,
+.root[data-phone] .paper {
   padding: var(--space-md);
 }
 

@@ -252,12 +252,10 @@ button.phoneRow:focus-visible {
 }
 
 .phoneStatusShort {
-  flex: 0 1 auto;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  min-inline-size: 0;
-  max-inline-size: 40%;
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--color-on-surface);
