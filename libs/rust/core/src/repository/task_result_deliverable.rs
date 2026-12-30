@@ -36,7 +36,7 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
             .select_only()
             .column(task::Column::Number)
             .column(task_result::Column::Version)
-            .column(task_result::Column::TaskId)
+            .column(task::Column::RandomId)
             .join(JoinType::InnerJoin, Relation::SpaceTaskResult.def())
             .join(JoinType::InnerJoin, task_result::Relation::SpaceTask.def())
             .filter(Column::TenantId.eq(tenant))
