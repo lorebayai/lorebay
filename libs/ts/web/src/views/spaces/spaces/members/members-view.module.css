@@ -10,6 +10,7 @@
 }
 
 .page {
+  container: space-members / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -26,9 +27,15 @@
   flex-direction: column;
   gap: var(--space-md);
   inline-size: 100%;
-  max-inline-size: 880px;
+  max-inline-size: var(--settings-layout-list-width);
   margin-inline: auto;
   min-inline-size: 0;
+}
+
+@container space-members (width >= 1240px) {
+  .column {
+    max-inline-size: var(--settings-layout-list-wide-width);
+  }
 }
 
 .tabsRow {
@@ -86,7 +93,7 @@
   gap: var(--space-xs);
 }
 
-/* Keep the 400px member panel overlaid on desktop so the 880px list never squeezes. */
+/* The desktop panel overlays the roster so selecting a member keeps the list in place. */
 .overlayLayout {
   --record-split: minmax(0, 1fr);
 }

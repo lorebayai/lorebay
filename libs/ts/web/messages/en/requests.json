@@ -154,7 +154,11 @@
     "addressedLink": "Addressed ›",
     "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>",
     "ifNoAnswer": "If no answer: <v></v>",
-    "ifNoAnswerBy": "If no answer by {when}: <v></v>"
+    "ifNoAnswerBy": "If no answer by {when}: <v></v>",
+    "closedWithdrawn": "{named, select, yes {<who>{asker}</who> withdrew this question.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}} other {This isn’t needed any more.}}",
+    "closedStale": "This isn’t needed any more.",
+    "closedDecided": "This question was already answered.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}",
+    "closedNoAccess": "You don’t have access.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",

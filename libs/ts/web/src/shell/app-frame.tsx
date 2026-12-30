@@ -162,7 +162,7 @@ export function useAppFrameCompact(): boolean {
 }
 
 type PhoneHeaderEndSlot = {
-  host: HTMLSpanElement | null;
+  host: HTMLDivElement | null;
 };
 const FramePhoneHeaderEnd = createContext<PhoneHeaderEndSlot | null>(null);
 
@@ -177,6 +177,7 @@ type PhoneFooterSlot = {
   mount: () => () => void;
   hidden?: boolean;
 };
+
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
 /** Whether a mounted `PhoneWorkspaceFooter` already has its footer slot in the layout. */
@@ -190,6 +191,35 @@ export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   useLayoutEffect(() => (slot?.hidden ? undefined : slot?.mount()), [slot]);
   if (!slot) return <>{children}</>;
   if (slot.hidden) return null;
+  return slot.host ? createPortal(children, slot.host) : null;
+}
+
+const FramePhoneActions = createContext<HTMLDivElement | null>(null);
+
+export function PhoneWorkspaceAction({ children }: { children: ReactNode }) {
+  const host = useContext(FramePhoneActions);
+  return host ? createPortal(children, host) : <>{children}</>;
+}
+
+type PhoneHeaderActionsSlot = {
+  host: HTMLSpanElement | null;
+  mount: () => () => void;
+};
+const FramePhoneHeaderActions = createContext<PhoneHeaderActionsSlot | null>(
+  null,
+);
+
+/** Portals page-level actions (such as List options) beside Search in the phone space top bar, falling back inline when the shell is non-compact (641–760 px). */
+export function PhoneHeaderActions({ children }: { children: ReactNode }) {
+  const slot = useContext(FramePhoneHeaderActions);
+  const compact = useContext(FrameCompact);
+  useLayoutEffect(
+    () => (slot && compact ? slot.mount() : undefined),
+    [slot, compact],
+  );
+  if (!slot || !compact) {
+    return <div className={css.phoneHeaderActionsInline}>{children}</div>;
+  }
   return slot.host ? createPortal(children, slot.host) : null;
 }
 
@@ -602,7 +632,12 @@ export function AppFrame({
   };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
-  const [headerEndHost, setHeaderEndHost] = useState<HTMLSpanElement | null>(
+  const [phoneActionsHost, setPhoneActionsHost] =
+    useState<HTMLDivElement | null>(null);
+  const [headerActionsHost, setHeaderActionsHost] =
+    useState<HTMLSpanElement | null>(null);
+  const [headerActionsCount, setHeaderActionsCount] = useState(0);
+  const [headerEndHost, setHeaderEndHost] = useState<HTMLDivElement | null>(
     null,
   );
   const phoneHeaderEndSlot = useMemo<PhoneHeaderEndSlot>(
@@ -615,6 +650,16 @@ export function AppFrame({
       setPortalCount((count) => Math.max(0, count - 1));
     };
   }, []);
+  const mountHeaderActions = useCallback(() => {
+    setHeaderActionsCount((count) => count + 1);
+    return () => {
+      setHeaderActionsCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
+  const phoneHeaderActionsSlot = useMemo<PhoneHeaderActionsSlot>(
+    () => ({ host: headerActionsHost, mount: mountHeaderActions }),
+    [headerActionsHost, mountHeaderActions],
+  );
   const [meOpen, setMeOpen] = useState(false);
   const hideFooter = hidePhoneWorkspaceFooter || meOpen || phoneMeOpen;
   const phoneFooterSlot = useMemo<PhoneFooterSlot | null>(
@@ -1728,9 +1773,19 @@ export function AppFrame({
                   }}
                 />
               )}
+              {inSpace && (
+                <span
+                  ref={setHeaderActionsHost}
+                  className={
+                    headerActionsCount > 0 ? css.phoneHeaderActions : undefined
+                  }
+                  hidden={headerActionsCount === 0}
+                />
+              )}
               {phoneHeaderEnd}
-              <span ref={setHeaderEndHost} />
+              <div ref={setHeaderEndHost} className={css.accountMenu} />
               {compactAccount && accountMenu(true)}
+              <div ref={setPhoneActionsHost} className={css.phoneActionsHost} />
             </>
           )
         }
@@ -1789,34 +1844,44 @@ export function AppFrame({
                 />
               )}
               <FrameCompact.Provider value={compact}>
-                <FrameSingleKeys.Provider value={singleKeyShortcuts}>
-                  <FrameInboxKey.Provider value={registerInboxKey}>
-                    <FramePhoneHeaderEnd.Provider value={phoneHeaderEndSlot}>
-                      {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
-                      <div
-                        className={css.pageHost}
-                        hidden={
-                          compact && showMe && !settingsNavigation && meOpen
-                        }
-                      >
-                        {spacePageLayout ? (
+                <FramePhoneActions.Provider value={phoneActionsHost}>
+                  <FrameSingleKeys.Provider value={singleKeyShortcuts}>
+                    <FrameInboxKey.Provider value={registerInboxKey}>
+                      <FramePhoneHeaderEnd.Provider value={phoneHeaderEndSlot}>
+                        <FramePhoneHeaderActions.Provider
+                          value={phoneHeaderActionsSlot}
+                        >
+                          {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
                           <div
-                            className={css.spacePage}
-                            data-compact={compact || undefined}
+                            className={css.pageHost}
+                            hidden={
+                              compact && showMe && !settingsNavigation && meOpen
+                            }
                           >
-                            <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                              {page}
-                            </FramePhoneFooter.Provider>
+                            {spacePageLayout ? (
+                              <div
+                                className={css.spacePage}
+                                data-compact={compact || undefined}
+                              >
+                                <FramePhoneFooter.Provider
+                                  value={phoneFooterSlot}
+                                >
+                                  {page}
+                                </FramePhoneFooter.Provider>
+                              </div>
+                            ) : (
+                              <FramePhoneFooter.Provider
+                                value={phoneFooterSlot}
+                              >
+                                {page}
+                              </FramePhoneFooter.Provider>
+                            )}
                           </div>
-                        ) : (
-                          <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                            {page}
-                          </FramePhoneFooter.Provider>
-                        )}
-                      </div>
-                    </FramePhoneHeaderEnd.Provider>
-                  </FrameInboxKey.Provider>
-                </FrameSingleKeys.Provider>
+                        </FramePhoneHeaderActions.Provider>
+                      </FramePhoneHeaderEnd.Provider>
+                    </FrameInboxKey.Provider>
+                  </FrameSingleKeys.Provider>
+                </FramePhoneActions.Provider>
               </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces

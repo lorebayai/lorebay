@@ -153,7 +153,7 @@ export const OpensConnectionPrompt: Story = {
   name: "Connect a tool from empty Knowledge",
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: "Connect your tool" }),
+      canvas.getByRole("button", { name: "Connect your AI" }),
     );
     const page = within(canvasElement.ownerDocument.body);
     await waitFor(async () => {
@@ -195,7 +195,7 @@ export const KnowledgeAfterRetry: Story = {
     await expect(
       canvas.queryByRole("button", { name: "New entry" }),
     ).not.toBeInTheDocument();
-    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Load again" }));
     await expect(
       await canvas.findByRole("button", { name: "New entry" }),
     ).toBeVisible();

@@ -244,7 +244,7 @@ export function isSameSpacePanelHref(
   if (prefix && !target.pathname.startsWith(prefix + "/")) return false;
   const matched = matchRoute(target.pathname.slice(prefix.length) || "/");
   return (
-    (matched?.id === "task" || matched?.id === "file") &&
+    matched?.id === "file" &&
     matched.params.namespace === scene.namespace &&
     matched.params.space === scene.spaceSlug
   );

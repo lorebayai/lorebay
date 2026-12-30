@@ -1298,3 +1298,9 @@ async fn former_member_task_list_marks_sponsor_and_person_former() {
     })
     .await;
 }
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "suggestion scenario setup and outcome assertions must fail the test"
+)]
+mod suggestions;

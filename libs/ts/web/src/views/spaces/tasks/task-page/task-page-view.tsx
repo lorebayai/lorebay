@@ -67,6 +67,7 @@ import {
   currentAction,
   decisionReceipt,
   DeliveredActs,
+  DesktopQuestionCard,
   NoReviewerNotice,
   PhoneDecisionSheet,
   readOnlyRequest,
@@ -972,6 +973,12 @@ function TaskPage({
   const hasOfferFollowup =
     !view.historyRequest &&
     Boolean(props.offerConnect || (props.claimOffer && !claimDock));
+  const desktopQuestionWaiting =
+    !phone &&
+    !view.historyRequest &&
+    scene.kind === "now" &&
+    view.decisionAsk?.kind === "answer" &&
+    !hasOfferFollowup;
   const desktopFailedCard =
     !phone &&
     scene.kind === "failed" &&
@@ -1348,6 +1355,7 @@ function TaskPage({
           {!phone &&
             !resultPage &&
             !desktopFailedCard &&
+            !desktopQuestionWaiting &&
             !view.historyRequest && (
               <Side
                 view={view}
@@ -1363,11 +1371,15 @@ function TaskPage({
               />
             )}
           <div className={css.main}>
+            {desktopQuestionWaiting && (
+              <DesktopQuestionCard view={view} pager={pager} />
+            )}
             <TaskBody
               view={view}
               compact={view.layout === "panel"}
               wide={wide}
               phoneFull={phoneFull}
+              questionWaiting={desktopQuestionWaiting}
               claimOffer={props.claimOffer}
               offerConnect={props.offerConnect}
               retry={retry}

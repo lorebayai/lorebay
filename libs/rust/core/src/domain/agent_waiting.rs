@@ -338,6 +338,15 @@ pub(super) fn generic_request_notice(address: &str, status: PersonRequestStatus)
     format!("{prefix} · open in Lorebay: {address}")
 }
 
+pub(super) fn generic_suggestion_notice(address: &str, waiting: bool) -> String {
+    let prefix = if waiting {
+        "A suggestion is waiting"
+    } else {
+        "A suggestion has ended"
+    };
+    format!("{prefix} · open in Lorebay: {address}")
+}
+
 pub(super) fn worded_request(
     mut item: PersonRequestListItem,
     words: &ServerWordsInput,

@@ -73,7 +73,7 @@ export function roleCaption(t: Translate, person: RolePickerPerson) {
   });
 }
 
-function RoleDetails({
+export function RoleDetails({
   option,
   id,
 }: {
@@ -85,6 +85,9 @@ function RoleDetails({
       <span className={styles.roleText}>
         <span className={styles.roleName}>
           <span id={id ? `${id}-name` : undefined}>{option.label}</span>
+          {option.badge && (
+            <span className={styles.roleBadge}>{option.badge}</span>
+          )}
         </span>
         <span
           id={id ? `${id}-description` : undefined}

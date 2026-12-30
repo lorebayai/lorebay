@@ -1,35 +1,39 @@
 .content {
   display: grid;
-  gap: var(--space-lg);
+  gap: var(--space-md);
+  inline-size: 100%;
+  max-inline-size: var(--confirm-dialog-reading-width);
+  margin-inline: auto;
   min-inline-size: 0;
   text-align: start;
   overflow-wrap: anywhere;
 }
 
-.section {
-  display: grid;
-  gap: var(--space-sm);
-}
-
-.section h2 {
-  margin: 0;
-  font: var(--type-label-md);
-}
-
-.counts {
-  display: grid;
-  gap: var(--space-sm);
+.content p {
   margin: 0;
   font: var(--type-body-sm);
 }
 
-.counts > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 43%);
-  gap: var(--space-md);
+.actions {
+  display: flex;
+  flex-direction: row;
+  gap: var(--space-xs);
+  inline-size: 100%;
 }
 
-.counts dd {
-  margin: 0;
-  color: var(--color-on-surface-muted);
+.actions > * {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Phone actions stack at the below-600px sheet breakpoint. */
+@media (width < 600px) {
+  .actions {
+    flex-direction: column-reverse;
+  }
+
+  .actions > * {
+    inline-size: 100%;
+    min-block-size: var(--confirm-dialog-sheet-action-height);
+  }
 }
