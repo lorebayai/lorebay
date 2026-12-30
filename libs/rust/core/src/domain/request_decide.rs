@@ -2237,17 +2237,12 @@ pub(super) async fn decide_in_form(
     if row.kind != "question" {
         return Err(kind_refusal(caller, &row));
     }
-    if let Err(error) = check_closed_request(write, caller, &row).await {
-        write.finish_without_record();
-        return form_error(write, caller, &row, error).await;
-    }
     let input = RequestAnswer {
         option: answer.option,
         text: answer.text,
         version: answer.version,
         ..RequestAnswer::default()
     };
-    validate_answer_shape(caller, operation, &input)?;
     let result = Box::pin(decide_locked(
         write,
         caller,
@@ -2306,6 +2301,15 @@ async fn decide_locked(
     };
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
     Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
+    if matches!(source, AnswerSource::Form { .. })
+        && let Err(error) = check_closed_request(write, caller, &row).await
+    {
+        if hold.is_some() {
+            open_request_spaces(write, &row, entry, Some(caller)).await?;
+            super::goals::refresh_request_goals(write, from_ref(&row)).await?;
+        }
+        return Err(error);
+    }
     if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
     }
@@ -2354,6 +2358,9 @@ async fn decision_words(
 ) -> Result<(Option<RelayContext>, Vec<String>), PersonRequestError> {
     if operation == WriteOperation::AnswerRequest && row.kind == "approval" {
         return Err(answered_approval(write, caller, row).await?);
+    }
+    if matches!(source, AnswerSource::Form { .. }) {
+        validate_answer_shape(caller, operation, input)?;
     }
     let quote = input.quote.take();
     // An agent's approve gets this far only for a closed request, which `check_state` answers.

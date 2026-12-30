@@ -203,7 +203,7 @@ async fn form_note(fixture: &Fixture) {
 }
 
 #[tokio::test]
-async fn answer_request_in_form_refused_when_not_me_reopened() {
+async fn answer_request_in_form_refused_when_due_not_me_reopens() {
     with_sqlite(async |f, _| form_reopened(f).await).await;
     with_postgres(form_reopened).await;
 }
@@ -218,7 +218,26 @@ async fn form_reopened(fixture: &Fixture) {
         .await
         .unwrap();
     let decision = decision(fixture, &asked.request.details.id).await;
-    void(&state, &fixture.person, &asked.request.details.id, decision).await;
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let input = serde_json::from_value(json!({"decision":decision,"hold":true})).unwrap();
+    state
+        .run_write(async |write| {
+            not_me_request(
+                write,
+                &web,
+                PersonRequestTarget::Id(&asked.request.details.id),
+                input,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    questions::backdate(fixture, &asked.request.details.id)
+        .await
+        .unwrap();
     let result = submit_form(&state, &agent, &handle, answer).await.unwrap();
     assert!(matches!(result, FormOutcome::Refused { page: Some(_), .. }));
     let read = read_person_request(&state, &fixture.person, SPACE, &asked.request.details.id)
@@ -226,6 +245,56 @@ async fn form_reopened(fixture: &Fixture) {
         .unwrap();
     assert_eq!(read.details.status, PersonRequestStatus::Pending);
     assert!(read.details.resolution.is_none());
+}
+
+#[tokio::test]
+async fn answer_request_in_form_gives_outcome_after_due_web_pick() {
+    with_sqlite(async |f, _| form_due_pick(f).await).await;
+    with_postgres(form_due_pick).await;
+}
+
+async fn form_due_pick(fixture: &Fixture) {
+    let (state, agent, asked, handle) = form_question(fixture).await;
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(&asked.request.details.words).unwrap();
+    let option = words["options"][0]["id"].as_str().unwrap().to_owned();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let input = RequestAnswer {
+        option: Some(option.clone()),
+        hold: Some(true),
+        ..Default::default()
+    };
+    state
+        .run_write(async |write| answer_request(write, &web, SPACE, id, input).await)
+        .await
+        .unwrap();
+    questions::backdate(fixture, id).await.unwrap();
+    let offered = read_form_offer(&state, &agent, "ask_question", id)
+        .await
+        .unwrap();
+    let result = submit_form(
+        &state,
+        &agent,
+        &handle,
+        FormAnswer {
+            option: Some(option),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(result, FormOutcome::Outcome(_)), "{result:?}");
+    assert!(matches!(offered, FormOffer::Outcome), "{offered:?}");
+    let read = read_person_request(&state, &fixture.person, SPACE, id)
+        .await
+        .unwrap();
+    assert_eq!(
+        read.details.resolution.unwrap().channel_code.as_deref(),
+        Some("web")
+    );
 }
 
 async fn form_question(fixture: &Fixture) -> (LibraryState, Caller, AskedRequest, String) {

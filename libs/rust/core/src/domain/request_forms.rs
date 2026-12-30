@@ -14,7 +14,7 @@ use super::stored::stored_id;
 use crate::repository::PersonRequestRepository;
 use crate::{
     CallTarget, Caller, DecidedRequest, LibraryState, PersonRequest, PersonRequestError,
-    RequestOption, RequestWords, TargetKind, Write,
+    PersonRequestStatus, RequestOption, RequestWords, TargetKind, Write,
 };
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -107,7 +107,7 @@ pub async fn read_form_offer(
                 {
                     return Ok(FormOffer::None);
                 }
-                if row.status != "pending" {
+                if request.details.status != PersonRequestStatus::Pending {
                     return Ok(FormOffer::Outcome);
                 }
                 if let Some(sentence) = &request.details.held_space_detail {
