@@ -7,7 +7,7 @@ use lorebay_core::{
     GoalAccept, GoalAcknowledgement, GoalAnswer, GoalApproval, GoalBlock, GoalChanges,
     GoalCheckChange, GoalCheckKind, GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges,
     GoalGateEdit, GoalNotYetAnswer, GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal,
-    PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written,
+    PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
     write_once_or_release_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
@@ -26,6 +26,7 @@ use crate::idempotency::{
 };
 use crate::person_requests::{WaitingApprovalResponse, is_step_up_channel};
 use crate::problems::ApiProblem;
+use crate::tasks::read_repeated_suggestion;
 
 const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
 const GATES_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates";
@@ -1260,6 +1261,69 @@ pub(crate) async fn bind<S: WebApiState>(
     )
     .await?;
     Ok(Json(WriteResult::done(pursued)))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions", operation_id = "suggest_goal", request_body = lorebay_core::SuggestTaskInput,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses((status = 201, body = WriteResult<lorebay_core::Suggestion>), (status = 403, description = "access.role_not_allowed; request.relay_not_allowed"), (status = 404, description = "not_found.generic"), (status = 409, description = "goal.state_invalid; space.held; space.archived"), (status = 422, description = "validation.failed"), (status = 429, description = "suggestion.too_many"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn suggest<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::SuggestTaskInput>,
+) -> Result<(StatusCode, Json<WriteResult<lorebay_core::Suggestion>>), ApiProblem> {
+    if !state
+        .library()
+        .settings()
+        .released
+        .contains(lorebay_core::SUGGESTIONS_SURFACE)
+    {
+        return Err(lorebay_core::SuggestionError::Unsupported.into());
+    }
+    let (space, goal, ids) = goal_write_target(&state, &caller, &path, key).await?;
+    let keyed = keyed_write(
+        &caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+            ids,
+        ),
+        Some(&input),
+    )?;
+    let target = if keyed.is_some() {
+        CallTarget::Object(TargetKind::Goal, &goal)
+    } else {
+        CallTarget::Space(&space)
+    };
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::SuggestGoal,
+        target,
+    };
+    let suggestion = match write_once(state.library(), call, async |write| {
+        let target = PursuitTarget {
+            path_space: Some(&space),
+            goal_id: &goal,
+        };
+        let sent = lorebay_core::suggest_goal(write, &caller, target, input).await?;
+        let outcome = RecordedOutcome {
+            status: 201,
+            result_ids: vec![Uuid::parse_str(&sent.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((sent, outcome))
+    })
+    .await?
+    {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => {
+            read_repeated_suggestion(state.library(), &caller, &space, &outcome).await?
+        }
+    };
+    Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes", operation_id = "propose_goal_change", request_body = lorebay_core::ProposedGoalChange,

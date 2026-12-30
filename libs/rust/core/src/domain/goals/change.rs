@@ -261,7 +261,7 @@ pub(super) fn require_revision(
     Ok(())
 }
 
-pub(super) async fn require_state(
+pub(in crate::domain) async fn require_state(
     write: &Write<'_>,
     row: &space_goal::Model,
 ) -> Result<(), GoalError> {

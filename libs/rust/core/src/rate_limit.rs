@@ -13,6 +13,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
     match operation {
         WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::CorrectSuggestion
+        | WriteOperation::ReadBackSuggestion
+        | WriteOperation::SuggestGoal
         | WriteOperation::SuggestTask
         | WriteOperation::WithdrawSuggestion
         | WriteOperation::AddressSuggestion
