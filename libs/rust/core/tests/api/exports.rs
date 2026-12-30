@@ -73,6 +73,7 @@ use super::person_requests::backdate;
 use super::person_requests::relays::{
     decision, relay_approval, relay_state, take_back_approval, void,
 };
+use super::person_requests::verdict_relays::{relay_return, void_decision};
 use crate::task_claims::StepClock;
 
 struct FreshResolver;
@@ -1037,6 +1038,65 @@ async fn space_export_keeps_return_reason_on_a_review_request() {
             .await
             .unwrap();
         assert_exported_verdict(store, &state, &owner, &review.id, ("Returned", reason)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_marks_taken_back_verdict_without_standing_decision() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task =
+            super::finish_and_ask_review_on_delivered(&state, &store.fixture, &owner.person_id)
+                .await;
+        let task_read = read_task(&state, &owner, SPACE, &task.key, None)
+            .await
+            .unwrap()
+            .task;
+        let Some(RequestRead::Full(review)) = task_read.review_request else {
+            panic!("expected a review request");
+        };
+        let returned = relay_return(
+            &state,
+            &agent,
+            task.task_id.expose(),
+            0,
+            Some("Return this result for another pass."),
+        )
+        .await;
+        state
+            .run_write(async |write| {
+                accept_task(
+                    write,
+                    &owner,
+                    super::space_target(&task.key),
+                    AcceptTaskInput::builder()
+                        .version(1)
+                        .review_revision(returned.review_revision)
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        void_decision(&state, &owner, &review.id, &returned.verdict.id).await;
+        let state = fresh_state(store, Gates::default());
+        let (data, markdown) =
+            export_request_files(store, &state, &owner, ExportScope::Space(SPACE), &review.id)
+                .await;
+        assert_eq!(data["status"], "resolved");
+        assert_taken_back_decision(&data["taken_back_decisions"], &owner.person_id, "Returned");
+        assert_eq!(
+            data["taken_back_decisions"][0]["reason"],
+            "Needs another pass."
+        );
+        assert!(
+            markdown.contains("Returned · taken back by alice (Not me) — Needs another pass."),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Decision: Returned"), "{markdown}");
     })
     .await;
 }

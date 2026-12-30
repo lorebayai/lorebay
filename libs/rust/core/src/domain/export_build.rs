@@ -2839,7 +2839,7 @@ fn request_markdown(
         }
         writeln!(markdown)?;
     }
-    write_request_resolution(&mut markdown, row, verdict_reason)?;
+    write_request_resolution(&mut markdown, row, (verdict_reason, taken_back))?;
     for decision in taken_back {
         decision.write_markdown(&mut markdown, names)?;
     }
@@ -2905,8 +2905,14 @@ fn write_closed_request(
 fn write_request_resolution(
     markdown: &mut String,
     row: &request::Model,
-    verdict_reason: Option<&str>,
+    (verdict_reason, taken_back): (Option<&str>, &[ExportTakenBackDecision]),
 ) -> Result<()> {
+    if taken_back
+        .iter()
+        .any(|decision| Some(decision.decision.id) == row.decision_id)
+    {
+        return Ok(());
+    }
     let decision = row
         .resolution_decision
         .as_deref()
