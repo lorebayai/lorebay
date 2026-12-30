@@ -113,9 +113,9 @@
     "chapterLinkManual": "Chapter link to copy by hand",
     "keyEvents": "Key events",
     "copyLink": "Copy link",
-    "goal": "Goal",
     "regionLabel": "History",
-    "countHeading": "History · {count}"
+    "countHeading": "History · {count}",
+    "failed": "Failed"
   },
   "words": {
     "healthOffTrack": "Off track",

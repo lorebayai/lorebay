@@ -128,7 +128,10 @@ pub(super) async fn lock_control_caller(
     lock_caller(write, caller).await
 }
 
-async fn lock_caller_account(write: &Write<'_>, caller: &Caller) -> Result<(), PersonRequestError> {
+pub(super) async fn lock_caller_account(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<(), PersonRequestError> {
     if let Some(account) = &caller.account_id {
         write
             .state()

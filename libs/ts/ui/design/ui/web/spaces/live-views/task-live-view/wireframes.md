@@ -4,6 +4,8 @@ The Task live view screen's states. [Live views screens](../overview.md) explain
 
 ## Task live view
 
+Outline is the default view; see [Outline and History](../outline/wireframes.md#task-live-view-outline).
+The Canvas map stays available from the view switch (and phone `⋯` menu).
 Harbor writes the Help center page for Miles Carter in Crew launch.
 Each checkpoint is a station labeled with its headline. Detail gives its
 key events and populated lanes. Now shows the last change and Harbor's
