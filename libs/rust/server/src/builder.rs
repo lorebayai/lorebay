@@ -637,7 +637,10 @@ impl ServerBuilder {
                 let Some(Prechecked::Decide(args)) = prechecked else {
                     return Err(anyhow!("missing validated cancel command"));
                 };
-                self.prepare_operator_parts(database).await?;
+                self.prepare_operator_base(database).await?;
+                restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
+                self.parts.insert(OrgTenant::default());
+                self.open_library(database).await?;
                 let library = self
                     .parts
                     .get::<LibraryState>()
@@ -1573,6 +1576,26 @@ impl ServerBuilder {
     }
 
     async fn prepare_operator_parts(&mut self, database: &Database) -> Result<Bases> {
+        let bases = self.prepare_operator_base(database).await?;
+        let blobs = self
+            .parts
+            .get::<Arc<dyn BlobStore>>()
+            .context("missing BlobStore")?;
+        let erasure = self
+            .parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?;
+        reapply_journal(database, blobs.as_ref(), &erasure)
+            .await
+            .context("could not re-apply the erasure journal")?;
+        restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
+        register_log_positions(&self.parts, database).await?;
+        self.parts.insert(OrgTenant::default());
+        self.open_library(database).await?;
+        Ok(bases)
+    }
+
+    async fn prepare_operator_base(&mut self, database: &Database) -> Result<Bases> {
         let (released, _) = released(&self.config, self.surfaces);
         self.register_notification_types(&released)?;
         self.parts.insert(released);
@@ -1597,22 +1620,11 @@ impl ServerBuilder {
         let blobs = default_blob_store(&self.config.storage, &storage)
             .await
             .context("could not open the blob store selected by storage.blob_store")?;
-        self.parts.insert(blobs.clone());
+        self.parts.insert(blobs);
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         insert_rate_limit_store(&mut self.parts, database)?;
         self.prepare_live(database).await?;
-        let erasure = self
-            .parts
-            .get::<ErasureRegistry>()
-            .context("missing ErasureRegistry")?;
-        reapply_journal(database, blobs.as_ref(), &erasure)
-            .await
-            .context("could not re-apply the erasure journal")?;
-        restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
-        register_log_positions(&self.parts, database).await?;
-        self.parts.insert(OrgTenant::default());
-        self.open_library(database).await?;
         Ok(bases)
     }
 

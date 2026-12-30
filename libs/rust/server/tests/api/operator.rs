@@ -1,6 +1,6 @@
 use std::fs;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -16,7 +16,8 @@ use lorebay_auth::{
     AccountInbound, AuthState, FinishExportInput, NewAccount, NewOrg, OrgPersonJoin, OrgRole,
     RecordExportInput, StartCloseInput, VerifiedCaller, account_purge_functions, add_org_person,
     cancel_waiting_operator_acts_in, create_org, delete_org_tenant, finish_export,
-    list_operator_acts, read_account_export_in, record_export, start_account_close,
+    list_operator_acts, operator_act_actors_in, read_account_export_in, record_export,
+    start_account_close,
 };
 use lorebay_core::{
     ActorChannel, Allowance, AuditLog, Caller, Entitlements, EntitlementsCapabilities, EventLog,
@@ -1021,7 +1022,7 @@ async fn operator_close_refuses_bad_proofs_missing_mail_and_deduplicates_starts(
     let account = create_db_account(&auth, "alice", "alice@example.com").await?;
 
     assert_close_prechecks_refuse(&mut cfg, &stub, &auth, &clock).await?;
-    assert_close_deduplicates(&cfg, &stub, &auth, account, &clock).await?;
+    assert_close_deduplicates(&fixture, &cfg, &stub, &auth, account).await?;
     assert_refused_mail_and_hold_block(&cfg, &auth, &clock).await?;
 
     serving.abort();
@@ -1057,22 +1058,78 @@ async fn assert_close_prechecks_refuse(
     Ok(())
 }
 
+async fn run_close_cli(config_path: &Path, account: &str) -> Result<Uuid> {
+    let exe = ensure_example_built()?;
+    let output = tokio::process::Command::new(exe)
+        .arg("--config")
+        .arg(config_path)
+        .args([
+            "account", "close", account, "--by", "ops", "--reason", REASON, "--proof", "mailbox",
+            "--proof", "phone",
+        ])
+        .output()
+        .await?;
+    anyhow::ensure!(
+        output.status.success(),
+        "account close failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout)?;
+    let raw = stdout
+        .split_whitespace()
+        .find_map(|tok| tok.strip_prefix("act="))
+        .with_context(|| format!("missing act= in {stdout}"))?;
+    Ok(Uuid::parse_str(raw)?)
+}
+
+fn write_close_config(fixture: &Fixture, cfg: &ServerConfig, stub: &MailStub) -> Result<PathBuf> {
+    let config_path = fixture.directory.path().join("close-config.json");
+    let json = serde_json::to_vec(&json!({
+        "database_url": cfg.database_url.as_ref().context("db url")?.expose(),
+        "data_directory": cfg.data_directory,
+        "help_email": cfg.help_email,
+        "bases": { "web": "http://localhost:8080" },
+        "org": { "bootstrap": false },
+        "identity": {
+            "hash_key": cfg.identity.hash_key.as_ref().context("hash key")?.expose(),
+            "issuers": [{
+                "issuer": "http://127.0.0.1:9",
+                "jwks_uri": "http://127.0.0.1:9/jwks",
+                "audience": "lorebay",
+            }],
+        },
+        "notifier": {
+            "adapter": "mailgun",
+            "security_from": "security@sec.example.com",
+            "security_key": "sec-key",
+            "mailgun_api_url": stub.base_url()?.as_str(),
+        },
+        "storage": {
+            "path": cfg.storage.path,
+            "root": cfg.storage.root,
+        },
+    }))?;
+    fs::write(&config_path, json)?;
+    Ok(config_path)
+}
+
 async fn assert_close_deduplicates(
+    fixture: &Fixture,
     cfg: &ServerConfig,
     stub: &MailStub,
     auth: &AuthState,
     account: Uuid,
-    clock: &TestClock,
 ) -> Result<()> {
-    let cmd = close_cmd("alice@example.com", "ops", REASON, &["mailbox", "phone"]);
+    let config_path = write_close_config(fixture, cfg, stub)?;
     let (r1, r2) = tokio::join!(
-        run_cmd_clock(cfg.clone(), cmd.clone(), clock),
-        run_cmd_clock(cfg.clone(), cmd.clone(), clock),
+        run_close_cli(&config_path, "alice@example.com"),
+        run_close_cli(&config_path, "alice@example.com"),
     );
-    r1?;
-    r2?;
+    let (id1, id2) = (r1?, r2?);
+    assert_eq!(id1, id2);
     assert_eq!(act_count(&auth.database).await?, 1);
     let first = latest_close_act(&auth.database, account).await?;
+    assert_eq!(first.id, id1);
     assert_eq!(first.state, "waiting");
     assert!(first.wait_started_at.is_some());
     let mails = stub.messages();
@@ -1081,7 +1138,8 @@ async fn assert_close_deduplicates(
         mails[0].fields.get("h:Reply-To").map(String::as_str),
         Some("help@example.com")
     );
-    run_cmd_clock(cfg.clone(), cmd, clock).await?;
+    let id3 = run_close_cli(&config_path, "alice@example.com").await?;
+    assert_eq!(id3, id1);
     assert_eq!(act_count(&auth.database).await?, 1);
     assert_eq!(stub.messages().len(), 1);
     Ok(())
@@ -1285,6 +1343,10 @@ async fn assert_address_release_and_users_file(
     let released = latest_close_act(&auth.database, account).await?;
     assert_eq!(released.state, "cancelled");
     assert_eq!(released.decided_by_name.as_deref(), Some("restore_release"));
+    let actors = operator_act_actors_in(auth.database.connection(), &[released.id]).await?;
+    let actor = actors.get(&released.id).context("missing actor")?;
+    assert_eq!(actor.name, "ops");
+    assert_eq!(actor.reason, REASON);
     Ok(())
 }
 
@@ -1397,6 +1459,8 @@ async fn operator_close_journal_replay_preserves_operator_act() -> Result<()> {
         serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
     let account = create_db_account(&auth, "alice", "alice@example.com").await?;
     let act_id = start_close_act(&auth, account, &clock).await?;
+    serving.abort();
+    let _ = serving.await;
     journal_and_drop_account_erasure(&cfg, &auth.database, account, Some(act_id)).await?;
     let out = fixture.directory.path().join("replayed.json");
     let cmd = export_cmd(&account.to_string(), &out, "ops", REASON, &["m", "c"]);
@@ -1431,8 +1495,6 @@ async fn operator_close_journal_replay_preserves_operator_act() -> Result<()> {
         .context("missing replayed account.deletion_started event")?;
     let meta: Value = col(&event_row, 0)?;
     assert_eq!(meta["operator_act"], act_id.to_string());
-    serving.abort();
-    let _ = serving.await;
     fixture.close().await;
     Ok(())
 }
