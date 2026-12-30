@@ -550,7 +550,7 @@ measured; lowering a limit leaves already stored text whole.
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `storage.blob_store` | `local` | `local` or `s3` | Blob storage backend (`s3` without a bucket or with half a static key refuses store calls). |
-| `storage.key_file` | unset | Regular file path (`<= 0600`) | Local master-key JSON file (`unset` disables local key wrapping). |
+| `storage.key_file` | `keys` in `data_directory` | Regular file path (`<= 0600`) | Local master-key JSON file, created on first use; back it up. |
 | `storage.path` | unset | Directory path | Local blob directory (unset: `blobs` inside `data_directory`). |
 | `storage.root` | `lorebay` | Nonempty prefix | Object key prefix passed to `Root::new` (`ext` is reserved for Hosts). |
 | `storage.s3.bucket` | unset | Bucket name | Primary S3 bucket for encrypted file and export objects. |
