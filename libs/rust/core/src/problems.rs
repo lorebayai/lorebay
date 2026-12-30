@@ -815,9 +815,9 @@ impl crate::GoalError {
             Self::ReadingUnit { .. } | Self::UnitMismatch { .. } => {
                 ("goal.unit_mismatch", 409, "Unit mismatch")
             }
-            Self::VersionChanged { .. } | Self::ProposalVersionChanged { .. } => {
-                ("goal.version_changed", 409, "Goal version changed")
-            }
+            Self::VersionChanged { .. }
+            | Self::ProposalVersionChanged { .. }
+            | Self::RevisionChanged { .. } => ("goal.version_changed", 409, "Goal version changed"),
             _ => return None,
         })
     }

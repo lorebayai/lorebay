@@ -263,6 +263,7 @@ goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } p
 core-validation-failed-goal-proposal-clean-parts = Remove hidden text or secrets from quoted and inferred parts before proposing the goal.
 
 goal-proposal-version-changed = { $goal }'s proposal is at v{ $current } now; this decision names v{ $given }. Read { $goal } again and send version { $current }.
+goal-revision-changed = { $goal } changed since you read it; it is at revision { $current } now, not { $given }. Read { $goal } again and send revision { $current }.
 
 goal-state-invalid-proposal = { $goal } is { $state }. There isn't a goal proposal waiting to decide.
 core-validation-failed-goal-proposal-request = More than one goal request is waiting: { $requests }. Give the request ID or key you read.

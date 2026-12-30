@@ -149,6 +149,7 @@ async fn goal_owner_writes_refuse_everyone_but_the_owner() {
                             GoalDrop {
                                 reason: "Done".into(),
                                 confirm: true,
+                                revision: None,
                             },
                         )
                         .await
@@ -361,6 +362,7 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
                     GoalDrop {
                         reason: "Partner pulled out".into(),
                         confirm: false,
+                        revision: None,
                     },
                 )
                 .await
@@ -387,6 +389,7 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
                     GoalDrop {
                         reason: String::new(),
                         confirm: true,
+                        revision: None,
                     },
                 )
                 .await
@@ -396,7 +399,30 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
             .problem()
             .unwrap();
         assert_eq!(empty.errors[0].field, "reason");
+        let stale = read(f).await.revision;
         assert_drop_and_reopen(f).await;
+        let refused = f
+            .state
+            .run_write(async |write| {
+                drop_goal(
+                    write,
+                    &f.person,
+                    SPACE,
+                    "G-1",
+                    GoalDrop {
+                        reason: "Partner pulled out".into(),
+                        confirm: true,
+                        revision: Some(stale),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err()
+            .problem()
+            .unwrap();
+        assert_eq!(refused.code.code, "goal.version_changed");
+        assert_eq!(read(f).await.state, GoalState::Active);
     })
     .await;
 }
@@ -412,6 +438,7 @@ pub(super) async fn drop_on(state: &lorebay_core::LibraryState, caller: &Caller)
                 GoalDrop {
                     reason: "Partner pulled out".into(),
                     confirm: true,
+                    revision: None,
                 },
             )
             .await
@@ -486,6 +513,7 @@ async fn assert_drop_and_reopen(f: &Fixture) {
                     GoalDrop {
                         reason: "Again".into(),
                         confirm: true,
+                        revision: None,
                     },
                 )
                 .await

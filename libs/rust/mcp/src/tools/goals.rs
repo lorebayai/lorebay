@@ -398,6 +398,7 @@ pub(super) async fn not_yet(
     let input = GoalNotYetAnswer {
         from_step_up_page: false,
         request: args.optional_string("request"),
+        revision: None,
         reason: args.string("reason")?,
         quote: args.optional_string("quote"),
     };
