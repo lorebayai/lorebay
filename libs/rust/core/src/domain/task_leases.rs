@@ -196,12 +196,7 @@ pub async fn cancel_task(
         now,
     )?;
     flag_event(write, &caller.tenant_id, &row, &before, now).await?;
-    let row = row
-        .into_active_model()
-        .reset_all()
-        .update(write.transaction())
-        .await?;
-    record_goal_states(write.transaction(), from_ref(&row), row.state_changed_at).await?;
+    let row = save_canceled_row(write, row).await?;
     record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
     task_event(
         write,
@@ -223,6 +218,16 @@ pub async fn cancel_task(
     .await?;
     super::goals::refresh_task_goals(write, &affected).await?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+async fn save_canceled_row(write: &Write<'_>, row: task::Model) -> Result<task::Model, TaskError> {
+    let row = row
+        .into_active_model()
+        .reset_all()
+        .update(write.transaction())
+        .await?;
+    record_goal_states(write.transaction(), from_ref(&row), row.state_changed_at).await?;
+    Ok(row)
 }
 
 pub(in crate::domain) async fn has_unlocked_open_children(
