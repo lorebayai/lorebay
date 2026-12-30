@@ -181,6 +181,7 @@
 
 .earlier button[data-variant="row"] {
   inline-size: calc(100% + 2 * var(--space-xs));
+  max-inline-size: none;
   margin-inline: calc(-1 * var(--space-xs));
   padding: var(--space-2xs) var(--space-xs);
 }
