@@ -121,6 +121,7 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
     let drop = GoalDrop {
         reason: "The release was canceled".into(),
         confirm: true,
+        revision: Some(old.revision),
     };
     state
         .run_write(async |write| drop_goal(write, &owner, SPACE, &old.key, drop).await)
