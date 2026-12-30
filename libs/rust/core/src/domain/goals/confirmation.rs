@@ -1473,6 +1473,7 @@ mod tests {
                 decider: None,
                 state: state.into(),
                 state_line: String::new(),
+                state_finding: None,
                 reset: None,
                 findings: Vec::new(),
             })
