@@ -402,6 +402,7 @@ fn profile_change_model(
         kind: AccountChangeKind::Profile.to_value(),
         revision: 1,
         finished_tenant_id: None,
+        operator_act_id: None,
         release_slug,
         created_at: now,
         updated_at: now,

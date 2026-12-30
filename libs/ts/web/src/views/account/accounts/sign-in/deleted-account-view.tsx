@@ -93,6 +93,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
 
   return (
     <AccountFocused
+      className={styles.page}
       appearance="outcome"
       bare
       title={t(

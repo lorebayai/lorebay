@@ -33,13 +33,21 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
         ids: &[Uuid],
         end: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
-        self.latest_in(ids, Some(end)).await
+        self.latest_in(ids, Some((end, false))).await
+    }
+
+    pub async fn latest_through(
+        &self,
+        ids: &[Uuid],
+        end: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.latest_in(ids, Some((end, true))).await
     }
 
     async fn latest_in(
         &self,
         ids: &[Uuid],
-        end: Option<DateTime<Utc>>,
+        end: Option<(DateTime<Utc>, bool)>,
     ) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -61,9 +69,15 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
             )
             .to_owned();
         let mut query = Entity::find().filter(Column::GoalId.is_in(ids.iter().copied()));
-        if let Some(end) = end {
-            newer.and_where(Expr::col((later, Column::CreatedAt)).lt(end.fixed_offset()));
-            query = query.filter(Column::CreatedAt.lt(end.fixed_offset()));
+        if let Some((end, inclusive)) = end {
+            let end = end.fixed_offset();
+            if inclusive {
+                newer.and_where(Expr::col((later, Column::CreatedAt)).lte(end));
+                query = query.filter(Column::CreatedAt.lte(end));
+            } else {
+                newer.and_where(Expr::col((later, Column::CreatedAt)).lt(end));
+                query = query.filter(Column::CreatedAt.lt(end));
+            }
         }
         query
             .filter(Expr::exists(newer).not())

@@ -182,6 +182,11 @@
   white-space: pre-wrap;
 }
 
+.readingLines {
+  color: inherit;
+  font: inherit;
+}
+
 .item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

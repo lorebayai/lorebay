@@ -124,18 +124,39 @@ function isFailedRequestOutcome(
 
 export function useQuestionAcceptance(readerId?: string) {
   const actions = useRef(new Map<string, "answered" | "undone">());
+  function guard<Result>(
+    subject: QuestionBinding,
+    mark: "answered" | "undone",
+    run: () => Result,
+  ) {
+    const key = viewStateKey(readerId, questionBindingKey(subject));
+    if (actions.current.get(key) === mark) return;
+    actions.current.set(key, mark);
+    try {
+      const result = run();
+      if (
+        result &&
+        typeof result === "object" &&
+        "then" in result &&
+        typeof (result as PromiseLike<unknown>).then === "function"
+      ) {
+        return Promise.resolve(result).catch((error: unknown) => {
+          if (actions.current.get(key) === mark) actions.current.delete(key);
+          throw error;
+        }) as Result;
+      }
+      return result;
+    } catch (error) {
+      if (actions.current.get(key) === mark) actions.current.delete(key);
+      throw error;
+    }
+  }
   return {
     answer<Result>(subject: QuestionBinding, run: () => Result) {
-      const key = viewStateKey(readerId, questionBindingKey(subject));
-      if (actions.current.get(key) === "answered") return;
-      actions.current.set(key, "answered");
-      return run();
+      return guard(subject, "answered", run);
     },
     undo<Result>(subject: QuestionBinding, run: () => Result) {
-      const key = viewStateKey(readerId, questionBindingKey(subject));
-      if (actions.current.get(key) === "undone") return;
-      actions.current.set(key, "undone");
-      return run();
+      return guard(subject, "undone", run);
     },
   };
 }
@@ -483,6 +504,8 @@ function displayScene(
           : t("web.tasks.taskPage.youJustNow")),
       statusBy: base.viewer,
       verdictChannel: t("web.tasks.taskPage.onTheWeb"),
+      verdictOwnParty:
+        verdict === "accepted" && (props.ownAgentWork ?? props.isSponsor),
     };
   if (reviewer)
     return {

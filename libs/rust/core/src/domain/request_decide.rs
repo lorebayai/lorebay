@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
+use super::control_knowledge::keep_erase_receipt;
 use super::control_operations::{
     self, ControlOperation, ControlRequest, OwnSubject, Prepared, Verdict,
 };
@@ -2008,6 +2009,72 @@ pub(super) async fn attached_join_spaces(
     Ok(space_ids)
 }
 
+pub(super) async fn lock_move_target(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+    roles: &[SpaceRole],
+    operation: WriteOperation,
+) -> Result<(space_person_request::Model, Option<SpaceRole>), PersonRequestError> {
+    match target {
+        PersonRequestTarget::Space { space, request } => {
+            let authorized = lock_request_space(write, caller, space, roles)
+                .await
+                .map_err(unknown_request)?;
+            let space_id = authorized.space.id.to_string();
+            Ok((
+                lock_request_with_held_voids(write, &space_id, request).await?,
+                Some(authorized.role),
+            ))
+        }
+        PersonRequestTarget::Id(request) => {
+            let discovered = PersonRequestRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .read_in_tenant(&caller.tenant_id, request)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?;
+            match discovered.space_id {
+                Some(space_id) => {
+                    let authorized =
+                        lock_request_space(write, caller, &space_id.to_string(), roles)
+                            .await
+                            .map_err(unknown_request)?;
+                    let space_id = authorized.space.id.to_string();
+                    Ok((
+                        lock_request_with_held_voids(write, &space_id, request).await?,
+                        Some(authorized.role),
+                    ))
+                }
+                None => {
+                    lock_outside_space(write, caller, &discovered, operation).await?;
+                    let row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
+                    Ok((row, None))
+                }
+            }
+        }
+    }
+}
+
+async fn lock_request_with_held_voids(
+    write: &Write<'_>,
+    space: &str,
+    request: &str,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let discovered = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read(space, ItemRef::parse(KeyKind::Request, request))
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let entries = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .held_void_entries(&[discovered.id])
+        .await?;
+    lock_request_with(write, space, request, &entries).await
+}
+
 pub(super) async fn lock_decision_target(
     write: &Write<'_>,
     caller: &Caller,
@@ -2109,7 +2176,7 @@ async fn lock_outside_space(
     Ok(())
 }
 
-fn decision_target(target: PersonRequestTarget<'_>) -> CallTarget<'_> {
+pub(super) fn decision_target(target: PersonRequestTarget<'_>) -> CallTarget<'_> {
     match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
@@ -2238,7 +2305,7 @@ async fn answered_approval(
     Ok(invalid("request", detail))
 }
 
-async fn decided_response(
+pub(super) async fn decided_response(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
@@ -2355,7 +2422,7 @@ fn validate_answer_shape(
     Ok(())
 }
 
-async fn validate_decider(
+pub(super) async fn validate_decider(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
@@ -2565,6 +2632,25 @@ async fn check_state(
     operation: WriteOperation,
     input: &RequestAnswer,
 ) -> Result<bool, PersonRequestError> {
+    if row.status == "resolved"
+        && input.undo != Some(true)
+        && input.hold != Some(true)
+        && row.decided_by == stored_id(caller.person_id())
+        && row.resolution_decision.as_deref() == Some(decision_operation(operation))
+        && row.resolution_text == input.text
+        && row.resolution_option_id == input.option.as_deref().and_then(stored_id)
+    {
+        return Ok(true);
+    }
+    check_closed_request(write, caller, row).await?;
+    Ok(false)
+}
+
+pub(super) async fn check_closed_request(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
     if row.status == "stale" {
         return Err(stale_receipt(write, row).await?);
     }
@@ -2578,15 +2664,6 @@ async fn check_state(
         .await?);
     }
     if row.status == "resolved" {
-        if input.undo != Some(true)
-            && input.hold != Some(true)
-            && row.decided_by == stored_id(caller.person_id())
-            && row.resolution_decision.as_deref() == Some(decision_operation(operation))
-            && row.resolution_text == input.text
-            && row.resolution_option_id == input.option.as_deref().and_then(stored_id)
-        {
-            return Ok(true);
-        }
         let mut read = row.clone();
         withhold_change_words(&mut read, is_party(caller, row));
         if row.decided_by.is_none() {
@@ -2599,7 +2676,7 @@ async fn check_state(
         let detail = decided_receipt(write, &read, (decision, channel)).await?;
         return Err(PersonRequestError::AlreadyDecided(detail));
     }
-    Ok(false)
+    Ok(())
 }
 
 /// A server's approval has no person or channel to name.
@@ -2809,6 +2886,9 @@ async fn resolve_immediate(
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
     row.resolution_text = input.text.clone();
     row.open_task_id = None;
+    if matches!(&change, Prepared::Change(..)) {
+        keep_erase_receipt(write, row).await?;
+    }
     save_request(write, row).await?;
     if let Some(relay) = relay {
         let mapped = row.resolution_option_id;
@@ -2820,7 +2900,7 @@ async fn resolve_immediate(
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
         control_operations::make_change(write, (control.as_ref(), approver), row).await?;
-        reload_leave_row(write, row).await?;
+        reload_control_row(write, row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
     let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));
@@ -2829,12 +2909,15 @@ async fn resolve_immediate(
     Ok(())
 }
 
-// Reload labels updated by `approve_leave` so the response and saved request keep what was approved.
-async fn reload_leave_row(
+// Control changes can store outcome words that the decision response must also carry.
+async fn reload_control_row(
     write: &Write<'_>,
     row: &mut space_person_request::Model,
 ) -> Result<(), PersonRequestError> {
-    if row.operation.as_deref() != Some("leave_space") {
+    if !matches!(
+        row.operation.as_deref(),
+        Some("erase_knowledge" | "leave_space")
+    ) {
         return Ok(());
     }
     let repo = PersonRequestRepository::builder()

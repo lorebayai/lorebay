@@ -11,9 +11,9 @@ use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage, AppliedKnowledgeVersion,
     ApprovalEdit, ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
-    OnceOutcome, ProposalEditState, RequestDecision, RequestHold, RequestRead, RequestReceipts,
-    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
-    WriteOperation, Written, approval_words, approve_person_request_with_edit,
+    OnceOutcome, ProposalEditState, ProposalRelay, RequestDecision, RequestHold, RequestRead,
+    RequestReceipts, RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait,
+    WriteCall, WriteOperation, Written, approval_words, approve_person_request_with_edit,
     list_agent_waiting_requests, present_person_request, read_request_step_up,
     record_step_up_opener, write_once, write_once_or_release,
 };
@@ -364,7 +364,11 @@ pub(crate) struct RequestAssignmentResponse {
     from: Option<PersonRequestPerson>,
     #[schema(required = true)]
     to: Option<PersonRequestPerson>,
+    #[schema(required = true)]
+    by: Option<PersonRequestPerson>,
     cause: String,
+    #[schema(required = true)]
+    reason: Option<String>,
     at: ApiTime,
 }
 
@@ -391,6 +395,18 @@ pub(crate) struct RequestHandOffResponse {
     reason = "each flag is an independent field of the answer"
 )]
 pub(crate) struct KnowledgeProposalResponse {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relayed: Option<ProposalRelay>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_code: Option<String>,
+    #[builder(default = serde_json::Map::new())]
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    channel_values: serde_json::Map<String, serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     erased: Option<KnowledgeProposalErasure>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -483,6 +499,9 @@ pub(crate) struct PersonRequestListItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_join: Option<AgentJoinResponse>,
     decisions: Vec<RequestDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    deciders: Option<Vec<PersonRequestPerson>>,
     #[schema(required = true)]
     words: Option<RequestWords>,
     #[schema(required = true)]
@@ -996,7 +1015,9 @@ impl TryFrom<RequestAssignment> for RequestAssignmentResponse {
         Ok(Self {
             from: assignment.from,
             to: assignment.to,
+            by: assignment.by,
             cause: assignment.cause,
+            reason: assignment.reason,
             at: api_time(assignment.at)?,
         })
     }
@@ -1006,6 +1027,10 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
     fn try_from(proposal: KnowledgeProposal) -> Result<Self, Self::Error> {
         Ok(Self {
             erased: proposal.erased,
+            relayed: proposal.relayed,
+            channel: proposal.channel,
+            channel_code: proposal.channel_code,
+            channel_values: proposal.channel_values,
             id: proposal.id,
             action: proposal.action.into(),
             status: proposal.status.into(),
@@ -1166,6 +1191,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             reason_values: item.reason_values,
             agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
+            deciders: item.deciders,
             words: item.words,
             already_holds: item.already_holds,
             resolution: item.resolution,

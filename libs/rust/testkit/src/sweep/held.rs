@@ -170,6 +170,7 @@ fn checked_person_operation(operation: &str) -> bool {
             | "ApproveGoal"
             | "DeclineGoal"
             | "SetGoal"
+            | "MakeGoalStanding"
             | "ChangeGoal"
             | "ChangeGoalGates"
             | "DropGoal"
@@ -204,15 +205,24 @@ async fn refused_person_writes(
         .await?;
         ledger.insert(format!("case held_{operation}"));
     }
-    refused_http(
-        server,
-        &fixture.bob.browser,
-        Method::POST,
-        &format!("{request}/approve"),
-        json!({}),
-    )
-    .await?;
-    ledger.insert("case held_ApproveRequest".into());
+    for (op, suffix, body) in [
+        ("ApproveRequest", "approve", json!({})),
+        (
+            "HandOffRequest",
+            "hand-off",
+            json!({"to": target.person_id, "reason": "Someone else"}),
+        ),
+    ] {
+        refused_http(
+            server,
+            &fixture.bob.browser,
+            Method::POST,
+            &format!("{request}/{suffix}"),
+            body,
+        )
+        .await?;
+        ledger.insert(format!("case held_{op}"));
+    }
     refused_http(
         server,
         &target.owner.browser,

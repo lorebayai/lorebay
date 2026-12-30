@@ -1,7 +1,7 @@
 {
   "errorState": {
-    "genericTitle": "[qaa] This doesn't exist, or isn't shared with you",
-    "genericWhy": "[qaa] We can't say which, so that private things stay private.",
+    "genericTitle": "[qaa] We can't open this page",
+    "genericWhy": "[qaa] The link may be old, or you may not have access. Ask the person who sent it.",
     "genericCheck": "[qaa] Check that the link is complete, or ask whoever sent it to share it with you.",
     "signedInAs": "[qaa] Signed in as <v>{account}</v>",
     "offlineTitle": "[qaa] You’re offline",

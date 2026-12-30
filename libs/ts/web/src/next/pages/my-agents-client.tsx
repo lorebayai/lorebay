@@ -384,7 +384,9 @@ function MyAgentsClientInNamespace({
 
   const disconnect = useAgentDisconnect({
     namespaceId: namespace.id,
+    namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
+    permissions,
     viewerId,
     readUnfilteredAll: roster.readUnfilteredAll,
     reloadRoster: reloadAll,
@@ -828,14 +830,7 @@ function MyAgentsClientInNamespace({
       selection={effectiveSelection}
       onSelection={onSelection}
       join={initialJoin?.account && frameOffline ? undefined : join}
-      joinFlow={
-        joinFlow && {
-          ...joinFlow,
-          title: initialJoin?.account
-            ? t("web.agents.myAgents.setUpWithAgent")
-            : undefined,
-        }
-      }
+      joinFlow={joinFlow}
       canAnswer={canAnswer}
       decisions={decisions}
       onDecision={onDecision}

@@ -68,6 +68,7 @@ export function SpacePageLoading({
   release,
   phone,
   showTitle = true,
+  hideTitleVisually = false,
   headingLevel = 1,
   column = "wide",
 }: {
@@ -75,6 +76,7 @@ export function SpacePageLoading({
   release: 0 | 1;
   phone: boolean;
   showTitle?: boolean;
+  hideTitleVisually?: boolean;
   headingLevel?: 1 | 2;
   column?: "wide" | "library";
 }) {
@@ -113,7 +115,11 @@ export function SpacePageLoading({
           ? t(knownLoadingKey)
           : t("ui.spaces.loading.loadingFile")}
       </VisuallyHidden>
-      {!showTitle ? null : knownTitle ? (
+      {!showTitle ? null : hideTitleVisually && knownTitle ? (
+        <VisuallyHidden render={headingLevel === 2 ? <h2 /> : <h1 />}>
+          {knownTitle}
+        </VisuallyHidden>
+      ) : knownTitle ? (
         <Header
           title={knownTitle}
           headingLevel={headingLevel}

@@ -9,9 +9,8 @@ written.
   goal, task, outline, Knowledge, file, request, agent and key.
 - [Install](install.md): native, Docker Compose, release archives, the two
   processes and loopback access.
-- [Configuration reference](configuration.md): web list sizes, waits and
-  delays (server adapters, storage, database, telemetry, email, bases and TLS
-  not written yet). <!-- TODO(#358) -->
+- [Configuration reference](configuration.md): every server and renderer
+  setting, and the web's list sizes, waits and delays, with defaults and ranges.
 - [Files](files.md): searching a space's task files and links, what is indexed
   and who can search.
 - [Knowledge](knowledge.md): how keyword search matches, ranks and shows
@@ -25,7 +24,7 @@ written.
   hold and status.
 - [Monitoring and operations](operations.md): logs, OpenTelemetry, readiness,
   jobs, shutdown and restore marks.
-- [Operator commands](operator.md): export one account and list operator acts.
+- [Operator commands](operator.md): export or close one account and manage operator acts.
 - [Security hardening](security.md): TLS, listeners, permissions, key rotation,
   limits and log redaction.
 - [Rules](rules.md): roles and permissions, task states, keys, references, and

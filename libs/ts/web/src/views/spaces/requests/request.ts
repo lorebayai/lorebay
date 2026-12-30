@@ -86,6 +86,16 @@ export type Request = {
   assignedToId?: string;
   askerSponsor?: string;
   submittedVersion?: number;
+  /** Bound request version from the allowed `answer_request` decision. */
+  answerVersion?: number;
+  /** Server-reported live pick hold when pending. */
+  hold?: {
+    state: "held";
+    optionId: string;
+    optionLabel: string;
+  };
+  /** Full unshortened title when `question` was shortened beside a separate target row. */
+  fullTitle?: string;
   kind: RequestKind;
   asker: string;
   askerLabel?: string;
@@ -113,6 +123,9 @@ export type Request = {
     gate?: string;
     preview?: readonly string[];
   };
+  serverWorded?: boolean;
+  serverActed?: boolean;
+  agentJoin?: boolean;
   why?: string;
   ifNoAnswer?: string;
   ifNoAnswerBy?: string;
@@ -126,7 +139,8 @@ export type Request = {
   note?: string;
   fold?: readonly Request[];
   askBefore?: string;
-  goalAction?: "confirm" | "ownership" | "provide" | "proposal";
+  goalAction?:
+    "confirm" | "ownership" | "provide" | "proposal" | "change" | "dismiss";
   achievementChecks?: readonly {
     key: string;
     wording: GoalText;

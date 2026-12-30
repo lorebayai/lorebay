@@ -13,6 +13,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readSpaceAddress } from "../../server/space";
 import { Opening } from "../../shell/opening";
+import { RecentVisit } from "../../shell/recent-visits";
 import {
   basedRouteHref,
   firstSpaceSection,
@@ -169,11 +170,17 @@ async function SpaceFrontPage({
           {...overview}
           requestOpen={Boolean(asked)}
         />
-        {asked?.model && (
+        {asked?.model ? (
           <Opening
             namespace={page.namespace.id}
             space={page.space.id}
             object={{ kind: "request", id: asked.model.id }}
+          />
+        ) : (
+          <RecentVisit
+            kind="space"
+            id={page.space.id}
+            spaceId={page.space.id}
           />
         )}
         {asked && (

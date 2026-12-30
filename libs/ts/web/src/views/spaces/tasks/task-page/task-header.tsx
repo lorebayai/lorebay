@@ -3,6 +3,8 @@ import { relayProvenance } from "../../../../relay-provenance";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
+import { LtrValue } from "@lorebay/ui/ltr-value";
+import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
 import { ArrowLeft, X } from "lucide-react";
@@ -15,8 +17,52 @@ import { VerdictName } from "./request-details";
 import { showsReviewDock } from "./review-bar";
 import { TaskLink } from "./frame";
 import { TitleTools } from "./title-tools";
+import { ReturnedAgentGuidance } from "./result-page";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
+
+export function StaleResultNotice({
+  request,
+  version,
+  replacement,
+  history,
+}: {
+  request: string;
+  version?: number;
+  replacement?: { request: string; href?: string };
+  history?: readonly { id: string; words: string }[];
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      <Notice tone="stale" role="status">
+        {version === undefined
+          ? t.rich("web.tasks.taskPage.staleResult", {
+              request: () => <LtrValue>{request}</LtrValue>,
+            })
+          : t.rich("web.tasks.taskPage.replacedResult", {
+              request: () => <LtrValue>{request}</LtrValue>,
+              version,
+            })}
+        {replacement?.href && (
+          <>
+            {" "}
+            {t.rich("web.tasks.taskPage.replacementResultLink", {
+              request: () => (
+                <TaskLink href={replacement.href}>
+                  <LtrValue>{replacement.request}</LtrValue>
+                </TaskLink>
+              ),
+            })}
+          </>
+        )}
+      </Notice>
+      {history?.map(({ id, words }) => (
+        <Notice key={id}>{words}</Notice>
+      ))}
+    </>
+  );
+}
 
 /** The phone toolbar, a sibling of the header so its sticky range spans the page. */
 export function PhoneHeaderRow({ view }: { view: TaskView }) {
@@ -67,21 +113,16 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
   );
 }
 
-/** Shared standing verdict copy with relay provenance and quote, used on header and phone Details. */
-export function StandingVerdictLine({
-  view,
-  includeReason = false,
-}: {
-  view: TaskView;
-  includeReason?: boolean;
-}) {
+/** Shared standing verdict copy with relay provenance and quote, used in Details. */
+export function StandingVerdictLine({ view }: { view: TaskView }) {
   const t = useTranslations();
   const { scene } = view;
   const statusName = scene.statusBy;
-  const recordedReason = view.verdict ? undefined : view.verdictReason;
-  const showReason =
-    recordedReason !== undefined &&
-    (includeReason || recordedReason.length > 0);
+  const recordedReason =
+    view.verdict || view.verdictReason === scene.verdictRelayQuote
+      ? undefined
+      : view.verdictReason;
+
   const relayBy = scene.verdictRelayBy ?? statusName;
   const verdictChannel = scene.verdictChannel;
   if (!statusName || verdictChannel === undefined) return null;
@@ -107,7 +148,7 @@ export function StandingVerdictLine({
             ),
           })}
           {scene.verdictTag && ` · ${scene.verdictTag}`}
-          {showReason && recordedReason && (
+          {recordedReason && (
             <>
               {" · "}
               <q>{recordedReason}</q>
@@ -121,7 +162,7 @@ export function StandingVerdictLine({
             <>
               {" · "}
               {scene.why}
-              {showReason && recordedReason && (
+              {recordedReason && (
                 <>
                   {" · "}
                   <q>{recordedReason}</q>
@@ -184,13 +225,9 @@ export function PhoneTaskNotices({
     !unavailable &&
     (view.availability === "offline" || view.availability === "read-only");
   const showFrameOffline = !unavailable && view.availability !== "offline";
-  const showReturnContext =
-    !unavailable &&
-    !view.historyRequest &&
-    (scene.status === "working" || scene.status === "waiting") &&
-    Boolean(view.returnReason || view.returnTag);
   return (
     <div className={css.phoneNotices}>
+      {!unavailable && hasStandingVerdict && <HeaderTaskStatus view={view} />}
       {unavailable && (
         <div className={css.phoneFactsLine}>
           <VersionSwitcher view={view} />
@@ -209,12 +246,8 @@ export function PhoneTaskNotices({
           }}
         />
       )}
-      {showReturnContext && (
-        <p className={css.returnContext} data-return-context="">
-          {view.returnTag && <strong>{view.returnTag}</strong>}
-          {view.returnTag && view.returnReason && " · "}
-          {view.returnReason && <q>{view.returnReason}</q>}
-        </p>
+      {!unavailable && scene.status !== "returned" && (
+        <ReturnContext view={view} />
       )}
       {showVersionError && versionPage?.error && (
         <OutcomeLine
@@ -235,16 +268,73 @@ export function PhoneTaskNotices({
   );
 }
 
-function HeaderStatus({ view }: { view: TaskView }) {
+function ReturnContext({ view }: { view: TaskView }) {
+  const { status, verdictTag } = view.scene;
+  if (
+    view.historyRequest ||
+    (status !== "working" && status !== "waiting" && status !== "returned")
+  )
+    return null;
+  const reason =
+    view.returnReason ??
+    (status === "returned" ? view.verdictReason : undefined);
+  const tag =
+    view.returnTag ?? (status === "returned" ? verdictTag : undefined);
+  return (
+    (reason || tag) && (
+      <p className={css.returnContext} data-return-context="">
+        {tag && <strong>{tag}</strong>}
+        {tag && reason && " · "}
+        {reason && <q>{reason}</q>}
+      </p>
+    )
+  );
+}
+
+function HeaderTaskStatus({ view }: { view: TaskView }) {
   const t = useTranslations();
   const { scene, phone } = view;
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
   const notMe = view.takeBackVerdict(scene.standingVerdictId);
+  const state = scene.verdictState ?? scene.status;
   const verdict =
-    statusName && scene.verdictChannel !== undefined ? (
-      <StandingVerdictLine view={view} />
-    ) : undefined;
+    statusName && scene.verdictChannel !== undefined
+      ? t.rich("web.tasks.taskReview.answeredLine", {
+          state: state === "returned" ? "changes_requested" : (state ?? ""),
+          ownParty: scene.verdictOwnParty ? "yes" : "no",
+          who: () => <bdi>{statusName}</bdi>,
+        })
+      : undefined;
+  return (
+    <TaskStatus
+      scopeKey={`${view.selectedChoice ?? String(view.version)}:${scene.standingVerdictId ?? ""}`}
+      scene={
+        recordedReason
+          ? { ...scene, why: `${scene.why} · ${recordedReason}` }
+          : scene
+      }
+      verdict={verdict}
+      action={
+        notMe && (
+          <Button
+            variant="ghost"
+            size={view.buttonSize}
+            onClick={notMe}
+            loading={view.pendingTakeBackVerdictId === scene.standingVerdictId}
+          >
+            {t("web.tasks.taskReview.notMe")}
+          </Button>
+        )
+      }
+      phone={phone}
+    />
+  );
+}
+
+function HeaderStatus({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  const { scene, phone } = view;
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
   const askQuotesHeadline =
     !view.receipt &&
@@ -267,36 +357,11 @@ function HeaderStatus({ view }: { view: TaskView }) {
     scene.kind === "delivered" &&
     !view.historyRequest &&
     (!hasResultBody || !askQuotesHeadline || inlineDecision);
-  const showReturnContext =
-    !view.historyRequest &&
-    (scene.status === "working" || scene.status === "waiting") &&
-    Boolean(view.returnReason || view.returnTag);
   return (
     <>
-      <TaskStatus
-        scopeKey={`${view.selectedChoice ?? String(view.version)}:${scene.standingVerdictId ?? ""}`}
-        scene={
-          recordedReason
-            ? { ...scene, why: `${scene.why} · ${recordedReason}` }
-            : scene
-        }
-        verdict={verdict}
-        action={
-          notMe && (
-            <Button
-              variant="ghost"
-              size={view.buttonSize}
-              onClick={notMe}
-              loading={
-                view.pendingTakeBackVerdictId === scene.standingVerdictId
-              }
-            >
-              {t("web.tasks.taskReview.notMe")}
-            </Button>
-          )
-        }
-        phone={phone}
-      />
+      <HeaderTaskStatus view={view} />
+      <ReturnContext view={view} />
+      <ReturnedAgentGuidance view={view} />
       {showHeadline && scene.headline && (
         <p className={css.headline}>
           {!phone && <Mark name={scene.agent} />}
@@ -322,19 +387,13 @@ function HeaderStatus({ view }: { view: TaskView }) {
             // The standing verdict line above already names the reviewer and the verdict.
             message:
               view.verdictConflict.kind === "already_decided" &&
-              verdict &&
+              scene.statusBy &&
+              scene.verdictChannel !== undefined &&
               scene.verdictState
                 ? t("web.tasks.taskReview.nothingRecorded")
                 : view.verdictConflict.message,
           }}
         />
-      )}
-      {showReturnContext && (
-        <p className={css.returnContext} data-return-context="">
-          {view.returnTag && <strong>{view.returnTag}</strong>}
-          {view.returnTag && view.returnReason && " · "}
-          {view.returnReason && <q>{view.returnReason}</q>}
-        </p>
       )}
     </>
   );

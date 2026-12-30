@@ -246,7 +246,7 @@ async fn add_run_asks_for_space_and_prints_code_once() {
 async fn knowledge_erase_agent_exits_waiting_without_erasing_entry() {
     let server = Server::signed_in_with(settings()).await;
     let run = run_of(&server, &server.url, &["Ops"], json!({})).await;
-    let entry = create_entry(&server, "ops", "Discounts", "Summary", "Pricing").await;
+    let entry = create_entry(&server, "ops", "dairy/supplies/Milk", "Summary", "Stock").await;
     let result = run_shell(
         &server,
         &run.env,
@@ -257,7 +257,7 @@ async fn knowledge_erase_agent_exits_waiting_without_erasing_entry() {
             "--space",
             "ops",
             "--name",
-            "Discounts",
+            "Milk",
             "--yes",
             "--json",
         ],
@@ -272,6 +272,18 @@ async fn knowledge_erase_agent_exits_waiting_without_erasing_entry() {
     assert_eq!(body(&result)["outcome"], "waiting");
     assert_eq!(
         show_entry(&server, "ops", entry["key"].as_str().unwrap()).await["content"],
-        "Pricing"
+        "Stock"
     );
+    let key = body(&result)["request"]["key"].as_str().unwrap().to_owned();
+    let entry_key = entry["key"].as_str().unwrap();
+    let title = format!("Erase Milk ({entry_key}, in dairy/supplies) for good");
+    for args in [
+        vec!["request", "list", "--space", "ops"],
+        vec!["request", "show", &key, "--space", "ops"],
+    ] {
+        let read = server.run(&args).await;
+        assert_success(&read);
+        let text = String::from_utf8_lossy(&read.stdout);
+        assert!(text.contains(&title), "{text}");
+    }
 }

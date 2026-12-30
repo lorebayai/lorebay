@@ -206,6 +206,7 @@ async fn host_kind_approval_takes_fresh_sign_in_and_replays_its_key() {
         .unwrap();
     let path = format!("/v1/namespaces/team/requests/{}", raised.request.details.id);
     let before = test.read(&path).await;
+    assert_eq!(before["words"]["server_acted"], true);
     let key = Uuid::now_v7().to_string();
     let stale = test.approve(&path, &test.alice, Some(&key), 403).await;
     assert_eq!(stale["code"], "session.fresh_sign_in_required");

@@ -7,6 +7,7 @@ import { History } from "./history/history";
 import {
   isWaitingResultReview,
   ResultPage,
+  ReturnedAgentGuidance,
   ReturnedPhoneView,
 } from "./result-page";
 import { SeeDetailsLine, TaskFolds } from "./task-sheet";
@@ -123,6 +124,9 @@ export function TaskBody({
               {t("web.tasks.taskPage.backToSummary")}
             </Button>
           )}
+        {phoneFull && revealedReturned && !view.compareOpen && (
+          <ReturnedAgentGuidance view={view} />
+        )}
         <ResultPage
           view={view}
           wide={useWideLayout}

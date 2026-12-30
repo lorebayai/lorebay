@@ -51,6 +51,22 @@ pub(super) struct ProposalTextErasure {
 }
 
 impl ProposalTextErasure {
+    pub(super) fn new(
+        tenant: Uuid,
+        space: Uuid,
+        proposal: Uuid,
+        by: Uuid,
+        at: DateTime<FixedOffset>,
+    ) -> Self {
+        Self {
+            tenant,
+            space,
+            proposal,
+            by,
+            at,
+        }
+    }
+
     pub(super) async fn apply(&self, tx: &DatabaseTransaction) -> anyhow::Result<()> {
         let Some(child) = proposal::Entity::find_by_id(self.proposal)
             .filter(proposal::Column::TenantId.eq(self.tenant))
@@ -148,7 +164,7 @@ pub(super) async fn lock_proposal(
     space: &str,
     input: &EraseKnowledgeInput,
 ) -> Result<LockedProposalText, PersonRequestError> {
-    if input.target.is_some() {
+    if input.target.is_some() || input.version.is_some() {
         return Err(KnowledgeInputError::InvalidTarget.into());
     }
     let id = input
@@ -204,6 +220,10 @@ pub(super) async fn proposal_preview(
 ) -> Result<EraseKnowledgePreview, KnowledgeError> {
     Ok(EraseKnowledgePreview {
         target: TargetKind::KnowledgeProposal,
+        version: None,
+        erases_entry: false,
+        withdraws_reopened: false,
+        closes_reopened: false,
         versions: 0,
         proposals: 1,
         comments: comment::Entity::find()
