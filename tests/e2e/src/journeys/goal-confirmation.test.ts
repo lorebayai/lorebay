@@ -1,6 +1,7 @@
 import type { Discovery } from "@lorebay/web/api";
 import type { Page } from "@playwright/test";
 
+import { at } from "../address";
 import { expect, test, type Session } from "../fixtures";
 import {
   agentNeeds,
@@ -113,11 +114,11 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
       ...inSpace,
     ),
   );
-  const propose = async (title: string) => {
+  const propose = async (title: string, version = 1) => {
     const proposed = toolRecord<Goal>(
       await toolWrite(agent, "propose_goal_change", {
         goal_id: goal.id,
-        version: 1,
+        version,
         title,
         rationale: "Give the launch a clearer name",
       }),
@@ -149,7 +150,7 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
 
   const approved = await propose("Partner program rollout");
   await tab.goto(
-    new URL(`/${org.slug}/${space.slug}/requests/${approved}`, web).href,
+    at(web, `${org.slug}/${space.slug}/requests/${approved}`).href,
   );
   await expect(
     pane.getByText(`Title: ${goal.title} → Partner program rollout`),
@@ -157,6 +158,32 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
   await inbox.revealAndDecide("Approve");
   await expect(pane.getByText(/\bapproved\b/iu).first()).toBeVisible();
   expect((await show(goal.key)).title).toBe("Partner program rollout");
+
+  await propose("Partner program expansion", 2);
+  await inbox.open(org.slug, "waiting");
+  await expect(
+    pane.getByText(/Title:.*Partner program expansion/u),
+  ).toBeVisible();
+  cliRecord(
+    await session.cli.run(
+      "goal",
+      "change",
+      goal.key,
+      "--due",
+      "2099-12-25",
+      ...inSpace,
+    ),
+  );
+  await inbox.revealAndDecide("Approve");
+  await expect(
+    pane.getByText(`Out of date · ${goal.key} is at terms v3`, {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(pane.getByText("On the web", { exact: true })).toHaveCount(0);
+  await expect(
+    pane.getByRole("button", { name: /Approve|Decline/u }),
+  ).toHaveCount(0);
 });
 
 test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on another", async ({
