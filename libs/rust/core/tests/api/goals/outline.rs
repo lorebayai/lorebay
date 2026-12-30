@@ -40,6 +40,48 @@ use crate::person_requests::relays::relay_state;
 use crate::wait_for_outline;
 
 #[tokio::test]
+async fn outline_changes_refresh_pending_counts_when_another_request_is_answered() {
+    for answered in [0, 4] {
+        databases(async |f| {
+            let t = team(f).await;
+            start(f, &t, vec![pass_fail("Ready")]).await;
+            let task = goal_parent(&t.state, &t.quill, "Choose launch region").await;
+            let empty = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            let mut requests = Vec::new();
+            for index in 0..6 {
+                let question = AskQuestion::builder()
+                    .to(t.sam.person_id())
+                    .question(format!("Which launch region for shipment {}?", index + 1))
+                    .task_id((index >= 4).then(|| task.task_id.clone()))
+                    .build();
+                let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
+                requests.push(request.details.id);
+            }
+            let before = wait_for_outline("pending questions in goal outline", async || {
+                let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(empty.revision.clone()))).build()).await.unwrap();
+                page.objects.iter().any(|o| matches!(&o.content,
+                    Content::Request(r) if r.details.id == requests[5] && r.details.agent_open_count == Some(6)))
+                    .then_some(page)
+            }).await;
+            let answer = RequestAnswer::builder().text(Some("Start with Europe".into())).build();
+            t.state.run_write(async |w| answer_request(w, &t.sam, SPACE, &requests[answered], answer).await).await.unwrap();
+            let delta = wait_for_outline("refreshed pending request count in goal outline", async || {
+                let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
+                page.objects.iter().any(|o| matches!(&o.content,
+                    Content::Request(r) if r.details.id == requests[5] && r.details.agent_open_count.is_none()))
+                    .then_some(page)
+            }).await;
+            let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            for object in full.objects.iter().filter(|o| matches!(&o.content,
+                Content::Request(r) if r.details.status == PersonRequestStatus::Pending)) {
+                let changed = delta.objects.iter().find(|o| o.id == object.id).unwrap();
+                assert_eq!(format!("{:?}", changed.content), format!("{:?}", object.content));
+            }
+        }).await;
+    }
+}
+
+#[tokio::test]
 async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
     for reopen in [false, true] {
         expired_request_outline(reopen).await;
@@ -395,8 +437,7 @@ async fn outline_changes_include_round_finding_used_result_and_answer() {
             let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
             (!page.objects.is_empty()).then_some(page)
         }).await;
-        assert_eq!(blocked.objects.len(), 1);
-        assert!(matches!(&blocked.objects[0].content, Content::Request(_)));
+        assert!(blocked.objects.iter().all(|o| matches!(o.content, Content::Request(_))));
         let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
         t.state.run_write(async |w| answer_goal(w, &t.sam, at("G-1"), answer).await).await.unwrap();
         wait_for_outline("answered block outcome in outline", async || {

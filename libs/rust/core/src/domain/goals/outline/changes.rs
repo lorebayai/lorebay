@@ -10,8 +10,8 @@ use crate::domain::goals::GoalError;
 use crate::domain::person_request_list::project_picks;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::task_outline::changes::{
-    OUTSIDE_OUTLINE, event_task, has_knowledge_conflict, knowledge_events, load_events, request_id,
-    reset,
+    OUTSIDE_OUTLINE, event_task, has_knowledge_conflict, knowledge_events, load_events,
+    request_count_reader, request_id, reset,
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
@@ -179,6 +179,16 @@ impl Changes {
         if has_knowledge_conflict(&rows, &knowledge, None) {
             return Err(from_task(reset()));
         }
+        let count_reader = request_count_reader(read.cursor.caller, events);
+        self.ids.extend(
+            rows.iter()
+                .filter(|r| {
+                    r.status == "pending"
+                        && r.requester_agent_id.is_some()
+                        && count_reader.is_some_and(|person| r.waits_on == Some(person))
+                })
+                .map(|r| r.id),
+        );
         let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
         let (holds, picks) = project_picks(tx, &ids, live_database_now(tx).await?).await?;
         let tasks = rows
