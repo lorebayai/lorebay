@@ -107,7 +107,7 @@ alone changes nothing:
 | `tasks.done_shown_for` | `7d` | `1s` to `3650d` | How long Done tasks stay in the Done column. |
 | `requests.remind_after` | `4h` | `1s` to `3650d` | Soonest reminder sent for an open request. |
 | `requests.undo` | `10s` | `1s` to `60s` | Window during which a held decision can be undone. |
-| `files.largest_file` | `100MB` | `1MB` to `5GB` | Largest uploaded file the server accepts. |
+| `files.largest_file` | `100MB` | `1MB` to `5GB` | Largest uploaded file the server accepts (a text file's scan holds about twice its size in memory). |
 | `files.largest_preview` | `40MB` | `1MB` to `1GB`, at most `files.largest_file` | Largest file that renders a preview (unset: smaller of `40MB` and `files.largest_file`; raise [`limits.largest_source`](#preview-renderer) with it, and `limits.largest_text_source` above `100MB`). |
 | `files.export_ready_for` | `7d` | `1h` to `90d` | How long a finished workspace export stays available to download. |
 | `history.changes` | `90d` | `1d` or more | How long events and Inbox updates are kept. |
@@ -353,7 +353,7 @@ retention setting deletes older records at the next cleanup pass.
 | `capacity.advanced.database.wait` | `30s` | `1s` to `10m`, at most `capacity.request_timeout` | Longest wait for a pooled database connection (unset: smaller of `30s` and `capacity.request_timeout`). |
 | `capacity.advanced.body.limit` | `1MiB` | `64KiB` to `64MiB` | Default maximum request body unless a route sets its own. |
 | `capacity.advanced.body.idle` | `30s` | `1s` to `3650d`, at most `body.time` | Longest wait between body chunks (unset: smaller of `30s` and `body.time`). |
-| `capacity.advanced.body.time` | `2m` | `10s` to `30m` | Maximum total time allowed to read a request body. |
+| `capacity.advanced.body.time` | `2m` | `10s` to `30m` | Maximum total time allowed to read a request body (a proxy must close idle connections sooner than this). |
 | `capacity.advanced.sqlite.check_every` | `1000` | `100` to `100000` | SQLite VM instructions between deadline checks during a write. |
 | `capacity.advanced.sqlite.regrow` | `4` | `2` to `10` | Divisor of `write_time` below which a shrunken SQLite cleanup batch doubles. |
 | `capacity.advanced.shutdown.time` | `10s` | `1s` to `5m` | Total time allowed for graceful shutdown of listeners and jobs. |
@@ -441,8 +441,9 @@ retention setting deletes older records at the next cleanup pass.
 General text routes use `capacity.advanced.body.limit` (`1MiB` by default),
 while comments allow `128 KiB`, personal context allows `64 KiB`, goal plans
 allow `6 MiB`, and inline file starts, goal-finding starts, and MCP requests
-allow `6 × files.advanced.inline_upload + 64 KiB`. Only changed text is
-measured; lowering a limit leaves already stored text whole.
+allow `6 × files.advanced.inline_upload + 64 KiB`. Handling text takes about
+six times its raw bytes. Only changed text is measured; lowering a limit
+leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
