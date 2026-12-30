@@ -1,9 +1,11 @@
 use sea_orm::QueryTrait;
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, WindowStatement,
+    Alias, DynIden, Expr, ExprTrait, Func, IntoIden, JoinType, Order, Query, SelectStatement,
+    WindowStatement,
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter,
@@ -112,12 +114,16 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
     }
 
     /// The standing of each check of the given goal terms, in check order.
-    pub async fn states_at(&self, pairs: &[(Uuid, i64)]) -> Result<Vec<CheckStanding>, DbErr> {
+    pub async fn states_at(
+        &self,
+        pairs: &[(Uuid, i64)],
+        bounds: &HashMap<Uuid, (DateTimeWithTimeZone, DateTimeWithTimeZone)>,
+    ) -> Result<Vec<CheckStanding>, DbErr> {
         if pairs.is_empty() {
             return Ok(Vec::new());
         }
         self.connection
-            .query_all(&states(pairs))
+            .query_all(&states(pairs, bounds))
             .await?
             .iter()
             .map(|row| CheckStanding::from_query_result(row, ""))
@@ -125,18 +131,28 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
     }
 
     /// The last finding of each check on each wording it has had.
-    pub async fn latest_by_wording(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+    pub async fn latest_by_wording(
+        &self,
+        goal: Uuid,
+        bounds: Option<(DateTimeWithTimeZone, DateTimeWithTimeZone)>,
+    ) -> Result<Vec<Model>, DbErr> {
         let later = Alias::new("later");
         let other = |column| Expr::col((later.clone(), column));
-        let newer = Query::select()
+        let mut newer = Query::select()
             .expr(Expr::val(1))
             .from_as(Entity, later.clone())
             .and_where(other(Column::CheckId).equals((Entity, Column::CheckId)))
             .and_where(other(Column::WordingVersion).equals((Entity, Column::WordingVersion)))
             .and_where(other(Column::Number).gt(Expr::col((Entity, Column::Number))))
             .to_owned();
+        if let Some((from, through)) = bounds {
+            newer.and_where(other(Column::CreatedAt).between(from, through));
+        }
         Entity::find()
             .filter(Column::GoalId.eq(goal))
+            .apply_if(bounds, |q, (from, through)| {
+                q.filter(Column::CreatedAt.between(from, through))
+            })
             .filter(Expr::exists(newer).not())
             .all(self.connection)
             .await
@@ -186,18 +202,23 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
     }
 }
 
-fn states(pairs: &[(Uuid, i64)]) -> SelectStatement {
+fn states(
+    pairs: &[(Uuid, i64)],
+    bounds: &HashMap<Uuid, (DateTimeWithTimeZone, DateTimeWithTimeZone)>,
+) -> SelectStatement {
     let setter = Alias::new("setter");
     let later = Alias::new("later");
     let finding = |column| Expr::col((Entity, column));
     let other = |column| Expr::col((later.clone(), column));
-    let newer = Query::select()
+    let mut newer = Query::select()
         .expr(Expr::val(1))
         .from_as(Entity, later.clone())
         .and_where(other(Column::CheckId).equals((Entity, Column::CheckId)))
         .and_where(other(Column::WordingVersion).equals((Entity, Column::WordingVersion)))
         .and_where(other(Column::Number).gt(finding(Column::Number)))
         .to_owned();
+    let within = period_scope(pairs, bounds, Entity.into_iden());
+    newer.cond_where(period_scope(pairs, bounds, later.into_iden()));
     let terms = pairs
         .iter()
         .fold(Condition::any(), |any, &(goal, version)| {
@@ -240,6 +261,7 @@ fn states(pairs: &[(Uuid, i64)]) -> SelectStatement {
             Expr::col((setter, Column::Id)).equals((Entity, Column::StateFindingId)),
         )
         .cond_where(terms)
+        .cond_where(within)
         .and_where(Expr::exists(newer).not())
         .order_by((check::Entity, check::Column::Number), Order::Asc)
         .to_owned()
@@ -273,6 +295,21 @@ fn ranked(goal: Uuid, version: i64) -> SelectStatement {
 }
 
 impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
+    pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(super::unique_uuids(goals)))
+            .order_by_asc(Column::GoalId)
+            .order_by_asc(Column::CheckId)
+            .order_by_asc(Column::WordingVersion)
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn history_through(
         &self,
         tenant: Uuid,
@@ -289,4 +326,19 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .all(self.connection)
             .await
     }
+}
+
+fn period_scope(
+    pairs: &[(Uuid, i64)],
+    bounds: &HashMap<Uuid, (DateTimeWithTimeZone, DateTimeWithTimeZone)>,
+    alias: DynIden,
+) -> Condition {
+    pairs.iter().fold(Condition::any(), |c, (goal, _)| {
+        let within = Expr::col((alias.clone(), Column::GoalId)).eq(*goal);
+        c.add(if let Some(&(from, through)) = bounds.get(goal) {
+            within.and(Expr::col((alias.clone(), Column::CreatedAt)).between(from, through))
+        } else {
+            within
+        })
+    })
 }

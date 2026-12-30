@@ -17,6 +17,24 @@ impl From<AgentFileError> for ApiProblem {
             AgentFileError::Access(error) => error.into(),
             AgentFileError::Caller(error) => error.into(),
             AgentFileError::Tenant(error) => error.into(),
+            AgentFileError::TrimConfirm(preview) => {
+                let mut problem = lorebay_http::validation_failed(Vec::new());
+                problem.detail = AgentFileError::TrimConfirm(preview.clone()).message();
+                problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
+                    ("plan".into(), serde_json::json!(preview.plan)),
+                    ("versions".into(), serde_json::json!(preview.versions)),
+                    ("bytes".into(), serde_json::json!(preview.bytes)),
+                    ("more".into(), serde_json::json!(preview.more)),
+                    ("expires_at".into(), serde_json::json!(preview.expires_at)),
+                ]))]);
+                problem.into()
+            }
+            AgentFileError::TrimReasonRequired => Self::invalid(
+                "reason",
+                "required",
+                AgentFileError::TrimReasonRequired.message(),
+            ),
+            AgentFileError::TrimUnsupported => lorebay_http::feature_unsupported("trim").into(),
             AgentFileError::DeleteConfirm(preview) => {
                 let record = BTreeMap::from([
                     ("number".into(), serde_json::json!(preview.number)),
@@ -64,7 +82,7 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::InvalidFilter(field) | AgentFileError::InvalidVersion(field) => {
             return ApiProblem::invalid(field, "invalid", error.message());
         }
-        AgentFileError::NotTaskFile => {
+        AgentFileError::NotLinkFile | AgentFileError::NotTaskFile => {
             return ApiProblem::invalid("file", "invalid", error.message());
         }
         AgentFileError::FileTooLarge { .. }
@@ -85,6 +103,10 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
             return ApiProblem::invalid("sent", "invalid", sent_below_received(*received));
         }
         AgentFileError::VersionDeleted { .. } => return version_deleted_problem(error),
+        AgentFileError::TrimRoleRequired { .. } => (403, 1, error.message()),
+        AgentFileError::TrimPlanExpired | AgentFileError::TrimRunning { .. } => {
+            (409, 1, error.message())
+        }
         AgentFileError::StoreEnded | AgentFileError::StoreNameTaken => (409, 1, error.message()),
         AgentFileError::Storage(StorageError::KeysUnavailable { retry_after, .. }) => {
             return keys_unavailable(error.message(), *retry_after);
@@ -103,6 +125,14 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         }
         _ => return ApiProblem::internal(&error),
     };
+    coded_file_problem(&error, (status, exit_code), detail)
+}
+
+fn coded_file_problem(
+    error: &AgentFileError,
+    (status, exit_code): (u16, u8),
+    detail: Message,
+) -> ApiProblem {
     ApiProblem::new(
         ErrorCode {
             code: error.code(),

@@ -27,13 +27,17 @@ pub(crate) use history::{
     DEFAULT_ENDED_SESSIONS, DEFAULT_ENDED_SIGN_INS, DEFAULT_OLD_SETUP_LINKS, DEFAULT_UNUSED_DEVICES,
 };
 pub(crate) use sign_in::{
-    DAY, DEFAULT_DEVICE_STARTS, DEFAULT_EMAILS_PER_ADDRESS_PER_DAY, DEFAULT_REGISTRATIONS_PER_HOUR,
-    DEFAULT_TRIES_PER_HOUR, DEFAULT_WRONG_CODES, HOUR, MINUTE, window,
+    DAY, DEFAULT_DEVICE_STARTS, DEFAULT_EMAILS_PER_ADDRESS_PER_DAY, DEFAULT_OPERATOR_WAIT,
+    DEFAULT_REGISTRATIONS_PER_HOUR, DEFAULT_TRIES_PER_HOUR, DEFAULT_WRONG_CODES, HOUR, MINUTE,
+    window,
 };
 
 mod agents;
 mod history;
 mod sign_in;
+
+/// Default rows read per previous-email clean-up step (`capacity.advanced.batches.previous_email_clean_up`).
+pub const DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH: u64 = 250;
 
 /// The server config's `identity` section, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -59,12 +63,13 @@ pub struct Config {
 #[non_exhaustive]
 pub struct Settings {
     pub accounts_batch: u64,
+    pub previous_email_clean_up_batch: u64,
     pub device_code_tries: usize,
     pub key_rotation_tries: u32,
 
     pub account_changes: Duration,
     pub sign_in_clean_up: Duration,
-    /// From `sign_in`: `SignInConfig::check` sets these sixteen, to `clock`, over the defaults.
+    /// From `sign_in`: `SignInConfig::check` sets these seventeen, to `clock`, over the defaults.
     pub browser_idle: Duration,
     pub cli_idle: Duration,
     pub access_token_lifetime: Duration,
@@ -74,6 +79,7 @@ pub struct Settings {
     pub authorization_code: Duration,
     pub step: Duration,
     pub first_sign_in: Duration,
+    pub operator_wait: Duration,
     pub password: PasswordSettings,
     pub links: LinkSettings,
     pub device: DeviceSettings,
@@ -115,6 +121,7 @@ pub struct Settings {
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
     pub accounts_batch: Option<i64>,
+    pub previous_email_clean_up_batch: Option<i64>,
     pub device_code_tries: Option<i64>,
     pub key_rotation_tries: Option<i64>,
 
@@ -235,6 +242,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             accounts_batch: 100,
+            previous_email_clean_up_batch: DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH,
             device_code_tries: 5,
             key_rotation_tries: 5,
 
@@ -247,6 +255,7 @@ impl Default for Settings {
             authorization_code: Duration::from_secs(300),
             step: Duration::from_secs(600),
             first_sign_in: Duration::from_secs(86_400),
+            operator_wait: DEFAULT_OPERATOR_WAIT,
             password: PasswordSettings::default(),
             links: LinkSettings::default(),
             device: DeviceSettings::default(),
@@ -419,12 +428,20 @@ impl CapacityConfig {
 impl CapacityConfig {
     fn check_batches(&self, group: &mut Group<'_>, settings: &mut Settings) {
         let mut advanced = group.group("advanced");
-        advanced.group("batches").counts([(
-            "accounts",
-            self.accounts_batch,
-            &mut settings.accounts_batch,
-            1..=1000,
-        )]);
+        advanced.group("batches").counts([
+            (
+                "accounts",
+                self.accounts_batch,
+                &mut settings.accounts_batch,
+                1..=1000,
+            ),
+            (
+                "previous_email_clean_up",
+                self.previous_email_clean_up_batch,
+                &mut settings.previous_email_clean_up_batch,
+                10..=1000,
+            ),
+        ]);
         advanced.group("tries").counts([(
             "key_rotation",
             self.key_rotation_tries,

@@ -30,16 +30,52 @@
 }
 
 .body {
+  --task-row-bleed: 0px;
+  --task-row-padding-inline: 0px;
+
   display: grid;
   gap: var(--space-lg);
   min-inline-size: 0;
 }
 
 .body[data-phone] {
-  padding-block-end: var(--space-md);
-  overflow: auto;
+  margin-inline: calc(-1 * var(--space-xs));
+  padding: var(--space-focus-ring) var(--space-xs);
 }
 
 .files {
   min-inline-size: 0;
+}
+
+.verdictBlock {
+  display: grid;
+  gap: var(--space-xs);
+  justify-items: start;
+  padding-block-end: var(--space-sm);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.verdictBlock > [data-standing-not-me] {
+  padding-inline: 0;
+}
+
+.verdictHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.verdictText {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.readingJumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
 }

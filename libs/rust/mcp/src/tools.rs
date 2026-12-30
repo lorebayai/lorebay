@@ -75,6 +75,8 @@ pub(super) async fn call(
         }
         ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
+        ToolName::AcceptGoal => Box::pin(goals::accept(state, caller, &arguments)).await,
+        ToolName::OfferGoal => Box::pin(goals::offer(state, caller, &arguments)).await,
         ToolName::AnswerGoal => Box::pin(goals::answer(state, caller, &arguments)).await,
         ToolName::BlockGoal => Box::pin(goals::block(state, caller, &arguments)).await,
         ToolName::NotYetGoal => Box::pin(goals::not_yet(state, caller, &arguments)).await,
@@ -84,6 +86,16 @@ pub(super) async fn call(
         ToolName::ListPeople => Box::pin(people(state, caller, &arguments)).await,
         ToolName::AskApproval | ToolName::AskQuestion | ToolName::OfferTask => {
             return Box::pin(knowledge::ask(state, caller, name, &arguments)).await;
+        }
+        ToolName::SuggestTask => Box::pin(suggest(state, caller, &arguments)).await,
+        ToolName::WithdrawSuggestion => {
+            Box::pin(withdraw_suggestion(state, caller, &arguments)).await
+        }
+        ToolName::AddressSuggestion => {
+            Box::pin(address_suggestion(state, caller, &arguments)).await
+        }
+        ToolName::DeclineSuggestion => {
+            Box::pin(decline_suggestion(state, caller, &arguments)).await
         }
         ToolName::StartTask => Box::pin(start(state, caller, &arguments)).await,
         ToolName::CreateTask => Box::pin(create(state, caller, &arguments)).await,
@@ -766,6 +778,7 @@ fn target(task_id: &str) -> TaskTarget<'_> {
 
 fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     let mut result = value(read.task)?;
+    result["suggestions"] = value(read.suggestions)?;
     result["waiting_requests"] = value(read.waiting_requests)?;
     result["offer"] = value(read.offer)?;
     result["files"] = value(read.files)?;
@@ -879,4 +892,163 @@ async fn repeated_task_write(
 
 fn task_record(task_id: &str) -> Result<Uuid, ToolError> {
     decode_task_id(task_id).ok_or_else(ToolError::internal)
+}
+
+async fn suggest(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let task_id = arguments.task_id()?;
+    let input = arguments.suggestion()?;
+    let call = arguments.write_call(caller, WriteOperation::SuggestTask, target(&task_id));
+    let written = write_once(state, call, async |write| {
+        let sent = lorebay_core::suggest_task(write, caller, target(&task_id), input).await?;
+        let id = record_id(&sent.id)?;
+        Ok::<_, ToolError>((sent, recorded(id)))
+    })
+    .await?;
+    let sent = match written {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => read_task_by_id(state, caller, &task_id, None)
+            .await?
+            .suggestions
+            .into_iter()
+            .filter_map(|item| match item {
+                lorebay_core::RequestRead::Full(sent) => Some(sent),
+                lorebay_core::RequestRead::Waiting { .. } => None,
+            })
+            .find(|sent| first_id(&outcome).is_ok_and(|id| id.to_string() == sent.id))
+            .ok_or_else(ToolError::internal)?,
+    };
+    let mut response = value(sent)?;
+    response["outcome"] = json!("done");
+    Ok(response)
+}
+
+#[derive(Clone)]
+enum SuggestionAction {
+    Address(String),
+    Decline(String),
+    Withdraw,
+}
+
+impl SuggestionAction {
+    fn operation(&self) -> WriteOperation {
+        match self {
+            Self::Address(_) => WriteOperation::AddressSuggestion,
+            Self::Decline(_) => WriteOperation::DeclineSuggestion,
+            Self::Withdraw => WriteOperation::WithdrawSuggestion,
+        }
+    }
+}
+
+async fn withdraw_suggestion(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let suggestion_id = arguments.string("suggestion_id")?;
+    run_suggestion_tool(
+        state,
+        caller,
+        arguments,
+        &suggestion_id,
+        SuggestionAction::Withdraw,
+    )
+    .await
+}
+
+async fn address_suggestion(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let suggestion_id = arguments.string("suggestion_id")?;
+    let by = arguments.string("by")?;
+    run_suggestion_tool(
+        state,
+        caller,
+        arguments,
+        &suggestion_id,
+        SuggestionAction::Address(by),
+    )
+    .await
+}
+
+async fn decline_suggestion(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let suggestion_id = arguments.string("suggestion_id")?;
+    let reason = arguments.string("reason")?;
+    run_suggestion_tool(
+        state,
+        caller,
+        arguments,
+        &suggestion_id,
+        SuggestionAction::Decline(reason),
+    )
+    .await
+}
+
+async fn run_suggestion_tool(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+    suggestion_id: &str,
+    action: SuggestionAction,
+) -> Result<Value, ToolError> {
+    let target = lorebay_core::SuggestionTarget {
+        path_space: None,
+        suggestion_id,
+    };
+    let call = arguments.write_call(caller, action.operation(), target);
+    let written = write_once(state, call, async |write| {
+        let updated = match action.clone() {
+            SuggestionAction::Withdraw => {
+                lorebay_core::withdraw_suggestion(write, caller, target).await?
+            }
+            SuggestionAction::Address(by) => {
+                lorebay_core::address_suggestion(
+                    write,
+                    caller,
+                    target,
+                    lorebay_core::AddressSuggestionInput { by },
+                )
+                .await?
+            }
+            SuggestionAction::Decline(reason) => {
+                lorebay_core::decline_suggestion(
+                    write,
+                    caller,
+                    target,
+                    lorebay_core::DeclineSuggestionInput { reason },
+                )
+                .await?
+            }
+        };
+        let id = record_id(suggestion_id)?;
+        Ok::<_, ToolError>((updated, recorded(id)))
+    })
+    .await?;
+    let updated = match written {
+        Written::First(updated) => updated,
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?.to_string();
+            lorebay_core::read_suggestion(
+                state,
+                caller,
+                lorebay_core::SuggestionTarget {
+                    path_space: None,
+                    suggestion_id: &id,
+                },
+            )
+            .await?
+        }
+    };
+    let mut response = value(updated)?;
+    response["outcome"] = json!("done");
+    Ok(response)
 }

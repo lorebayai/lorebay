@@ -49,7 +49,7 @@ import {
   SignUpView,
   type SignUpDraft,
 } from "../views/account/accounts/sign-up/sign-up-view";
-import { SecurityStory } from "./account-story";
+import { SecurityStory, StoryLanguageProvider } from "./account-story";
 import {
   WaysInFreshMembers,
   waysInIdentity,
@@ -1177,7 +1177,7 @@ function WaysInScenario({
   }
 
   return (
-    <>
+    <StoryLanguageProvider>
       <div ref={arrival}>{current()}</div>
       <details className={styles.preview}>
         <summary>Preview controls</summary>
@@ -1273,7 +1273,7 @@ function WaysInScenario({
           </Button>
         </div>
       </details>
-    </>
+    </StoryLanguageProvider>
   );
 }
 

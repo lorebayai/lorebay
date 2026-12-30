@@ -11,6 +11,7 @@ import {
   type InboxDecision,
   type InboxRequest,
   type NotMe,
+  type RelayedDecisionItem,
 } from "../../api/requests";
 import type { InboxAgent, InboxUpdate } from "../../api/notifications";
 import { routePath, type RouteId } from "../../routes";
@@ -22,6 +23,7 @@ import { hasReview } from "../../tables/review-decision";
 import type { NotificationGroup } from "../../slots";
 import { refusalText } from "../../shell/action-result";
 import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
+import type { ActivityKind } from "@lorebay/ui/kind-mark";
 import {
   type Activity,
   listUpdateActivity,
@@ -32,8 +34,12 @@ import type {
   InboxFilterChoices,
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import {
+  knowledgeBatchOutcome,
+  withdrawnBatchDecisions,
+} from "../../views/spaces/requests/knowledge-batch-receipt";
 import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
+import { movedReasonForRequest } from "./request-move";
 import {
   spaceOnlyTarget,
   type Outcome,
@@ -99,10 +105,20 @@ export function operationVerb(operation: string) {
 }
 
 export function verbForRequest(
-  row: Pick<InboxRequest, "kind">,
+  row: Pick<InboxRequest, "kind"> & {
+    asker?: { kind: string };
+    target?: { kind: string } | null;
+  },
   operation: string,
 ) {
   if (row.kind === "question" && operation === "decline_request")
+    return "Dismissed";
+  if (
+    operation === "decline_goal" &&
+    row.kind === "proposal" &&
+    row.target?.kind === "goal" &&
+    row.asker?.kind === "person"
+  )
     return "Dismissed";
   return operationVerb(operation);
 }
@@ -203,7 +219,7 @@ export function withSettledProposals(
   if (!value && detail.row.state !== "open") return detail;
   const live = value?.proposals ?? [];
   const proposals = live.map((proposal) => {
-    if (proposal.state !== "open") return proposal;
+    if (proposal.state !== "open" || proposal.takenBackBy) return proposal;
     const done = settledRow[proposal.id];
     return done && done.change.hash === proposal.change.hash ? done : proposal;
   });
@@ -240,6 +256,10 @@ export function decisionActions(
     if (
       !verb ||
       !canInline(decision) ||
+      (decision.operation === "decline_goal" &&
+        row.kind === "proposal" &&
+        row.target?.kind === "goal" &&
+        !review) ||
       !hasReview(decision, review, row.words)
     )
       continue;
@@ -333,8 +353,8 @@ function removedKnowledgeFromRow(
       words && "proposals" in words
         ? words.proposals.find((entry) => entry.id === proposal.id)
         : undefined;
-    const comparison = item && "difference" in item ? item : undefined;
-    const difference = comparison?.difference ?? [];
+    const comparison = item && "removes_rule" in item ? item : undefined;
+    const difference = item && "difference" in item ? item.difference : [];
     const body = difference
       .map((line) => markedRevision(line))
       .filter((part) => part.marked)
@@ -417,12 +437,21 @@ export function requestView(
       : row.target?.kind === "entry"
         ? "knowledge"
         : "tasks";
+  const review =
+    focus?.review && "value" in focus.review ? focus.review.value : undefined;
+  const goalChange = review?.kind === "goal";
   // Only a reader who may decide here is held to a step-up; "Not yet…" never is.
   const requiresStepUp =
     focus?.canDecide &&
     row.decisions.some(
       (decision) =>
-        decision.operation !== "not_yet_goal" && requiresInboxHandoff(decision),
+        decision.operation !== "not_yet_goal" &&
+        !(
+          row.kind === "proposal" &&
+          section === "goals" &&
+          decision.operation === "approve_goal"
+        ) &&
+        requiresInboxHandoff(decision),
     );
   const askingPerson = row.asker.kind === "person";
   const askerLabel =
@@ -495,15 +524,39 @@ export function requestView(
             ),
           }
         : undefined,
+    serverWorded:
+      "action" in words ? Boolean(words.server_worded) || undefined : undefined,
+    serverActed:
+      "action" in words ? Boolean(words.server_acted) || undefined : undefined,
+    agentJoin: isAgentJoin(row) || undefined,
     submittedVersion:
       "headline" in words
         ? words.version
         : row.kind === "result"
           ? row.resolution?.version
           : undefined,
+    answerVersion: (() => {
+      const decision = row.decisions.find(
+        (item) => item.operation === "answer_request",
+      );
+      const raw = decision?.bound.version;
+      return typeof raw === "number" && Number.isInteger(raw) && raw > 0
+        ? raw
+        : undefined;
+    })(),
+    hold:
+      row.state === "open" &&
+      row.hold?.kind === "pick" &&
+      row.hold.state === "held"
+        ? {
+            id: row.hold.id,
+            state: "held" as const,
+            optionId: row.hold.option.id,
+            optionLabel: row.hold.option.label,
+          }
+        : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,
-    review:
-      focus?.review && "value" in focus.review ? focus.review.value : undefined,
+    review,
     reviewError:
       focus?.review && "detail" in focus.review
         ? refusalText(t, focus.review)
@@ -512,8 +565,11 @@ export function requestView(
     ...(focus?.removedKnowledge?.entries
       ? { knowledgeEntries: focus.removedKnowledge.entries }
       : {}),
-    goalAction:
-      "proposals" in words && section === "goals"
+    goalAction: goalChange
+      ? row.asker.kind === "person"
+        ? "dismiss"
+        : "change"
+      : "proposals" in words && section === "goals"
         ? "proposal"
         : "ask" in words
           ? "ownership"
@@ -524,6 +580,12 @@ export function requestView(
               : undefined,
     achievementChecks: "checks" in words ? words.checks : undefined,
     heldSpaceDetail: row.held_space_detail ?? undefined,
+    movedReason: movedReasonForRequest(
+      t,
+      row.state === "open",
+      row.hand_offs,
+      reader,
+    ),
     alreadyHolds: row.already_holds ?? undefined,
     requiresStepUp,
     stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,
@@ -543,12 +605,23 @@ export function resolutionOutcome(
   row: InboxRequest,
   reader: string | undefined,
 ): Outcome | undefined {
+  if (row.state === "stale")
+    return {
+      verb: "Out of date",
+      answer: row.reason ?? t("web.catchUp.inbox.requestClosed"),
+      channel: "",
+    };
   if (row.state === "withdrawn") {
     const answer =
       row.reason ??
       row.cause?.replaceAll("_", " ") ??
       t("web.catchUp.inbox.askerWithdrew");
-    return { verb: "Withdrawn", answer, channel: "" };
+    return {
+      verb: "Withdrawn",
+      answer,
+      channel: "",
+      knowledgeDecisions: withdrawnBatchDecisions(t, row),
+    };
   }
   const resolution = row.resolution;
   if (!resolution) return;
@@ -572,7 +645,9 @@ export function resolutionOutcome(
       knowledgeDecisions: batch.decisions,
       closingKnowledgeDecision: batch.closing,
     };
-  const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
+  const verb = resolution.drops_goal
+    ? "Dropped"
+    : (verbForRequest(row, resolution.decision) ?? "Resolved");
   const answer = resolution.outcome_bare
     ? ""
     : (resolution.result_decline_detail ?? outcome);
@@ -630,17 +705,23 @@ export function questionReceiptTrail(
 }
 
 export function reversalBinding(target: NotMe): InboxDecisionBinding {
-  return target.operation === "not_me_request"
-    ? {
-        operation: target.operation,
-        targetId: target.request.id,
-        version: target.decision,
-      }
-    : {
-        operation: target.operation,
-        targetId: target.entry.id,
-        version: target.version ?? target.mark,
-      };
+  if (target.operation === "not_me_request")
+    return {
+      operation: target.operation,
+      targetId: target.request.id,
+      version: target.decision,
+    };
+  if (target.operation === "not_me_task")
+    return {
+      operation: target.operation,
+      targetId: target.task.task_id,
+      version: target.decision,
+    };
+  return {
+    operation: target.operation,
+    targetId: target.entry.id,
+    version: target.version ?? target.mark,
+  };
 }
 
 function receiptReversal(target: NotMe | null | undefined) {
@@ -671,12 +752,6 @@ export function waitingProposals<
   });
 }
 
-export function openProposalCount(
-  row: Pick<InboxRequest, "state" | "proposals">,
-): number {
-  return waitingProposals(row).length;
-}
-
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -693,20 +768,7 @@ export function requestRowActivity(
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : request.asker;
   item.spaceName = row.space?.name;
-  if (row.task?.title) {
-    const openCount = openProposalCount(row);
-    item.taskRequest = {
-      title: row.task.title,
-      asker,
-      words:
-        row.kind === "proposal" && !row.target && openCount > 0
-          ? t("web.catchUp.inbox.knowledgeChangeCount", {
-              count: openCount,
-            })
-          : request.question,
-    };
-  }
-  if (row.state === "withdrawn") {
+  if (row.state === "withdrawn" || row.state === "stale") {
     const at = row.decided_at ?? row.asked_at;
     const text = outcome?.answer || outcome?.message || "";
     return {
@@ -718,7 +780,7 @@ export function requestRowActivity(
       note: text,
       minutes: (now - Date.parse(at)) / minute,
       receipt: {
-        verb: "Withdrawn",
+        verb: row.state === "stale" ? "Out of date" : "Withdrawn",
         text,
         channel: "",
       },
@@ -750,6 +812,10 @@ export function requestRowActivity(
     ...item,
     actor: row.resolution.by?.name,
     actorIsYou: undefined,
+    takenBack:
+      target?.state === "voided" ||
+      row.resolution.outcome_names_take_back ||
+      undefined,
     noteKind: undefined,
     note: goalProvenance ? "" : (attribution ?? row.resolution.by?.name ?? ""),
     state: goalProvenance ? [item.state, " · ", goalProvenance] : item.state,
@@ -811,13 +877,15 @@ export function updateActivity(
   const target = show?.not_me ?? update.not_me;
   const receipt = target && {
     verb: target.state === "voided" ? "Taken back" : "",
-    text:
+    text: "",
+    channel: "",
+    // A whole sentence, so the notice's actor isn't read as who was taken back.
+    closingDecision:
       target.state === "voided"
-        ? t("web.catchUp.inbox.takenBackByShort", {
+        ? t("web.catchUp.inbox.takenBackBy", {
             name: `\u2068${target.voided_by.name}\u2069`,
           })
-        : "",
-    channel: "",
+        : undefined,
     ...(detail && canReverseUpdate(detail) ? receiptReversal(target) : {}),
   };
   const action = show?.action;
@@ -828,6 +896,8 @@ export function updateActivity(
     text: show?.text ?? baseActivity.text,
     approvedText:
       target?.state === "available" ? detail?.approvedText : undefined,
+    approvedGoal:
+      target?.state === "available" ? detail?.approvedGoal : undefined,
     href:
       link(detail?.destination, ["task", "file", "knowledge", "request"]) ??
       link(show?.short_link, [
@@ -942,8 +1012,149 @@ export function inboxFilterChoices(
   ];
 }
 
+export function canReverseRelayed({
+  navigation,
+}: Extract<InboxDetail, { kind: "relayed" }>) {
+  return !!navigation && routeIsVisible(navigation, "inbox");
+}
+
+function relayedKind(item: RelayedDecisionItem): ActivityKind {
+  switch (item.request_kind) {
+    case "question":
+      return "Question";
+    case "approval":
+      return "Approval";
+    case "result":
+      return "Result";
+    case "proposal":
+      return item.target?.kind === "goal" ? "Goal decision" : "Knowledge";
+    case "achievement":
+    case "blocked":
+    case "blocked_goal":
+      return "Goal decision";
+    case "ownership":
+      return "Goal decision";
+  }
+  switch (item.operation) {
+    case "up_to_date_knowledge":
+      return "Knowledge";
+    case "accept_task":
+    case "return_task":
+    case "decline_task":
+      return "Result";
+    case "answer_goal":
+      return "Goal decision";
+  }
+  switch (item.target?.kind) {
+    case "entry":
+      return "Knowledge";
+    case "goal":
+      return "Goal";
+    case "task":
+      return "Task";
+    default:
+      return "Question";
+  }
+}
+
+export function relayedDecisionActivity(
+  item: RelayedDecisionItem,
+  now: number,
+  base: string,
+  detail: Extract<InboxDetail, { kind: "relayed" }> | undefined,
+  t: Translate,
+  reader?: string,
+  canReverseList = false,
+): Activity {
+  const nav = detail?.navigation;
+  const scope = { spaceId: item.space.id };
+  const link = (
+    href: string | null | undefined,
+    routes?: readonly RouteId[],
+  ) =>
+    nav
+      ? allowedRouteHref(base, nav, href ?? undefined, routes, scope)
+      : undefined;
+  const current = detail?.item ?? item;
+  const target = current.not_me;
+  const quote = (current.relay.quote ?? "").trim();
+  const outcome = current.outcome.trim();
+  const words = quote || outcome;
+  const distinctOutcome =
+    quote && outcome && quote !== outcome ? outcome : undefined;
+  const channel = channelWords(t, current);
+  const attribution = current.relay.attribution ?? undefined;
+  const relayAgent = agentName(
+    t,
+    current.relay.agent.name,
+    current.relay.sponsor,
+    reader,
+  );
+  const allowReverse = detail ? canReverseRelayed(detail) : canReverseList;
+  const receipt = {
+    verb: target?.state === "voided" ? "Taken back" : (distinctOutcome ?? ""),
+    text: "",
+    closingDecision:
+      target?.state === "voided"
+        ? t("web.catchUp.inbox.takenBackBy", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          })
+        : (distinctOutcome ?? ""),
+    channel,
+    channelCode: current.channel_code ?? undefined,
+    attribution,
+    ...(allowReverse ? receiptReversal(target) : {}),
+  };
+  return {
+    id: current.id,
+    actor: relayAgent,
+    actorType: "agent",
+    actorInitial: Array.from(current.relay.agent.name)[0],
+    by: relayAgent,
+    text: words,
+    title: words,
+    object: current.target?.title ?? current.request?.key ?? undefined,
+    note: relayProvenance(channel, attribution) ?? relayAgent,
+    kind: relayedKind(current),
+    group: "Requests",
+    space: current.space.id,
+    spaceName: current.space.name,
+    minutes: (now - Date.parse(current.decided_at)) / minute,
+    approvedText:
+      target?.state === "available" ? detail?.approvedText : undefined,
+    href:
+      link(detail?.destination, [
+        "task",
+        "file",
+        "knowledge",
+        "request",
+        "goal",
+      ]) ??
+      link(current.request?.short_link ?? current.target?.short_link, [
+        "request_link",
+        "goal_link",
+        "task_link",
+        "knowledge_link",
+        "file_link",
+        "space_link",
+        "step_up_link",
+      ]),
+    state:
+      target?.state === "voided"
+        ? t("web.catchUp.inbox.takenBack")
+        : (distinctOutcome ?? ""),
+    receipt,
+  };
+}
+
 export function readFocus(item: InboxItem): InboxFocus {
-  return "row" in item
-    ? { request: asRequestAddress(item.row) }
-    : { update: item.update.id };
+  if ("row" in item) return { request: asRequestAddress(item.row) };
+  if ("update" in item) return { update: item.update.id };
+  return {
+    relayed: {
+      id: item.relayed.id,
+      space: { id: item.relayed.space.id, slug: item.relayed.space.slug },
+      agentId: item.relayed.relay.agent.id,
+    },
+  };
 }

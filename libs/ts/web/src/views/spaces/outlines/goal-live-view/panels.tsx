@@ -25,8 +25,12 @@ import { requestAction } from "./request-bar";
 import { PersonAttribution, PersonLine, RequestPanel } from "./request-panel";
 import { TaskLinks } from "./task-panel";
 import { WaitingRequestRow, Work } from "./work-panel";
-import { useMedia, type LiveView, type Open } from "./view-model";
-import type { OpenGoalPanel, OpenGoalSuggest } from "./goal-outline-menus";
+import {
+  useMedia,
+  type LiveView,
+  type Open,
+  type OpenGoalPanel,
+} from "./view-model";
 import css from "./panel-content.module.css";
 
 function StandingSheetBody({
@@ -65,7 +69,6 @@ export function Opened({
   target,
   close,
   open,
-  onSuggest,
   returnFocus,
   lifecycle,
 }: {
@@ -73,7 +76,6 @@ export function Opened({
   target: Open;
   close: () => void;
   open: OpenGoalPanel;
-  onSuggest?: OpenGoalSuggest;
   returnFocus: () => HTMLElement | null;
   lifecycle?: OverlayLifecycle;
 }) {
@@ -164,7 +166,7 @@ export function Opened({
     return frame(
       t("web.goalOutlines.work.title"),
       scene.goal,
-      <Work view={view} open={open} onSuggest={onSuggest} />,
+      <Work view={view} open={open} />,
     );
   if (target.kind === "checks")
     return frame(
@@ -184,7 +186,7 @@ export function Opened({
     const tool =
       tools[pursuer.harness ?? ""] ?? t("web.goalOutlines.panel.agentTool");
     const prompt = t("web.goalOutlines.panel.stopPrompt", {
-      goal: isolateText(scene.goal),
+      goal: scene.key ?? scene.id,
     });
     return frame(
       t("web.goalOutlines.panel.stop", { agent: isolateText(scene.agent) }),
@@ -260,7 +262,6 @@ export function Opened({
           view={view}
           open={open}
           periodPanel
-          onSuggest={onSuggest}
         />,
         backToLive,
       );
@@ -268,12 +269,7 @@ export function Opened({
     return frame(
       chapter.name,
       <PersonAttribution name={who} date={chapter.dates} />,
-      <ChapterRecords
-        chapter={chapter}
-        view={view}
-        open={open}
-        onSuggest={onSuggest}
-      />,
+      <ChapterRecords chapter={chapter} view={view} open={open} />,
     );
   }
 

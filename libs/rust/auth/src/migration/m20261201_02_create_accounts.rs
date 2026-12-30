@@ -1,4 +1,6 @@
 use lorebay_types::INDEXED_LINE_CEILING;
+
+use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, boolean, json_binary, text, text_null, text_uniq, timestamp_with_time_zone,
@@ -92,9 +94,9 @@ async fn create_session_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
     manager
         .create_index(
             index(
-                "session_fresh_challenge_key",
+                "session_fresh_challenge_hash_key",
                 Session::Table,
-                [Session::FreshChallenge],
+                [Session::FreshChallengeHash],
             )
             .unique()
             .to_owned(),
@@ -198,7 +200,7 @@ async fn create_email_change_table(manager: &SchemaManager<'_>) -> Result<(), Db
         .await
 }
 
-const PERSON_SIGN_IN_END_REASONS: [&str; 8] = [
+const PERSON_SIGN_IN_END_REASONS: [&str; 9] = [
     "signed_out",
     "signed_out_elsewhere",
     "recovered",
@@ -207,6 +209,7 @@ const PERSON_SIGN_IN_END_REASONS: [&str; 8] = [
     "removed",
     "expired",
     "reset",
+    "restored",
 ];
 
 fn person_sign_in() -> TableCreateStatement {
@@ -230,7 +233,7 @@ fn person_sign_in() -> TableCreateStatement {
         ))
         .check((
             "person_sign_in_fresh_challenge_check",
-            length(PersonSignIn::FreshChallenge).between(1, 2048),
+            length(PersonSignIn::FreshChallenge).between(1, MAX_CHALLENGE_BYTES as u64),
         ))
         .check((
             "person_sign_in_ended_at_end_reason_check",
@@ -292,7 +295,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         ))
         .check((
             "device_sign_in_request_fresh_challenge_check",
-            length(DeviceSignInRequest::FreshChallenge).between(1, 2048),
+            length(DeviceSignInRequest::FreshChallenge).between(1, MAX_CHALLENGE_BYTES as u64),
         ))
         .check(
             Expr::col(DeviceSignInRequest::Status)
@@ -381,6 +384,7 @@ fn account_change() -> TableCreateStatement {
         .col(text(AccountChange::Kind))
         .col(big_integer(AccountChange::Revision))
         .col(uuid_null(AccountChange::FinishedTenantId))
+        .col(uuid_null(AccountChange::OperatorActId))
         .col(text_null(AccountChange::ReleaseSlug))
         .check((
             "account_change_release_slug_check",
@@ -534,6 +538,7 @@ fn session() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Session::QualifyingSignedInAt))
         .col(text_null(Session::QualifyingMethod))
         .col(text_null(Session::FreshChallenge))
+        .col(text_null(Session::FreshChallengeHash))
         .col(text_null(Session::RefreshTokenHash))
         .col(text_null(Session::RecoveryHash))
         .col(timestamp_with_time_zone_null(Session::RecoveryExpiresAt))
@@ -603,10 +608,6 @@ fn add_session_checks(table: &mut TableCreateStatement) {
             length(Session::QualifyingMethod).between(1, 64),
         ))
         .check((
-            "session_fresh_challenge_check",
-            length(Session::FreshChallenge).between(1, 2048),
-        ))
-        .check((
             "session_request_link_check",
             Expr::col(Session::RequestLink)
                 .is_null()
@@ -637,11 +638,31 @@ fn add_session_checks(table: &mut TableCreateStatement) {
                     "password_changed",
                     "recovered",
                     "reset",
+                    "restored",
                     "identity_unlinked",
                     "passkey_removed",
                     "second_step",
                     "account_stopped",
                 ])),
+        ));
+    add_session_challenge_checks(table);
+}
+
+fn add_session_challenge_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "session_fresh_challenge_check",
+            length(Session::FreshChallenge).between(1, MAX_CHALLENGE_BYTES as u64),
+        ))
+        .check((
+            "session_fresh_challenge_hash_check",
+            length(Session::FreshChallengeHash).eq(64),
+        ))
+        .check((
+            "session_fresh_challenge_pair_check",
+            Expr::col(Session::FreshChallenge)
+                .is_null()
+                .eq(Expr::col(Session::FreshChallengeHash).is_null()),
         ));
 }
 

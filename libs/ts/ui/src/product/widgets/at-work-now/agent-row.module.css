@@ -20,6 +20,19 @@
   --agent-tile-edge: var(--space-target-min);
 }
 
+.face[data-size="quiet"] {
+  --agent-tile-edge: var(--agent-face-quiet-size);
+}
+
+.face[data-size="large"] {
+  --agent-tile-edge: var(--agent-face-large-size);
+}
+
+.face[data-size="large"] .tile {
+  --tile-radius: var(--radius-xl);
+  --tile-type: var(--agent-face-large-typography);
+}
+
 .tile.tile {
   --tile-edge: var(--agent-tile-edge);
 }
@@ -41,6 +54,24 @@
   inline-size: 19px;
   block-size: 19px;
   border-radius: var(--radius-full);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+}
+
+.face[data-size="quiet"] .harness {
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  inline-size: var(--agent-face-quiet-badge-size);
+  block-size: var(--agent-face-quiet-badge-size);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+}
+
+.face[data-size="large"] .harness {
+  inset-block-end: -4px;
+  inset-inline-end: -6px;
+  inline-size: var(--agent-face-large-badge-size);
+  block-size: var(--agent-face-large-badge-size);
+  border-radius: var(--radius-md);
   box-shadow: 0 0 0 1px var(--color-outline-subtle);
 }
 
@@ -67,7 +98,7 @@
 }
 
 .status[data-tone="working"] i {
-  background: var(--color-primary);
+  background: var(--color-dot-success);
 }
 
 .status[data-tone="failed"] i {
@@ -89,7 +120,7 @@
 }
 
 .status[data-variant="home"][data-tone="working"] i {
-  background: var(--color-primary);
+  background: var(--color-dot-success);
 }
 
 .agentRow {
@@ -388,6 +419,143 @@ button.agentRow {
 
 .details:focus-visible {
   outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.quietRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--agent-row-quiet-height);
+  padding: var(--space-2xs) var(--space-md);
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-align: start;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+button.quietRow {
+  cursor: pointer;
+}
+
+.quietRow:focus-visible {
+  outline-offset: -2px;
+}
+
+.quietRow[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.quietRow:hover,
+  .quietRow[data-linked-status]:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.quietRow[data-selected] {
+  --color-agent-tint-1: var(--color-surface-raised);
+
+  background: var(--color-primary-subtle);
+}
+
+.quietRow[data-phone] {
+  min-block-size: var(--agent-row-quiet-phone-height);
+  padding-inline: 0;
+  gap: var(--space-sm);
+}
+
+.quietMain {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.quietName {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quietLine {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+
+.quietFacts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.quietFact {
+  min-inline-size: 0;
+  max-inline-size: 11rem;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quietStatus {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  white-space: nowrap;
+}
+
+.quietStatusWithNote {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.quietStatusNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.quietStatus [data-tone="waiting"] {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.quietRow[data-linked-status] .quietStatus {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.quietRow[data-linked-status] .quietStatus a {
+  pointer-events: auto;
+}
+
+.quietChevron {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  transform: scaleX(var(--inline-direction-sign));
+}
+
+.quietAction {
+  flex: none;
+  margin-inline-start: var(--space-xs);
 }
 
 @container (width <= 26rem) {

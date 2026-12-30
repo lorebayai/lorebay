@@ -359,12 +359,13 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout
+        | RecordSuggestionPickup
         | HideHomeSuggestion
         | RestoreHomeLayout
         | MarkUnusedAgentSignIn
         | RemovePerson
         | RestoreSpace => ArchiveRule::Through,
-        DeleteSpace | RecordRequestPickup => ArchiveRule::Allowed,
+        DeleteSpace | RecordKeyOutcome | RecordRequestPickup => ArchiveRule::Allowed,
         // The tenant cap governs archived memberships because the effective Owner can restore.
         ChangeSpaceRoleCap => ArchiveRule::Allowed,
         DeleteFile | EraseKnowledge | RemoveComment => ArchiveRule::OwnerOnly,
@@ -374,13 +375,19 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => ArchiveRule::Private,
-        AcceptTask
+        SuggestTask
+        | WithdrawSuggestion
+        | AddressSuggestion
+        | DeclineSuggestion
+        | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal
@@ -388,6 +395,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ProposeGoalChange
         | ConfirmGoal
         | AnswerGoal
+        | AcceptGoal
+        | OfferGoal
         | BlockGoal
         | NotYetGoal
         | AddFinding
@@ -445,8 +454,11 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | JoinSpaceAsOwner
         | LeaveSpace
         | LinkFile
+        | ReportFile
+        | WithdrawReport
         | OkAgent
         | PassPersonRequest
+        | HandOffRequest
         | MarkRequestOpened
         | RecordSpaceContextDelivery
         | CreateStepUp
@@ -549,6 +561,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout
+        | RecordSuggestionPickup
         | HideHomeSuggestion
         | RestoreHomeLayout
         | MarkUnusedAgentSignIn
@@ -569,14 +582,20 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => HoldRule::Private,
-        AcceptTask
+        SuggestTask
+        | WithdrawSuggestion
+        | AddressSuggestion
+        | DeclineSuggestion
+        | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddMember
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal
@@ -584,6 +603,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ProposeGoalChange
         | ConfirmGoal
         | AnswerGoal
+        | AcceptGoal
+        | OfferGoal
         | BlockGoal
         | NotYetGoal
         | AddFinding
@@ -632,9 +653,13 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | JoinSpaceAsOwner
         | LeaveSpace
         | LinkFile
+        | ReportFile
+        | WithdrawReport
         | MovePin
         | OkAgent
         | PassPersonRequest
+        | HandOffRequest
+        | RecordKeyOutcome
         | RecordRequestPickup
         | MarkRequestOpened
         | CreateStepUp

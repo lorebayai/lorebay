@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { ArrowDown } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -77,6 +78,11 @@ export function useTextRead(textKey?: string): boolean | undefined {
 export function useShowRestLabel(): string {
   const t = useTranslations();
   return t("ui.shared.readFirst.showRest");
+}
+
+export function useReadRestLabel(): string {
+  const t = useTranslations();
+  return t("ui.shared.readFirst.readRest");
 }
 
 function isScrollableY(el: HTMLElement): boolean {
@@ -200,7 +206,13 @@ export function showRest(textKey: string): boolean {
   return true;
 }
 
-export function TextEnd({ textKey }: { textKey: string }) {
+export function TextEnd({
+  textKey,
+  clipped = false,
+}: {
+  textKey: string;
+  clipped?: boolean;
+}) {
   const t = useTranslations();
   const ref = useRef<HTMLDivElement>(null);
   const read = useTextRead(textKey) === true;
@@ -277,12 +289,20 @@ export function TextEnd({ textKey }: { textKey: string }) {
       ref={ref}
       className={css.end}
       role="note"
-      tabIndex={read ? -1 : 0}
+      tabIndex={read || clipped ? -1 : 0}
       data-text-end=""
       onFocus={() => {
         const el = ref.current;
-        if (!el || el.closest(HIDDEN_SELECTOR)) return;
-        setState(textKey, true);
+        if (!el || clipped) return;
+        const hit = evaluateMarker(el);
+        if (hit === true) {
+          setState(textKey, true);
+          return;
+        }
+        if (visibilityState(el) === "visible") {
+          el.scrollIntoView({ block: "center", behavior: "instant" });
+          if (evaluateMarker(el) === true) setState(textKey, true);
+        }
       }}
     >
       <span className={css.label}>{t("ui.shared.readFirst.endOfText")}</span>
@@ -293,18 +313,23 @@ export function TextEnd({ textKey }: { textKey: string }) {
 export type ReadFirstButtonProps = ButtonProps & {
   textKey?: string;
   needsRest?: boolean;
+  restLabel?: string;
+  showRestCue?: boolean;
   onShowRest?: () => void;
 };
 
 export function ReadFirstButton({
   textKey,
   needsRest = false,
+  restLabel,
+  showRestCue = false,
   onShowRest,
   onClick,
   onKeyDown,
   disabled,
   type,
   className,
+  leadingIcon,
   children,
   "aria-label": ariaLabel,
   ...props
@@ -317,26 +342,16 @@ export function ReadFirstButton({
   const holdKey =
     textKey === undefined && !needsRest ? "" : `${textKey ?? ""}:${readToken}`;
   const shownAt = useRef(0);
+  const hadGuard = useRef(false);
 
   useLayoutEffect(() => {
-    shownAt.current = performance.now();
-  }, [holdKey]);
-
-  if (textKey === undefined && !needsRest) {
-    return (
-      <Button
-        {...props}
-        className={className}
-        type={type}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        onClick={onClick}
-        onKeyDown={onKeyDown}
-      >
-        {children}
-      </Button>
-    );
-  }
+    if (unread || (textKey !== undefined && read !== true)) {
+      hadGuard.current = true;
+      shownAt.current = performance.now();
+    } else if (hadGuard.current) {
+      shownAt.current = performance.now();
+    }
+  }, [holdKey, unread, textKey, read]);
 
   const handleClick: NonNullable<ButtonProps["onClick"]> = (event, details) => {
     if (unread) {
@@ -345,11 +360,15 @@ export function ReadFirstButton({
       else if (textKey) showRest(textKey);
       return;
     }
-    if (read === undefined) {
+    if (textKey !== undefined && read === undefined) {
       event.preventDefault();
       return;
     }
-    if (event.detail > 0 && performance.now() - shownAt.current < delayMs) {
+    if (
+      (textKey !== undefined || hadGuard.current) &&
+      event.detail > 0 &&
+      performance.now() - shownAt.current < delayMs
+    ) {
       event.preventDefault();
       return;
     }
@@ -357,7 +376,11 @@ export function ReadFirstButton({
   };
 
   const handleKeyDown: NonNullable<ButtonProps["onKeyDown"]> = (event) => {
-    if (event.repeat && (event.key === "Enter" || event.key === " ")) {
+    if (
+      (textKey !== undefined || needsRest || hadGuard.current) &&
+      event.repeat &&
+      (event.key === "Enter" || event.key === " ")
+    ) {
       event.preventDefault();
       return;
     }
@@ -367,14 +390,18 @@ export function ReadFirstButton({
   return (
     <Button
       {...props}
-      className={cx(className, !unread && read === undefined && css.pending)}
+      className={cx(
+        className,
+        !unread && textKey !== undefined && read === undefined && css.pending,
+      )}
       type={unread ? "button" : type}
       disabled={unread ? false : disabled}
       aria-label={unread ? undefined : ariaLabel}
+      leadingIcon={unread && showRestCue ? ArrowDown : leadingIcon}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >
-      {unread ? showRestLabel : children}
+      {unread ? (restLabel ?? showRestLabel) : children}
     </Button>
   );
 }

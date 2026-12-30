@@ -255,12 +255,14 @@ export function ProfileStory({
   settingsNavItems,
   pluginCommandsHref,
   downloadRefusal,
+  confirmBoth,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
   settingsNavItems?: readonly NavEntry[];
   pluginCommandsHref?: string;
   downloadRefusal?: DownloadRefusal;
+  confirmBoth?: boolean;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
@@ -625,6 +627,7 @@ export function ProfileStory({
 
             account={account}
             emailChange={emailChange}
+            confirmBoth={confirmBoth}
             panel={panel}
             initialDraft={initialDraft}
             save={save}
@@ -813,15 +816,11 @@ export function NotificationSettingsStory({
       phoneNotificationsSummary={
         ready
           ? [
-              preferences.requestEmails
-                ? "Waiting on you"
-                : "Request emails off",
+              preferences.requestEmails ? "Requests" : "Requests off",
               preferences.digest.enabled
                 ? (preferences.digest.frequency === "weekly"
-                    ? "weekly"
-                    : "daily") +
-                  " summary email at " +
-                  digestTime(preferences.digest.time, locale)
+                    ? "Weekly "
+                    : "Daily ") + digestTime(preferences.digest.time, locale)
                 : "Summary email off",
             ].join(" · ")
           : undefined

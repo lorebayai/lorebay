@@ -4,6 +4,8 @@ The Goal live view screen's text wireframes, one state per heading. [Live views 
 
 ## Goal live view
 
+Outline is the default view; see [Outline and History](../outline/wireframes.md#goal-live-view-outline).
+The Canvas map stays available from the view switch (and phone `⋯` menu).
 Elena Ortiz follows Crew launch. Waiting on you opens Tide's print
 payment, Harbor's send-date question and the Crew FAQ and emails
 review. The road passes through the chapters to Now, Next and the finish.

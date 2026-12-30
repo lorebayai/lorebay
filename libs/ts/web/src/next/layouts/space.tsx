@@ -109,6 +109,7 @@ async function SpaceLayout({
             waiting: 0,
             changed: false,
             lead,
+            closed: writesClosed(record) !== undefined,
           }
         : undefined;
       return { record, tenant, space, linked, archive, frameSpace };

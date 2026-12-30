@@ -65,7 +65,7 @@ const owners = [
   [/^views\/agents\/(agent-view|disconnect)\//, "agentPages"],
   [/^views\/agents\/joining\/connector-view\./, ["agentPages", "connectAi"]],
   [/^views\/agents\/my-agents\/failed-recovery\./, ["agents", "agentPages"]],
-  [/^views\/agents\/joining\/(consent-view|org-pick)/, "accountAccess"],
+  [/^views\/agents\/joining\/consent-view\./, "accountAccess"],
   [/^views\/account\/accounts\/sign-in\/cli-sign-in-view\./, "accountAccess"],
   [/^views\/agents\/(connect-ai\/|join-prompt\/)/, ["agents", "connectAi"]],
   [/^views\/people\/audit-log\//, "audit"],
@@ -145,6 +145,7 @@ const owners = [
   [byName("task-offer"), "taskOffer"],
   [/^next\/pages\/task\./, ["tasks", "pageServer"]],
   [byName("task|use-task"), "tasks"],
+  [byName("goal"), ["goalPages", "goals"]],
   [
     byName("request-step-up"),
     ["stepUp", "goalStepUp", "requestStepUp", "requests"],
@@ -350,6 +351,9 @@ function checkRouteMessages() {
     ],
     "libs/ts/web/src/next/pages/task-panel.tsx": [
       "libs/ts/web/src/views/spaces/requests/step-up/step-up-view.tsx:StepUpView",
+    ],
+    "libs/ts/web/src/next/pages/goal.tsx": [
+      "libs/ts/ui/src/patterns/bar-series/bar-series.tsx:BarSeries",
     ],
     "libs/ts/web/src/next/pages/my-agents.tsx": [
       "libs/ts/ui/src/product/widgets/agent-spend/agent-spend.tsx:AgentSpend",

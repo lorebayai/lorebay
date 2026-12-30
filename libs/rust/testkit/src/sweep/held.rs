@@ -150,6 +150,40 @@ async fn add_waiter(
     Ok(text(bob, "id")?.to_owned())
 }
 
+fn checked_person_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "ChangeSpace"
+            | "AskSponsor"
+            | "RotateJoinCode"
+            | "AddPin"
+            | "MovePin"
+            | "RemovePin"
+            | "ChangeSpaceLayout"
+            | "ChangeSpaceTemplate"
+            | "RestoreSpaceLayout"
+            | "HideSetupCard"
+            | "DismissSetupCard"
+            | "NotMeKnowledge"
+            | "UpToDateKnowledge"
+            | "DismissKnowledge"
+            | "ApproveGoal"
+            | "DeclineGoal"
+            | "SetGoal"
+            | "MakeGoalStanding"
+            | "ChangeGoal"
+            | "ChangeGoalGates"
+            | "DropGoal"
+            | "ConfirmGoal"
+            | "NotYetGoal"
+            | "BlockGoal"
+            | "AnswerGoal"
+            | "OfferGoal"
+            | "AcceptGoal"
+            | "ReopenGoal"
+    )
+}
+
 async fn refused_person_writes(
     server: &RunningServer,
     fixture: &TwoTenants,
@@ -158,34 +192,7 @@ async fn refused_person_writes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if !matches!(
-            operation,
-            "ChangeSpace"
-                | "AskSponsor"
-                | "RotateJoinCode"
-                | "AddPin"
-                | "MovePin"
-                | "RemovePin"
-                | "ChangeSpaceLayout"
-                | "ChangeSpaceTemplate"
-                | "RestoreSpaceLayout"
-                | "HideSetupCard"
-                | "DismissSetupCard"
-                | "NotMeKnowledge"
-                | "UpToDateKnowledge"
-                | "DismissKnowledge"
-                | "ApproveGoal"
-                | "DeclineGoal"
-                | "SetGoal"
-                | "ChangeGoal"
-                | "ChangeGoalGates"
-                | "DropGoal"
-                | "ConfirmGoal"
-                | "NotYetGoal"
-                | "BlockGoal"
-                | "AnswerGoal"
-                | "ReopenGoal"
-        ) {
+        if !checked_person_operation(operation) {
             continue;
         }
         refused_http(
@@ -198,15 +205,24 @@ async fn refused_person_writes(
         .await?;
         ledger.insert(format!("case held_{operation}"));
     }
-    refused_http(
-        server,
-        &fixture.bob.browser,
-        Method::POST,
-        &format!("{request}/approve"),
-        json!({}),
-    )
-    .await?;
-    ledger.insert("case held_ApproveRequest".into());
+    for (op, suffix, body) in [
+        ("ApproveRequest", "approve", json!({})),
+        (
+            "HandOffRequest",
+            "hand-off",
+            json!({"to": target.person_id, "reason": "Someone else"}),
+        ),
+    ] {
+        refused_http(
+            server,
+            &fixture.bob.browser,
+            Method::POST,
+            &format!("{request}/{suffix}"),
+            body,
+        )
+        .await?;
+        ledger.insert(format!("case held_{op}"));
+    }
     refused_http(
         server,
         &target.owner.browser,
@@ -248,6 +264,9 @@ async fn assert_hold_refusal(response: Response) -> Result<()> {
 
 const HELD_TOOLS: &[(&str, &str)] = &[
     ("join_space", "JoinSpace"),
+    ("withdraw_suggestion", "WithdrawSuggestion"),
+    ("address_suggestion", "AddressSuggestion"),
+    ("decline_suggestion", "DeclineSuggestion"),
     ("change_task", "ChangeTask"),
     ("add_finding", "AddFinding"),
     ("add_round", "AddRound"),
@@ -263,6 +282,8 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("not_yet_goal", "NotYetGoal"),
     ("block_goal", "BlockGoal"),
     ("answer_goal", "AnswerGoal"),
+    ("offer_goal", "OfferGoal"),
+    ("accept_goal", "AcceptGoal"),
     ("pursue_goal", "PursueGoal"),
     ("release_goal", "ReleaseGoal"),
     ("bind_goal", "BindGoal"),

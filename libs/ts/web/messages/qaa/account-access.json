@@ -2,7 +2,6 @@
   "consent": {
     "prompt": {
       "namespace": "[qaa] Where should this tool work?",
-      "chooseNamespace": "[qaa] Choose where it works",
       "changeNamespace": "[qaa] Change"
     },
     "chooseNamespace": "[qaa] Choose where it works."

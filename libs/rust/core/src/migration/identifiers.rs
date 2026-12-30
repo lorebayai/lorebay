@@ -14,6 +14,7 @@ pub(super) enum Export {
     RevokedByTombstoneId,
     RunningScope,
     Size,
+    SpaceDeleted,
     SpaceId,
     StartedAt,
     StartedBy,
@@ -88,6 +89,17 @@ pub(super) enum SpaceAgentFile {
     Summary,
     Table,
     TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceAgentFileReport {
+    CreatedAt,
+    FileId,
+    Id,
+    PersonId,
+    SpaceId,
+    Table,
     TenantId,
 }
 
@@ -297,6 +309,8 @@ pub(super) enum SpaceKnowledgeVersion {
     Content,
     CreatedAt,
     DisplayName,
+    ErasedAt,
+    ErasedBy,
     Id,
     Kind,
     KnowledgeId,
@@ -386,6 +400,7 @@ pub(super) enum SpacePersonRequest {
     Details,
     FromTaskDeleted,
     FromTaskId,
+    Gate,
     GoalId,
     HostKind,
     HostTarget,
@@ -431,10 +446,12 @@ pub(super) enum SpacePersonRequest {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestAssignment {
+    ByPersonId,
     Cause,
     CreatedAt,
     FromPersonId,
     Id,
+    Reason,
     RequestId,
     Table,
     TenantId,
@@ -443,6 +460,7 @@ pub(super) enum SpaceRequestAssignment {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestOpener {
+    Edit,
     PersonId,
     RequestId,
     SentAt,
@@ -479,6 +497,8 @@ pub(super) enum SpaceKnowledgeProposal {
     DeclineDuplicateOf,
     DeclineReason,
     Edited,
+    ErasedAt,
+    ErasedBy,
     HeldEdit,
     HeldEditBy,
     Id,
@@ -570,6 +590,7 @@ pub(super) enum Space {
     NextGoalNumber,
     NextKnowledgeNumber,
     NextPersonRequestNumber,
+    NextSuggestionNumber,
     NextTaskNumber,
     State,
     Table,
@@ -1252,6 +1273,7 @@ pub(super) enum SpaceGoalTerms {
     CreatedAt,
     Deadline,
     DecisionId,
+    Edited,
     Gates,
     GoalId,
     Id,
@@ -1354,6 +1376,8 @@ pub(super) enum SpaceGoalSpendReport {
     CreatedAt,
     GoalId,
     Id,
+    PeriodAmount,
+    PeriodNumber,
     RoundId,
     SpaceId,
     SponsorPersonId,
@@ -1361,6 +1385,7 @@ pub(super) enum SpaceGoalSpendReport {
     TenantId,
     Unit,
     UnitKey,
+    UnsplitAmount,
 }
 
 #[derive(DeriveIden)]
@@ -1394,6 +1419,7 @@ pub(super) enum SpaceGoalPeriod {
     MissingAt,
     Number,
     Outcome,
+    Result,
     StartsAt,
     Table,
     TasksDone,
@@ -1433,4 +1459,43 @@ pub(super) enum SpaceGoalUpdateResult {
     TaskId,
     UpdateId,
     Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceMemberSuggestion {
+    AddressedAt,
+    AddressedById,
+    AddressedByKind,
+    AddressedByNumber,
+    AuthorPersonId,
+    CreatedAt,
+    DeclineReason,
+    DeclinedAt,
+    Id,
+    LinkToken,
+    Number,
+    PickedUpAt,
+    RecipientAgentId,
+    RelayedByAgentId,
+    SentAt,
+    SpaceId,
+    Table,
+    TaskId,
+    TenantId,
+    UpdatedAt,
+    WithdrawnAt,
+    Words,
+}
+#[derive(DeriveIden)]
+pub(super) enum SpaceMemberSuggestionAnchor {
+    CreatedAt,
+    KeyKind,
+    Position,
+    RecordId,
+    RecordNumber,
+    Revision,
+    SpaceId,
+    SuggestionId,
+    Table,
+    TenantId,
 }

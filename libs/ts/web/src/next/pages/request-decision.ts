@@ -1,5 +1,7 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type {
+  ClosedQuestion,
+  ClosedQuestionReason,
   DecisionDetails,
   Outcome,
 } from "../../views/spaces/requests/request";
@@ -19,17 +21,58 @@ export function requestUnavailable(t: Translate) {
 }
 
 export const refreshErrorCodes = new Set([
+  "goal.version_changed",
   "request.version_changed",
   "request.already_decided",
   "request.already_withdrawn",
   "request.already_stale",
+  "request.held_changed",
   "access.forbidden",
   "access.role_not_allowed",
   "request.not_decider",
   "not_found.generic",
 ]);
 
+export function closedQuestionReason(
+  code: string,
+): ClosedQuestionReason | undefined {
+  if (code === "request.already_withdrawn") return "withdrawn";
+  if (code === "request.already_stale") return "stale";
+  if (
+    code === "request.already_decided" ||
+    code === "request.already_resolved" ||
+    code === "request.already_approved" ||
+    code === "request.already_rejected"
+  )
+    return "decided";
+  if (
+    code === "access.denied" ||
+    code === "access.forbidden" ||
+    code === "access.role_not_allowed" ||
+    code === "request.not_decider" ||
+    code.startsWith("not_found.")
+  )
+    return "no-access";
+  return undefined;
+}
+
+export function closedCardFor(
+  id: string,
+  reason: ClosedQuestionReason,
+  asker?: string,
+): ClosedQuestion & { id: string } {
+  return {
+    id,
+    reason,
+    asker:
+      reason === "no-access" || reason === "stale"
+        ? undefined
+        : asker || undefined,
+  };
+}
+
 export type ClientHold = {
+  id: string;
   optionId: string;
   optionLabel: string;
   until: number;
@@ -44,6 +87,7 @@ export function clientHold(
 ): ClientHold | undefined {
   if (!hold) return undefined;
   return {
+    id: hold.id,
     optionId: hold.optionId,
     optionLabel: hold.optionLabel,
     until: Date.now() + hold.remainingMs,
@@ -51,10 +95,11 @@ export function clientHold(
 }
 
 export function clientNotMeHold(
-  hold: { decisionId: string; remainingMs: number } | undefined,
-): { decisionId: string; until: number } | undefined {
+  hold: { id: string; decisionId: string; remainingMs: number } | undefined,
+): { id: string; decisionId: string; until: number } | undefined {
   if (!hold) return undefined;
   return {
+    id: hold.id,
     decisionId: hold.decisionId,
     until: Date.now() + hold.remainingMs,
   };
@@ -68,11 +113,17 @@ export function holdOutcome(
 }
 
 export type WriteIntent =
-  | { kind: "undo"; version: number }
+  | { kind: "undo"; version: number; held?: string }
   | { kind: "option"; optionId: string; label: string; version: number }
-  | { kind: "text"; text: string; version: number }
+  | { kind: "text"; text: string; version: number; held?: string }
   | { kind: "approve"; version: number }
-  | { kind: "decline"; reason?: string; version: number; dismiss?: true }
+  | {
+      kind: "decline";
+      reason?: string;
+      version: number;
+      dismiss?: true;
+      held?: string;
+    }
   | { kind: "approve_knowledge"; proposal: string; hash: string }
   | {
       kind: "decline_knowledge";
@@ -90,6 +141,7 @@ export function holdFromResult(result: unknown): ClientHold | undefined {
     result as {
       hold?:
         | {
+            id?: string;
             kind: string;
             state: string;
             option?: { id: string; label: string };
@@ -102,6 +154,7 @@ export function holdFromResult(result: unknown): ClientHold | undefined {
   ).hold;
   if (
     !hold ||
+    typeof hold.id !== "string" ||
     hold.kind !== "pick" ||
     hold.state !== "held" ||
     !hold.option ||
@@ -114,6 +167,7 @@ export function holdFromResult(result: unknown): ClientHold | undefined {
     Date.parse(hold.deadline) - Date.parse(hold.server_time),
   );
   return {
+    id: hold.id,
     optionId: hold.option.id,
     optionLabel: hold.option.label,
     until: Date.now() + remaining,
@@ -143,6 +197,7 @@ export function decisionIntent(
   verb: string,
   answer: string,
   details?: DecisionDetails,
+  held?: string,
 ): WriteIntent | undefined {
   if (!model.allowedVerbs.includes(verb)) return undefined;
 
@@ -158,7 +213,12 @@ export function decisionIntent(
         version,
       };
     }
-    return { kind: "text", text: answer, version };
+    return {
+      kind: "text",
+      text: answer,
+      version,
+      ...(held !== undefined && { held }),
+    };
   }
 
   if (verb === "Approved" || verb === "Declined" || verb === "Dismissed") {
@@ -177,6 +237,7 @@ export function decisionIntent(
       reason: declineReason || undefined,
       version,
       ...(verb === "Dismissed" ? { dismiss: true as const } : {}),
+      ...(held !== undefined && { held }),
     };
   }
   return undefined;
@@ -184,9 +245,12 @@ export function decisionIntent(
 
 export function undoIntent(
   model: Pick<FocusedRequestModel, "decisionVersions">,
-): { kind: "undo"; version: number } | undefined {
+  held?: string,
+): { kind: "undo"; version: number; held?: string } | undefined {
   const version = model.decisionVersions.answer;
-  return version === undefined ? undefined : { kind: "undo", version };
+  return version === undefined
+    ? undefined
+    : { kind: "undo", version, ...(held !== undefined && { held }) };
 }
 
 export async function sendDecision(
@@ -199,6 +263,7 @@ export async function sendDecision(
       return answerRequestAction({
         ...writeTarget,
         undo: true,
+        ...(intent.held !== undefined && { held: intent.held }),
         version: intent.version,
         idempotencyKey,
       });
@@ -213,6 +278,7 @@ export async function sendDecision(
       return answerRequestAction({
         ...writeTarget,
         text: intent.text,
+        ...(intent.held !== undefined && { held: intent.held }),
         version: intent.version,
         idempotencyKey,
       });
@@ -228,6 +294,7 @@ export async function sendDecision(
         ...writeTarget,
         operation: "decline_request",
         reason: intent.reason,
+        ...(intent.held !== undefined && { held: intent.held }),
         version: intent.version,
         idempotencyKey,
       });

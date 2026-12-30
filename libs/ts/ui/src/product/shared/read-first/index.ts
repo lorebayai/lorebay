@@ -6,6 +6,7 @@ export {
   readFirstKey,
   showRest,
   useReadFirstVersion,
+  useReadRestLabel,
   useShowRestLabel,
   useTextRead,
   type ReadFirstButtonProps,

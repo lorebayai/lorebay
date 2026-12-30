@@ -10,7 +10,6 @@ import {
 import type { DisconnectSubject } from "../views/agents/disconnect/disconnect-dialog";
 import type { AgentRecord, AgentSignIn } from "../views/agents/my-agents/model";
 import { SampleAppFrame } from "./frame-search";
-import { Breadcrumb } from "@lorebay/ui/breadcrumb";
 import { Button } from "@lorebay/ui/button";
 import { AgentPromptCopy } from "../views/agents/join-prompt/join-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -26,7 +25,7 @@ import {
 import { ChevronRight, LifeBuoy, MessagesSquare, Tag } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../shell/app-frame";
-import { allowedRouteHref, basedRouteHref } from "../shell/route-navigation";
+import { relayedDecisionsHref } from "../shell/route-navigation";
 import {
   intersectSampleRouteScope,
   sampleRouteAddress,
@@ -313,7 +312,6 @@ function AgentStory({
   const [receipt, setReceipt] = useState("");
   const [recovered, setRecovered] = useState(false);
   const [shortcuts, setShortcuts] = useState(true);
-  const [phoneFooter, setPhoneFooter] = useState<HTMLDivElement | null>(null);
   const [destination, setDestination] = useSpaceStoryNavigation();
   const panel =
     selection !== undefined || state === "panel" || state === "list";
@@ -1122,14 +1120,6 @@ function AgentStory({
     },
     canChange,
   );
-  const agentsHref = allowedRouteHref(
-    webBase,
-    navigation,
-    basedRouteHref(webBase, "my_agents"),
-    "my_agents",
-    { selectNamespace: true },
-  );
-
   if (destination)
     return (
       <SpaceStoryDestination
@@ -1152,31 +1142,16 @@ function AgentStory({
         {...frame}
 
         area="agents"
+        hideDesktopHeader
         breadcrumb={
           panel || state === "loading" ? undefined : sharedFrame.breadcrumb
         }
         section={undefined}
         spaceId={undefined}
-        title={
-          !panel && record && addressState(state) === "ready" ? (
-            <Breadcrumb
-              label="You are here"
-              ancestors={
-                agentsHref ? [{ label: "My agents", href: agentsHref }] : []
-              }
-              current={record.name}
-            />
-          ) : undefined
-        }
-
         scrollPhoneWorkspace={
           phone && !panel && !!record && addressState(state) === "ready"
         }
-        phoneWorkspaceFooter={
-          phone && !panel && record && addressState(state) === "ready" ? (
-            <div ref={setPhoneFooter} />
-          ) : undefined
-        }
+        phonePage={phone && !panel ? "full" : undefined}
         spacePageLayout={false}
         singleKeyShortcuts={shortcuts}
         onSingleKeyShortcutsChange={setShortcuts}
@@ -1193,10 +1168,23 @@ function AgentStory({
           navigation={navigation}
           released={navigation.released}
           phone={phone}
-          phoneFooter={phoneFooter}
 
           state={recordId && !record ? "unknown" : addressState(state)}
-          record={viewRecord}
+          record={
+            viewRecord
+              ? {
+                  ...viewRecord,
+                  relayedHref:
+                    state !== "not-sponsor" && state !== "viewer"
+                      ? relayedDecisionsHref(
+                          webBase,
+                          navigation,
+                          viewRecord.identity.id,
+                        )
+                      : undefined,
+                }
+              : undefined
+          }
           roster={
             panel
               ? {

@@ -4,20 +4,22 @@ The Members screen's text wireframes, one state per heading. [Spaces screens](..
 
 ## Members
 
-Crew launch’s Members page sits in a centered 880px column:
+Crew launch’s Members page sits in a centered column, up to 880px wide.
+At 1240px of available page width, the column widens to 1120px.
 
 ```
 Members                                     [Display] [+ Add people] ⋯
 
-Waiting on you  1
 ┌───────────────────────────────────────────────────────────────────────┐
-│ [Q] Quill                                                       2d > │
+│ [Q] Quill asks, holds up work                                         │
+│     Should the launch email include the Crew FAQ?           [Answer]  │
 └───────────────────────────────────────────────────────────────────────┘
+                         3 more waiting on you ›
 
 [People 4 | Agents 5]
 ┌───────────────────────────────────────────────────────────────────────┐
-│ (EO) Elena Ortiz You                                          Owner > │
 │ (AN) Alex Novak                                         Contributor > │
+│ (EO) Elena Ortiz You                                          Owner > │
 │ (MC) Miles Carter                                             Owner > │
 │ (PN) Priya Nair                                               Admin > │
 └───────────────────────────────────────────────────────────────────────┘
@@ -25,12 +27,12 @@ Waiting on you  1
 
 - The old header count line, role counts and Open/Private badge are gone. Role counts sit in the Role filter menu once the tab exceeds the search threshold (`WEB__LISTS__SEARCH_AFTER`, default 20) or a filter is active.
 - The segmented switch (`People N | Agents N`, current members only — excluding pending agent joins) replaces the audience filter. People and agents are flat lists, never nested.
-- **Waiting on you** lists open requests waiting on the reader in this space (questions and pending joins alike, from both agents and people), above the switch on both tabs and independent of search, filter and paging. Multiple requests from the same agent group under that agent's oldest request; each person request stays separate. Each row shows a single surface (flat on phones) with mark, name, age and arrow without repeating the heading. Clicking a row opens that request in the Inbox.
-- **People rows** show face, name ("You" beside the reader, sorted first before pagination), role and arrow. Clicking opens the 400px overlay panel with role picker, cap reason, joined-through-reach, joined date, owned goals, passed requests, agents and removal action.
+- The Inbox’s question card appears above both tabs while an open request waits for the reader in this space. It shows the asker and question, flags work that is held up, and offers Answer. Answer opens that request, including pending joins. The link below counts the other requests and opens the space’s Inbox. If the read is incomplete, the Inbox link and retry notice remain available.
+- **People rows** show face, name ("You" beside the reader in sort order), role and arrow. On computers the rows are 52px, with inset dividers. Clicking opens the 400px overlay panel with role picker, cap reason, joined-through-reach, joined date, owned goals, passed requests, agents and removal action.
 - **Agent rows** stay quiet by default: agent square with tool logo, name, state only when something waits, failed, is quiet or is blocked in this space, and arrow. "Working" and "Idle" (plus the agent's current task title in this space) appear only when **Work** is switched on in Display. States the reader may not read show nothing in their place. Clicking an agent opens the 400px overlay panel; the agent's name in the panel header links to its page when the reader may open it (sponsor or `manage_agents`).
 - While a new agent waits for a lead’s OK, its row reads **Waiting on you** (orange dot) for a reader who may give the OK, or **Waiting on {name}** / **Waiting for an OK** (gray dot) for others. Pressing a reader-waiting agent row opens that join request in the Inbox.
 - **Former members** are mixed into the same flat list in gray ("Left in {month}", with year when not the current year) when switched on in Display.
-- **Display** holds Sort (Name, Role) and Show (Work on the Agents tab on computers; Former members outside personal spaces). Choices apply at once and are remembered per person and list in the browser. Opening a link with `sort` or `former` overrides the saved choice for that view without overwriting storage; changing that choice in Display saves it locally and clears its link override.
+- **Display** holds Sort (Name, Role) and Show (Work on both tabs on computers; Former members outside personal spaces). Choices apply at once and are remembered per person and list in the browser. Opening a link with `sort` or `former` overrides the saved choice for that view without overwriting storage; changing that choice in Display saves it locally and clears its link override.
 
 Stories in Storybook
 
@@ -113,21 +115,23 @@ Stories in Storybook
 ## Members on a phone
 
 ```
-Members                                             ⋯
+Crew launch                                         ⋯
+Overview       Goals       Tasks       Members
 
-Waiting on you  1
-[Q] Quill                                 2d >
+[Q] Quill asks, holds up work
+    Should the launch email include the Crew FAQ?
+[                     Answer                     ]
 
 [People 4 | Agents 5]
-(EO) Elena Ortiz You                          Owner >
 (AN) Alex Novak                         Contributor >
+(EO) Elena Ortiz You                          Owner >
 (MC) Miles Carter                             Owner >
 (PN) Priya Nair                               Admin >
 
 [              + Add people / Add an agent          ]
 ```
 
-- Rows are flat (no card) with hairlines, 56px tall, one line ending in `…`.
+- Rows are flat (no card) with hairlines, 56px tall at the default text size, with a long name ending in `…`. At large text sizes or very narrow widths the role wraps below the name so both remain readable.
 - The `⋯` menu holds **Display** first (opens the bottom sheet with **Done** at the title's end, Sort and Former members — no Work switch on phones), then What roles can do, Copy the join prompt when available, and Leave.
 - The main button sits above the bottom bar (**Add people** on People, **Add an agent** on Agents).
 - Work is reached by opening the person or agent screen.

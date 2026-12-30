@@ -1,0 +1,1253 @@
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use lorebay_core::{
+    Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
+    GoalHealthValue, GoalHistoryInput, GoalOutlineInput, GoalStandingInput, LibraryState,
+    NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument, PersonRequestTarget,
+    SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings,
+    TaskTarget, add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task,
+    confirm_goal, finish_task, get_goal_history, get_goal_outline, make_goal_standing, revise_plan,
+    set_goal, withdraw_person_request,
+};
+
+use super::findings::{fail, pass};
+use super::health::tick;
+use super::pursuit::{at, clocked, drop_key, pursue, read, release};
+use super::rounds::{claim_and_finish_task, goal_parent};
+use super::updates::{report, send};
+use super::{databases, input};
+use crate::helpers::{Fixture, Gates, SPACE, target, wait_for_events};
+use crate::request_reads::RequestReadExt;
+use crate::task_claims::StepClock;
+
+const DAY: u64 = 24 * 3600;
+const FIRST_DUE: u64 = 36 * 3600 + 1;
+
+enum Figure {
+    Split(f64),
+    Unsplit(f64),
+}
+
+async fn setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
+    f.space().await;
+    let (state, clock) = clocked(f);
+    let mut goal = input();
+    goal.due.clear();
+    goal.period = Some("day".into());
+    goal.budget = Some(NewGoalBudget {
+        amount: 100.0,
+        unit: "usd".into(),
+        words: None,
+    });
+    state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    (state, clock)
+}
+
+async fn finding(state: &LibraryState, caller: &Caller, input: NewFinding) {
+    state
+        .run_write(async |w| add_finding(w, caller, at("G-1"), "C-1", input).await)
+        .await
+        .unwrap();
+}
+
+async fn convert(state: &LibraryState, caller: &Caller) -> Result<lorebay_core::Goal, GoalError> {
+    state
+        .run_write(async |w| {
+            make_goal_standing(
+                w,
+                caller,
+                SPACE,
+                "G-1",
+                GoalStandingInput {
+                    period: "day".into(),
+                    budget: None,
+                },
+            )
+            .await
+        })
+        .await
+}
+
+#[tokio::test]
+async fn standing_periods_hold_fail_and_record_unpursued_periods_without_missing_updates() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, pass()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        assert_eq!(
+            read(&state, &f.person, "G-1").await.terms.checks[0].state,
+            "not_checked"
+        );
+        tick(&state).await;
+        let first = read(&state, &f.person, "G-1").await.standing.unwrap();
+        assert_eq!(first.periods[0].result, "held");
+        finding(&state, &f.person, fail()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OffTrack))
+            .await
+            .unwrap();
+        clock.advance(DAY);
+        tick(&state).await;
+        assert_eq!(
+            read(&state, &f.person, "G-1")
+                .await
+                .standing
+                .unwrap()
+                .periods[0]
+                .result,
+            "failed"
+        );
+        release(&state, &f.agent, "G-1", "Hand back this period")
+            .await
+            .unwrap();
+        clock.advance(DAY);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        let periods = goal.standing.unwrap();
+        assert_eq!(periods.periods[0].result, "update_missing");
+        assert_eq!(periods.held, "Held 1 of 3");
+        assert_ne!(goal.health.health, Some(GoalHealthValue::UpdateMissing));
+        let refused = state
+            .run_write(async |w| {
+                confirm_goal(w, &f.person, at("G-1"), GoalConfirm::default()).await
+            })
+            .await;
+        assert!(matches!(refused, Err(GoalError::StateInvalid(_))));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_period_in_grace_ignores_next_periods_pass() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        finding(&state, &f.person, pass()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(goal.standing.unwrap().periods[0].result, "failed");
+        assert_eq!(goal.terms.checks[0].state, "passed");
+        let history = get_goal_history(&state, &f.person, at("G-1"), GoalHistoryInput::default())
+            .await
+            .unwrap();
+        let ended = &history.items[1];
+        assert_eq!(ended.heading.ended_at, Some(ended.heading.due_at));
+        assert!(ended.events.iter().any(|e| e.kind == "update"));
+        assert!(ended.events.iter().any(|e| e.kind == "period_ended"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_closed_chapter_checks_ignore_earlier_period_findings() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, pass()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        assert_eq!(
+            read(&state, &f.person, "G-1").await.terms.checks[0].state,
+            "not_checked"
+        );
+        clock.advance(DAY);
+        let outline = get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        let first = outline
+            .chapters
+            .iter()
+            .find(|c| c.heading.number == 1)
+            .unwrap();
+        assert_eq!(first.checks[0].state, "passed");
+        let second = outline
+            .chapters
+            .iter()
+            .find(|c| c.heading.number == 2)
+            .unwrap();
+        assert_eq!(second.heading.state, "closed");
+        assert_eq!(second.checks[0].state, "not_checked");
+        assert!(second.checks[0].findings.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_closed_chapter_counts_work_at_due_time_after_early_update() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let parent = goal_parent(&state, &f.agent, "Release work").await;
+        let child = super::tasks::try_plan(
+            &state,
+            (&f.agent, SPACE),
+            parent.task_id.expose(),
+            "Ship release",
+            None,
+        )
+        .await
+        .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(1);
+        claim_and_finish_task(&state, &f.agent, &child, "Ship release").await;
+        let input = GoalOutlineInput::builder().build();
+        let live = get_goal_outline(&state, &f.person, at("G-1"), input.clone())
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE - 1);
+        let before = get_goal_outline(&state, &f.person, at("G-1"), input.clone())
+            .await
+            .unwrap();
+        assert_eq!(before.chapters[0].heading.state, "closed");
+        let counts = &before.chapters[0].tasks;
+        assert_eq!((counts.done, counts.failed, counts.open), (1, 0, 1));
+        let delta = get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder()
+                .since(Some(PageArgument::Text(live.revision)))
+                .build(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            format!("{:?}", delta.chapters),
+            format!("{:?}", before.chapters)
+        );
+        assert_eq!(
+            format!("{:?}", delta.objects),
+            format!("{:?}", before.objects)
+        );
+        clock.advance(1);
+        goal_parent(&state, &f.agent, "Next period work").await;
+        tick(&state).await;
+        let after = get_goal_outline(&state, &f.person, at("G-1"), input)
+            .await
+            .unwrap();
+        let counts = &after.chapters[0].tasks;
+        assert_eq!((counts.done, counts.failed, counts.open), (1, 0, 1));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn make_goal_standing_resets_checks_without_rewording_and_stales_achievement() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = clocked(f);
+        let mut finite = input();
+        finite.cadence = Some("daily".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, finite).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, pass()).await;
+        let mut finite_report = report(GoalHealthValue::OnTrack);
+        finite_report.spend = Some(super::spend::report(12.0, "usd"));
+        send(&state, &f.agent, finite_report).await.unwrap();
+        let waiting = read(&state, &f.person, "G-1").await.waiting;
+        assert!(!waiting.is_empty());
+        let outsider = super::member(f, "other", lorebay_core::SpaceRole::Contributor).await;
+        assert!(convert(&state, &outsider).await.is_err());
+        let converted = convert(&state, &f.person).await.unwrap();
+        assert_eq!(converted.terms.checks[0].state, "not_checked");
+        assert!(converted.waiting.is_empty());
+        assert_eq!(converted.terms.checks[0].wording_version, 1);
+        finding(&state, &f.person, pass()).await;
+        assert_eq!(
+            read(&state, &f.person, "G-1").await.terms.checks[0].state,
+            "passed"
+        );
+        let update = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        assert_eq!(update.period, 1);
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        let history = get_goal_history(&state, &f.person, at("G-1"), GoalHistoryInput::default())
+            .await
+            .unwrap();
+        let finite = history
+            .items
+            .iter()
+            .find(|c| c.heading.number == 1)
+            .unwrap();
+        assert_eq!(finite.heading.spend[0].amount, 12.0);
+        assert!(finite.events.iter().all(|e| e.kind != "period_ended"));
+        assert!(matches!(
+            convert(&state, &f.person).await,
+            Err(GoalError::StateInvalid(_))
+        ));
+    })
+    .await;
+}
+
+async fn spend(state: &LibraryState, caller: &Caller, period: i64, figure: Figure) {
+    let (amount, period_amount, unsplit) = match figure {
+        Figure::Split(n) => (n, Some(n), None),
+        Figure::Unsplit(n) => (n, None, Some(n)),
+    };
+    let input = SpendInput::builder()
+        .amount(Some(amount))
+        .unit(Some("usd".to_owned()))
+        .basis(Some("estimated".to_owned()))
+        .as_of(Some("2026-12-01T12:00:00Z".to_owned()))
+        .period(Some(period))
+        .period_amount(period_amount)
+        .unsplit(unsplit)
+        .build();
+    state
+        .run_write(async |w| add_spend_report(w, caller, at("G-1"), input).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn standing_spend_is_scoped_and_late_reports_change_only_their_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(DAY / 2);
+        spend(&state, &f.agent, 1, Figure::Split(20.0)).await;
+        assert_eq!(
+            read(&state, &f.person, "G-1")
+                .await
+                .standing
+                .unwrap()
+                .burn_rate
+                .as_deref(),
+            Some("spend 60% of this day's pace")
+        );
+        clock.advance(FIRST_DUE - DAY / 2);
+        tick(&state).await;
+        assert!(read(&state, &f.person, "G-1").await.spend.total.is_none());
+        spend(&state, &f.agent, 2, Figure::Split(120.0)).await;
+        clock.advance(1);
+        spend(&state, &f.agent, 1, Figure::Split(40.0)).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(goal.spend.total.unwrap().amount, 120.0);
+        assert_eq!(goal.health.health, Some(GoalHealthValue::OffTrack));
+        clock.advance(DAY);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.spend.total.is_none());
+        assert_ne!(goal.health.health, Some(GoalHealthValue::OffTrack));
+        let periods = goal.standing.unwrap().periods;
+        assert_eq!(periods.iter().find(|p| p.number == 1).unwrap().spend, "$40");
+        spend(&state, &f.agent, 3, Figure::Unsplit(15.0)).await;
+        clock.advance(DAY);
+        tick(&state).await;
+        let periods = read(&state, &f.person, "G-1")
+            .await
+            .standing
+            .unwrap()
+            .periods;
+        let second = periods.iter().find(|p| p.number == 2).unwrap();
+        assert!(second.spend.contains("$120"));
+        assert!(second.spend.contains("between day 2 and day 3"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_outline_resets_since_after_spend_reports() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        for (index, (period, figure)) in [(2, Figure::Unsplit(25.0)), (1, Figure::Split(10.0))].into_iter().enumerate() {
+            let before = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
+            spend(&state, &f.agent, period, figure).await;
+            wait_for_events(&f.database, index + 1, |e| e.kind == "spend_report.added").await.unwrap();
+            let delta = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder()
+                .since(Some(PageArgument::Text(before.revision))).build()).await;
+            assert!(matches!(&delta, Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
+            let full = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
+            if index == 0 {
+                assert!([1, 2].into_iter().all(|chapter| full.objects.iter().any(|o| o.chapter == chapter && matches!(&o.content,
+                    lorebay_core::GoalOutlineContent::Event(e) if e.kind == "spend_unsplit" && e.words.contains("$25")))));
+            } else {
+                let closed = full.chapters.iter().find(|c| c.heading.number == 1).unwrap();
+                assert_eq!(closed.heading.spend[0].amount, 10.0);
+            }
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn unsplit_standing_spend_shows_on_each_period_until_split() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        spend(&state, &f.agent, 2, Figure::Unsplit(25.0)).await;
+        let current = read(&state, &f.person, "G-1").await;
+        assert!(
+            current
+                .spend
+                .words
+                .contains("not split between day 1 and day 2")
+        );
+        assert_eq!(
+            current.standing.unwrap().burn_rate.as_deref(),
+            Some("spend partly reported")
+        );
+        let history = super::history::history(&state, &f.person, None).await;
+        for chapter in &history.items {
+            assert!(chapter.heading.spend.is_empty());
+            assert!(chapter.events.iter().any(|e| e.words.contains("$25")
+                && e.words.contains("not split between day 1 and day 2")));
+        }
+        assert!(current.spend.figures.is_empty());
+        clock.advance(1);
+        spend(&state, &f.agent, 2, Figure::Split(15.0)).await;
+        assert!(
+            !read(&state, &f.person, "G-1")
+                .await
+                .spend
+                .words
+                .contains("not split")
+        );
+        clock.advance(DAY);
+        tick(&state).await;
+        let periods = read(&state, &f.person, "G-1")
+            .await
+            .standing
+            .unwrap()
+            .periods;
+        for period in periods.iter().filter(|p| p.number == 1) {
+            assert!(period.spend.contains("not split"));
+        }
+        spend(&state, &f.agent, 1, Figure::Split(10.0)).await;
+        let period = read(&state, &f.person, "G-1")
+            .await
+            .standing
+            .unwrap()
+            .periods
+            .into_iter()
+            .find(|p| p.number == 1)
+            .unwrap();
+        assert_eq!(period.spend, "$10");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_periods() {
+    for run_tick in [true, false] {
+        databases(async |f| {
+            let (state, clock) = setup(f).await;
+            pursue(&state, &f.agent, "G-1").await.unwrap();
+            clock.advance(FIRST_DUE);
+            if run_tick {
+                tick(&state).await;
+            }
+            drop_key(&state, &f.person, "G-1").await;
+            let history = super::history::history(&state, &f.person, None).await;
+            assert_eq!(history.items.len(), 2);
+            let count = |kind: &str| {
+                history
+                    .items
+                    .iter()
+                    .flat_map(|c| &c.events)
+                    .filter(|e| e.kind == kind)
+                    .count()
+            };
+            assert_eq!(count("dropped"), 1);
+            assert_eq!(count("pursuit_ended"), 1);
+            assert_eq!(
+                history.items[1].heading.ended_at,
+                Some(history.items[1].heading.due_at)
+            );
+        })
+        .await;
+    }
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        drop_key(&state, &f.person, "G-1").await;
+        let history = super::history::history(&state, &f.person, None).await;
+        assert_eq!(history.items.len(), 1);
+        assert!(history.items[0].heading.ended_at.unwrap() < history.items[0].heading.due_at);
+        state
+            .run_write(async |w| lorebay_core::reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        drop_key(&state, &f.person, "G-1").await;
+        let periods = read(&state, &f.person, "G-1")
+            .await
+            .standing
+            .unwrap()
+            .periods;
+        assert!(periods.iter().all(|p| p.number != 1));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_ended_periods_checks_and_spend() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        finding(&state, &f.person, fail()).await;
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack)
+        );
+        assert!(goal.health.history[0].reason.contains("C-1 failed"));
+    })
+    .await;
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        spend(&state, &f.agent, 1, Figure::Split(120.0)).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack)
+        );
+        assert!(goal.health.history[0].reason.contains("120%"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn converting_keeps_finite_health_history_and_captures_the_conversion_period() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = clocked(f);
+        let mut finite = input();
+        finite.cadence = Some("daily".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, finite).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, fail()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OffTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        let before = read(&state, &f.person, "G-1").await.health.history;
+        assert_eq!(before.len(), 1);
+        send(&state, &f.agent, report(GoalHealthValue::OffTrack))
+            .await
+            .unwrap();
+        let converted = convert(&state, &f.person).await.unwrap();
+        assert_eq!(converted.health.history.len(), before.len());
+        assert_eq!(converted.health.history[0].reason, before[0].reason);
+        clock.advance(DAY);
+        tick(&state).await;
+        let after = read(&state, &f.person, "G-1").await.health.history;
+        assert_eq!(after.len(), 2);
+        assert!(
+            after
+                .iter()
+                .all(|p| p.health == Some(GoalHealthValue::OffTrack))
+        );
+        drop_key(&state, &f.person, "G-1").await;
+        let history = super::history::history(&state, &f.person, None).await;
+        assert!(
+            history
+                .items
+                .iter()
+                .filter(|c| c.heading.number <= 2)
+                .flat_map(|c| &c.events)
+                .all(|e| e.kind != "period_ended")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dropping_after_due_settles_a_closed_standing_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, pass()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        drop_key(&state, &f.person, "G-1").await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(goal.standing.unwrap().periods[0].result, "held");
+        let history = super::history::history(&state, &f.person, None).await;
+        assert!(
+            history
+                .items
+                .iter()
+                .flat_map(|c| &c.events)
+                .any(|e| e.kind == "period_ended")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_the_pursuit_at_the_due_time() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        release(&state, &f.agent, "G-1", "Hand back during grace")
+            .await
+            .unwrap();
+        clock.advance(DAY);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        let period = &goal.health.history[0];
+        assert_eq!(period.health, Some(GoalHealthValue::OnTrack));
+        assert!(period.reason.starts_with("Update due"), "{}", period.reason);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_for_blocks() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        let block = GoalBlock {
+            on: f.person.person_id().into(),
+            needs: "Vendor login".into(),
+        };
+        state
+            .run_write(async |w| block_goal(w, &f.agent, at("G-1"), block.clone()).await)
+            .await
+            .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_ne!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::BlockedGoal)
+        );
+    })
+    .await;
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let block = GoalBlock {
+            on: f.person.person_id().into(),
+            needs: "Vendor login".into(),
+        };
+        state
+            .run_write(async |w| block_goal(w, &f.agent, at("G-1"), block.clone()).await)
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        let answer = GoalAnswer {
+            request: None,
+            answer: "Use vault".into(),
+            quote: None,
+        };
+        state
+            .run_write(async |w| answer_goal(w, &f.person, at("G-1"), answer.clone()).await)
+            .await
+            .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::BlockedGoal)
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Vendor login"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_terms() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, fail()).await;
+        clock.advance(FIRST_DUE);
+        let changes = GoalChanges {
+            version: 1,
+            checks: vec![GoalCheckChange {
+                check: Some("C-1".into()),
+                wording: Some("Updated release check".into()),
+                ..GoalCheckChange::default()
+            }],
+            ..GoalChanges::default()
+        };
+        state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes.clone()).await)
+            .await
+            .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack)
+        );
+        assert!(
+            goal.health.history[0].reason.contains("C-1 failed"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_for_questions() {
+    for case in [
+        (false, 3600, GoalHealthValue::OnTrack),
+        (true, 3600, GoalHealthValue::OnTrack),
+        (true, 5 * 3600, GoalHealthValue::AtRisk),
+    ] {
+        databases(async |f| question_health_at_due(f, case).await).await;
+    }
+}
+
+async fn question_health_at_due(
+    f: &Fixture,
+    (goal_question, wait, expected): (bool, u64, GoalHealthValue),
+) {
+    let (state, clock) = setup(f).await;
+    pursue(&state, &f.agent, "G-1").await.unwrap();
+    clock.advance(FIRST_DUE - wait);
+    if goal_question {
+        let bob = super::member(f, "bob", super::SpaceRole::Contributor).await;
+        state
+            .run_write(async |w| {
+                lorebay_core::ask_goal_sponsor(
+                    w,
+                    &bob,
+                    SPACE,
+                    "G-1",
+                    (f.agent.agent().unwrap(), "Which route?".into()),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    } else {
+        let task = super::tasks::start(&state, &f.agent, SPACE, "Check route", Some("G-1")).await;
+        super::tasks::ask(
+            &state,
+            (&f.agent, &f.person),
+            &task,
+            ("Which route?", None, true),
+        )
+        .await;
+    }
+    clock.advance(wait + 3 * 3600 + 2);
+    if goal_question {
+        let answer =
+            serde_json::from_value(serde_json::json!({"text": "Use the reviewed route"})).unwrap();
+        state
+            .run_write(async |w| {
+                lorebay_core::answer_request(w, &f.person, SPACE, "R-1", answer).await
+            })
+            .await
+            .unwrap();
+    }
+    send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+        .await
+        .unwrap();
+    let goal = read(&state, &f.person, "G-1").await;
+    assert_eq!(goal.health.history[0].health, Some(expected));
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_for_failed_tasks() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let plan = NewPlanRevision {
+            base: 0,
+            reason: "Try three routes".into(),
+            items: (1..=3)
+                .map(|i| NewPlanItem {
+                    title: Some(format!("Route {i}")),
+                    brief: Some("Try route".into()),
+                    serves: vec!["C-1".into()],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| revise_plan(w, &f.agent, at("G-1"), plan.clone()).await)
+            .await
+            .unwrap();
+        for key in ["T-1", "T-2"] {
+            let target = TaskTarget {
+                path_space: Some(SPACE),
+                task_id: key,
+            };
+            state
+                .run_write(async |w| claim_task(w, &f.agent, target).await)
+                .await
+                .unwrap();
+            super::health::fail_health_task(f, &state, key, None).await;
+        }
+        clock.advance(FIRST_DUE);
+        let t3 = TaskTarget {
+            path_space: Some(SPACE),
+            task_id: "T-3",
+        };
+        state
+            .run_write(async |w| claim_task(w, &f.agent, t3).await)
+            .await
+            .unwrap();
+        super::health::fail_health_task(f, &state, "T-3", None).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+    })
+    .await;
+}
+
+async fn silent_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
+    f.space().await;
+    let clock = super::health::clock();
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        personal_context_erasure: Some(f.personal_context_erasure.clone()),
+        task_timers: Some(TaskSettings {
+            goal_silent_after: Duration::from_secs(3 * 3600),
+            ..Default::default()
+        }),
+        ..Gates::default()
+    });
+    let mut goal = input();
+    goal.due.clear();
+    goal.period = Some("day".into());
+    state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    (state, clock)
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_for_silence() {
+    databases(async |f| {
+        let (state, clock) = silent_setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE + 3600);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::AtRisk),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0]
+                .reason
+                .contains("has written nothing"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_dated_record_before_due_time_when_task_ends_in_grace() {
+    databases(async |f| {
+        let (state, clock) = silent_setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        let plan = NewPlanRevision {
+            base: 0,
+            reason: "Start work".into(),
+            items: vec![NewPlanItem {
+                title: Some("Task work".into()),
+                brief: Some("Do work".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| revise_plan(w, &f.agent, at("G-1"), plan.clone()).await)
+            .await
+            .unwrap();
+        let t1 = TaskTarget {
+            path_space: Some(SPACE),
+            task_id: "T-1",
+        };
+        state
+            .run_write(async |w| claim_task(w, &f.agent, t1).await)
+            .await
+            .unwrap();
+        clock.advance(3600);
+        super::health::fail_health_task(f, &state, "T-1", None).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_grace_update_on_its_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        let replacement = f.agent_named(&f.person, "Replacement").await;
+        f.join_agent(&replacement, SPACE).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(3600);
+        release(&state, &f.person, "G-1", "Hand off").await.unwrap();
+        pursue(&state, &replacement, "G-1").await.unwrap();
+        let mut late = report(GoalHealthValue::OffTrack);
+        late.headline = Some("Grace update".into());
+        send(&state, &replacement, late).await.unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Grace update")
+                && goal.health.history[0].reason.contains("Replacement"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_grace_stop_update_on_its_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(3600);
+        let mut late = report(GoalHealthValue::OffTrack);
+        late.headline = Some("Export broke".into());
+        late.stopped = Some("Budget reached".into());
+        send(&state, &f.agent, late).await.unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Export broke"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_update_missing_on_missed_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(DAY + 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::UpdateMissing),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert_eq!(goal.health.history[0].reason, "Update missing");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_ignores_later_missed_period_on_updated_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let mut first = report(GoalHealthValue::OnTrack);
+        first.headline = Some("Period 1 update".into());
+        send(&state, &f.agent, first).await.unwrap();
+        clock.advance(FIRST_DUE + 2 * DAY + 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Period 1 update"),
+            "{}",
+            goal.health.history[0].reason
+        );
+        assert_eq!(
+            goal.health.history[1].health,
+            Some(GoalHealthValue::UpdateMissing),
+            "{:?}",
+            goal.health.history[1]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_skips_task_write_after_due_time_for_silence() {
+    databases(async |f| {
+        let (state, clock) = silent_setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 4 * 3600);
+        let task = super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(4 * 3600 + 1800);
+        let finish = TaskFinishInput::builder()
+            .ending(TaskEnding::Failed(
+                TaskFailureInput::builder()
+                    .reason(TaskReason::try_from("Done in grace".to_owned()).unwrap())
+                    .build(),
+            ))
+            .build();
+        state
+            .run_write(async |w| finish_task(w, &f.agent, target(&task), finish.clone()).await)
+            .await
+            .unwrap();
+        clock.advance(1800);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::AtRisk),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0]
+                .reason
+                .contains("has written nothing"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_ignores_spend_reported_after_due_time() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        spend(&state, &f.agent, 1, Figure::Split(20.0)).await;
+        clock.advance(3600);
+        spend(&state, &f.agent, 1, Figure::Split(150.0)).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert_eq!(goal.standing.unwrap().periods[0].spend, "$150");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_ignores_grace_plan_revision_for_failed_tasks() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        for title in ["Fail 1", "Fail 2", "Fail 3"] {
+            let task = super::tasks::start(&state, &f.agent, SPACE, title, Some("G-1")).await;
+            super::health::fail_health_task(f, &state, &task.key, None).await;
+        }
+        clock.advance(3600);
+        let plan = NewPlanRevision {
+            base: 0,
+            reason: "Link tasks in grace".into(),
+            items: ["T-1", "T-2", "T-3"]
+                .into_iter()
+                .map(|key| NewPlanItem {
+                    task: Some(key.into()),
+                    brief: Some("Try route".into()),
+                    serves: vec!["C-1".into()],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| revise_plan(w, &f.agent, at("G-1"), plan.clone()).await)
+            .await
+            .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_goal_dropped_after_reopen() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE + 1800);
+        drop_key(&state, &f.person, "G-1").await;
+        state
+            .run_write(async |w| lorebay_core::reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(goal.health.history[0].health, None);
+        assert_eq!(goal.health.history[0].reason, "Dropped");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_waiter_name_when_block_withdrawn_after_due_time() {
+    databases(async |f| {
+        f.space().await;
+        let clock = Arc::new(StepClock::at(
+            SystemTime::now() - Duration::from_secs(48 * 3600),
+        ));
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
+            ..Gates::default()
+        });
+        let mut input = input();
+        input.due.clear();
+        input.period = Some("day".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, input).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let block = GoalBlock {
+            on: f.person.person_id().into(),
+            needs: "Vendor login".into(),
+        };
+        let blocked = state
+            .run_write(async |w| block_goal(w, &f.agent, at("G-1"), block.clone()).await)
+            .await
+            .unwrap();
+        let id = blocked.waiting[0].expect_full().request.id;
+        clock.advance(48 * 3600);
+        state
+            .run_write(async |w| {
+                withdraw_person_request(w, &f.agent, PersonRequestTarget::Id(&id.to_string()), None)
+                    .await
+            })
+            .await
+            .unwrap();
+        clock.advance(25 * 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::BlockedGoal),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            !goal.health.history[0].reason.contains("Waiting on :"),
+            "{}",
+            goal.health.history[0].reason
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Vendor login"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}

@@ -3,7 +3,10 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, FixedOffset};
 use futures_util::TryStreamExt;
 use lorebay_storage::{Scope, ScopeKind, non_removal_tombstones, scope_has_tombstone};
-use sea_orm::sea_query::{Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType};
+use sea_orm::sea_query::{
+    Alias, Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType, Query,
+    SelectStatement,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, Iterable, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
@@ -60,6 +63,16 @@ pub(crate) struct NamedVersion {
 
 type SearchRendition = (Uuid, Uuid, i64, DateTime<FixedOffset>, String);
 
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SearchVersionInfo {
+    pub id: Uuid,
+    pub version_number: Option<i64>,
+    pub scanned: Option<bool>,
+    pub state: Option<String>,
+    pub agent_id: Option<Uuid>,
+}
+
 impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
@@ -75,6 +88,45 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             query = query.lock_exclusive();
         }
         query.one(self.connection).await
+    }
+
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Id.is_in(ids.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub(crate) async fn search_version_info(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, SearchVersionInfo>, DbErr> {
+        let mut out = HashMap::new();
+        for chunk in unique_uuids(ids).chunks(RESULT_BATCH) {
+            let rows = Entity::find()
+                .select_only()
+                .columns([
+                    Column::Id,
+                    Column::VersionNumber,
+                    Column::Scanned,
+                    Column::State,
+                    Column::AgentId,
+                ])
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .into_model::<SearchVersionInfo>()
+                .all(self.connection)
+                .await?;
+            for row in rows {
+                out.insert(row.id, row);
+            }
+        }
+        Ok(out)
     }
 
     pub(crate) async fn text_index_page(
@@ -275,6 +327,13 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.latest_matching(files, Entity::find()).await
     }
 
+    pub async fn latest_live_for_files(
+        &self,
+        files: &[file::Model],
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        self.live_matching(files, Entity::find()).await
+    }
+
     pub(crate) async fn latest_without_renditions(
         &self,
         files: &[file::Model],
@@ -301,6 +360,16 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .into_values()
             .map(|row| (row.file_id, row))
             .collect();
+        current.extend(self.live_matching(files, query).await?);
+        Ok(current)
+    }
+
+    async fn live_matching(
+        &self,
+        files: &[file::Model],
+        query: Select<Entity>,
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        let mut current = HashMap::new();
         for chunk in files.chunks(super::RESULT_BATCH) {
             let newest = live_versions()
                 .filter(Column::FileId.is_in(chunk.iter().map(|file| file.id)))
@@ -330,6 +399,34 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         versions: &[(Uuid, i64)],
     ) -> Result<HashMap<(Uuid, i64), Model>, DbErr> {
         self.file_number_rows(versions, Entity::find()).await
+    }
+
+    pub async fn live_numbers_for_files(
+        &self,
+        tenant_id: Uuid,
+        file_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, HashSet<i64>>, DbErr> {
+        let mut live: HashMap<Uuid, HashSet<i64>> = HashMap::new();
+        for chunk in unique_uuids(file_ids).chunks(super::RESULT_BATCH) {
+            let rows = live_versions()
+                .select_only()
+                .columns([Column::FileId, Column::VersionNumber])
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::FileId.is_in(chunk.iter().copied()))
+                .filter(Column::TombstoneCode.is_null())
+                .filter(
+                    scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not(),
+                )
+                .into_tuple::<(Uuid, Option<i64>)>()
+                .all(self.connection)
+                .await?;
+            for (file_id, version_number) in rows {
+                if let Some(number) = version_number {
+                    live.entry(file_id).or_default().insert(number);
+                }
+            }
+        }
+        Ok(live)
     }
 
     async fn file_number_rows(
@@ -635,39 +732,33 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         let mut row = row.into_active_model();
         row.deleted_by = sea_orm::Set(deleted_by);
         row.delete_reason = sea_orm::Set(delete_reason);
-        row.erased_at = sea_orm::Set(Some(at));
-        row.tombstone_code = sea_orm::Set(Some(tombstone_code));
-        row.removed_by = sea_orm::Set(removed_by);
-        row.attach_call = sea_orm::Set(None);
-        row.agent_id = sea_orm::Set(None);
-        row.person_id = sea_orm::Set(None);
-        row.person_sign_in_id = sea_orm::Set(None);
-        row.summary = sea_orm::Set(None);
-        row.role = sea_orm::Set(None);
-        row.text = sea_orm::Set(None);
-        row.storage_key = sea_orm::Set(None);
-        row.size = sea_orm::Set(None);
-        row.content_hash = sea_orm::Set(None);
-        row.state = sea_orm::Set(None);
-        row.scanned = sea_orm::Set(None);
-        row.text_storage_key = sea_orm::Set(None);
-        row.text_indexed_at = sea_orm::Set(None);
-        row.text_visibility_verified = sea_orm::Set(None);
-        row.text_size = sea_orm::Set(None);
-        row.text_lines = sea_orm::Set(None);
-        row.hidden_runs = sea_orm::Set(None);
-        row.declared_size = sea_orm::Set(None);
-        row.received = sea_orm::Set(None);
-        row.multipart = sea_orm::Set(None);
-        row.expires_at = sea_orm::Set(None);
-        row.created_at = sea_orm::Set(None);
-        row.completed_at = sea_orm::Set(None);
-        row.refused_at = sea_orm::Set(None);
-        row.end_code = sea_orm::Set(None);
-        row.end_values = sea_orm::Set(None);
-        row.restored_from = sea_orm::Set(None);
-        row.restored_agent_id = sea_orm::Set(None);
-        self.update(row).await?;
+        self.update(erased_values(row, at, tombstone_code, removed_by))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn scrub_deleted(
+        &self,
+        ids: &[Uuid],
+        (at, tombstone_code): (DateTime<FixedOffset>, &str),
+        deleted_by: Uuid,
+        reason: &str,
+    ) -> Result<(), DbErr> {
+        let ids = unique_uuids(ids);
+        FileTextRepository(self.connection).delete(&ids).await?;
+        let row = ActiveModel {
+            deleted_by: sea_orm::Set(Some(deleted_by)),
+            delete_reason: sea_orm::Set(Some(reason.to_owned())),
+            ..Default::default()
+        };
+        let row = erased_values(row, at, tombstone_code.into(), None);
+        for ids in ids.chunks(RESULT_BATCH) {
+            Entity::update_many()
+                .set(row.clone())
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
@@ -764,12 +855,97 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         }
         Ok(matched)
     }
+    pub async fn trim_candidates(
+        &self,
+        space: Uuid,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, i64)>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(Column::Size)
+            .filter(Column::SpaceId.eq(space))
+            .filter(trim_candidate_condition());
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn trim_live_ids(&self, space: Uuid, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(trim_live_condition())
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn trim_eligible(&self, space: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(trim_candidate_condition())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
 }
 
 pub(crate) fn live_versions() -> Select<Entity> {
     Entity::find()
         .filter(Column::ErasedAt.is_null())
         .filter(Column::CompletedAt.is_not_null())
+}
+
+fn erased_values(
+    mut row: ActiveModel,
+    at: DateTime<FixedOffset>,
+    tombstone_code: String,
+    removed_by: Option<Uuid>,
+) -> ActiveModel {
+    row.erased_at = sea_orm::Set(Some(at));
+    row.tombstone_code = sea_orm::Set(Some(tombstone_code));
+    row.removed_by = sea_orm::Set(removed_by);
+    row.attach_call = sea_orm::Set(None);
+    row.agent_id = sea_orm::Set(None);
+    row.person_id = sea_orm::Set(None);
+    row.person_sign_in_id = sea_orm::Set(None);
+    row.summary = sea_orm::Set(None);
+    row.role = sea_orm::Set(None);
+    row.text = sea_orm::Set(None);
+    row.storage_key = sea_orm::Set(None);
+    row.size = sea_orm::Set(None);
+    row.content_hash = sea_orm::Set(None);
+    row.state = sea_orm::Set(None);
+    row.scanned = sea_orm::Set(None);
+    row.text_storage_key = sea_orm::Set(None);
+    row.text_indexed_at = sea_orm::Set(None);
+    row.text_visibility_verified = sea_orm::Set(None);
+    row.text_size = sea_orm::Set(None);
+    row.text_lines = sea_orm::Set(None);
+    row.hidden_runs = sea_orm::Set(None);
+    row.declared_size = sea_orm::Set(None);
+    row.received = sea_orm::Set(None);
+    row.multipart = sea_orm::Set(None);
+    row.expires_at = sea_orm::Set(None);
+    row.created_at = sea_orm::Set(None);
+    row.completed_at = sea_orm::Set(None);
+    row.refused_at = sea_orm::Set(None);
+    row.end_code = sea_orm::Set(None);
+    row.end_values = sea_orm::Set(None);
+    row.restored_from = sea_orm::Set(None);
+    row.restored_agent_id = sea_orm::Set(None);
+    row
 }
 
 fn live_drafts() -> Condition {
@@ -795,4 +971,95 @@ pub(crate) fn live_file_versions(file: Uuid) -> Select<Entity> {
         .filter(Column::CompletedAt.is_not_null())
         .filter(Column::ErasedAt.is_null())
         .filter(scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not())
+}
+
+fn trim_candidate_condition() -> Condition {
+    use crate::entity::{space_pin as pin, space_task_result_deliverable as held};
+    let held = Query::select()
+        .expr(Expr::val(1))
+        .from(held::Entity)
+        .and_where(
+            Expr::col((held::Entity, held::Column::TenantId))
+                .eq(Expr::col((Entity, Column::TenantId))),
+        )
+        .and_where(
+            Expr::col((held::Entity, held::Column::FileId)).eq(Expr::col((Entity, Column::FileId))),
+        )
+        .and_where(
+            Expr::col((held::Entity, held::Column::FileVersionNumber))
+                .eq(Expr::col((Entity, Column::VersionNumber))),
+        )
+        .to_owned();
+    let pins = Query::select()
+        .expr(Expr::val(1))
+        .from(pin::Entity)
+        .and_where(
+            Expr::col((pin::Entity, pin::Column::TenantId))
+                .eq(Expr::col((Entity, Column::TenantId))),
+        )
+        .and_where(
+            Expr::col((pin::Entity, pin::Column::VersionId)).eq(Expr::col((Entity, Column::Id))),
+        )
+        .to_owned();
+    trim_live_condition()
+        .add(Column::State.eq(FileVersionState::Superseded.as_str()))
+        .add(Expr::exists(newer_version_query()))
+        .add(Expr::not_exists(held))
+        .add(Expr::not_exists(pins))
+        .add(Expr::not_exists(version_findings_query()))
+}
+
+fn trim_live_condition() -> Condition {
+    let mut condition = live_version_condition();
+    for (kind, column) in [
+        (ScopeKind::Tenant, Column::TenantId),
+        (ScopeKind::Space, Column::SpaceId),
+        (ScopeKind::File, Column::FileId),
+    ] {
+        condition = condition.add(scope_has_tombstone(kind, Expr::col((Entity, column))).not());
+    }
+    let record = Func::coalesce([
+        Expr::col((Entity, Column::TaskId)),
+        Expr::col((Entity, Column::GoalId)),
+    ]);
+    condition.add(scope_has_tombstone(ScopeKind::Record, record.into()).not())
+}
+
+fn newer_version_query() -> SelectStatement {
+    let newer = Alias::new("newer");
+    Query::select()
+        .expr(Expr::val(1))
+        .from_as(Entity, newer.clone())
+        .and_where(
+            Expr::col((newer.clone(), Column::FileId)).eq(Expr::col((Entity, Column::FileId))),
+        )
+        .and_where(
+            Expr::col((newer.clone(), Column::VersionNumber))
+                .gt(Expr::col((Entity, Column::VersionNumber))),
+        )
+        .and_where(Expr::col((newer.clone(), Column::CompletedAt)).is_not_null())
+        .and_where(Expr::col((newer.clone(), Column::ErasedAt)).is_null())
+        .and_where(scope_has_tombstone(ScopeKind::Version, Expr::col((newer, Column::Id))).not())
+        .to_owned()
+}
+
+fn version_findings_query() -> SelectStatement {
+    use crate::entity::{space_goal as goal, space_goal_finding as finding};
+    Query::select()
+        .expr(Expr::val(1))
+        .from(finding::Entity)
+        .inner_join(
+            goal::Entity,
+            Expr::col((goal::Entity, goal::Column::Id))
+                .eq(Expr::col((finding::Entity, finding::Column::GoalId))),
+        )
+        .and_where(
+            Expr::col((finding::Entity, finding::Column::TenantId))
+                .eq(Expr::col((Entity, Column::TenantId))),
+        )
+        .and_where(
+            Expr::col((finding::Entity, finding::Column::EvidenceVersionId))
+                .eq(Expr::col((Entity, Column::Id))),
+        )
+        .to_owned()
 }

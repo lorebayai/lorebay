@@ -14,13 +14,16 @@ import { getGoal, getKnowledge } from "../../api/objects";
 import {
   approvedRemovals,
   getInboxNamespaceRequest,
-  getLinkedInboxRequest,
   getInboxRequest,
   listAlsoDecide,
   listInboxRequests,
+  listRelayedDecisions,
   listWaitingFirst,
   listWaitingNext,
+  requiresInboxHandoff,
   type InboxRequest,
+  type RelayedDecisionItem,
+  type RelayedDecisionsPage,
 } from "../../api/requests";
 import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
@@ -43,6 +46,7 @@ import { deliverableFiles } from "./task-projection";
 const filter = z.string().min(1);
 export const inboxFilters = z.object({
   tab: z.enum(["waiting", "all"]),
+  resolvedFilter: z.enum(["recent", "relayed"]).optional(),
   space: z.uuidv7().optional(),
   kind: filter.optional(),
   agent: z.uuidv7().optional(),
@@ -74,6 +78,8 @@ export const inboxCursor = z.discriminatedUnion("tab", [
   z.object({ tab: z.literal("new"), cursor: filter }),
   /** A page of You can also decide. */
   z.object({ tab: z.literal("also"), cursor: filter.optional() }),
+  /** A later page of Recorded by agents. */
+  z.object({ tab: z.literal("relayed"), cursor: filter }),
   z.object({
     tab: z.literal("all"),
     requests: z
@@ -89,11 +95,12 @@ export type InboxCursor = z.output<typeof inboxCursor>;
 
 type Waiting = z.output<typeof listWaitingFirst.answer>;
 type Update = z.output<typeof listInbox.answer>["items"][number];
-export type InboxItem = { row: InboxRequest } | { update: Update };
+export type InboxListItem = { row: InboxRequest } | { update: Update };
+export type InboxItem = InboxListItem | { relayed: RelayedDecisionItem };
 
 export type InboxData = {
   waiting: Waiting | null;
-  items: InboxItem[];
+  items: InboxListItem[];
   /** New for you, read with the Waiting on you tab. */
   newWork?: Update[];
   newWorkTotal?: number;
@@ -102,6 +109,9 @@ export type InboxData = {
   alsoDecide?: Waiting["also_decide"];
   alsoDecideCursor?: string;
   alsoDecideHasMore?: boolean;
+  /** Relayed decisions recorded in the viewer's name when view=relayed is active. */
+  relayed?: RelayedDecisionsPage | null;
+  relayedCursor?: string;
   unread: number;
   readAt: number;
   cursor?: InboxCursor;
@@ -122,7 +132,9 @@ function requestTime(row: InboxRequest & { shown_at?: string }) {
   return (
     row.shown_at ??
     row.resolution?.resolved_at ??
-    (row.state === "withdrawn" ? row.decided_at : undefined) ??
+    (row.state === "withdrawn" || row.state === "stale"
+      ? row.decided_at
+      : undefined) ??
     row.asked_at
   );
 }
@@ -184,7 +196,7 @@ async function readAll(
 
   const rows = requests?.items ?? [];
   const notifications = updates?.items ?? [];
-  const items: InboxItem[] = [];
+  const items: InboxListItem[] = [];
   let r = 0;
   let u = 0;
 
@@ -267,10 +279,86 @@ async function readNewWork(
   };
 }
 
+async function readRelayedPage(
+  namespaceId: string,
+  filter: InboxFilters,
+  cursor?: string,
+  allowCursorFallback = false,
+): Promise<RelayedDecisionsPage> {
+  const size = getConfig().lists.largeRows;
+  let page: RelayedDecisionsPage;
+  try {
+    page = await call(listRelayedDecisions, {
+      namespace: namespaceId,
+      view: "relayed",
+      limit: size,
+      space: filter.space,
+      agent: filter.agent,
+      kind: filter.kind,
+      cursor,
+    });
+  } catch (error) {
+    if (
+      allowCursorFallback &&
+      cursor &&
+      error instanceof WebApiError &&
+      error.status === 422 &&
+      error.code === "validation.failed"
+    ) {
+      page = await call(listRelayedDecisions, {
+        namespace: namespaceId,
+        view: "relayed",
+        limit: size,
+        space: filter.space,
+        agent: filter.agent,
+        kind: filter.kind,
+      });
+    } else {
+      throw error;
+    }
+  }
+  if (page.items.length > size) invalidProjection();
+  return page;
+}
+
+export const relayedDecisionRef = z.strictObject({
+  id: z.uuidv7(),
+  space: z.strictObject({ id: z.uuidv7(), slug: filter }),
+  agentId: z.uuidv7(),
+});
+export type RelayedDecisionRef = z.output<typeof relayedDecisionRef>;
+
+export async function readRelayedDecision(
+  namespaceId: string,
+  ref: RelayedDecisionRef,
+): Promise<RelayedDecisionItem | undefined> {
+  let cursor: string | undefined;
+  do {
+    const page = await call(listRelayedDecisions, {
+      namespace: namespaceId,
+      view: "relayed",
+      space: ref.space.id,
+      agent: ref.agentId,
+      limit: 100,
+      cursor,
+    });
+    const match = page.items.find(
+      (item) =>
+        item.id === ref.id &&
+        item.space.id === ref.space.id &&
+        item.relay.agent.id === ref.agentId,
+    );
+    if (match) return match;
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return undefined;
+}
+
 export async function readInbox(
   namespace: string,
   namespaceId: string,
   filter: InboxFilters,
+  relayedCursor?: string,
 ): Promise<InboxData> {
   const counts = call(getInboxCounts, { namespace });
 
@@ -283,10 +371,14 @@ export async function readInbox(
   }
 
   const size = getConfig().lists.largeRows;
-  const [waiting, count, finished] = await Promise.all([
+  const wantsRelayed = filter.resolvedFilter === "relayed";
+  const [waiting, count, finished, relayed] = await Promise.all([
     call(listWaitingFirst, waitingQuery(namespace, filter, size)),
     counts,
     readNewWork(namespace, namespaceId),
+    wantsRelayed
+      ? readRelayedPage(namespaceId, filter, relayedCursor, true)
+      : undefined,
   ]);
   if (
     waiting.items.length > size ||
@@ -300,6 +392,8 @@ export async function readInbox(
     ...finished,
     waiting,
     alsoDecideHasMore: waiting.also_decide_count > waiting.also_decide.length,
+    relayed: relayed ?? null,
+    relayedCursor: relayed?.next_cursor ?? undefined,
     unread: count.unread,
     readAt: Date.parse(waiting.server_time),
     cursor: waitingCursor(waiting.next_cursor),
@@ -336,6 +430,17 @@ export async function readOlderInbox(
       alsoDecideHasMore: page.next_cursor !== null,
       unread: 0,
       readAt: Date.parse(page.server_time),
+    };
+  }
+  if (cursor.tab === "relayed") {
+    const relayed = await readRelayedPage(namespaceId, filter, cursor.cursor);
+    return {
+      items: [],
+      waiting: null,
+      relayed,
+      relayedCursor: relayed.next_cursor ?? undefined,
+      unread: 0,
+      readAt: Date.parse(relayed.server_time),
     };
   }
   if (cursor.tab !== filter.tab) invalidProjection();
@@ -375,12 +480,11 @@ export async function readLinkedRequest(
 ) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getLinkedInboxRequest, {
+  return call(getInboxNamespaceRequest, {
     namespace,
     request,
     inbox: includeTitle ? true : undefined,
   }).catch((error: unknown) => {
-    // A stale link still opens the Inbox.
     if (
       error instanceof WebApiError &&
       (error.code.startsWith("not_found.") || error.code === "access.denied")
@@ -458,7 +562,12 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     const record = await call(getGoal, { ...scope, goal: target.id });
     if (record.id !== target.id || record.space.id !== row.space.id)
       invalidProjection();
-    return { kind: "goal" as const, key: record.key, title: record.title };
+    return {
+      kind: "goal" as const,
+      key: record.key,
+      title: record.title,
+      revision: record.revision,
+    };
   }
   if (target.kind === "entry") {
     if (row.words && "proposals" in row.words) return;
@@ -611,6 +720,8 @@ function servedResultReview(
   return {
     kind: "result",
     task: {
+      agent_active: task.agent_active,
+      sponsor_can_rework: task.sponsor_can_rework,
       agent: {
         id: agentId,
         name: agentName(t, bareName, task.state_changed_agent_sponsor, reader),
@@ -726,15 +837,19 @@ export async function readInboxReview(
   }
 
   if (target.kind === "goal") {
-    if (!words || !("proposals" in words)) return;
-    const approval = row.decisions.find(
-      (decision) => decision.operation === "approve_goal",
+    if (row.kind !== "proposal" || !words || !("proposals" in words)) return;
+    const version = target.version;
+    const decisions = row.decisions.filter(
+      ({ operation }) =>
+        operation === "approve_goal" || operation === "decline_goal",
     );
-    if (approval && approval.bound.goal !== target.id) invalidProjection();
-    const version = approval?.bound.version ?? target.version;
-    if (typeof version !== "number") invalidProjection();
+    if (
+      decisions.some(
+        ({ bound }) => bound.goal !== target.id || bound.version !== version,
+      )
+    )
+      invalidProjection();
     const exact = words.proposals.length === 1 ? words.proposals[0] : undefined;
-    const change = exact && "fields" in exact ? exact : undefined;
     const goal = await call(getGoal, { ...scope, goal: target.id });
     if (goal.id !== target.id || goal.space.id !== space.id)
       invalidProjection();
@@ -746,11 +861,55 @@ export async function readInboxReview(
     )
       return { kind: "goal-terms", terms: goal.terms, owner: goal.owner };
     if (
-      goal.state === "active" &&
-      change &&
-      goal.terms?.version === change.version
+      goal.state !== "active" ||
+      !exact ||
+      !("preview" in exact) ||
+      exact.id !== goal.id ||
+      exact.target.id !== goal.id ||
+      exact.base_version !== goal.terms?.version ||
+      (exact.preview
+        ? exact.goal?.id !== goal.id
+        : exact.goal || !exact.difference.some((line) => line.trim()))
     )
-      return { kind: "goal", change };
-    invalidProjection();
+      invalidProjection();
+    const { asker } = row;
+    return {
+      kind: "goal",
+      change: {
+        id: goal.id,
+        title: goal.title,
+        version,
+        termsVersion: exact.base_version,
+        rationale: exact.rationale,
+        difference: exact.difference,
+        effects: exact.effects,
+        preview:
+          exact.preview && exact.goal
+            ? { ...exact.preview, checks: exact.goal.terms.checks }
+            : null,
+        proposed_by:
+          asker.kind === "agent"
+            ? {
+                agent: {
+                  id: asker.id,
+                  vendor: asker.vendor,
+                  name: agentName(
+                    await getTranslations(),
+                    asker.name,
+                    asker.sponsor,
+                    viewerPersonId,
+                  ),
+                },
+                for: asker.sponsor,
+                at: row.asked_at,
+              }
+            : undefined,
+        freshSignIn: decisions.some(
+          (decision) =>
+            decision.operation === "approve_goal" &&
+            requiresInboxHandoff(decision),
+        ),
+      },
+    };
   }
 }

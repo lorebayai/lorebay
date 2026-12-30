@@ -274,7 +274,8 @@ pub enum WriteSubject<'a> {
         person_id: &'a str,
         cap: Option<SpaceRole>,
     },
-    /// The resolved create visibility or an explicit visibility change in an org.
+    /// The resolved create visibility or an explicit visibility change in an org (omitted for Personal writes and edits without visibility).
+    /// For `CreateSpace`, take `lock_tenant_for_person_change` before `count_private_spaces`; for `ChangeSpace`, Core holds `lock_tenant_for_space_state`—check current visibility before charging a transition to Private.
     SpaceVisibility(crate::SpaceVisibility),
     /// The tenant `DeleteTenant` deletes, by its ID.
     Tenant(&'a str),
@@ -459,6 +460,13 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
         | WriteOperation::DeclineRequest
+        | WriteOperation::HandOffRequest
+        | WriteOperation::RecordKeyOutcome
+        | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::SuggestTask
+        | WriteOperation::WithdrawSuggestion
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -514,10 +522,12 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddComment
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
+        | WriteOperation::MakeGoalStanding
         | WriteOperation::ChangeGoalGates
         | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::DropGoal
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
@@ -525,6 +535,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -583,6 +595,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RevokeExports
         | WriteOperation::FinishTask
         | WriteOperation::LinkFile
+        | WriteOperation::ReportFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen

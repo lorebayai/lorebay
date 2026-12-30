@@ -183,6 +183,7 @@ fn serve(read: &Read<'_>, loaded: &Loaded, query: &Query) -> Result<GoalOutlineT
     let neutral = AgentForms {
         names: &loaded.agents,
         viewer: None,
+        cut_title: crate::domain::outline_text::render::BOUNDED_TITLE_CHARS,
         zone: &TimeZone::UTC,
         time_style: TimeStyle::DateOffset,
     };

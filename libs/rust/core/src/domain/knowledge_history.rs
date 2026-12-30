@@ -7,7 +7,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::entity::space_knowledge;
+use crate::entity::{space_knowledge, space_knowledge_version as version};
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow};
 use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
@@ -27,6 +27,9 @@ use super::{
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeVersion {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased: Option<KnowledgeErasedVersion>,
     pub rule: bool,
     pub version: i64,
     pub kind: KnowledgeVersionKind,
@@ -43,6 +46,14 @@ pub struct KnowledgeVersion {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeErasedVersion {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<PersonRequestPerson>,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -84,10 +95,8 @@ pub async fn list_knowledge_versions(
                     .await?;
                 let has_more = rows.len() > options.page_size as usize;
                 let page_len = rows.len().min(options.page_size as usize);
-                let changes: Vec<_> = (0..page_len)
-                    .map(|index| row_change(&rows[index], rows.get(index + 1)))
-                    .collect();
                 rows.truncate(page_len);
+                let changes = history_changes(handle, entry.id, &rows).await?;
                 let next_cursor = rows
                     .last()
                     .filter(|_| has_more)
@@ -100,9 +109,16 @@ pub async fn list_knowledge_versions(
                     &sources,
                 )
                 .await?;
+                let erased = erased_versions(handle, caller, &rows).await?;
                 let not_me = history_not_me((handle, state), caller, entry.id, &rows).await?;
                 Ok(Page {
-                    items: named_versions(entry.id, (rows, provenance), changes, audience, not_me)?,
+                    items: named_versions(
+                        entry.id,
+                        (rows, provenance, erased),
+                        changes,
+                        audience,
+                        not_me,
+                    )?,
                     next_cursor,
                 })
             },
@@ -135,11 +151,26 @@ pub async fn read_knowledge_version(
                     .build()
                     .find_by_number(&entry.id.to_string(), version)
                     .await?;
-                if let Some(kept) = kept {
-                    return Ok(with_moved_notice(
+                if let Some(kept) = kept.filter(|row| row.erased_at.is_none()) {
+                    let past = (entry.latest_version != Some(kept.version)).then(|| {
+                        (
+                            kept.path.clone(),
+                            shown_title(
+                                &kept.path,
+                                kept.display_name.as_deref(),
+                                kept.content.as_deref(),
+                            ),
+                        )
+                    });
+                    let mut named = with_moved_notice(
                         named_entry((state, caller), handle, entry, kept).await?,
                         &target,
-                    ));
+                    );
+                    if let Some((path, name)) = past {
+                        named.path = path;
+                        named.name = name;
+                    }
+                    return Ok(named);
                 }
                 let kept = latest(handle.transaction(), &entry).await?;
                 let latest_version = kept.version;
@@ -212,10 +243,13 @@ struct VersionChange {
     previous_name: Option<String>,
 }
 
-fn row_change(
-    current: &KnowledgeVersionRow,
-    previous: Option<&KnowledgeVersionRow>,
-) -> VersionChange {
+fn shown_title(path: &str, display_name: Option<&str>, content: Option<&str>) -> String {
+    display_name
+        .map(str::to_owned)
+        .unwrap_or_else(|| derive_knowledge_title(path, content))
+}
+
+fn row_change(current: &KnowledgeVersionRow, previous: Option<&version::Model>) -> VersionChange {
     let Some(previous) = previous else {
         return VersionChange {
             previous_path: None,
@@ -224,8 +258,16 @@ fn row_change(
     };
     let previous_path = (current.path_key != previous.path_key || current.path != previous.path)
         .then(|| previous.path.clone());
-    let previous_shown = shown_title(previous);
-    let current_shown = shown_title(current);
+    let previous_shown = shown_title(
+        &previous.path,
+        previous.display_name.as_deref(),
+        previous.content.as_deref(),
+    );
+    let current_shown = shown_title(
+        &current.path,
+        current.display_name.as_deref(),
+        current.content.as_deref(),
+    );
     let previous_name = (current.display_name != previous.display_name
         && current_shown != previous_shown)
         .then_some(previous_shown);
@@ -235,10 +277,30 @@ fn row_change(
     }
 }
 
-fn shown_title(row: &KnowledgeVersionRow) -> String {
-    row.display_name
-        .clone()
-        .unwrap_or_else(|| derive_knowledge_title(&row.path, row.content.as_deref()))
+async fn history_changes(
+    handle: OperationHandle<'_>,
+    entry: Uuid,
+    rows: &[KnowledgeVersionRow],
+) -> Result<Vec<VersionChange>, KnowledgeError> {
+    let pairs = rows
+        .iter()
+        .map(|row| (entry, row.version))
+        .collect::<Vec<_>>();
+    let predecessors = KnowledgeVersionRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_pairs_with_predecessors(&pairs)
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let previous = predecessors
+                .iter()
+                .filter(|previous| previous.version < row.version && previous.erased_at.is_none())
+                .max_by_key(|previous| previous.version);
+            row_change(row, previous)
+        })
+        .collect())
 }
 
 fn named_version(
@@ -246,9 +308,11 @@ fn named_version(
     change: VersionChange,
     audience: RequestAudience,
     not_me: Option<NotMe>,
+    erased: Option<KnowledgeErasedVersion>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     let taken_back = provenance.taken_back.take();
     Ok(KnowledgeVersion {
+        erased,
         rule: row.rule,
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
@@ -274,7 +338,11 @@ async fn history_not_me(
         return Ok(HashMap::new());
     }
     let reader = super::stored::require_stored_id(caller.person_id())?;
-    let pairs: Vec<_> = rows.iter().map(|row| (entry, row.version)).collect();
+    let pairs: Vec<_> = rows
+        .iter()
+        .filter(|row| row.erased_at.is_none())
+        .map(|row| (entry, row.version))
+        .collect();
     let relays = crate::repository::RequestRelayRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -303,7 +371,11 @@ async fn history_not_me(
 
 fn named_versions(
     entry_id: Uuid,
-    (rows, provenance): (Vec<KnowledgeVersionRow>, Vec<KnowledgeProvenance>),
+    (rows, provenance, mut erased): (
+        Vec<KnowledgeVersionRow>,
+        Vec<KnowledgeProvenance>,
+        HashMap<i64, KnowledgeErasedVersion>,
+    ),
     changes: Vec<VersionChange>,
     audience: RequestAudience,
     mut not_me: HashMap<DecisionTarget, NotMeRead>,
@@ -316,6 +388,7 @@ fn named_versions(
                 entry_id,
                 version: row.version,
             });
+            let erased = erased.remove(&row.version);
             named_version(
                 (row, provenance),
                 change,
@@ -327,7 +400,41 @@ fn named_versions(
                         None
                     }
                 }),
+                erased,
             )
         })
         .collect::<Result<_, _>>()
+}
+
+async fn erased_versions(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    rows: &[KnowledgeVersionRow],
+) -> Result<HashMap<i64, KnowledgeErasedVersion>, KnowledgeError> {
+    let ids = rows
+        .iter()
+        .filter_map(|row| row.erased_by.map(|id| id.to_string()))
+        .collect::<Vec<_>>();
+    let people =
+        super::people::people_with_former(handle.transaction(), &caller.tenant_id, &ids).await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| Some((row.version, row.erased_by?, row.erased_at?)))
+        .map(|(number, id, at)| {
+            let by = people
+                .get(&id.to_string())
+                .map(|(name, former)| PersonRequestPerson {
+                    id: id.to_string(),
+                    name: name.clone(),
+                    former: *former,
+                });
+            (
+                number,
+                KnowledgeErasedVersion {
+                    by,
+                    at: super::stored::wire_time(at),
+                },
+            )
+        })
+        .collect())
 }

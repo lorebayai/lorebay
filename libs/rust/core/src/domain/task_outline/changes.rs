@@ -21,7 +21,7 @@ use crate::events::{
     REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED, TASK_VERDICT_VOIDED, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
-use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
+use crate::{Allowance, CallContext, CallOperation, CallTarget, Caller, messages};
 
 pub(in crate::domain) const OUTSIDE_OUTLINE: [&str; 4] = [
     "request.opened",
@@ -145,7 +145,7 @@ impl Changes {
     }
 
     async fn select(read: &OutlineRead<'_>, mut events: Vec<Event>) -> Result<Self, TaskError> {
-        let count_reader = request_count_reader(read, &events);
+        let count_reader = request_count_reader(read.caller, &events);
         filter_space_outline_events(read, &mut events);
         let requests = request_tasks(read, &events).await?;
         let mut changes = Self::default();
@@ -357,7 +357,10 @@ pub(super) fn is_unrebuildable_base(event: &Event) -> bool {
                 != Some(true))
 }
 
-pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> Vec<&'a Event> {
+pub(in crate::domain) fn knowledge_events<'a>(
+    events: &'a [Event],
+    extra: Option<&str>,
+) -> Vec<&'a Event> {
     events
         .iter()
         .filter(|event| {
@@ -374,7 +377,7 @@ pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> 
         .collect()
 }
 
-pub(super) fn has_knowledge_conflict(
+pub(in crate::domain) fn has_knowledge_conflict(
     rows: &[space_person_request::Model],
     events: &[&Event],
     extra: Option<&str>,
@@ -418,8 +421,8 @@ fn resets_space_context(space_id: Uuid, event: &Event) -> bool {
             ))
 }
 
-fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid> {
-    if read.caller.is_agent()
+pub(in crate::domain) fn request_count_reader(caller: &Caller, events: &[Event]) -> Option<Uuid> {
+    if caller.is_agent()
         || !events.iter().any(|event| {
             !matches!(
                 event.kind.as_str(),
@@ -429,7 +432,7 @@ fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid
     {
         return None;
     }
-    stored_id(read.caller.person_id())
+    stored_id(caller.person_id())
 }
 
 pub(super) async fn changed_children(

@@ -125,6 +125,7 @@ export function SettingsSecurityClient({
   authenticator,
   requiredBy,
   codeRule,
+  codeFormat,
 }: {
   viewerId: string;
   title: string;
@@ -139,6 +140,7 @@ export function SettingsSecurityClient({
   authenticator?: SecurityViewProps["authenticator"];
   requiredBy?: string;
   codeRule?: string;
+  codeFormat?: "six-digits";
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -168,6 +170,7 @@ export function SettingsSecurityClient({
   const secondStep = useSecondStepSettings({
     viewerId,
     codeRule,
+    codeFormat,
     showSecurityEmails,
     dialog,
     setDialog,
@@ -529,7 +532,6 @@ export function SettingsSecurityClient({
           setupStarting={secondStep.starting}
           requiredBy={requiredBy}
           tokenCount={0}
-          showSecurityEmails={showSecurityEmails}
           dialog={renderedDialog}
           feedback={feedbackText(t, feedback)}
           onOpen={openChange}

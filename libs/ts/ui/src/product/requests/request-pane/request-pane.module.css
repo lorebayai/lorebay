@@ -11,28 +11,177 @@
   background: var(--color-surface-raised);
 }
 
+.paneCard[data-compact] {
+  max-block-size: none;
+}
+
+.paneCard[data-compact] .paneBody {
+  display: block;
+  overflow: visible;
+  padding: var(--space-md) var(--space-lg);
+}
+
+.paneCard[data-compact] .paneBody > * {
+  inline-size: auto;
+}
+
+.paneCard[data-has-top-bar] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+@media (height >= 30rem) {
+  .paneCard[data-unified],
+  .paneCard[data-unified][data-has-top-bar] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .paneCard[data-unified] > .topBar {
+    flex: none;
+  }
+
+  .paneCard[data-unified] > .paneBody {
+    flex: 0 1 auto;
+    min-block-size: 0;
+  }
+
+  .paneCard[data-unified] > .decisionFoot {
+    flex: none;
+  }
+}
+
+.paneBody > .pinnedHeader {
+  position: sticky;
+  inset-block-start: calc(-1 * var(--request-pane-top-padding));
+  z-index: 2;
+  block-size: 0;
+  min-inline-size: 0;
+  inline-size: calc(100% + 2 * var(--sheet-pad));
+  margin-block: 0;
+  margin-inline: calc(-1 * var(--sheet-pad));
+  overflow: visible;
+  pointer-events: none;
+}
+
+.paneBody > .pinnedHeader + * {
+  margin-block-start: calc(-1 * var(--space-sm));
+}
+
+.pinnedHeaderBar {
+  min-inline-size: 0;
+  padding: var(--space-2xs) var(--sheet-pad);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  border-start-start-radius: calc(var(--radius-lg) - var(--space-border));
+  border-start-end-radius: calc(var(--radius-lg) - var(--space-border));
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  font-weight: 600;
+}
+
+.paneCard[data-has-top-bar] .pinnedHeaderBar {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.pinnedHeaderText {
+  min-inline-size: 0;
+  inline-size: min(var(--request-pane-column-width), 100%);
+  margin-inline: auto;
+  padding-block: var(--space-2xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md) 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .paneBody,
 .decisionFoot {
   min-width: 0;
-  padding: var(--space-lg) var(--sheet-pad);
+  padding-inline: var(--sheet-pad);
+}
+
+.paneBody {
+  padding-block: var(--request-pane-top-padding) var(--space-lg);
+}
+
+@media (height >= 30rem) {
+  .paneCard[data-wide-card] .paneBody {
+    padding-block-end: calc(var(--space-lg) + var(--space-md));
+  }
+}
+
+.paneBody > *,
+.decisionFoot > * {
+  inline-size: min(var(--request-pane-column-width), 100%);
+  margin-inline: auto;
 }
 
 .decisionFoot {
   padding-block: var(--space-md);
+  max-block-size: min(45dvh, var(--request-pane-foot-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.paneCard[data-unified] .decisionFoot {
+  border-block-start: 0;
+  padding-block-start: 0;
+  max-block-size: none;
+  overflow-y: visible;
+}
+
+@media (height >= 30rem) {
+  .paneCard[data-unified][data-wide-card] .decisionFoot {
+    position: relative;
+    padding-block-start: var(--space-sm);
+  }
+
+  .paneCard[data-unified][data-wide-card] .decisionFoot::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: var(--space-lg);
+    background: linear-gradient(
+      to bottom,
+      transparent,
+      var(--color-surface-raised)
+    );
+    pointer-events: none;
+  }
 }
 
 @media (width <= 640px) {
   .paneCard {
     --sheet-pad: var(--focused-page-sheet-phone-padding);
   }
+
+  .paneCard[data-compact] .paneBody {
+    padding-inline: var(--space-md);
+  }
 }
 
 .paneBody {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
   align-content: start;
   gap: var(--space-sm);
-  overflow: auto;
+  overflow-x: clip;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
 
@@ -104,6 +253,20 @@
   min-inline-size: 0;
 }
 
+.phonePaneStart {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.phonePanePosition {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .phonePaneKey {
   flex: none;
   padding-inline-end: var(--space-xs);
@@ -123,12 +286,46 @@
   --sheet-pad: var(--focused-page-sheet-phone-padding);
 
   border-radius: 0;
-  border-inline: 0;
+  border: 0;
+  background: var(--color-surface);
+}
+
+.phonePaneBody .paneCard .decisionFoot {
+  border-block-start: 0;
+  background: var(--color-surface);
 }
 
 .phonePaneBody .paneBody,
 .phonePaneBody .decisionFoot {
   padding: var(--space-md) var(--sheet-pad);
+}
+
+.phonePaneBody .paneCard[data-wide-card] .decisionFoot {
+  max-block-size: none;
+  overflow-y: visible;
+}
+
+@media (height >= 30rem) {
+  .phonePaneBody .paneCard[data-wide-card] .decisionFoot {
+    position: relative;
+    padding-block-start: var(--space-sm);
+  }
+
+  .phonePaneBody .paneCard[data-wide-card] .decisionFoot::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: var(--space-lg);
+    background: linear-gradient(to bottom, transparent, var(--color-surface));
+    pointer-events: none;
+  }
+}
+
+.phonePaneBody .paneBody:has(> [data-question-center]),
+.phonePaneBody .paneBody:has(> [data-card-center]),
+.phonePaneBody .paneBody:has(> [data-phone-answered-center]) {
+  align-content: safe center;
 }
 
 .phonePaneBody .paneBody:last-child {
@@ -149,12 +346,15 @@
   block-size: auto;
   min-block-size: var(--request-pane-action-phone-height);
   padding-block: var(--space-xs);
-  font: var(--type-label-lg, var(--type-label-md));
+  font: var(--type-label-md);
   text-align: center;
   white-space: normal;
 }
 
-.phonePaneBody .decisionFoot [data-request-held] button {
+.phonePaneBody
+  .decisionFoot
+  [data-request-held]:not([data-phone-answered-foot])
+  button {
   inline-size: auto;
   min-block-size: var(--space-target-touch);
   padding-block: 0;
@@ -176,6 +376,18 @@
 .phonePaneBody .paneCard[data-flow] .decisionFoot {
   border-block-start: 0;
   padding-block-start: 0;
+  max-block-size: none;
+  overflow-y: visible;
+}
+
+.phonePaneBody .paneBody > .pinnedHeader {
+  inset-block-start: calc(-1 * var(--space-md));
+}
+
+.phonePaneBody .pinnedHeaderBar {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  background: var(--color-surface);
 }
 
 .phonePaneBody .paneCard {
@@ -185,14 +397,14 @@
 }
 
 @media (height < 30rem) {
-  .paneCard,
-  .phonePaneBody .paneCard {
+  .paneCard:not(:has([data-request-held], [data-closed-card])),
+  .phonePaneBody .paneCard:not(:has([data-request-held], [data-closed-card])) {
     display: block;
     overflow: auto;
     overscroll-behavior: contain;
   }
 
-  .paneCard .paneBody {
+  .paneCard:not(:has([data-request-held], [data-closed-card])) .paneBody {
     overflow: visible;
   }
 }
@@ -203,6 +415,30 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+
+[data-outcome][data-tone="success"].outcome {
+  background: var(--color-success-subtle);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .paneCard {
+    animation: pane-fade var(--duration-fast) var(--easing-out);
+  }
+}
+
+:global(:root[data-motion="reduce"]) .paneCard {
+  animation: none;
+}
+
+@keyframes pane-fade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .outcome button {

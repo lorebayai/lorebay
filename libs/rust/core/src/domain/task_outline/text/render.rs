@@ -14,8 +14,8 @@ use crate::domain::outline_text::fit::{
 use crate::domain::outline_text::marked::Marked;
 pub(super) use crate::domain::outline_text::render::AgentForms;
 use crate::domain::outline_text::render::{
-    BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, format_asked_request_line, format_outcome_line,
-    format_requester, format_waiting_request_whole, mark_agent, marked_name, truncate_chars,
+    BOUNDED_NAME_CHARS, format_asked_request_line, format_outcome_line, format_requester,
+    format_waiting_request_whole, mark_agent, marked_name, truncate_chars,
 };
 use crate::entity::space_task;
 use crate::repository::OutlineChildRow;
@@ -25,7 +25,7 @@ use crate::{
     TaskSummary, TaskVerdict, VerifiedActorKind, VerifiedItem, VerifiedOutcome, encode_task_id,
 };
 
-// Every server must cut and shorten identically so shared revision numbers stay valid.
+// Revisions are event positions; changing a display cut only changes the rendered words.
 const WHOLE_DECISION_MAX_CHARS: usize = 2_000;
 
 pub(super) struct RenderedChapter {
@@ -40,7 +40,7 @@ pub(super) fn format_task_line(
     state: TaskState,
     agents: AgentForms<'_>,
 ) -> Marked {
-    let title = truncate_chars(&summary.title, BOUNDED_TITLE_CHARS);
+    let title = truncate_chars(&summary.title, agents.cut_title);
     let state_word = task_state_word(state);
     let sponsor = truncate_chars(&summary.person, BOUNDED_NAME_CHARS);
     let head = Marked::from(format!("{} · {title} · {state_word}", summary.key));
@@ -68,7 +68,7 @@ pub(super) fn format_end_line(
             let reason = summary
                 .state_reason
                 .as_deref()
-                .map(|r| format!(" · {}", truncate_chars(r, BOUNDED_TITLE_CHARS)))
+                .map(|r| format!(" · {}", truncate_chars(r, agents.cut_title)))
                 .unwrap_or_default();
             Some(format!("Ended: {}{reason}", task_state_word(summary.state)))
         }
@@ -113,6 +113,16 @@ struct ResultPlacements<'a> {
     decisions: BTreeMap<i64, Vec<(usize, String, &'a DecisionItem)>>,
     notes: BTreeMap<i64, Vec<(usize, String, &'a OpenNote)>>,
     checks: BTreeMap<i64, Vec<(i64, Uuid, &'a VerifiedItem)>>,
+}
+
+pub(in crate::domain) fn ordinal(n: usize) -> String {
+    match (n % 10, n % 100) {
+        (1, 11) | (2, 12) | (3, 13) => format!("{n}th"),
+        (1, _) => format!("{n}st"),
+        (2, _) => format!("{n}nd"),
+        (3, _) => format!("{n}rd"),
+        _ => format!("{n}th"),
+    }
 }
 
 fn collect_placements<'a>(records: &'a super::Records) -> ResultPlacements<'a> {
@@ -584,7 +594,7 @@ fn format_child_in_chapter(
     child_checkpoints: &HashMap<Uuid, Vec<(String, i64)>>,
     agents: AgentForms<'_>,
 ) -> Marked {
-    let title = truncate_chars(&summary.title, BOUNDED_TITLE_CHARS);
+    let title = truncate_chars(&summary.title, agents.cut_title);
     if ch.heading.state == TaskOutlineChapterState::Live {
         let agent = format_holder(summary, agents, false)
             .map(|a| Marked::from(" · ").then(a))
@@ -592,7 +602,7 @@ fn format_child_in_chapter(
         let cp = summary
             .latest_checkpoint
             .as_ref()
-            .map(|c| format!(" · {}", c.headline))
+            .map(|c| format!(" · {}", truncate_chars(&c.headline, agents.cut_title)))
             .unwrap_or_default();
         return Marked::from(format!(
             "Child {}: {title} · {}",
@@ -677,7 +687,10 @@ fn format_proposal_line(
     Marked::from(format!(
         "- {key} · proposal rev {} on {target_key} ({}) · by ",
         p.revision,
-        proposal_target_words(p)
+        p.erased.as_ref().map_or_else(
+            || proposal_target_words(p),
+            |erased| erased.words().english()
+        )
     ))
     .then(author)
 }
@@ -1021,7 +1034,7 @@ fn chapter_base_name(ch: &Chapter, agents: AgentForms<'_>) -> String {
     if ch.heading.number == 1 {
         agents.time("Starting · since ", ch.heading.at).written()
     } else {
-        truncate_chars(&ch.heading.headline, BOUNDED_TITLE_CHARS)
+        truncate_chars(&ch.heading.headline, agents.cut_title)
     }
 }
 
@@ -1035,16 +1048,6 @@ fn count_in_words(count: usize) -> String {
         0 => "no records".to_owned(),
         1 => "1 record".to_owned(),
         n => format!("{} records", format_count(n)),
-    }
-}
-
-fn ordinal(n: usize) -> String {
-    match (n % 10, n % 100) {
-        (1, 11) | (2, 12) | (3, 13) => format!("{n}th"),
-        (1, _) => format!("{n}st"),
-        (2, _) => format!("{n}nd"),
-        (3, _) => format!("{n}rd"),
-        _ => format!("{n}th"),
     }
 }
 

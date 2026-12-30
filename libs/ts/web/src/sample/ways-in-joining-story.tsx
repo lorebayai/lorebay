@@ -121,6 +121,7 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
     initialScreen(state),
   );
   const [namespace, setNamespace] = useState("");
+  const [confirmedNamespace, setConfirmedNamespace] = useState<string>();
   const [posting, setPosting] = useState<ConsentPostDestination>(
     state === "posts-shared" || state === "declared-shared"
       ? "shared"
@@ -172,7 +173,7 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
 
   const choosingNamespace = state === "choose-org";
   const options = consentNamespaces;
-  const selectedOrg = options.find(({ id }) => id === namespace);
+  const selectedOrg = options.find(({ id }) => id === confirmedNamespace);
   const shownOrg = choosingNamespace
     ? selectedOrg && {
         ...selectedOrg,
@@ -183,9 +184,23 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
     state: "prompt",
     tool,
     org: shownOrg,
-    namespacePick: choosingNamespace
-      ? { options, value: namespace, onChange: setNamespace }
-      : undefined,
+    namespacePick:
+      choosingNamespace && !selectedOrg
+        ? {
+            options,
+            value: namespace,
+            onChange: setNamespace,
+            onContinue: () => {
+              if (namespace) setConfirmedNamespace(namespace);
+            },
+          }
+        : undefined,
+    onChangeNamespace:
+      choosingNamespace && selectedOrg
+        ? () => {
+            setConfirmedNamespace(undefined);
+          }
+        : undefined,
     request,
     readOnly: state === "viewer",
     defaultDetailsOpen: state === "expanded" || state === "worst-case",

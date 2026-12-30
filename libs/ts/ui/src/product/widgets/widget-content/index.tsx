@@ -156,7 +156,7 @@ export function dueWords(t: Translate): Record<WidgetRequest["kind"], string> {
     "Goal decision": t("ui.widgets.dueWords.goalDecision"),
   };
 }
-export const sizeLimit = { S: 3, M: 5, L: 8 } as const;
+export const sizeLimit = { S: 3, M: 3, L: 3 } as const;
 
 export function spacePath(spaces: readonly HomeSpace[], id?: string) {
   return spaces.find((space) => space.id === id)?.href ?? "/spaces";

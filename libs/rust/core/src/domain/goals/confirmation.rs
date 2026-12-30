@@ -773,7 +773,7 @@ async fn is_standing_setter(
     Ok(GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?
         .iter()
         .any(|latest| {
@@ -1092,7 +1092,7 @@ pub(super) async fn not_yet_stands(
     let findings = GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal)
+        .latest_by_wording(goal, None)
         .await?;
     Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
@@ -1271,6 +1271,7 @@ fn achievement_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: Some(goal.id),
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,

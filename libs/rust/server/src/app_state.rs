@@ -5,7 +5,8 @@ use axum::body::Bytes;
 use axum::extract::FromRef;
 use lorebay_audit::AuditExportBatch;
 use lorebay_auth::AuthState;
-use lorebay_http::{HttpLimits, ProblemSettings};
+use lorebay_core::RequestSizes;
+use lorebay_http::{HttpLimits, LargeBodies, ProblemSettings};
 use lorebay_live::LiveState;
 use lorebay_mcp::McpState;
 use lorebay_messages::Catalogs;
@@ -39,12 +40,19 @@ pub struct AppState {
     catalogs: Arc<Catalogs>,
     accept_language_entries: usize,
     limits: HttpLimits,
+    pub(crate) request_sizes: RequestSizes,
+    large_bodies: LargeBodies,
 }
 
 impl AppState {
     pub(crate) fn new(parts: &Parts, config: &ServerConfig) -> Result<Self> {
         let limits = parts.get::<HttpLimits>().context("missing HttpLimits")?;
+        let request_sizes = parts
+            .get::<RequestSizes>()
+            .context("missing RequestSizes")?;
         Ok(Self {
+            request_sizes,
+            large_bodies: LargeBodies::new(request_sizes.mcp),
             audit_export: parts
                 .get::<AuditExportBatch>()
                 .context("missing AuditExportBatch")?,
@@ -85,7 +93,19 @@ impl AppState {
             .catalogs(self.catalogs.clone())
             .accept_language_entries(self.accept_language_entries)
             .limits(self.limits)
+            .large_bodies(Some(self.large_bodies.clone()))
             .build()
+    }
+
+    pub(crate) fn described_tools(&self) -> Vec<serde_json::Value> {
+        self.mcp.described_tools(&self.released)
+    }
+
+    pub(crate) fn openapi_default(&self) -> anyhow::Result<(serde_json::Value, serde_json::Value)> {
+        Ok((
+            serde_json::to_value(&self.documents.full)?,
+            serde_json::to_value(&self.documents.public)?,
+        ))
     }
 }
 

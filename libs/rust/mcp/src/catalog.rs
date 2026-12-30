@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use lorebay_config::format_duration;
 use lorebay_core::{
-    AGENT_FILE_NAME_MAX_BYTES, CallOperation, CallTarget, FileSettings, KEYWORD_MAX_CHARACTERS,
-    LibrarySettings, TargetKind, TaskGroup, TextSettings, WriteOperation,
+    AGENT_FILE_NAME_MAX_BYTES, CallOperation, CallTarget, FileSettings, LibrarySettings,
+    TargetKind, TaskGroup, TextSettings, WriteOperation,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
@@ -22,12 +22,14 @@ mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToolName {
+    AcceptGoal,
     AcceptTask,
     AddCheckpoint,
     AddFinding,
     AddGoalUpdate,
     AddRound,
     AddSpendReport,
+    AddressSuggestion,
     AnswerGoal,
     AnswerRequest,
     ApproveGoal,
@@ -44,6 +46,7 @@ pub(crate) enum ToolName {
     DeclineGoal,
     DeclineKnowledge,
     DeclineRequest,
+    DeclineSuggestion,
     DeclineTask,
     FinishTask,
     GetAgentFileUrl,
@@ -77,6 +80,7 @@ pub(crate) enum ToolName {
     NotMeRequest,
     NotMeTask,
     NotYetGoal,
+    OfferGoal,
     OfferTask,
     ProposeGoal,
     ProposeGoalChange,
@@ -90,10 +94,12 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    SuggestTask,
     UpToDateKnowledge,
     UploadAgentFile,
     VerifyTask,
     WithdrawRequest,
+    WithdrawSuggestion,
 }
 
 impl ToolName {
@@ -105,6 +111,7 @@ impl ToolName {
         match self {
             Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
+            Self::AddressSuggestion => "address_suggestion",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
             Self::AddGoalUpdate => "add_goal_update",
@@ -127,8 +134,11 @@ impl ToolName {
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
+            Self::DeclineSuggestion => "decline_suggestion",
             Self::NotMeRequest => "not_me_request",
             Self::AnswerGoal => "answer_goal",
+            Self::AcceptGoal => "accept_goal",
+            Self::OfferGoal => "offer_goal",
             Self::BlockGoal => "block_goal",
             Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
@@ -172,9 +182,11 @@ impl ToolName {
             Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
+            Self::SuggestTask => "suggest_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
+            Self::WithdrawSuggestion => "withdraw_suggestion",
         }
     }
 }
@@ -224,6 +236,8 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AcceptGoal
+        | ToolName::OfferGoal
         | ToolName::AnswerGoal
         | ToolName::BlockGoal
         | ToolName::NotYetGoal
@@ -262,6 +276,7 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
             .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
         ToolName::AcceptTask
+        | ToolName::SuggestTask
         | ToolName::AddCheckpoint
         | ToolName::CancelTask
         | ToolName::ChangeTask
@@ -292,6 +307,11 @@ pub(crate) fn tool_target(
         | ToolName::RevisePersonRequest
         | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
+        }
+        ToolName::WithdrawSuggestion
+        | ToolName::AddressSuggestion
+        | ToolName::DeclineSuggestion => {
+            arg("suggestion_id").map(|id| OwnedCallTarget::Object(TargetKind::Suggestion, id))
         }
         ToolName::ListPeople
         | ToolName::ListSpaces
@@ -380,10 +400,16 @@ fn space_object(
             goal.filter(|id| !(allow_unfiled && id == "unfiled"))
                 .map(|id| (TargetKind::Goal, id))
         }
-        ToolName::ListFiles
-        | ToolName::AskQuestion
-        | ToolName::AskApproval
-        | ToolName::OfferTask => object("task_id", TargetKind::Task),
+        ToolName::ListFiles | ToolName::AskQuestion | ToolName::OfferTask => {
+            object("task_id", TargetKind::Task)
+        }
+        ToolName::AskApproval => {
+            let goal = arguments
+                .and_then(|map| map.get("goal_id"))
+                .map(|value| parse_goal_id(value, false))
+                .transpose()?;
+            object("task_id", TargetKind::Task).or_else(|| goal.map(|id| (TargetKind::Goal, id)))
+        }
         ToolName::CreateTask => object("parent", TargetKind::Task),
         ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
             object("proposal_id", TargetKind::KnowledgeProposal)
@@ -429,24 +455,29 @@ fn size_pages(name: ToolName, tool: &mut Tool, pages: PageSizes) {
 }
 
 fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
-    let texts = &settings.core.texts;
+    let core = &settings.core;
+    let texts = &core.texts;
     let mut tools = vec![
-        list_spaces(),
+        list_spaces(texts),
         get_space(),
-        list_members(),
-        list_people(settings.core.filter_ids),
+        list_members(texts),
+        list_people(core.filter_ids),
         knowledge::ask_approval(texts),
         knowledge::ask_question(texts),
         knowledge::offer_task(texts),
         start_task(texts),
-        create_task(settings.core.tasks.links_per_task, texts),
+        create_task(core.tasks.links_per_task, texts),
         change_task(texts),
         finish_task(texts),
         cancel_task(texts),
-        list_tasks(settings.core.tasks.done_shown_for, settings.core.pages.tool),
-        get_task(settings.core.agents.checkpoint_preview),
+        list_tasks(core.tasks.done_shown_for, core.pages.tool, texts),
+        get_task(core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
+        suggest_task(texts),
+        withdraw_suggestion(),
+        address_suggestion(),
+        decline_suggestion(texts),
         add_checkpoint(texts),
         claim_task(),
         verify_task(texts),
@@ -455,18 +486,18 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         return_task(texts),
         not_me_task(texts),
         decline_task(texts),
-        upload_agent_file(&settings.core.files, texts),
-        link_file(settings.core.files.link_people, texts),
+        upload_agent_file(&core.files, texts),
+        link_file(core.files.link_people, texts),
         list_files(),
-        get_file(settings.core.files.scanned_text),
+        get_file(core.files.scanned_text),
         get_agent_file_url(),
-        knowledge::list_knowledge(),
+        knowledge::list_knowledge(texts),
     ];
-    tools.extend(goals::tools(&settings.core.tasks, texts));
+    tools.extend(goals::tools(&core.tasks, texts));
     tools.extend([
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(texts),
-        knowledge::list_person_requests(),
+        knowledge::list_person_requests(texts),
         knowledge::get_person_request(),
         knowledge::revise_person_request(texts),
         knowledge::withdraw_request(),
@@ -521,12 +552,12 @@ const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
 pub(crate) const WORK_FILE_NOTE: &str = "A result holds no text of the work: upload standalone written work for your person with upload_file before finishing, not changes to a repository meant to be committed.";
 
-fn list_spaces() -> (ToolName, Tool) {
+fn list_spaces(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ListSpaces,
         "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID (optional to in ask_question and ask_approval, and person in list_tasks). Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id when you have more than one space (active or waiting), and caller_person_id as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
         paged(
-            json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}, "view":{"type":"string", "enum":["active","archived"]}, "visibility":{"type":"string", "enum":["open","private"]}}),
+            json!({"q":{"type":"string", "minLength":1, "maxLength":texts.search}, "view":{"type":"string", "enum":["active","archived"]}, "visibility":{"type":"string", "enum":["open","private"]}}),
         ),
         &[],
         true,
@@ -583,7 +614,7 @@ fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddCheckpoint,
         format!(
-            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
             note = texts.note
         ),
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
@@ -598,20 +629,20 @@ fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
+        "Claim a planned task or take the next attempt on a returned done task. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. For a returned task, only the original sponsor's agents can claim it while that sponsor can write in the space. Other agents receive task.other_sponsor. If the original sponsor can no longer write there, an agent whose sponsor can write there may take the next attempt. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
         json!({"task_id":{"type":"string"}, "take_over":{"type":"boolean","default":false}}),
         &["task_id"],
         false,
     )
 }
 
-fn list_members() -> (ToolName, Tool) {
+fn list_members(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ListMembers,
         "List people by name with their agents, pending state and whole-space role counts. A space_role_cap below a person's role is the role they have, and the counts and role filter go by it. Leave out space_id if you have only one space (active or waiting). Filter by role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
         paged(json!({
             "space_id": space_id(), "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
-            "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":KEYWORD_MAX_CHARACTERS},
+            "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":texts.search},
             "former":{"type":"boolean","default":false}
         })),
         &[],
@@ -680,7 +711,7 @@ fn paged(properties: Value) -> Value {
     json!(properties)
 }
 
-fn task_list_properties() -> Value {
+fn task_list_properties(texts: &TextSettings) -> Value {
     paged(json!({
             "space_id":space_id(), "person":{"type":"string","description":"Person ID or username."}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
             "goal_id":{"type":"string", "description":"A goal's ID from list_goals or get_goal, or `unfiled` for tasks under no goal."},
@@ -688,7 +719,7 @@ fn task_list_properties() -> Value {
             "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
             "own":{"type":"boolean", "default":false},
             "claimable":{"type":"boolean", "default":false},
-            "keyword":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}
+            "keyword":{"type":"string", "minLength":1, "maxLength":texts.search}
     }))
 }
 
@@ -1080,15 +1111,65 @@ fn task_result_schema(texts: &TextSettings) -> Value {
     })
 }
 
-fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) {
+fn list_tasks(
+    done_shown_for: Duration,
+    default_items: u16,
+    texts: &TextSettings,
+) -> (ToolName, Tool) {
     let done = format_duration(done_shown_for);
     tool(
         ToolName::ListTasks,
         format!(
             "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to {default_items} items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks your person can claim through their agents, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
         ),
-        task_list_properties(),
+        task_list_properties(texts),
         &[],
         true,
+    )
+}
+
+fn suggest_task(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::SuggestTask,
+        format!(
+            "Relay your person's suggestion to the agent holding a Working or Waiting task. This is information from that person, never an order or Approval. Words take 1 to {} characters. Optional on records belong to that task and take their own revision numbers; omit revision for current. Use record IDs, including task_id, never keys. Returns the suggestion, author, anchors and dated Sent receipt.",
+            texts.suggestion
+        ),
+        json!({"task_id":{"type":"string"},"words":{"type":"string","minLength":1,"maxLength":texts.suggestion},"on":{"type":"array","items":{"type":"object","properties":{"record":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["record"],"additionalProperties":false}}}),
+        &["task_id", "words"],
+        false,
+    )
+}
+
+fn withdraw_suggestion() -> (ToolName, Tool) {
+    tool(
+        ToolName::WithdrawSuggestion,
+        "Withdraw an unpicked-up suggestion sent by you or your person, by suggestion_id. Refused with suggestion.already_picked_up after pickup. Returns outcome done and the suggestion with its Withdrawn receipt.",
+        json!({"suggestion_id":{"type":"string","format":"uuid"}}),
+        &["suggestion_id"],
+        false,
+    )
+}
+
+fn address_suggestion() -> (ToolName, Tool) {
+    tool(
+        ToolName::AddressSuggestion,
+        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt.",
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"by":{"type":"string","format":"uuid"}}),
+        &["suggestion_id", "by"],
+        false,
+    )
+}
+
+fn decline_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::DeclineSuggestion,
+        format!(
+            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt.",
+            texts.reason
+        ),
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason}}),
+        &["suggestion_id", "reason"],
+        false,
     )
 }

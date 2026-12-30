@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped, now_millis, sha256_hex};
@@ -74,6 +75,8 @@ pub struct MemberRemovalPreview {
     pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
+    #[builder(default = 0)]
+    pub requests_withdrawn: u64,
 }
 
 impl MemberRemovalPreview {
@@ -178,6 +181,8 @@ pub enum SpaceMemberError {
     #[error("{}", self.message().english())]
     JoinPreview { space_name: String },
     #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
+    #[error("{}", self.message().english())]
     LastOwner,
     #[error("{}", self.message().english())]
     NotFound,
@@ -190,6 +195,7 @@ pub enum SpaceMemberError {
 impl SpaceMemberError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KeywordTooLong(_) => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::ConfirmLeavePreview(_)
@@ -209,6 +215,7 @@ impl SpaceMemberError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
@@ -412,6 +419,8 @@ pub async fn list_space_members(
     options: PageOptions,
     filters: SpaceMemberFilters,
 ) -> Result<SpaceMembersPage, SpaceMemberError> {
+    TaskKeyword::check_length(filters.q.as_ref(), state.settings().core.texts.search)
+        .map_err(SpaceMemberError::KeywordTooLong)?;
     options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
@@ -1282,6 +1291,7 @@ async fn preview_agent_viewer(
                 goals_released: effects.released_goals,
             }],
             requests: Vec::new(),
+            requests_withdrawn: 0,
         },
     )))
 }
@@ -2397,7 +2407,7 @@ pub(super) async fn removal_preview_with_targets(
     )
     .await
     .map_err(anyhow::Error::from)?;
-    let requests = preview_passing_requests(
+    let (requests, requests_withdrawn) = preview_passing_requests(
         (write, now),
         &caller.tenant_id,
         target.space_id,
@@ -2421,5 +2431,6 @@ pub(super) async fn removal_preview_with_targets(
         goals,
         agents,
         requests,
+        requests_withdrawn,
     })
 }

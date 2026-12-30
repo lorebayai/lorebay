@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
@@ -33,8 +34,8 @@ use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    MemberRepository, PersonRequestRepository, TaskRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
+    PersonRequestRepository,
 };
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, OperationHandle, SpaceEntry, StoredReason,
@@ -126,7 +127,9 @@ pub async fn withdraw_host_request(
             "core-request-already-stale"
         )));
     }
+    let affected = row.clone();
     apply_withdrawal(write, tenant, row, (reason.code, &words, None), now).await?;
+    super::goals::refresh_request_goals(write, from_ref(&affected)).await?;
     person_request_result(
         tenant,
         None,
@@ -375,6 +378,7 @@ pub async fn withdraw_person_request(
     } else {
         write.finish_without_record();
     }
+    super::goals::refresh_request_goals(write, from_ref(&parent)).await?;
     person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -395,11 +399,6 @@ async fn finish_person_request_withdrawal(
     let mut refs = vec![object_refs("request", parent.id, parent.space_id)];
     if kind != REQUEST_REVISED {
         refs.extend(super::task_leases::reconcile_request(write, parent).await?);
-    }
-    if parent.kind == "blocked_goal"
-        && let Some(goal) = parent.goal_id
-    {
-        super::goals::refresh_reopened_many(write, &[goal]).await?;
     }
     let metadata = if kind == REQUEST_RESOLVED {
         let mut metadata = request_event_metadata(parent, kind, false);
@@ -423,6 +422,7 @@ async fn finish_person_request_withdrawal(
 
 fn check_withdrawable(parent: &request::Model) -> Result<(), PersonRequestError> {
     let detail = match parent.kind.as_str() {
+        "ownership" => message!(messages, "goal-offer-cannot-withdraw"),
         "achievement" | "goal_proposal" => {
             message!(messages, "core-validation-failed-withdraw-achievement")
         }
@@ -445,15 +445,20 @@ pub(super) async fn withdrawn_error(
     parent: &request::Model,
     at: Option<DateTimeWithTimeZone>,
 ) -> Result<PersonRequestError, PersonRequestError> {
+    withdrawn_error_in((write.handle(), write.state()), caller, parent, at).await
+}
+
+pub(super) async fn withdrawn_error_in(
+    (handle, state): (crate::OperationHandle<'_>, &crate::LibraryState),
+    caller: &Caller,
+    parent: &request::Model,
+    at: Option<DateTimeWithTimeZone>,
+) -> Result<PersonRequestError, PersonRequestError> {
     let space = parent.space_id.map(|id| id.to_string());
-    let tenant = write
-        .caller()
-        .map(|caller| caller.tenant_id.clone())
-        .unwrap_or_default();
     let request = person_request_result(
-        &tenant,
+        &caller.tenant_id,
         Some(caller),
-        (write.handle(), write.state()),
+        (handle, state),
         space.as_deref(),
         ItemRef::Id(&parent.id.to_string()),
     )
@@ -466,13 +471,19 @@ pub(super) async fn withdrawn_error(
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let mut read = parent.clone();
     withhold_change_words(&mut read, is_party(caller, parent));
-    let detail = withdrawn_receipt(&read, write, caller, (actor, at.with_timezone(&Utc))).await?;
+    let detail = withdrawn_receipt(
+        &read,
+        (handle, state),
+        caller,
+        (actor, at.with_timezone(&Utc)),
+    )
+    .await?;
     Ok(PersonRequestError::Withdrawn(detail))
 }
 
 async fn withdrawn_receipt(
     parent: &request::Model,
-    write: &Write<'_>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     (actor, at): (&str, DateTime<Utc>),
 ) -> anyhow::Result<Message> {
@@ -486,7 +497,7 @@ async fn withdrawn_receipt(
             Value::Text,
         )
     };
-    if let Some(reason) = withdrawal_reason(parent, write.handle().catalogs()) {
+    if let Some(reason) = withdrawal_reason(parent, handle.catalogs()) {
         return Ok(if reason.english().ends_with(['.', '!', '?']) {
             message!(
                 messages,
@@ -511,9 +522,8 @@ async fn withdrawn_receipt(
             reason = Value::Text(cause.replace('_', " "))
         ));
     }
-    let time = write
-        .state()
-        .reader_time(write.transaction(), caller, at, TimeStyle::Time)
+    let time = state
+        .reader_time(handle.transaction(), caller, at, TimeStyle::Time)
         .await?;
     let detail = if parent.status == "withdrawn" && parent.decided_by.is_none() {
         // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
@@ -689,23 +699,7 @@ async fn withdrawal_parent(
     .ok_or(PersonRequestError::NotFound)?;
     check_withdrawal_access(write.access(), caller, &observed).await?;
     let locked_spaces = lock_attached_join_spaces(write, &observed).await?;
-    if let Some(goal) = observed.goal_id {
-        GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_in_space(
-                observed.space_id.ok_or(PersonRequestError::NotFound)?,
-                &goal.to_string(),
-            )
-            .await?;
-    }
-    if let Some(task) = observed.from_task_id {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id(&task.to_string())
-            .await?;
-    }
+    super::request_decide::lock_request_goals_and_task(write, &observed).await?;
     lock_held_void_entries(write.transaction(), &[observed.id]).await?;
     let parent = match space.as_deref() {
         Some(space) => requests.locked(space, item).await?,
@@ -716,6 +710,10 @@ async fn withdrawal_parent(
         }
     }
     .ok_or(PersonRequestError::NotFound)?;
+    if parent.goal_id != observed.goal_id || parent.from_task_id != observed.from_task_id {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
+    }
     recheck_attached_join_spaces(write, &parent, &locked_spaces).await?;
     if let Some(space) = parent.space_id {
         write.check_planned_space(space)?;

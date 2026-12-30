@@ -92,6 +92,7 @@ impl S3BlobStore {
             client: &self.client,
             bucket: self.journal_bucket()?,
             timeout: self.settings.storage_timeout,
+            page_limit: self.settings.deletion_journal_page,
         })
     }
 

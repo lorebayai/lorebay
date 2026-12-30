@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
@@ -8,14 +8,14 @@ use uuid::Uuid;
 use crate::entity::space;
 use crate::operation::{OperationAccess, OperationHandle};
 use crate::repository::{
-    KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeSearchRow, RESULT_BATCH,
+    KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeSearchRow,
     folded_entry_name,
 };
 use crate::{CallTarget, Caller, KNOWLEDGE_SEARCH_SURFACE, LibraryState, TargetKind, fold_letters};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::validate_knowledge_path;
-use super::knowledge_search::{KnowledgeSearch, SearchHit};
+use super::knowledge_search::{KnowledgeSearch, Rarity, SearchHit};
 use super::knowledge_snippet::matching_snippet_by;
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -23,7 +23,7 @@ use super::space_access::{READ_ROLES, check_space};
 use super::{KnowledgeError, Page, PageOptions, TaskKeyword};
 
 // Keyword cursors carry (sort_key, entry_id), distinct from folder text cursors.
-const KEYWORD_CURSOR_VERSION: u16 = 3;
+const KEYWORD_CURSOR_VERSION: u16 = 4;
 const FOLDER_CURSOR_VERSION: u16 = 1;
 
 #[derive(Clone, Debug)]
@@ -89,6 +89,8 @@ pub async fn list_knowledge(
     options: PageOptions,
     filters: KnowledgeFilters,
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
+    TaskKeyword::check_length(filters.keyword.as_ref(), state.settings().core.texts.search)
+        .map_err(KnowledgeError::KeywordTooLong)?;
     options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
@@ -161,7 +163,7 @@ async fn list_by_keyword(
             })
         };
     }
-    let mut rows = search_rows(
+    let (mut rows, rarity) = search_rows(
         (context.state, context.caller),
         handle,
         (context.space, context.filters.prefix.as_deref()),
@@ -177,7 +179,7 @@ async fn list_by_keyword(
         .map(|(hit, _)| encode_keyset(binding, SortKey::Integer(hit.sort_key), hit.id));
     let listed = Listed::new(
         context.filters,
-        Some(&search),
+        Some((&search, &rarity)),
         context.identity,
         context.state.settings(),
     );
@@ -244,19 +246,19 @@ enum ListCursor {
     Keyword(SearchHit),
 }
 
-/// Scores current live matches after `after`, checks visibility in `RESULT_BATCH` chunks,
-/// and fetches up to `limit` readable rows.
+/// Counts word frequency over every readable entry searched, scores hits after `after`,
+/// and fetches up to `limit` rows.
 async fn search_rows(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     (space, prefix): (&space::Model, Option<&str>),
     (search, after): (&KnowledgeSearch, Option<SearchHit>),
     limit: u64,
-) -> Result<Vec<(SearchHit, KnowledgeSearchRow)>, KnowledgeError> {
+) -> Result<(Vec<(SearchHit, KnowledgeSearchRow)>, Rarity), KnowledgeError> {
     let repository = KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build();
-    let mut hits = Vec::new();
+    let mut scanned = Vec::new();
     repository
         .visit_search_texts((space.tenant_id, space.id), prefix, |row| {
             let text = row.text_folded.as_deref().unwrap_or("");
@@ -264,63 +266,57 @@ async fn search_rows(
                 .summary
                 .as_deref()
                 .map_or(0, |summary| summary.bytes().filter(|&b| b == b'\n').count());
-            let Some(sort_key) = search.score(&row.name_folded, text, newlines) else {
-                return;
-            };
-            let hit = SearchHit {
-                sort_key,
-                id: row.id,
-            };
-            if after.is_none_or(|cursor| hit > cursor) {
-                hits.push(hit);
-            }
+            scanned.push((row.id, search.marks(&row.name_folded, text, newlines)));
         })
         .await?;
+    let readable = readable_ids((state, caller), handle, space, &scanned).await?;
+    scanned.retain(|(id, _)| readable.contains(id));
+    let core = &state.settings().core;
+    let rarity = search.rarity(
+        scanned.iter().map(|(_, entry)| entry.as_slice()),
+        core.knowledge_common_word_percent.get(),
+        core.knowledge_common_word_entries.get(),
+    );
+    let mut hits: Vec<SearchHit> = scanned
+        .into_iter()
+        .filter_map(|(id, entry)| {
+            let sort_key = search.sort_key(&rarity, &entry)?;
+            let hit = SearchHit { sort_key, id };
+            after.is_none_or(|cursor| hit > cursor).then_some(hit)
+        })
+        .collect();
     hits.sort_unstable();
-    let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
-    let mut chosen = Vec::new();
-    for chunk in hits.chunks(RESULT_BATCH) {
-        chosen.extend(filter_readable((state, caller), handle, space, chunk).await?);
-        if chosen.len() >= wanted {
-            chosen.truncate(wanted);
-            break;
-        }
-    }
-    let ids: Vec<Uuid> = chosen.iter().map(|hit| hit.id).collect();
+    hits.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let ids: Vec<Uuid> = hits.iter().map(|hit| hit.id).collect();
     let fetched = repository
         .search_rows_by_ids(&space.tenant_id.to_string(), &space.id.to_string(), &ids)
         .await?;
     let mut by_id: HashMap<Uuid, KnowledgeSearchRow> =
         fetched.into_iter().map(|row| (row.id, row)).collect();
-    Ok(chosen
+    let rows = hits
         .into_iter()
         .filter_map(|hit| by_id.remove(&hit.id).map(|row| (hit, row)))
-        .collect())
+        .collect();
+    Ok((rows, rarity))
 }
 
-async fn filter_readable(
+async fn readable_ids<T>(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     space: &space::Model,
-    chunk: &[SearchHit],
-) -> Result<Vec<SearchHit>, KnowledgeError> {
-    let records = chunk
+    entries: &[(Uuid, T)],
+) -> Result<HashSet<Uuid>, KnowledgeError> {
+    let records = entries
         .iter()
-        .map(|hit| ReadRecord {
+        .map(|(id, _)| ReadRecord {
             tenant_id: space.tenant_id,
             space_id: space.id,
-            id: hit.id,
-            target_id: hit.id.to_string(),
+            id: *id,
+            target_id: id.to_string(),
         })
         .collect();
     let read = ("get_knowledge", TargetKind::KnowledgeEntry);
-    let readable =
-        readable_records(state, handle.transaction(), Some(caller), read, records).await?;
-    Ok(chunk
-        .iter()
-        .copied()
-        .filter(|hit| readable.contains(&hit.id))
-        .collect())
+    Ok(readable_records(state, handle.transaction(), Some(caller), read, records).await?)
 }
 
 fn decode_knowledge_cursor(
@@ -360,7 +356,7 @@ fn decode_knowledge_cursor(
 /// How one answer's rows become its items.
 struct Listed<'a> {
     level: usize,
-    search: Option<&'a KnowledgeSearch>,
+    search: Option<(&'a KnowledgeSearch, &'a Rarity)>,
     space: &'a super::SpaceIdentity,
     settings: &'a crate::LibrarySettings,
 }
@@ -368,7 +364,7 @@ struct Listed<'a> {
 impl<'a> Listed<'a> {
     fn new(
         filters: &KnowledgeFilters,
-        search: Option<&'a KnowledgeSearch>,
+        search: Option<(&'a KnowledgeSearch, &'a Rarity)>,
         space: &'a super::SpaceIdentity,
         settings: &'a crate::LibrarySettings,
     ) -> Self {
@@ -443,15 +439,12 @@ impl<'a> Listed<'a> {
     }
 
     fn snippet(&self, row: &KnowledgeSearchRow) -> Option<String> {
-        let search = self.search?;
+        let (search, rarity) = self.search?;
         let content = row.content.as_deref()?;
         let name = folded_entry_name(&row.path, row.display_name.as_deref());
         let summary = fold_letters(&row.summary);
-        let body = fold_letters(content);
-        let term = search.snippet_term(&name, &summary, &body)?;
+        let (line, term) = search.passage(rarity, &name, &summary, content)?;
         let characters = self.settings.core.knowledge_snippet_characters.get();
-        matching_snippet_by(content, characters, |folded| {
-            term.find_snippet_match(folded)
-        })
+        matching_snippet_by(line, characters, |folded| term.find(folded))
     }
 }

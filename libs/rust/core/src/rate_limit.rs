@@ -13,6 +13,10 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
     match operation {
         WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::SuggestTask
+        | WriteOperation::WithdrawSuggestion
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
@@ -45,6 +49,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AskSponsor
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
+        | WriteOperation::HandOffRequest
+        | WriteOperation::RecordKeyOutcome
+        | WriteOperation::RecordSuggestionPickup
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -71,7 +78,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeTenant
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
@@ -80,10 +89,12 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AddComment
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
+        | WriteOperation::MakeGoalStanding
         | WriteOperation::ChangeGoalGates
         | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::DropGoal
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
@@ -91,6 +102,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::ReopenGoal

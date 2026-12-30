@@ -1,20 +1,26 @@
+use std::io::{self, IsTerminal, Write};
+
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use url::form_urlencoded;
+use uuid::Uuid;
 
 use crate::addressing::Space;
 use crate::args::{MemberCommand, OutputMode, Role};
 use crate::constants::MEMBER_GROUP;
-use crate::constants::{CLI_ALREADY_MEMBER, CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
+use crate::constants::{
+    CLI_ALREADY_MEMBER, CLI_CONNECTION, NOT_FOUND_EXIT, NOT_FOUND_GENERIC, VALIDATION_FAILED,
+};
 use crate::credentials::Store;
 use crate::error::Failure;
 use crate::error::Result;
-use crate::http::Http;
+use crate::http::{Http, required_text};
 use crate::output;
 use crate::output::{Outcome, Table};
 use crate::writes::WriteKey;
-use std::io::{self, IsTerminal, Write};
 
 use super::context::confirm_or_preview;
+use super::person_remove::many;
 use super::{Listing, api_path, list_page};
 
 pub(super) async fn run(
@@ -136,14 +142,15 @@ async fn remove(
     api_path(&[username])?;
     let space = Space::required(store, space, MEMBER_GROUP).await?;
     let http = Http::new()?;
-    let path = space.path(&[SPACE_MEMBERS, username])?;
     // An agent's call asks its person, so it has no preview to confirm.
     if store.agent.is_some() {
+        let path = space.path(&[SPACE_MEMBERS, username])?;
         let body = http
             .authorized(&space.session, Method::DELETE, &path, Some(&json!({})))
             .await?;
         return Ok(Outcome::completion_with_body(body, "Member removed."));
     }
+    let (space, path) = pinned_member_path(&http, &space, username).await?;
     let result = http
         .authorized_without_key(
             &space.session,
@@ -214,13 +221,14 @@ fn print_list(preview: &Value, (mode, yes): (OutputMode, bool), agent_verb: &str
         let line = if let Some(line) = item.as_str() {
             line.to_owned()
         } else if item["kind"] == "agent" {
+            let count = |field: &str| item[field].as_u64().unwrap_or_default();
             format!(
-                "Agent {}{agent_verb}: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+                "Agent {}{agent_verb}: {} released, {} canceled, {} returned, {} withdrawn.",
                 item["agent_name"].as_str().unwrap_or_default(),
-                item["goals_released"],
-                item["tasks_canceled"],
-                item["planned_tasks_returned"],
-                item["requests_withdrawn"]
+                many(count("goals_released"), "goal"),
+                many(count("tasks_canceled"), "task"),
+                many(count("planned_tasks_returned"), "planned task"),
+                many(count("requests_withdrawn"), "request"),
             )
         } else if item["kind"] == "goal" {
             format!(
@@ -237,6 +245,10 @@ fn print_list(preview: &Value, (mode, yes): (OutputMode, bool), agent_verb: &str
                 item["recipient"]["name"].as_str().unwrap_or_default(),
                 item["recipient"]["username"].as_str().unwrap_or_default()
             )
+        } else if item["kind"] == "withdrawn_requests" {
+            let count = item["count"].as_u64().unwrap_or_default();
+            let noun = if count == 1 { "request" } else { "requests" };
+            format!("{count} {noun} withdrawn.")
         } else {
             item.to_string()
         };
@@ -255,7 +267,7 @@ async fn make_viewer(
     api_path(&[username])?;
     let space = Space::required(store, space, MEMBER_GROUP).await?;
     let http = Http::new()?;
-    let path = space.path(&[SPACE_MEMBERS, username])?;
+    let (space, path) = pinned_member_path(&http, &space, username).await?;
     let role = Role::Viewer.as_str();
     // A server that doesn't know `confirm` refuses it rather than change the role unasked.
     let result = http
@@ -290,6 +302,59 @@ async fn make_viewer(
         )
         .await?;
     Ok(space_member_output(body))
+}
+
+async fn pinned_member_path(http: &Http, space: &Space, username: &str) -> Result<(Space, String)> {
+    let space = super::pin_space_for_retry(http, space).await?;
+    let member = match member_person_id(http, &space, username).await {
+        Ok(id) => id,
+        Err(error)
+            if error.exit_code() == NOT_FOUND_EXIT
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            username.to_owned()
+        }
+        Err(error) => return Err(error),
+    };
+    let path = space.path(&[SPACE_MEMBERS, &member])?;
+    Ok((space, path))
+}
+
+async fn member_person_id(http: &Http, space: &Space, username: &str) -> Result<String> {
+    if Uuid::parse_str(username).is_ok() {
+        return Ok(username.to_owned());
+    }
+    let base = space.path(&[SPACE_MEMBERS])?;
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query.append_pair("kind", "person");
+        query.append_pair("limit", "100");
+        if let Some(cursor) = &cursor {
+            query.append_pair("cursor", cursor);
+        }
+        let path = format!("{base}?{}", query.finish());
+        let page = http
+            .authorized(&space.session, Method::GET, &path, None)
+            .await?;
+        if let Some(id) = page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| item["person"]["username"].as_str() == Some(username))
+            .and_then(|item| required_text(&item["person"], "id").ok())
+        {
+            return Ok(id.to_owned());
+        }
+        cursor = page["next_cursor"]
+            .as_str()
+            .filter(|cursor| !cursor.is_empty())
+            .map(str::to_owned);
+        if cursor.is_none() {
+            return Err(Failure::not_found());
+        }
+    }
 }
 
 async fn set_role(

@@ -2,6 +2,8 @@ import {
   allowedRouteHref,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
+import type { KnowledgeFlag } from "../../../../api/knowledge";
+import type { NotMe } from "../../../../api/requests";
 import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
 import { formats } from "@lorebay/ui/format";
@@ -11,9 +13,21 @@ import { elapsedDays } from "../../goals/goal-page/goal-model";
 
 type Hue = CoverHue;
 
+export interface MarkedUpToDateMeta {
+  by: string;
+  former?: boolean;
+  date: string;
+  isoDate?: string;
+  ownPartyMark?: string;
+  relayedBy?: { name: string; harness?: string };
+  notMe?: NotMe;
+}
+
 export interface Entry {
   id: string;
   key?: string;
+  shortLink?: string;
+  version?: number;
   slug?: string;
   changedAt?: string;
   canonicalPath?: readonly string[];
@@ -26,11 +40,16 @@ export interface Entry {
   changeWaiting?: boolean;
   fresh?: boolean;
   flag?: "review-due" | "broken-links";
+  flags?: readonly KnowledgeFlag[];
+  canMark?: boolean;
+  agentReads?: { reads: number; tasks: number; days: number };
   approver?: ProvenanceFact;
   writtenBy?: ProvenanceFact;
   markedUpToDateBy?: ProvenanceFact;
+  markedUpToDate?: MarkedUpToDateMeta;
   putBack?: (
-    { change: "restored" } | { change: "taken_back"; version: number }
+    | { change: "restored" }
+    | { change: "taken_back"; version: number; fromVersion: number }
   ) & {
     name: string;
     former?: boolean;
@@ -46,6 +65,24 @@ export interface Entry {
   linksTo?: readonly { name: string; entryId?: string }[];
 }
 
+export function availableMarkNotMe(
+  entry?: Pick<Entry, "id" | "markedUpToDate">,
+): string | undefined {
+  const notMe = entry?.markedUpToDate?.notMe;
+  if (
+    !entry ||
+    !notMe ||
+    notMe.state !== "available" ||
+    notMe.operation !== "not_me_knowledge" ||
+    notMe.entry.id !== entry.id ||
+    typeof notMe.mark !== "string" ||
+    notMe.mark.length === 0
+  ) {
+    return undefined;
+  }
+  return notMe.mark;
+}
+
 /** Reserved identity containing `/` so no real single-level folder segment can collide. */
 export const syntheticRulesFolderId = "view/rules";
 
@@ -53,6 +90,7 @@ export interface Folder {
   id: string;
   slug?: string;
   name: string;
+  reviewCount?: number;
   hue: Hue;
   entries: readonly Entry[];
   folders: readonly Folder[];
@@ -144,7 +182,7 @@ export function deriveFolderName(segment: string): string {
 
 export function entryPlace(space: string, path: string): string {
   const folders = path.split("/").slice(0, -1);
-  return [space, ...folders.map(deriveFolderName)].join(" / ");
+  return [space, ...folders.map(deriveFolderName)].filter(Boolean).join(" / ");
 }
 
 export function folderPathLabel(
@@ -280,7 +318,10 @@ export function entryCount(folder: Folder) {
 }
 
 export function totalReads(entry: Entry) {
-  return entry.dailyReads.reduce((total, value) => total + value, 0);
+  return (
+    entry.agentReads?.reads ??
+    entry.dailyReads.reduce((total, value) => total + value, 0)
+  );
 }
 
 export function entryFlag(
@@ -288,6 +329,13 @@ export function entryFlag(
   asOf?: string,
   availableEntries?: ReadonlySet<string>,
 ) {
+  if (entry.flags !== undefined) {
+    if (entry.flags.some(({ flag }) => flag === "broken_link"))
+      return "broken-links";
+    if (entry.flags.some(({ flag }) => flag === "review_date_passed"))
+      return "review-due";
+    return undefined;
+  }
   if (
     entry.linksTo?.length &&
     entry.linksTo.some(
@@ -317,10 +365,12 @@ export function countsFor(
     if (entry.removed) continue;
     if (canReview)
       counts.review += entry.waitingChanges ?? Number(Boolean(entry.proposed));
-    if (!activity || entry.proposed) continue;
+    if (entry.proposed) continue;
     if (entryFlag(entry, asOf, availableEntries)) counts.fix += 1;
-    if (entry.fresh) counts.new += 1;
+    if (activity && entry.fresh) counts.new += 1;
   }
+  if (canReview && "folders" in item && item.reviewCount !== undefined)
+    counts.review = item.reviewCount;
   return counts;
 }
 
@@ -365,6 +415,25 @@ export function displayDate(locale: string, date: string) {
     : date;
 }
 
+/** Formats a calendar-only YYYY-MM-DD date in the interface locale, including year when requested or outside the current year. */
+export function displayCalendarDate(
+  locale: string,
+  iso: string,
+  alwaysYear = false,
+) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!match) return iso;
+  const year = Number(match[1]);
+  const formatted = formats(locale, "UTC");
+  return alwaysYear || year !== new Date().getUTCFullYear()
+    ? formatted.dateTime(iso, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : formatted.monthDay(iso);
+}
+
 export function provenanceFor(
   t: Translate,
   locale: string,
@@ -396,7 +465,11 @@ export function provenanceFor(
           {
             ...fact,
             label,
-            date: displayDate(locale, fact.isoDate ?? fact.date),
+            date: fact.date
+              ? displayDate(locale, fact.date)
+              : fact.isoDate
+                ? displayDate(locale, fact.isoDate)
+                : "",
           },
         ]
       : [],
@@ -404,6 +477,7 @@ export function provenanceFor(
 }
 
 export interface Waiting {
+  request?: string;
   /** Who asked every change counted; unset when several did. */
   actor?: string;
   bareName?: string;

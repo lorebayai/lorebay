@@ -17,3 +17,58 @@ notifications-confirm-link-asked = [qaa] Someone signed in to Lorebay with anoth
 notifications-confirm-link-once = [qaa] This link works once, until { $until }, for the account that asked for it.
 notifications-confirm-link-sign-in = [qaa] Sign in to Lorebay first.
 notifications-confirm-link-join = [qaa] Join { $org }
+
+notifications-relayed-decision = [qaa]
+    { $agent } recorded your { $operation ->
+        [offer_goal] offer
+        [accept_goal] acceptance
+        [answer_goal] answer
+        [answer_request] answer
+        [decline_request] decline
+        [dismiss_question] dismissal
+        [approve_request] approval
+        [approve_knowledge] approval
+        [decline_knowledge] decline
+        [accept_task] acceptance
+        [decline_task] decline
+        [return_task] return
+        [approve_goal] approval
+        [decline_goal] decline
+        [confirm_goal] confirmation
+        [not_yet_goal] Not yet
+        [up_to_date_knowledge] mark
+       *[other] decision
+    }: { $words }{ $voided ->
+        [true] { " " }(taken back)
+       *[false] { "" }
+    }
+
+notifications-relay-entry-decision = [qaa]
+    Your { $operation ->
+        [offer_goal] offer
+        [accept_goal] acceptance
+        [answer_goal] answer
+        [answer_request] answer
+        [decline_request] decline
+        [dismiss_question] dismissal
+        [approve_request] approval
+        [approve_knowledge] approval
+        [decline_knowledge] decline
+        [accept_task] acceptance
+        [decline_task] decline
+        [return_task] return
+        [approve_goal] approval
+        [decline_goal] decline
+        [confirm_goal] confirmation
+        [not_yet_goal] Not yet
+        [up_to_date_knowledge] mark
+       *[other] decision
+    } was recorded{ $voided ->
+        [true] { " " }(taken back)
+       *[false] { "" }
+    }.
+
+notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }, who no longer owns the goal.
+notifications-always-operator-message = [qaa] Lorebay always sends messages from the server's operator.
+notifications-why-operator-message = [qaa] You're receiving this email because you have an account with a verified address on this server.
+

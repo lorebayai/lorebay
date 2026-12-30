@@ -893,6 +893,7 @@ async fn lock_rename_memberships(
     Ok(member_ids)
 }
 
+/// Owners and Admins decide pending joins (including returns after removal); the assigned lead keeps waits and notices, and Host approvals are independent with at most one OK per person.
 pub async fn decide_agent_join(
     state: &LibraryState,
     caller: &Caller,
@@ -2098,6 +2099,7 @@ fn build_host_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -2321,6 +2323,7 @@ fn join_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,

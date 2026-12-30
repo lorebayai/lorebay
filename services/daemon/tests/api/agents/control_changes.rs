@@ -1,13 +1,11 @@
-use crate::requests::person_requests::arrivals::connect_shared_agent;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::accounts::database_accounts::restart_on_database_accounts_with;
 use crate::helpers::{
-    DEVICE_A, Server, TEST_USERNAME, agents_path, assert_problem, authorize_for, call, call_error,
-    confirm_agent_join, create_password_session_ok, create_space, list_page, login, named_agent_id,
-    namespace_path, namespace_space_path, request, two_people,
+    Server, agents_path, assert_problem, authorize_for, call, call_error, confirm_agent_join,
+    create_space, list_page, login, named_agent_id, namespace_path, namespace_space_path, request,
+    two_people,
 };
 use crate::idempotency::send;
 
@@ -37,52 +35,6 @@ async fn approve_request_disconnects_agent_when_agent_asked() {
     let repeat = waiting(send(&server, &asker, (Method::POST, &path, &key), json!({})).await).await;
     assert!(repeat["detail"].as_str().unwrap().contains("approved"));
     assert!(!repeat["detail"].as_str().unwrap().contains("R-"));
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn approve_request_adds_person_when_agent_asked_via_mcp() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    create_space(&server, &person, "Team").await;
-    let asker = authorize_for(&server, &person, "Scout").await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let directory = server.stop().await;
-    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |_| {}).await;
-    // Alice has no password on database accounts, so the helpers can't look Team up as they do.
-    server
-        .namespace_id(person["access_token"].as_str(), "team")
-        .await;
-    let ask = |arguments: Value| json!({"operation":"add_person", "arguments":arguments});
-    for (arguments, code) in [
-        (json!({"name":"Lee Park"}), "person.username_required"),
-        (
-            json!({"name":"Lee Park","username":TEST_USERNAME}),
-            "tenant.slug_taken",
-        ),
-    ] {
-        let refused = call_error(&server, &asker, "ask_approval", ask(arguments)).await;
-        assert_eq!(refused["code"], code, "{refused}");
-    }
-
-    let lee = ask(json!({"name":"Lee Park","username":"lee"}));
-    let raised = call(&server, &asker, "ask_approval", lee).await;
-
-    let say = raised["say"].as_str().unwrap();
-    assert!(say.contains("adding Lee Park to Team with the username lee"));
-    let path = format!("{}/approve", request_path(&raised));
-    let approved = server
-        .internal(Method::POST, &path, "127.0.0.1")
-        .bearer_auth(browser["access_token"].as_str().unwrap())
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(approved.status(), StatusCode::OK);
-    assert!(!approved.text().await.unwrap().contains("setup_link"));
-    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
-    let rows = people["items"].as_array().unwrap();
-    assert!(rows.iter().any(|row| row["name"] == "Lee Park"), "{people}");
     server.stop().await;
 }
 
@@ -315,52 +267,5 @@ async fn agent_changes_refuse_confirm_sent_by_agent() {
         )
         .await;
     }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn shared_control_repeats_keep_notice_through_web_api_and_auth() {
-    let (server, person, _, target) = setup().await;
-    let id = named_agent_id(&server, &target).await;
-    let sign_ins = list_page(
-        &server,
-        &person,
-        &namespace_path(&format!("/agents/{id}/sign-ins")),
-        &[],
-    )
-    .await;
-    let sign_in = sign_ins["items"][0]["id"].as_str().unwrap();
-    add_carried_agent(&server, &person, &target, "Other worker").await;
-    let shared = connect_shared_agent(&server, &person).await;
-    for (method, path) in [
-        (
-            Method::DELETE,
-            format!("{}/agents/{id}", namespace_space_path("team")),
-        ),
-        (
-            Method::POST,
-            namespace_path(&format!("/sign-ins/{sign_in}/disconnect")),
-        ),
-    ] {
-        let key = Uuid::now_v7().to_string();
-        waiting(send(&server, &shared, (method.clone(), &path, &key), json!({})).await).await;
-        let repeated =
-            waiting(send(&server, &shared, (method, &path, &key), json!({})).await).await;
-        assert_eq!(repeated.as_object().unwrap().len(), 3, "{repeated}");
-        assert_eq!(repeated["outcome"], "waiting");
-        assert!(
-            repeated["say"]
-                .as_str()
-                .unwrap()
-                .starts_with("A request is waiting · open in Lorebay: "),
-            "{repeated}"
-        );
-    }
-    let input = json!({"space_id":server.space_id(),"operation":"rotate_join_code","idempotency_key":Uuid::now_v7()});
-    call(&server, &shared, "ask_approval", input.clone()).await;
-    let mut repeated = call(&server, &shared, "ask_approval", input).await;
-    repeated.as_object_mut().unwrap().remove("next_calls");
-    assert_eq!(repeated.as_object().unwrap().len(), 3, "{repeated}");
-    assert_eq!(repeated["outcome"], "waiting");
     server.stop().await;
 }

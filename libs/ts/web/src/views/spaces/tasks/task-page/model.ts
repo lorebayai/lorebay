@@ -269,8 +269,11 @@ export interface Scene {
   key: string;
   title: string;
   space: string;
+  spaceName?: string;
   viewer: string;
   agent: string;
+  agentGone?: boolean;
+  nextAttemptPrompt?: string;
   harness?: string;
   sponsor: string;
   sponsorFormer?: boolean;
@@ -288,6 +291,8 @@ export interface Scene {
   /** A person whose face leads the status chip. */
   face?: string;
   why: string;
+  /** Relative age for failed, returned, or canceled phone summaries. */
+  settledAge?: string;
   statusBy?: string;
   standingVerdictId?: string;
   verdictChannel?: string;
@@ -319,7 +324,9 @@ export function acceptWords(t: Translate, version: number, named: boolean) {
 
 /** Heads a prompt the page offers, which nobody is waiting for. */
 export function offerWords(t: Translate, kind: Scene["kind"]) {
-  return kind === "failed" ? t("web.tasks.retry") : t("web.tasks.nextAttempt");
+  return kind === "failed"
+    ? t("web.tasks.nextStep")
+    : t("web.tasks.nextAttempt");
 }
 
 export function isUnrequestedDelivery(scene: Pick<Scene, "kind" | "status">) {

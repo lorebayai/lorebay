@@ -1,9 +1,8 @@
-# Board and map
+# Board
 
-The board of tasks by whose move it is, and one goal's map of agents.
+The board of tasks in four columns on desktop and three tabs on a phone.
 
 Its states, in [the wireframes](wireframes.md):
 
 - [Tasks board](wireframes.md#tasks-board)
-- [A goal's map](wireframes.md#a-goals-map)
 - [Phone, the Tasks board](wireframes.md#phone-the-tasks-board)

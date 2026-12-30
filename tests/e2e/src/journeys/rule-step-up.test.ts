@@ -250,7 +250,7 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
     const first = page.getByRole("group", { name: /\bfirst\b/i });
     const second = page.getByRole("group", { name: /\bsecond\b/i });
     await first.getByRole("button", { name: "Approve", exact: true }).click();
-    const password = first.getByLabel("Password", { exact: true });
+    const password = first.getByLabel("Your password", { exact: true });
     await expect(password).toBeVisible();
     await expect(first.getByText("Updated for review.")).toBeVisible();
     await password.fill("definitely-wrong-password");

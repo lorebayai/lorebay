@@ -7,7 +7,10 @@
 .rows {
   container: settings-row / inline-size;
   display: grid;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
+  grid-template-columns:
+    var(--settings-row-label-min-width)
+    minmax(0, 1fr)
+    auto;
   column-gap: var(--space-icon-md);
   align-content: start;
   min-inline-size: 0;
@@ -31,7 +34,8 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.content {
+.content,
+.activate {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
@@ -39,8 +43,63 @@
     "value action"
     "reason reason";
   column-gap: var(--space-md);
-  align-items: start;
-  padding-block: var(--space-sm);
+  align-items: center;
+  min-block-size: var(--settings-row-height);
+  padding-block: var(--space-xs);
+}
+
+.activate {
+  inline-size: 100%;
+  appearance: none;
+  border: 0;
+  padding-inline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity var(--duration-settings-row-press);
+}
+
+.activate:active:not([aria-disabled="true"]) {
+  opacity: 0.6;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .activate:hover:not([aria-disabled="true"]) {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activate {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .activate {
+  transition: none;
+}
+
+.activate:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+  border-radius: var(--radius-md);
+}
+
+.activate[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.chevron {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  color: var(--color-on-surface-subtle);
+  scale: var(--inline-direction-sign) 1;
 }
 
 .label {
@@ -48,8 +107,11 @@
   grid-area: label;
   align-items: flex-start;
   gap: var(--space-sm);
-  font: var(--type-label-md);
-  line-height: 1.25rem;
+  color: var(--color-on-surface);
+  font-family: var(--font-instrument-sans);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
@@ -90,8 +152,10 @@
   min-inline-size: 0;
   padding-block-start: var(--space-3xs);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  line-height: 1.125rem;
+  font-family: var(--font-instrument-sans);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
@@ -111,7 +175,7 @@
   justify-content: flex-end;
   gap: var(--space-xs);
   min-block-size: var(--space-control-md);
-  max-inline-size: min(50cqi, 100%);
+  max-inline-size: 100%;
 }
 
 .reason {
@@ -220,41 +284,52 @@
   padding: 0;
 }
 
-.row[data-variant="profile"] .content {
-  grid-template-columns: minmax(6rem, 24%) minmax(0, 1fr) minmax(0, max-content);
+.row[data-empty]:not(:has([data-slot="settings-row-action"])) .value {
+  grid-area: 1 / 1 / 3 / -1;
+}
+
+.row[data-variant="profile"] :is(.content, .activate) {
+  grid-template-columns:
+    minmax(
+      var(--settings-row-label-min-width),
+      var(--settings-row-label-max-width)
+    )
+    minmax(0, 1fr) minmax(0, max-content);
   grid-template-areas: "label value action";
-  align-items: baseline;
+  align-items: center;
   align-content: center;
-  column-gap: var(--space-xs);
-  min-block-size: calc(var(--space-2xl) + var(--space-xs));
+  column-gap: var(--space-icon-md);
+  min-block-size: var(--settings-row-height);
   padding-block: var(--space-2xs);
 }
 
 .row[data-variant="profile"] .value {
   padding: 0;
-  font: var(--type-body-md);
+  font-size: 0.9375rem;
 }
 
 .row[data-variant="profile"] .action {
-  align-self: baseline;
+  align-self: center;
   max-inline-size: 100%;
   margin-block-start: 0;
+  --button-ghost-text-color: var(--color-primary);
 }
 
-@container settings-row (width <= 440px) {
-  .row[data-variant="profile"] .content {
+@container settings-row (width <= 560px) {
+  .row[data-variant="profile"] :is(.content, .activate) {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "label action"
       "value action"
       "reason reason";
-    align-items: start;
+    align-items: center;
+    min-block-size: var(--settings-phone-row-height);
     padding-block: var(--space-xs);
   }
 
   .row[data-variant="profile"] .value {
-    font: var(--type-body-sm);
-    line-height: 1.125rem;
+    font: var(--type-body-md);
+    line-height: 1.35;
   }
 
   .row[data-variant="profile"] .action {
@@ -279,41 +354,41 @@
 }
 
 /* A muted action under or beside a value reads as a second value. */
-@container settings-row (width <= 440px) {
+@container settings-row (width <= 560px) {
   .row:not([data-variant="membership"]) .action {
     --button-ghost-text-color: var(--color-primary);
   }
 }
 
 /* The value's row takes a tall button's spare height, so the value stays under its label. */
-@container settings-row (width > 280px) and (width > 17rem) and (width <= 440px) {
+@container settings-row (width > 280px) and (width > 17rem) and (width <= 560px) {
   .row:is([data-variant="columns"], [data-variant="profile"]) .content {
     grid-template-rows: auto 1fr;
   }
 }
 
 @container settings-row (width > 560px) {
-  .row[data-variant="columns"] .content {
+  .row[data-variant="columns"] :is(.content, .activate) {
     grid-template-columns:
-      minmax(
-        var(--settings-row-label-min-width),
-        var(--settings-row-label-max-width)
-      )
-      minmax(0, 1fr) auto;
+      var(--settings-row-label-min-width)
+      minmax(0, 1fr)
+      auto;
     grid-template-areas:
       "label value action"
       "label reason reason";
     column-gap: var(--space-icon-md);
+    min-block-size: var(--settings-row-height);
+    padding-block: var(--space-xs);
   }
 
   .row[data-variant="columns"] :is(.label, .value) {
-    padding-block: 6px;
+    padding-block: 0;
     align-self: center;
   }
 
   .row[data-variant="columns"] .value {
-    font: var(--type-body-md);
-    line-height: 1.25rem;
+    font-size: 0.9375rem;
+    line-height: 1.35;
   }
 
   .row[data-variant="columns"] :is(.value, .reason) {
@@ -322,6 +397,7 @@
 
   .row[data-variant="columns"] .action {
     align-self: center;
+    --button-ghost-text-color: var(--color-primary);
   }
 
   .row[data-variant="columns"]:not([data-value], [data-empty]) .label {
@@ -330,7 +406,24 @@
 
   .row[data-variant="columns"][data-empty] .value {
     grid-area: 1 / 1 / 2 / 3;
-    align-self: start;
+    align-self: center;
+  }
+
+  .row[data-variant="columns"][data-empty]:not(
+      :has([data-slot="settings-row-action"])
+    )
+    .value {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+}
+
+@container settings-row (width <= 560px) {
+  .row[data-interactive] :is(.content, .activate) {
+    min-block-size: var(--settings-phone-row-height);
+  }
+
+  .row .value {
+    font-size: max(14px, 0.875rem);
   }
 }
 
@@ -389,7 +482,7 @@
   }
 }
 
-.row[data-variant="sign-in"] .content {
+.row[data-variant="sign-in"] :is(.content, .activate) {
   grid-template-columns:
     minmax(
       var(--settings-row-label-min-width),
@@ -402,8 +495,12 @@
   column-gap: var(--space-icon-md);
   align-items: center;
   align-content: center;
-  min-block-size: calc(var(--space-2xl) + var(--space-xs));
+  min-block-size: var(--settings-row-height);
   padding-block: var(--space-xs);
+}
+
+.row[data-variant="sign-in"] .action {
+  --button-ghost-text-color: var(--color-primary);
 }
 
 .row[data-variant="sign-in"] :is(.label, .value, .reason) {
@@ -412,29 +509,32 @@
 }
 
 .row[data-variant="sign-in"] .value {
-  font: var(--type-body-md);
-  line-height: 1.25rem;
+  font-size: 0.9375rem;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-@container settings-row (width > 440px) {
-  .row[data-variant="sign-in"] .content:has(.reason) {
+@container settings-row (width > 560px) {
+  .row[data-variant="sign-in"] :is(.content, .activate):has(.reason) {
     padding-block: var(--space-sm);
   }
 
-  .row[data-variant="sign-in"] .content:has(.reason) :is(.label, .value) {
+  .row[data-variant="sign-in"]
+    :is(.content, .activate):has(.reason)
+    :is(.label, .value) {
     padding-block: 6px;
   }
 }
 
-@container settings-row (width <= 440px) {
-  .row[data-variant="sign-in"] .content {
+@container settings-row (width <= 560px) {
+  .row[data-variant="sign-in"] :is(.content, .activate) {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "label action"
       "value action"
       "reason reason";
     column-gap: var(--space-xs);
+    min-block-size: var(--settings-phone-row-height);
     padding-block: calc((var(--space-sm) + var(--space-xs)) / 2);
   }
 
@@ -454,8 +554,8 @@
   }
 
   .row[data-variant="sign-in"] .value {
-    font: var(--type-body-sm);
-    line-height: 1.125rem;
+    font: var(--type-body-md);
+    line-height: 1.35;
   }
 
   .row[data-variant="sign-in"][data-stack-value] .reasonIcon {
@@ -480,10 +580,15 @@
     max-inline-size: 100%;
   }
 
-  .row .value,
-  .row[data-variant="sign-in"] .value {
+  .row:not([data-interactive]) .value,
+  .row[data-variant="sign-in"]:not([data-interactive]) .value {
     overflow-x: auto;
     overflow-wrap: normal;
+  }
+
+  .row[data-interactive] :is(.labelText, .value) {
+    overflow-x: visible;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -496,19 +601,19 @@
   contain: inline-size;
 }
 
-@container settings-row (width > 440px) and (width > 27rem) {
+@container settings-row (width > 560px) and (width > 27rem) {
   :where(.rows) [data-slot="settings-row-group"],
   :where(.rows) .row:is([data-variant="profile"], [data-variant="sign-in"]),
   :where(.rows)
     .row:is([data-variant="profile"], [data-variant="sign-in"])
-    .content {
+    :is(.content, .activate) {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
     column-gap: var(--space-icon-md);
   }
 
-  :where(.rows) .row[data-variant="profile"] .content {
+  :where(.rows) .row[data-variant="profile"] :is(.content, .activate) {
     grid-template-areas:
       "label value action"
       ". reason reason";
@@ -517,7 +622,7 @@
 
 @container settings-row (width > 560px) and (width > 27rem) {
   :where(.rows) .row[data-variant="columns"],
-  :where(.rows) .row[data-variant="columns"] .content {
+  :where(.rows) .row[data-variant="columns"] :is(.content, .activate) {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;

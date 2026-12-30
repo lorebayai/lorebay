@@ -20,6 +20,7 @@ export function ResultCard({
   after,
   excerpt,
   presentation,
+  hideName,
 }: ResultEvidence & {
   name: string;
   href?: string;
@@ -27,6 +28,7 @@ export function ResultCard({
   after?: ReactNode;
   excerpt?: string;
   presentation?: "pips";
+  hideName?: boolean;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
@@ -66,7 +68,7 @@ export function ResultCard({
         </span>
       )}
       <span className={css.objectWords}>
-        <strong>{name}</strong>
+        {!hideName && <strong>{name}</strong>}
         {states.length > 0 &&
           (presentation === "pips" ? (
             <CheckPipsTrack

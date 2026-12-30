@@ -17,6 +17,7 @@ pub(in crate::domain) const BOUNDED_TITLE_CHARS: usize = 200;
 pub(in crate::domain) struct AgentForms<'a> {
     pub names: &'a HashMap<Uuid, String>,
     pub viewer: Option<&'a str>,
+    pub cut_title: usize,
     pub zone: &'a TimeZone,
     pub time_style: TimeStyle,
 }

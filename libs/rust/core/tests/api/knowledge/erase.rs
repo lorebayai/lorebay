@@ -130,12 +130,15 @@ async fn erase(
                 caller,
                 SPACE,
                 EraseKnowledgeInput {
-                    target: target().unwrap(),
+                    version: None,
+                    target: Some(target().unwrap()),
+                    proposal: None,
                     confirm,
                     name: name.map(str::to_owned),
                 },
             )
             .await
+            .map(|result| result.entry_id)
         })
         .await
 }

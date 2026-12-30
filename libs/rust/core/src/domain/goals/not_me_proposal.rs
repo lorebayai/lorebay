@@ -1,12 +1,14 @@
+use std::collections::BTreeSet;
 use std::iter::once;
 
 use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::GoalError;
 use super::change::goal_key;
-use super::finish::{Ending, end_goal, lock_open_with_descendants};
+use super::finish::{Ending, LockedGoal, end_goal};
 use super::{confirmation, health, pursuit};
 use crate::domain::request_not_me::{
     NotMeStep, apply_due_void, check_preview_not_me, finish_preview_not_me, locked_relay,
@@ -25,9 +27,19 @@ use crate::{Caller, DecidedRequest, NotMeRequestInput, PersonRequestError, Write
 pub(super) struct LockedProposal {
     pub(super) achievement: Option<space_person_request::Model>,
     pub(super) goal: space_goal::Model,
+    pub(super) goals: BTreeSet<Uuid>,
     pub(super) request: space_person_request::Model,
     pub(super) relay: space_request_relay::Model,
     pub(super) tasks: Vec<space_task::Model>,
+}
+
+impl LockedProposal {
+    pub(super) fn locked_goal(&self) -> LockedGoal {
+        LockedGoal {
+            goal: self.goal.clone(),
+            goals: self.goals.clone(),
+        }
+    }
 }
 
 /// Returns a relayed goal decision to its owner after the owner confirms the effects.
@@ -109,26 +121,26 @@ pub(super) async fn lock_goal_for_not_me(
     let space_id = observed.space_id.ok_or(PersonRequestError::NotFound)?;
     lock_request_space(write, caller, &space_id.to_string(), WRITE_ROLES).await?;
     let goal_id = observed.goal_id.ok_or(PersonRequestError::NotFound)?;
-    let goal = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_in_space(space_id, &goal_id.to_string())
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    super::periods::hold_after_close(write, &[goal.id]).await?;
-    let tasks = if recorded.operation == "approve_goal" {
-        lock_open_with_descendants(write, goal_id)
+    let locked = super::finish::lock_ending_goal(write, space_id, &goal_id.to_string())
+        .await
+        .map_err(|error| match error {
+            GoalError::Access(SpaceAccessError::StalePlan) => PersonRequestError::StalePlan,
+            other => anyhow::Error::from(other).into(),
+        })?;
+    super::periods::hold_after_close(write, &locked.goal_ids()).await?;
+    let scope = if recorded.operation == "approve_goal" {
+        super::change_proposal::TaskScope::WithDescendants
+    } else {
+        super::change_proposal::TaskScope::None
+    };
+    let tasks =
+        super::change_proposal::lock_tasks_and_requests(write, &locked, scope, Some(observed.id))
             .await
             .map_err(|error| match error {
                 GoalError::Access(SpaceAccessError::StalePlan) => PersonRequestError::StalePlan,
                 other => anyhow::Error::from(other).into(),
-            })?
-    } else {
-        Vec::new()
-    };
-    super::change_proposal::lock_requests(write, goal.id, Some(observed.id))
-        .await
-        .map_err(anyhow::Error::from)?;
+            })?;
+    let goal = locked.goal;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -160,6 +172,7 @@ pub(super) async fn lock_goal_for_not_me(
     Ok(LockedProposal {
         achievement,
         goal,
+        goals: locked.goals,
         request,
         relay,
         tasks,
@@ -200,6 +213,12 @@ async fn apply(
         }
         apply_due_void(&mut after, goal.owner_person_id);
         after.target_version += 1;
+        let draft = super::change::draft(write.transaction(), &goal)
+            .await
+            .map_err(anyhow::Error::from)?;
+        super::revise::store(write, caller, (&goal, &after), (Some(&draft), None, ""))
+            .await
+            .map_err(anyhow::Error::from)?;
         PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()

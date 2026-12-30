@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
 import { HarnessLogo } from "../../agents/harness-logo";
@@ -46,7 +46,7 @@ export interface ReadingPlace {
 export interface ReviewReading {
   /** The file the review opens in. */
   fileId: string;
-  /** Every asked passage in document order; the first in `fileId` opens the review. */
+  /** Every asked passage in document order. */
   places: readonly ReadingPlace[];
 }
 
@@ -64,6 +64,8 @@ export interface ResultReaderProps {
   reading?: ReviewReading;
   /** Draws the Changes and Whole file switch above the text. */
   modeControl?: boolean;
+  /** Hides the "Read from the start" action inside a clipped phone preview. */
+  hideStartButton?: boolean;
   mode?: ReadingMode;
   onModeChange?: (mode: ReadingMode) => void;
   onWhenAppeared?: (blockId: string) => void;
@@ -75,7 +77,7 @@ function Note({
   age,
   number,
   children,
-  date,
+  details,
   renderAuthor,
 }: {
   renderAuthor?: ResultReaderProps["renderAuthor"];
@@ -84,32 +86,50 @@ function Note({
   age?: string;
   number?: number;
   children?: ReactNode;
-  date?: string;
+  details?: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
   return (
     <div className={css.note}>
       {renderAuthor?.(author)}
-      <div>
-        {(title || number !== undefined) && (
-          <div className={css.noteHead}>
-            <strong>
-              <bdi>{title}</bdi>
-              {age && (
-                <span className={css.age}>
-                  {" "}
-                  · <bdi>{age}</bdi>
-                </span>
-              )}
-            </strong>
-            {number !== undefined && (
-              <span className={css.askNumber} aria-hidden="true">
-                {number}
-              </span>
+      <div className={css.noteBody}>
+        <div className={css.noteLine}>
+          <div className={css.noteText}>
+            {(title || number !== undefined) && (
+              <div className={css.noteHead}>
+                <strong>
+                  <bdi>{title}</bdi>
+                  {age && (
+                    <span className={css.age}>
+                      {" "}
+                      · <bdi>{age}</bdi>
+                    </span>
+                  )}
+                </strong>
+                {number !== undefined && (
+                  <span className={css.askNumber} aria-hidden="true">
+                    {number}
+                  </span>
+                )}
+              </div>
             )}
+            {children}
           </div>
-        )}
-        {children}
-        {date && <small>{date}</small>}
+          {details && (
+            <button
+              type="button"
+              className={css.noteToggle}
+              aria-expanded={open}
+              aria-label={typeof title === "string" ? title : author}
+              onClick={() => {
+                setOpen((current) => !current);
+              }}
+            >
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {details && open && <div className={css.noteDetails}>{details}</div>}
       </div>
     </div>
   );
@@ -209,6 +229,13 @@ export function PassageNotes({
                 ) : (
                   byline(label, author, harness)
                 ));
+          const noteDetails =
+            displayDate || (index === 0 && tools) ? (
+              <>
+                {displayDate && <small>{displayDate}</small>}
+                {index === 0 && tools}
+              </>
+            ) : undefined;
           return (
             <Note
               key={index}
@@ -217,7 +244,7 @@ export function PassageNotes({
               age={displayAge}
               number={index === 0 ? number : undefined}
               title={title}
-              date={displayDate}
+              details={noteDetails}
             >
               {quote && (
                 <span className={css.quote} data-pre={quotePre || undefined}>
@@ -225,7 +252,6 @@ export function PassageNotes({
                 </span>
               )}
               {displayWords && <q>{displayWords}</q>}
-              {index === 0 && tools}
             </Note>
           );
         },
@@ -246,6 +272,7 @@ export function ResultReader({
   documents,
   reading,
   modeControl = true,
+  hideStartButton = false,
   mode: controlledMode,
   onModeChange,
   onWhenAppeared,
@@ -284,16 +311,12 @@ export function ResultReader({
     reading?.places.filter((place) => place.fileId === doc?.id) ?? [];
   const asked = (blockId: string) =>
     places.findIndex((place) => place.blockId === blockId);
-  const openingPlace =
-    doc?.id === request?.id && request?.place
-      ? request.place
-      : places[0]?.blockId;
   const requestedPlace = doc?.id === request?.id ? request?.place : undefined;
   const fromStart =
     beginning?.token === request?.token &&
     beginning?.fileId === doc?.id &&
     beginning?.mode === mode;
-  const start = !changes && !fromStart ? openingPlace : undefined;
+  const start = !changes && !fromStart ? requestedPlace : undefined;
 
   function numberOf(blockId: string) {
     const index = reading?.places.findIndex(
@@ -390,7 +413,7 @@ export function ResultReader({
           {t("ui.tasks.resultReader.unchanged", { version: version - 1 })}
         </p>
       )}
-      {start && (
+      {start && !hideStartButton && (
         <div className={css.documentActions}>
           <Button
             size={phone ? "touch" : "lg"}

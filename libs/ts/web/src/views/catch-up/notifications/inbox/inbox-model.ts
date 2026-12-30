@@ -11,6 +11,7 @@ import type {
   RequestTransfer,
 } from "../../../spaces/requests/hand-off/hand-off-view";
 import type {
+  ClosedQuestion,
   DecisionDetails,
   HeldPick,
   Outcome,
@@ -94,7 +95,10 @@ export type InboxViewProps = InboxContentProps & (FramedInbox | UnframedInbox);
 
 interface InboxContentProps {
   namespaceId: string;
+  /** Immutable viewer ID used to isolate saved Display preferences. */
+  viewerId?: string;
   inboxBanner?: ReactNode;
+  linkedClosed?: "stale" | "withdrawn";
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
   hasBanner?: boolean;
   /** In place of the empty Waiting on you, above the resolved requests. */
@@ -121,6 +125,12 @@ interface InboxContentProps {
   addressedActivity?: Activity;
   focusedActivity?: Activity;
   resolved: readonly Activity[];
+  resolvedFilter?: "recent" | "relayed";
+  onResolvedFilterChange?: (next: "recent" | "relayed") => void;
+  relayed?: readonly Activity[];
+  relayedTotal?: number;
+  relayedOlder?: OlderStatus;
+  onLoadRelayed?: () => void;
   unread: ReadonlySet<string>;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   actors: Readonly<Record<string, KindActor>>;
@@ -180,6 +190,9 @@ interface InboxContentProps {
   /** Why the list on screen is an earlier read. */
   readError?: string;
   receipt?: InboxWriteReceipt;
+  /** Set once the open question stops accepting answers while on screen. */
+  closed?: ClosedQuestion & { id: string };
+  onCloseClosed?: (id: string) => void;
   recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;
@@ -199,6 +212,8 @@ interface InboxContentProps {
   onTabChange: (tab: InboxTab) => void;
   onFiltersChange: (filters: FilterSelections) => void;
   onOrderChange: (order: InboxOrder) => void;
+  /** Clears filters, unread and order in one state transition. */
+  onReset?: () => void;
   onSelect: (selection: InboxSelection) => void;
   onDecision: (
     subject: InboxRequestSubject,
@@ -322,15 +337,14 @@ export function requestWords(
       count: request.changes.length,
       viewed,
     });
-  return t("web.catchUp.inbox.quoted", {
-    text: `\u2068${request.question}\u2069`,
-  });
+  return request.question;
 }
 
 export const verbMessageKeys = {
   Answered: "web.catchUp.inbox.verbAnswered",
   Approved: "web.catchUp.inbox.verbApproved",
   Declined: "web.catchUp.inbox.verbDeclined",
+  Dropped: "web.catchUp.inbox.verbDropped",
   Accepted: "web.catchUp.inbox.verbAccepted",
   "Changes requested": "web.catchUp.inbox.verbChangesRequested",
   Dismissed: "web.catchUp.inbox.verbDismissed",
@@ -344,6 +358,7 @@ export const verbMessageKeys = {
   Recorded: "web.catchUp.inbox.verbRecorded",
   "Taken back": "web.catchUp.inbox.verbTakenBack",
   Withdrawn: "web.catchUp.inbox.verbWithdrawn",
+  "Out of date": "web.catchUp.inbox.requestOutOfDate",
 } as const;
 
 export function verbLabel(t: Translate, verb: string) {

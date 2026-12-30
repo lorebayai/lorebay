@@ -86,6 +86,7 @@ async fn check_purge(fixture: &Fixture) {
     let bus = Arc::new(Hints::default());
     let consumer = change_index_consumer(bus.clone(), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
+    assert_eq!(handler.versions("knowledge.version_erased"), None);
     let mut approval = knowledge.clone();
     approval.kind = "knowledge.approved".into();
     approval.metadata.extend([
@@ -2488,7 +2489,7 @@ pub(crate) async fn index_feed(
         .unwrap();
 }
 
-struct SharedChannelResolver;
+pub(super) struct SharedChannelResolver;
 
 impl lorebay_core::CallerResolver for SharedChannelResolver {
     fn resolve<'a>(
@@ -3708,7 +3709,7 @@ async fn propose_and_decline(
     let decline = lorebay_core::GoalDecline {
         from_step_up_page: false,
         request: None,
-        version: 1,
+        version: Some(1),
         reason: "Too narrow".into(),
         quote: Some("Too narrow".into()),
     };
@@ -3830,6 +3831,7 @@ async fn void_relayed_decision(
         quote: None,
         hold: None,
         undo: None,
+        held: None,
         confirm,
         preview,
     };
@@ -3859,4 +3861,148 @@ async fn latest_event(database: &sea_orm::DatabaseConnection, kind: &str) -> Eve
         .into_iter()
         .rfind(|event| event.kind == kind)
         .unwrap()
+}
+
+fn find_line(cards: &[lorebay_core::FeedCard], pred: impl Fn(&FeedLine) -> bool) -> &FeedLine {
+    fn walk<'a>(lines: &'a [FeedLine], pred: &impl Fn(&FeedLine) -> bool) -> Option<&'a FeedLine> {
+        for line in lines {
+            if pred(line) {
+                return Some(line);
+            }
+            if let Some(found) = walk(&line.folded, pred) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    cards
+        .iter()
+        .find_map(|card| walk(&card.lines, &pred))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn departure_feed_marks_leaving_and_credits_no_owner() {
+    with_sqlite(async |fixture, _| {
+        let canceled_key = seed_departure_feed(fixture).await;
+        assert_departure_feed(fixture, &canceled_key).await;
+    })
+    .await;
+}
+
+async fn seed_departure_feed(fixture: &Fixture) -> String {
+    fixture.space().await;
+    let resolver = TestCallerResolver::default();
+    let owner = &fixture.person;
+    let (sam, _) = org_member(&fixture.state, &resolver, owner, "sam", &[SPACE]).await;
+    let (pat, _) = org_member(&fixture.state, &resolver, owner, "pat", &[SPACE]).await;
+    let (bob, _) = org_member(&fixture.state, &resolver, owner, "bob", &[SPACE]).await;
+    let harbor = fixture.agent_named(&sam, "Harbor").await;
+    let beacon = fixture.agent_named(&bob, "Beacon").await;
+    for agent in [&harbor, &beacon] {
+        let goal = fixture
+            .state
+            .run_write(async |w| set_goal(w, owner, SPACE, super::goals::input()).await)
+            .await
+            .unwrap();
+        fixture
+            .state
+            .run_write(async |w| pursue_goal(w, agent, feed_goal_at(&goal.key)).await)
+            .await
+            .unwrap();
+    }
+    let canceled = new_task(&fixture.state, &harbor, "Sam working task").await;
+    fixture
+        .state
+        .run_write(async |w| {
+            lorebay_core::release_goal(w, owner, feed_goal_at("G-2"), "Manual stop").await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |w| lorebay_core::leave_person(w, &owner.tenant_id, pat.person_id()).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |w| lorebay_core::remove_person_as(w, owner, sam.person_id()).await)
+        .await
+        .unwrap();
+    let is_departure = |e: &Event| {
+        matches!(
+            e.kind.as_str(),
+            "member.left" | "member.removed" | "goal.pursuit_released" | "task.canceled"
+        )
+    };
+    let events: Vec<_> = wait_for_events(&fixture.database, 4, is_departure)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(is_departure)
+        .collect();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    apply_batch(&fixture.runtime, consumer.after_commit().unwrap(), &events)
+        .await
+        .unwrap();
+    canceled.key
+}
+
+async fn assert_departure_feed(fixture: &Fixture, canceled_key: &str) {
+    let owner = &fixture.person;
+    let page = list_feed(
+        &fixture.state,
+        owner,
+        SPACE,
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        find_line(&page.items, |l| l.text.contains("pat")).text,
+        "pat · former member left"
+    );
+    assert_eq!(
+        find_line(&page.items, |l| l.kind == "people"
+            && l.text.contains("sam"))
+        .text,
+        "sam · former member was removed"
+    );
+    let goal_dep = find_line(&page.items, |l| l.text.contains("G-1"));
+    let dep_actor = goal_dep.actor.as_ref().unwrap();
+    assert_eq!(dep_actor.kind, "agent");
+    assert_eq!(dep_actor.name, "Harbor");
+    assert!(dep_actor.sponsor.as_ref().unwrap().former);
+    assert_eq!(goal_dep.text, "Stopped working on G-1");
+    let goal_manual = find_line(&page.items, |l| l.text.contains("G-2"));
+    let manual_actor = goal_manual.actor.as_ref().unwrap();
+    assert_eq!(manual_actor.kind, "agent");
+    assert_eq!(manual_actor.name, "Beacon");
+    assert!(!manual_actor.sponsor.as_ref().unwrap().former);
+    assert_eq!(goal_manual.text, "Stopped working on G-2");
+    let task_cancel = find_line(&page.items, |l| {
+        l.records
+            .iter()
+            .any(|r| r.key.as_deref() == Some(canceled_key))
+    });
+    assert!(task_cancel.actor.is_none(), "{task_cancel:?}");
+    assert_eq!(
+        task_cancel.text,
+        "Canceled · sam was removed from Team by alice"
+    );
+    let filtered = list_feed(
+        &fixture.state,
+        owner,
+        SPACE,
+        FeedFilters {
+            person: Some(uid(owner.person_id())),
+            ..FeedFilters::default()
+        },
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let dep_filtered = find_line(&filtered.items, |l| l.text.contains("G-1"));
+    assert_eq!(dep_filtered.changes, goal_dep.changes);
 }
