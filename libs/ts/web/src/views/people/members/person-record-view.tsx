@@ -909,16 +909,23 @@ function Record({
     Boolean(
       showRoleReturns && roleReview && roleReview.change.preview.length > 0,
     );
+  const accessLines = new Set(roleReview?.change.access ?? []);
   const allHostLines = roleReview
-    ? hasRoleEffects
-      ? [...new Set(roleReview.change.hostLines)]
-      : [...new Set([...roleReview.change.hostLines, ...effectLines])]
+    ? [
+        ...new Set(
+          hasRoleEffects
+            ? roleReview.change.hostLines
+            : [...roleReview.change.hostLines, ...effectLines],
+        ),
+      ].filter((line) => !accessLines.has(line))
     : [];
   const roleHostLines =
     allHostLines.length > 0 ? (
-      <p className={styles.effectLines}>
-        {peopleText(t, allHostLines.join("\n"))}
-      </p>
+      <div className={styles.effectLines}>
+        {allHostLines.map((line, index) => (
+          <p key={`${String(index)}:${line}`}>{peopleText(t, line)}</p>
+        ))}
+      </div>
     ) : undefined;
   let rolePassGoals = 0;
   let rolePassRequests = 0;
@@ -1232,7 +1239,7 @@ function Record({
           nowContent={roleNowContent}
           passFacts={rolePassFacts}
           passSummary={rolePassPhoneSummary}
-          extraDetails={roleHostLines}
+          consequences={roleHostLines}
           notice={
             roleReview.previewChanged || roleReview.outcome ? (
               <div className={styles.removalAnswer}>

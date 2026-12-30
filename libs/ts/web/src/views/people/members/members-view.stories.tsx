@@ -155,6 +155,25 @@ async function openReaderPreview({
   return within(dialog);
 }
 
+const threeServerLines = [
+  "They leave the Weekly digest list.",
+  "They lose access to the quarterly forecast report.",
+  "Their scheduled summary email stops.",
+] as const;
+
+async function expectRoleButtonsInSight(buttons: readonly HTMLElement[]) {
+  for (const button of buttons) {
+    await expect(button).toBeVisible();
+    const ownerDoc = button.ownerDocument;
+    const height =
+      ownerDoc.defaultView?.innerHeight ??
+      ownerDoc.documentElement.clientHeight;
+    const rect = button.getBoundingClientRect();
+    await expect(rect.top).toBeGreaterThanOrEqual(0);
+    await expect(rect.bottom).toBeLessThanOrEqual(height);
+  }
+}
+
 export const RoleChangeOnAPhone: Story = {
   name: "Role change on a phone",
   args: { state: "host-role", addressedUsername: "priya", phone: true },
@@ -162,14 +181,21 @@ export const RoleChangeOnAPhone: Story = {
   play: async (context) => {
     const details = await openReaderPreview(context);
     await expect(
-      details.queryByText("They leave the Weekly digest list."),
-    ).toBeNull();
+      details.getByText("They leave the Weekly digest list."),
+    ).toBeVisible();
+    await expectRoleButtonsInSight([
+      details.getByRole("button", { name: "Cancel" }),
+      details.getByRole("button", { name: "Make viewer" }),
+    ]);
     await context.userEvent.click(
       details.getByRole("button", { name: "See what changes" }),
     );
     await expect(
       details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
+    await expect(
+      details.queryByText("They leave the Weekly digest list."),
+    ).not.toBeVisible();
     await context.userEvent.click(
       details.getByRole("button", { name: "Back" }),
     );
@@ -632,8 +658,15 @@ export const GiveRoleCappingSpaceRoles: Story = {
     const details = await openReaderPreview(context);
     await expect(details.getByText(/\bQuill\b/u)).toBeVisible();
     await expect(
-      details.queryByText("They leave the Weekly digest list."),
-    ).toBeNull();
+      details.getAllByText("They leave the Weekly digest list."),
+    ).toHaveLength(1);
+    await expect(
+      details.getByText("They leave the Weekly digest list."),
+    ).toBeVisible();
+    await expectRoleButtonsInSight([
+      details.getByRole("button", { name: "Cancel" }),
+      details.getByRole("button", { name: "Make viewer" }),
+    ]);
     await context.userEvent.click(
       details.getByRole("button", { name: "See what changes" }),
     );
@@ -649,9 +682,32 @@ export const GiveRoleCappingSpaceRoles: Story = {
       details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
     await expect(
-      details.getByText("They leave the Weekly digest list."),
-    ).toBeVisible();
+      details.getAllByText("They leave the Weekly digest list."),
+    ).toHaveLength(1);
   },
+};
+
+export const GiveRoleWithThreeServerLines: Story = {
+  name: "Give a role with three server lines",
+  args: { state: "host-role-three-lines", addressedUsername: "priya" },
+  play: async (context) => {
+    const details = await openReaderPreview(context);
+    for (const line of threeServerLines) {
+      await expect(details.getAllByText(line)).toHaveLength(1);
+      await expect(details.getByText(line)).toBeVisible();
+    }
+    await expectRoleButtonsInSight([
+      details.getByRole("button", { name: "Cancel" }),
+      details.getByRole("button", { name: "Make viewer" }),
+    ]);
+  },
+};
+
+export const GiveRoleWithThreeServerLinesOnAPhone: Story = {
+  ...GiveRoleWithThreeServerLines,
+  name: "Give a role with three server lines on a phone",
+  args: { ...GiveRoleWithThreeServerLines.args, phone: true },
+  globals: phone,
 };
 
 async function openLiftPreview({
@@ -741,8 +797,11 @@ export const GiveRoleWithOnlyPrivateSpaces: Story = {
   play: async (context) => {
     const details = await openReaderPreview(context);
     await expect(
-      details.queryByText("They leave the Weekly digest list."),
-    ).toBeNull();
+      details.getAllByText("They leave the Weekly digest list."),
+    ).toHaveLength(1);
+    await expect(
+      details.getByText("They leave the Weekly digest list."),
+    ).toBeVisible();
     await context.userEvent.click(
       details.getByRole("button", { name: "See what changes" }),
     );
@@ -752,8 +811,8 @@ export const GiveRoleWithOnlyPrivateSpaces: Story = {
       ).toBeVisible(),
     );
     await expect(
-      details.getByText("They leave the Weekly digest list."),
-    ).toBeVisible();
+      details.getAllByText("They leave the Weekly digest list."),
+    ).toHaveLength(1);
     await expect(details.queryByText(/^G-\d+$/u)).toBeNull();
     await expect(details.queryByText("Crew launch")).toBeNull();
   },
