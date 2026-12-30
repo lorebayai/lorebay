@@ -313,12 +313,10 @@ async fn run_existing(
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
-        GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
-        GoalCommand::Plan(options) => plan(store, options).await,
-        GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
-        GoalCommand::Release { target, reason } => {
-            pursuit_write(store, &target, "release", Some(&json!({"reason": reason}))).await
+        GoalCommand::Join(_) | GoalCommand::Pursue(_) | GoalCommand::Release { .. } => {
+            pursuit_command(command, store).await
         }
+        GoalCommand::Plan(options) => plan(store, options).await,
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::Spend(options) => spend(store, options).await,
@@ -334,6 +332,17 @@ async fn run_existing(
             space,
             version,
         } => show(store, space.as_deref(), &goal, version).await,
+    }
+}
+
+async fn pursuit_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
+        GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
+        GoalCommand::Release { target, reason } => {
+            pursuit_write(store, &target, "release", Some(&json!({"reason": reason}))).await
+        }
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
@@ -487,7 +496,13 @@ async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Res
     let (space, goal) = goal_named(store, &options.target_goal).await?;
     let mut request = change_body(&options)?;
     let mut checks = changed_checks(matches)?;
-    bind_people(&space, &mut People::builder().build(), &mut checks).await?;
+    bind_people(
+        &space,
+        &mut People::builder().build(),
+        &mut checks,
+        "decider",
+    )
+    .await?;
     request["checks"] = json!(checks);
     let http = Http::new()?;
     let body = if let Some(version) = options.version {
@@ -1512,14 +1527,9 @@ async fn set_goal_input(
     let space = Space::required(store, options.space.as_deref(), GOAL_GROUP).await?;
     let mut people = People::builder().build();
     let mut checks = checks(matches)?;
-    bind_people(&space, &mut people, &mut checks).await?;
+    bind_people(&space, &mut people, &mut checks, "decider").await?;
     let mut gates = gates(matches)?;
-    for gate in &mut gates {
-        let person = people
-            .resolve(&space, gate["person"].as_str().unwrap_or_default())
-            .await?;
-        gate["person"] = json!(person);
-    }
+    bind_people(&space, &mut people, &mut gates, "person").await?;
     let generated_title = options.title.is_none();
     let title = options
         .title
@@ -1566,10 +1576,15 @@ async fn set_goal_input(
     ))
 }
 
-async fn bind_people(space: &Space, people: &mut People, checks: &mut [Value]) -> Result<()> {
-    for check in checks {
-        if let Some(text) = check["decider"].as_str() {
-            check["decider"] = json!(people.resolve(space, text).await?);
+async fn bind_people(
+    space: &Space,
+    people: &mut People,
+    items: &mut [Value],
+    field: &str,
+) -> Result<()> {
+    for item in items {
+        if let Some(text) = item[field].as_str() {
+            item[field] = json!(people.resolve(space, text).await?);
         }
     }
     Ok(())
@@ -2160,7 +2175,7 @@ async fn propose_change(
     let mut request = change_body(&change)?;
     let mut checks = changed_checks(matches)?;
     let mut people = People::builder().build();
-    bind_people(&space, &mut people, &mut checks).await?;
+    bind_people(&space, &mut people, &mut checks, "decider").await?;
     request["checks"] = json!(checks);
     request["rationale"] = json!(
         options
@@ -2174,13 +2189,7 @@ async fn propose_change(
     if gates.len() > 1 {
         return Err(usage("Propose one ask-first gate at a time."));
     }
-    for gate in &mut gates {
-        gate["person"] = json!(
-            people
-                .resolve(&space, gate["person"].as_str().unwrap_or_default())
-                .await?
-        );
-    }
+    bind_people(&space, &mut people, &mut gates, "person").await?;
     request["gates"] = json!(gates);
     mark_proposal(&mut request);
     for field in &options.inferred {
