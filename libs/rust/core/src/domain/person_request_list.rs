@@ -1725,6 +1725,56 @@ struct RequestProjection<'a> {
     viewer_joins: &'a HashSet<Uuid>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct OwnershipAsk<'a> {
+    pub offerer: &'a str,
+    pub goal_key: &'a str,
+    #[builder(default = None)]
+    pub title: Option<&'a str>,
+    #[builder(default = None)]
+    pub owner: Option<&'a str>,
+    #[builder(default = None)]
+    pub recipient: Option<&'a str>,
+    #[builder(default = false)]
+    pub withdrawn: bool,
+}
+
+pub(super) fn compose_ownership_ask(ask: OwnershipAsk<'_>) -> Message {
+    let withdrawn = ask.withdrawn || ask.recipient.is_none();
+    match (ask.title, ask.owner) {
+        (Some(title), Some(owner)) if !withdrawn => message!(
+            messages,
+            "goal-offer-words",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned()),
+            title = MessageValue::Text(title.to_owned()),
+            owner = MessageValue::Text(owner.to_owned()),
+            recipient = MessageValue::Text(ask.recipient.unwrap_or_default().to_owned())
+        ),
+        (Some(title), Some(owner)) => message!(
+            messages,
+            "goal-offer-withdrawn-words",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned()),
+            title = MessageValue::Text(title.to_owned()),
+            owner = MessageValue::Text(owner.to_owned())
+        ),
+        _ if !withdrawn => message!(
+            messages,
+            "goal-offer-words-hidden",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned())
+        ),
+        _ => message!(
+            messages,
+            "goal-offer-withdrawn-words-hidden",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned())
+        ),
+    }
+}
+
 impl RequestProjection<'_> {
     fn effective_reason(
         &self,
@@ -3108,46 +3158,6 @@ impl RequestProjection<'_> {
         Ok(())
     }
 
-    fn visible_ownership_ask(
-        &self,
-        row: &space_person_request::Model,
-        goal: &space_goal::Model,
-        (offerer, key, recipient): (String, String, Option<Uuid>),
-    ) -> Result<lorebay_messages::Message, PersonRequestError> {
-        let previous = row
-            .values
-            .as_ref()
-            .and_then(|v| v["previous_owner"].as_str());
-        let owner = if row.status == "resolved"
-            && row.resolution_decision.as_deref() == Some("accept_goal")
-        {
-            previous.and_then(stored_id).unwrap_or(goal.owner_person_id)
-        } else {
-            goal.owner_person_id
-        };
-        let owner = person_name(self.names, owner)?;
-        Ok(if let Some(recipient) = recipient {
-            message!(
-                messages,
-                "goal-offer-words",
-                offerer = MessageValue::Text(offerer),
-                goal = MessageValue::Text(key),
-                title = MessageValue::Text(goal.title.clone()),
-                owner = MessageValue::Text(owner),
-                recipient = MessageValue::Text(person_name(self.names, recipient)?)
-            )
-        } else {
-            message!(
-                messages,
-                "goal-offer-withdrawn-words",
-                offerer = MessageValue::Text(offerer),
-                goal = MessageValue::Text(key),
-                title = MessageValue::Text(goal.title.clone()),
-                owner = MessageValue::Text(owner)
-            )
-        })
-    }
-
     fn ownership_words(
         &self,
         row: &space_person_request::Model,
@@ -3156,26 +3166,40 @@ impl RequestProjection<'_> {
         let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
         let offerer = person_name(self.names, row.requested_by)?;
         let key = format_key(KeyKind::Goal, goal.number);
-        let recipient = row.waits_on.or(row.decided_by);
-        let ask = if !readable_goals.contains(&goal.id) {
-            if recipient.is_some() {
-                message!(
-                    messages,
-                    "goal-offer-words-hidden",
-                    offerer = MessageValue::Text(offerer),
-                    goal = MessageValue::Text(key.clone())
-                )
+        let recipient = row
+            .waits_on
+            .or(row.decided_by)
+            .map(|id| person_name(self.names, id))
+            .transpose()?;
+        let (title, owner) = if readable_goals.contains(&goal.id) {
+            let previous = row
+                .values
+                .as_ref()
+                .and_then(|v| v["previous_owner"].as_str());
+            let owner_id = if row.status == "resolved"
+                && row.resolution_decision.as_deref() == Some("accept_goal")
+            {
+                previous.and_then(stored_id).unwrap_or(goal.owner_person_id)
             } else {
-                message!(
-                    messages,
-                    "goal-offer-withdrawn-words-hidden",
-                    offerer = MessageValue::Text(offerer),
-                    goal = MessageValue::Text(key.clone())
-                )
-            }
+                goal.owner_person_id
+            };
+            (
+                Some(goal.title.as_str()),
+                Some(person_name(self.names, owner_id)?),
+            )
         } else {
-            self.visible_ownership_ask(row, goal, (offerer, key.clone(), recipient))?
+            (None, None)
         };
+        let ask = compose_ownership_ask(
+            OwnershipAsk::builder()
+                .offerer(offerer.as_str())
+                .goal_key(key.as_str())
+                .title(title)
+                .owner(owner.as_deref())
+                .recipient(recipient.as_deref())
+                .withdrawn(row.status == "withdrawn")
+                .build(),
+        );
         Ok(RequestWords::Ownership {
             goal: super::goals::GoalRequest { id: goal.id, key },
             ask: ask.english(),
