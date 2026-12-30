@@ -239,20 +239,43 @@ async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
     assert_success(&goal_command(&server, &space, "gate", &["--remove", "1"]).await);
     assert_goal_current(&server, &space, 4, "active").await;
     assert_drop_confirmation(&server, &space).await;
+    assert_drop_and_reopen_goal(&server, &space).await;
+}
+
+async fn assert_drop_and_reopen_goal(server: &Server, space: &str) {
+    assert_json_error(
+        &goal_command(
+            server,
+            space,
+            "drop",
+            &[
+                "--reason",
+                "Partner pulled out",
+                "--revision",
+                "1",
+                "--yes",
+                "--json",
+            ],
+        )
+        .await,
+        1,
+        "goal.version_changed",
+    );
+    assert_goal_current(server, space, 4, "active").await;
     let dropped = goal_command(
-        &server,
-        &space,
+        server,
+        space,
         "drop",
         &["--reason", "Partner pulled out", "--yes"],
     )
     .await;
     assert_success(&dropped);
     assert!(String::from_utf8_lossy(&dropped.stdout).contains("Dropped: 'Partner pulled out'"));
-    assert_goal_current(&server, &space, 4, "dropped").await;
-    let reopened = goal_command(&server, &space, "reopen", &[]).await;
+    assert_goal_current(server, space, 4, "dropped").await;
+    let reopened = goal_command(server, space, "reopen", &[]).await;
     assert_success(&reopened);
     assert!(String::from_utf8_lossy(&reopened.stdout).contains(" · Active · "));
-    assert_goal_current(&server, &space, 5, "active").await;
+    assert_goal_current(server, space, 5, "active").await;
 }
 
 #[tokio::test]
@@ -264,6 +287,18 @@ async fn goal_confirm_and_not_yet_from_the_terminal() {
     let refused = goal_command(&server, &space, "confirm", &[]).await;
     assert_eq!(refused.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&refused.stdout).contains("C-1 · Ready · "));
+    assert_eq!(pass_and_read_request(&server, &space).await, first);
+    assert_json_error(
+        &goal_command(
+            &server,
+            &space,
+            "not-yet",
+            &["--reason", "No EU page", "--revision", "1", "--json"],
+        )
+        .await,
+        1,
+        "goal.version_changed",
+    );
     assert_eq!(pass_and_read_request(&server, &space).await, first);
     let answered = goal_command(&server, &space, "not-yet", &["--reason", "No EU page"]).await;
     assert_success(&answered);
@@ -382,6 +417,7 @@ async fn goal_release_takes_an_agent_off_from_the_terminal() {
     let shown = goal_command(&server, &space, "show", &[]).await;
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(text.contains(" · verifying G-1 since "), "{text}");
+    assert!(!text.contains(") · verifying G-1 since "), "{text}");
     assert!(
         !text.contains(&format!(" for {} · verifying G-1 since ", server.username)),
         "{text}"
@@ -397,10 +433,20 @@ async fn goal_check_records_findings_from_the_terminal() {
             .run(&[&member[..], &["--space", &space]].concat())
             .await,
     );
-    let target = ["--target", "Load time at most 120 ms from 180 ms"];
+    let target = ["--target", "Load time [p95] at most 120 ms from 180 ms"];
     let judgment = ["--check", "Reads right", "--decided-by", SECOND_USERNAME];
     let checks = [&target[..], &judgment[..], &["--check", "Legal agrees"]].concat();
-    assert_success(&set(&server, &space, &checks).await);
+    let recorded = set(&server, &space, &checks).await;
+    assert_success(&recorded);
+    let receipt = String::from_utf8_lossy(&recorded.stdout);
+    assert!(
+        receipt.contains(r"C-1 · Load time \[p95\] at most 120 ms · "),
+        "{receipt}"
+    );
+    assert!(
+        receipt.contains("  Target: Load time [p95]: 180"),
+        "{receipt}"
+    );
     let me = &server.username;
     for (check, flags, start) in [
         ("C-3", vec!["--pass"], format!("C-3 · {me} checked this · ")),
@@ -425,6 +471,10 @@ async fn goal_check_records_findings_from_the_terminal() {
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(text.starts_with(&start), "{text}");
     }
+    assert_findings_refused(&server, &space).await;
+}
+
+async fn assert_findings_refused(server: &Server, space: &str) {
     for (check, flags, exit, code) in [
         ("C-1", vec!["--reading", "2 s"], 1, "goal.unit_mismatch"),
         (
@@ -436,11 +486,7 @@ async fn goal_check_records_findings_from_the_terminal() {
         ("C-1", vec!["--pass"], 2, "validation.failed"),
     ] {
         let flags = [flags, vec!["--json"]].concat();
-        assert_json_error(
-            &check_goal(&server, &space, check, &flags).await,
-            exit,
-            code,
-        );
+        assert_json_error(&check_goal(server, space, check, &flags).await, exit, code);
     }
 }
 
@@ -787,7 +833,9 @@ async fn goal_proposal_waits_for_request_approval_before_pursuit() {
     assert_eq!(goal["state"], "proposed");
     let shown = run_shell(&server, &env, &["goal", "show", "G-1"]).await;
     assert_success(&shown);
-    assert!(String::from_utf8_lossy(&shown.stdout).contains("inferred"));
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("inferred"));
+    assert_eq!(text.matches("Proposed by").count(), 1, "{text}");
     assert_json_error(
         &run_shell(&server, &env, &["goal", "pursue", "G-1", "--json"]).await,
         1,

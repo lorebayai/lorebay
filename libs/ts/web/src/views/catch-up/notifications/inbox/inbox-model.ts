@@ -343,6 +343,7 @@ export const verbMessageKeys = {
   Answered: "web.catchUp.inbox.verbAnswered",
   Approved: "web.catchUp.inbox.verbApproved",
   Declined: "web.catchUp.inbox.verbDeclined",
+  Dropped: "web.catchUp.inbox.verbDropped",
   Accepted: "web.catchUp.inbox.verbAccepted",
   "Changes requested": "web.catchUp.inbox.verbChangesRequested",
   Dismissed: "web.catchUp.inbox.verbDismissed",

@@ -222,6 +222,23 @@ pub(crate) fn display_time(value: &Value) -> String {
     }
 }
 
+pub(crate) fn display_day(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(raw) => DateTime::parse_from_rfc3339(raw).map_or_else(
+            |_| raw.clone(),
+            |time| {
+                if is_agent_clocks() {
+                    time.with_timezone(&Utc).format("%b %-d").to_string()
+                } else {
+                    time.with_timezone(&Local).format("%b %-d").to_string()
+                }
+            },
+        ),
+        value => value.to_string(),
+    }
+}
+
 const API_ROOT: &str = "http://localhost/v1/";
 
 pub(crate) fn next_page(command: &str, cursor: &str) -> String {

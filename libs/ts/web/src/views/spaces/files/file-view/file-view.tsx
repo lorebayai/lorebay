@@ -179,6 +179,8 @@ export interface FileViewProps extends SceneNavigation {
     reported: boolean,
     subject: FileActionSubject,
   ) => FileActionResult | Promise<FileActionResult>;
+  reportRead?: number;
+  onCheckReportLink?: () => void;
   onPreviewReady?: (file: FileViewRecord) => void;
 }
 
@@ -804,6 +806,8 @@ function FileRecordView({
   onAction,
   pinFor,
   onReportLink,
+  reportRead,
+  onCheckReportLink,
   onPreviewReady,
 }: Omit<FileViewProps, "dialog"> & {
   webBase: string;
@@ -1119,6 +1123,8 @@ function FileRecordView({
         offline={offline}
         mayReport={mayReportLink && !offline && !blockedReason}
         onReport={onReportLink}
+        reportRead={reportRead}
+        onCheckReport={onCheckReportLink}
         onNavigate={onNavigate}
         onRetry={onRetry}
       />
