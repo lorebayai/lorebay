@@ -853,14 +853,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/requests/{request}/decline",
             post(decline_namespace::<S>),
         )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off",
-            post(hand_off::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/requests/{request}/hand-off",
-            post(hand_off_namespace::<S>),
-        )
+        .merge(hand_off_routes::<S>())
 }
 
 #[derive(Clone, Debug)]
@@ -1009,6 +1002,18 @@ impl Action {
         };
         Ok(decided_action(decided))
     }
+}
+
+fn hand_off_routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off",
+            post(hand_off::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/requests/{request}/hand-off",
+            post(hand_off_namespace::<S>),
+        )
 }
 
 fn request_target<'a>(space: Option<&'a str>, request: &'a str) -> PersonRequestTarget<'a> {
