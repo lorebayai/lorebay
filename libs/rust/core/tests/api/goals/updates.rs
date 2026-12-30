@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
@@ -29,6 +29,10 @@ pub(super) async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<Step
     let clock = clock();
     let state = f.state_with(Gates {
         clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskSettings {
+            goal_silent_after: Duration::from_secs(30 * 24 * 3600),
+            ..Default::default()
+        }),
         ..Gates::default()
     });
     let mut goal = input();
@@ -274,20 +278,15 @@ async fn missed_update_sets_health_and_records_one_history_entry() {
     .await;
 }
 
-struct Berlin;
-impl PersonTimeZones for Berlin {
+struct Zone(&'static str);
+impl PersonTimeZones for Zone {
     fn time_zones<'a>(
         &'a self,
         _: &'a DatabaseTransaction,
         _: Uuid,
         people: &'a [Uuid],
     ) -> BoxFuture<'a, anyhow::Result<HashMap<Uuid, String>>> {
-        Box::pin(async move {
-            Ok(people
-                .iter()
-                .map(|&id| (id, "Europe/Berlin".into()))
-                .collect())
-        })
+        Box::pin(async move { Ok(people.iter().map(|&id| (id, self.0.into())).collect()) })
     }
 }
 
@@ -295,18 +294,27 @@ impl PersonTimeZones for Berlin {
 async fn goal_periods_preserve_monthly_due_day_and_cross_clock_changes() {
     databases(async |f| {
         f.space().await;
-        for (number, at_time, cadence, expected) in [
+        for (number, at_time, cadence, expected, zone) in [
             (
                 1,
                 "2027-01-31T12:00:00Z",
                 "monthly",
                 "2027-02-28T22:59:59.999Z",
+                "Europe/Berlin",
             ),
             (
                 2,
                 "2027-03-21T12:00:00Z",
                 "weekly",
                 "2027-03-28T21:59:59.999Z",
+                "Europe/Berlin",
+            ),
+            (
+                3,
+                "2026-12-01T12:00:00Z",
+                "daily",
+                "2026-12-03T04:59:59.999Z",
+                "America/New_York",
             ),
         ] {
             let clock = Arc::new(StepClock::at(SystemTime::from(
@@ -314,7 +322,7 @@ async fn goal_periods_preserve_monthly_due_day_and_cross_clock_changes() {
             )));
             let state = f.state_with(Gates {
                 clock: Some(clock.clone()),
-                person_time_zones: Some(Arc::new(Berlin)),
+                person_time_zones: Some(Arc::new(Zone(zone))),
                 ..Gates::default()
             });
             let mut goal = input();
@@ -327,6 +335,9 @@ async fn goal_periods_preserve_monthly_due_day_and_cross_clock_changes() {
             pursue(&state, &f.agent, &key).await.unwrap();
             let goal = read(&state, &f.person, &key).await;
             assert_eq!(goal.next_update_due.unwrap().wire_value(), expected);
+            if number == 3 {
+                assert_eq!(goal.health.reason, "New · first update due Dec 2");
+            }
             if number == 1 {
                 next_month(f, &state, &clock, &key).await;
             }

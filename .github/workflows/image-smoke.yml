@@ -75,3 +75,11 @@ jobs:
       - name: Run Deploy Suite
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: moon run tests/deploy:deploy
+      - name: Upload Deploy Results
+        if: failure() && matrix.target == 'x86_64-unknown-linux-musl'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: deploy-results
+          path: target/deploy-results/
+          retention-days: 7
+          if-no-files-found: ignore

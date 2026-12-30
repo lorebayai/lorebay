@@ -78,6 +78,7 @@ pub(crate) const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("agent_registry"), true),
     (Surface("connector"), true),
     (Surface("space_pages"), true),
+    (Surface("board"), true),
     (Surface("files_page"), true),
     (FILE_SEARCH_SURFACE, false),
     (Surface("space_settings"), true),

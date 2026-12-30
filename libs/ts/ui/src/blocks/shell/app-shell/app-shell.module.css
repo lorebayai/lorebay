@@ -494,6 +494,10 @@ a:is(.area, .tab, .section) {
     display: none;
   }
 
+  .frame[data-phone-page="full"]:has([data-phone-no-dock]) .dock {
+    display: none;
+  }
+
   .dock {
     display: block;
   }
