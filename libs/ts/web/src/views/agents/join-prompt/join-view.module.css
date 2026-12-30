@@ -58,12 +58,13 @@
 
 .prompt {
   margin: 0;
-  padding: var(--space-sm) var(--space-md);
+  padding: var(--space-md);
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--color-surface-sunken);
   font: var(--type-label-button-touch);
   font-weight: 400;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
@@ -122,7 +123,9 @@
   flex: none;
   background: var(--color-surface-raised);
   inline-size: auto;
-  min-inline-size: 0;
+  min-inline-size: 86px;
+  min-block-size: 36px;
+  font: var(--type-label-md);
 }
 
 .copyBoxButton[data-copy-state="idle"] [data-label]:not([data-label="idle"]),
@@ -375,8 +378,8 @@
   grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-sm);
-  min-block-size: var(--space-target-touch);
-  padding-block: var(--space-3xs);
+  min-block-size: 40px;
+  padding-block: 0;
 }
 
 .rowField + .rowField {
@@ -441,7 +444,7 @@
 .joinedCard.joinedCard {
   display: grid;
   gap: var(--space-md);
-  padding: var(--space-lg);
+  padding: 0;
   min-inline-size: 0;
 }
 
@@ -454,14 +457,46 @@
 
 .joinedTitle {
   margin: 0;
-  font: var(--type-headline-md);
+  font: var(--type-link-card-title-typography);
   font-family: var(--font-instrument-sans);
   overflow-wrap: anywhere;
 }
 
 .joinedPlugin {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  padding-block-start: var(--space-md);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding-block: var(--space-md);
+}
+
+.joinedPlugin button[data-size="sm"] {
+  justify-content: flex-start;
+  inline-size: fit-content;
+  font: var(--type-label-button-touch);
+  font-weight: 400;
+}
+
+.joinedPlugin .pluginMeta .hint {
+  font: var(--type-body-md);
+}
+
+.joinedPlugin .pluginRowActions button[data-copy-state] {
+  min-block-size: 36px;
+  font: var(--type-label-md);
+}
+
+.joinedPlugin [data-slot="collapsible-trigger"][data-variant="detail"] {
+  justify-content: flex-start;
+  inline-size: fit-content;
+}
+
+.joinedPlugin [data-slot="collapsible-trigger"][data-variant="detail"] > span {
+  flex: 0 0 auto;
+}
+
+@container (width <= 640px) {
+  .joinedPlugin button[data-copy-state] {
+    inline-size: 100%;
+  }
 }
 
 .srOnly {

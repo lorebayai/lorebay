@@ -470,7 +470,8 @@ function PluginSuggestion({
             text={request}
             label={t("web.connectAi.join.copyRequest")}
             variant="secondary"
-            size={phone ? "touch" : "sm"}
+            size={phone ? "touch" : "md"}
+            hideIcon={!phone}
             disabled={offline}
           />
           {notNow}

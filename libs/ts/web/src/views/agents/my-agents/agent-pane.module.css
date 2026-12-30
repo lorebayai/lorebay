@@ -15,7 +15,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-xs);
-  padding: var(--space-lg) var(--space-lg) 0;
+  padding: 18px var(--space-lg) 0;
 }
 
 .title {
@@ -23,9 +23,18 @@
   min-inline-size: 0;
   margin: 0;
   padding: 0;
-  font: var(--type-headline-md);
+  font: var(--type-link-card-title-typography);
   font-family: var(--font-instrument-sans);
   overflow-wrap: anywhere;
+}
+
+.srOnly {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .identity {
@@ -91,6 +100,11 @@
   align-items: center;
   padding: var(--space-xs) max(20px, env(safe-area-inset-right)) 0
     max(20px, env(safe-area-inset-left));
+}
+
+.phonePane.phonePane[data-presentation="sheet"] .title {
+  font: var(--type-headline-md);
+  font-family: var(--font-instrument-sans);
 }
 
 .phonePane.phonePane[data-presentation="sheet"] .phoneBody {
