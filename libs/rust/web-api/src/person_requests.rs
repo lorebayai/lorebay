@@ -1946,6 +1946,15 @@ async fn approve_all<S: WebApiState>(
         Ok::<_, ProposalApproveExit>((result, outcome))
     })
     .await;
+    finish_approve_all(&state, &caller, &space, written).await
+}
+
+async fn finish_approve_all<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    space: &str,
+    written: Result<Written<lorebay_core::KnowledgeBatchApproval>, ProposalApproveExit>,
+) -> Result<Response, ApiProblem> {
     let written = match written {
         Ok(written) => written,
         Err(ProposalApproveExit::NeedsClick(wait)) => {
@@ -1963,18 +1972,13 @@ async fn approve_all<S: WebApiState>(
         Written::Repeated(outcome) => {
             authorize_repeat(
                 state.library(),
-                &caller,
+                caller,
                 WriteOperation::ApprovePersonRequest,
-                CallTarget::Space(&space),
+                CallTarget::Space(space),
             )
             .await?;
-            read_knowledge_batch_approval_run(
-                state.library(),
-                &caller,
-                &space,
-                outcome.result_ids[0],
-            )
-            .await?
+            read_knowledge_batch_approval_run(state.library(), caller, space, outcome.result_ids[0])
+                .await?
         }
     };
     let response = ApproveKnowledgeBatchResponse::try_from(result)?;

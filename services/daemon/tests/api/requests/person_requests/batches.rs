@@ -1410,36 +1410,18 @@ async fn approve_all_replay_keeps_path_taken_left_out_message() {
 #[tokio::test]
 async fn approve_all_requires_browser_click_after_not_me() {
     let (server, sam, juno, harbor, task) = setup_team().await;
-    let pending = submit(
-        &server,
-        &harbor,
-        with_task(
-            json!({
-                "action": "create",
-                "path": "Reopened guide",
-                "summary": "Summary",
-                "content": "Content",
-                "rationale": "Improve the guide"
-            }),
-            &task,
-        ),
-    )
-    .await;
+    let mut proposal_body = proposed("Reopened guide");
+    proposal_body["rationale"] = json!("Improve the guide");
+    let pending = submit(&server, &harbor, with_task(proposal_body, &task)).await;
     let req_id = pending["id"].as_str().unwrap();
     let req_key = pending["key"].as_str().unwrap();
-    let proposal = &pending["proposals"][0];
-    let p_id = proposal["id"].as_str().unwrap();
+    let p_id = pending["proposals"][0]["id"].as_str().unwrap();
 
-    call(
+    decline_by_agent(
         &server,
         &juno,
-        "decline_knowledge",
-        json!({
-            "space_id": server.space_id(),
-            "proposal_id": p_id,
-            "hash": proposal["hash"],
-            "quote": "Please decline this proposal."
-        }),
+        &pending["proposals"][0],
+        "Decline proposal.",
     )
     .await;
     let declined = read(&server, &sam, req_key).await;
@@ -1480,18 +1462,7 @@ async fn approve_all_requires_browser_click_after_not_me() {
     assert_eq!(read(&server, &sam, req_key).await["status"], "pending");
 
     let sam_web = create_password_session_ok(&server, DEVICE_A).await;
-    let approved = body(
-        web_post_with(
-            &server,
-            &sam_web,
-            &approve_proposal_path(p_id),
-            ("127.0.0.1", None, None),
-            json!({"all": true}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
+    let approved = web_approve_all(&server, &sam_web, p_id).await;
     assert_eq!(approved["approved"], json!([p_id]));
     assert_eq!(approved["request"]["status"], "resolved");
     server.stop().await;
@@ -1501,40 +1472,20 @@ async fn approve_all_requires_browser_click_after_not_me() {
 async fn approve_all_reopens_declined_delete_under_due_not_me_hold() {
     let (server, sam, juno, harbor, task) = setup_team().await;
     let target = seed(&server, &sam, "Retire guide").await;
-    let pending = submit(
-        &server,
-        &harbor,
-        with_task(
-            json!({
-                "action": "delete",
-                "target_key": target["key"],
-                "version": 1,
-                "rationale": "Remove obsolete guide"
-            }),
-            &task,
-        ),
-    )
-    .await;
+    let delete_proposal = json!({
+        "action": "delete",
+        "target_key": target["key"],
+        "version": 1,
+        "rationale": "Remove obsolete guide"
+    });
+    let pending = submit(&server, &harbor, with_task(delete_proposal, &task)).await;
     let req_id = pending["id"].as_str().unwrap();
     let req_key = pending["key"].as_str().unwrap();
-    let proposal = &pending["proposals"][0];
-    let p_id = proposal["id"].as_str().unwrap();
+    let p_id = pending["proposals"][0]["id"].as_str().unwrap();
 
     let sam_web = create_password_session_ok(&server, DEVICE_A).await;
     web_page(&server, &sam_web, &by_key(req_key), &[]).await;
-
-    call(
-        &server,
-        &juno,
-        "decline_knowledge",
-        json!({
-            "space_id": server.space_id(),
-            "proposal_id": p_id,
-            "hash": proposal["hash"],
-            "quote": "Keep this guide for now."
-        }),
-    )
-    .await;
+    decline_by_agent(&server, &juno, &pending["proposals"][0], "Keep guide.").await;
     let declined = web_page(&server, &sam_web, &by_key(req_key), &[]).await;
     let decision = declined["resolution"]["not_me"]["decision"].clone();
     body(
@@ -1551,18 +1502,7 @@ async fn approve_all_reopens_declined_delete_under_due_not_me_hold() {
     .await;
     backdate_request_hold(&server, req_id).await;
 
-    let approved = body(
-        web_post_with(
-            &server,
-            &sam_web,
-            &approve_proposal_path(p_id),
-            ("127.0.0.1", None, None),
-            json!({"all": true}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
+    let approved = web_approve_all(&server, &sam_web, p_id).await;
     assert_eq!(approved["approved"], json!([p_id]));
     assert_eq!(approved["request"]["status"], "resolved");
     assert_eq!(
@@ -1570,6 +1510,36 @@ async fn approve_all_reopens_declined_delete_under_due_not_me_hold() {
         "removed"
     );
     server.stop().await;
+}
+
+async fn decline_by_agent(server: &Server, agent: &Value, proposal: &Value, quote: &str) {
+    call(
+        server,
+        agent,
+        "decline_knowledge",
+        json!({
+            "space_id": server.space_id(),
+            "proposal_id": proposal["id"],
+            "hash": proposal["hash"],
+            "quote": quote
+        }),
+    )
+    .await;
+}
+
+async fn web_approve_all(server: &Server, web: &Value, proposal_id: &str) -> Value {
+    body(
+        web_post_with(
+            server,
+            web,
+            &approve_proposal_path(proposal_id),
+            ("127.0.0.1", None, None),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await
 }
 
 async fn backdate_request_hold(server: &Server, request_id: &str) {
