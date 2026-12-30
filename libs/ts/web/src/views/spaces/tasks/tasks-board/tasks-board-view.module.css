@@ -148,7 +148,6 @@
 .phoneBoard {
   display: grid;
   gap: var(--space-md);
-  padding-inline: var(--space-gutter-phone);
   min-inline-size: 0;
 }
 

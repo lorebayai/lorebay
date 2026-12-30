@@ -314,10 +314,13 @@
 
 .sheetRow[data-phone] .rowTitle {
   flex: 1 1 auto;
+  min-inline-size: 0;
 }
 
 .sheetRow[data-phone] .rowReason {
-  max-inline-size: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 55%;
 }
 
 .rowTitle {
@@ -346,7 +349,7 @@
 
 .rowFact {
   flex: 0 0 auto;
-  max-inline-size: 18ch;
+  max-inline-size: min(18ch, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

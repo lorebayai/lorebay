@@ -37,7 +37,8 @@ export type GroupedListGroup = {
   /** Sheet variant: sunken 36px group band or flat closed disclosure line. */
   band?: "header" | "closed";
   /** Explicit task count separate from trailing control nodes in `footer`. */
-  count?: number;
+  /** Pass `null` to omit the count on a closed disclosure row (e.g. past-7-day unopened items). */
+  count?: number | null;
   /** Rendered after the rows without being counted as a row or folded behind overflow. */
   footer?: ReactNode;
   /** Keeps the group mounted when zero loaded rows match but a continuation/retry footer exists. */
@@ -253,11 +254,13 @@ function SheetGroup({
   if (rows.length === 0 && !showWhenEmpty && !footer) return null;
 
   const displayedCount =
-    count !== undefined
-      ? number(count, { useGrouping: false })
-      : band === "closed"
-        ? number(rows.length, { useGrouping: false })
-        : undefined;
+    count === null
+      ? undefined
+      : count !== undefined
+        ? number(count, { useGrouping: false })
+        : band === "closed"
+          ? number(rows.length, { useGrouping: false })
+          : undefined;
 
   if (!collapsible) {
     return (

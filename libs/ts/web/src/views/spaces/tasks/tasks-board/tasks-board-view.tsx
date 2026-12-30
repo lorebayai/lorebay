@@ -489,6 +489,11 @@ export function TasksBoardView(props: TasksBoardViewProps) {
       if (b[0] === "unfiled") return -1;
       return format.compare(a[1].label, b[1].label);
     });
+    const activeFooters = (
+      ["waiting_on_you", "needs_a_look", "working", "planned"] as const
+    )
+      .map((key) => ({ key, node: groupFooter?.[key] }))
+      .filter((entry) => entry.node !== undefined);
     return (
       <div className={css.boardWrap} data-board="desktop">
         <div
@@ -519,6 +524,9 @@ export function TasksBoardView(props: TasksBoardViewProps) {
             );
           })}
         </div>
+        {activeFooters.map(({ key, node }) => (
+          <div key={key}>{node}</div>
+        ))}
         {doneSection}
       </div>
     );

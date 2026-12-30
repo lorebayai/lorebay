@@ -296,8 +296,14 @@ export function TasksClient({
   const address: TasksListAddress = {
     ...listAddress({
       ...optimistic,
-      person: chosen?.value ?? optimistic.person,
-      goal: chosenGoal?.value ?? optimistic.goal,
+      person:
+        optimistic.person === query.person
+          ? (chosen?.value ?? optimistic.person)
+          : optimistic.person,
+      goal:
+        optimistic.goal === query.goal
+          ? (chosenGoal?.value ?? optimistic.goal)
+          : optimistic.goal,
     }),
     query: searchDraft.value,
   };
@@ -328,7 +334,10 @@ export function TasksClient({
     });
   }
 
-  function onAddress(next: TasksListAddress) {
+  function onAddress(
+    next: TasksListAddress,
+    options?: { clearUrlView?: boolean },
+  ) {
     const draft =
       next.query === searchDraft.value
         ? next.query
@@ -340,12 +349,7 @@ export function TasksClient({
     }
     const keyword = keywordCharacter.test(draft) ? draft : "";
     const target = queryFromAddress({ ...next, query: keyword });
-    pushQuery(target);
-  }
-
-  function onClearUrlView() {
-    if (!urlViewOverride) return;
-    pushQuery(optimistic, { clearUrlView: true });
+    pushQuery(target, options);
   }
 
   async function onMoreDisplay(group: TaskDisplayGroup) {
@@ -554,7 +558,6 @@ export function TasksClient({
       )}
       address={address}
       onAddress={onAddress}
-      onClearUrlView={onClearUrlView}
       onOpen={onOpen}
       onRetry={refresh}
     />

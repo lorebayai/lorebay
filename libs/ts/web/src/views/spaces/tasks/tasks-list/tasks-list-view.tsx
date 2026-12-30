@@ -147,8 +147,10 @@ interface TasksListCommonProps extends SceneNavigation {
   renderRecordFooter?: (task: Task) => ReactNode;
   renderRecordActions?: (task: Task) => ReactNode;
   renderRowControls?: (task: Task) => ReactNode;
-  onAddress: (address: TasksListAddress) => void;
-  onClearUrlView?: () => void;
+  onAddress: (
+    address: TasksListAddress,
+    options?: { clearUrlView?: boolean },
+  ) => void;
   onOpen?: (id: string) => void;
   onAcceptBatch?: (results: readonly TaskResultBinding[]) => void;
   onChanges?: () => void;
@@ -532,7 +534,6 @@ function ScopedTasksList(props: TasksListViewProps) {
     dataChanges,
     goal,
     onAddress,
-    onClearUrlView,
     onOpen,
     onChanges,
     onRetry,
@@ -763,15 +764,14 @@ function ScopedTasksList(props: TasksListViewProps) {
     displayGroupFilter && displayGroupFilter !== "planned"
       ? 0
       : (served?.displayCounts?.planned ?? byDisplay.planned.length);
-  const visibleDoneCount = hasPastDone ? undefined : totalDoneCount;
+  const visibleDoneCount: number | null = hasPastDone ? null : totalDoneCount;
   const showDoneGroup =
     (!displayGroupFilter || displayGroupFilter === "done") &&
     (showDoneSwitch ||
       hasUnopened ||
       explicitDoneFilter ||
       hasSearchQuery ||
-      onlyFinished ||
-      totalDoneCount > 0);
+      onlyFinished);
   const openDoneByDefault =
     hasUnopened ||
     Boolean(explicitDoneFilter) ||
@@ -855,9 +855,8 @@ function ScopedTasksList(props: TasksListViewProps) {
     value: effectiveGroup,
     onChange: (next: string) => {
       updateChoice({ group: next });
-      onClearUrlView?.();
       if (next === "status" || next === "goal" || next === "agent") {
-        onAddress({ ...address, groupBy: next });
+        onAddress({ ...address, groupBy: next }, { clearUrlView: true });
       }
     },
   };
@@ -883,9 +882,8 @@ function ScopedTasksList(props: TasksListViewProps) {
         value: effectiveView,
         onChange: (next: string) => {
           updateChoice({ view: next });
-          onClearUrlView?.();
           if (next === "list" || next === "board") {
-            onAddress({ ...address, mode: next });
+            onAddress({ ...address, mode: next }, { clearUrlView: true });
           }
         },
       }
@@ -893,8 +891,10 @@ function ScopedTasksList(props: TasksListViewProps) {
 
   const handleResetDisplay = () => {
     resetChoice();
-    onClearUrlView?.();
-    onAddress({ ...address, mode: "list", groupBy: "status" });
+    onAddress(
+      { ...address, mode: "list", groupBy: "status" },
+      { clearUrlView: true },
+    );
   };
 
   const handleNewTaskClick = () => {
@@ -1004,8 +1004,7 @@ function ScopedTasksList(props: TasksListViewProps) {
                 const next = effectiveView === "board" ? "list" : "board";
                 setPhoneMoreOpen(false);
                 updateChoice({ view: next });
-                onClearUrlView?.();
-                onAddress({ ...address, mode: next });
+                onAddress({ ...address, mode: next }, { clearUrlView: true });
               }}
             >
               {effectiveView === "board"
@@ -1269,7 +1268,7 @@ function ScopedTasksList(props: TasksListViewProps) {
             band: "header" | "closed";
             defaultOpen: boolean;
             collapsible: boolean;
-            count?: number;
+            count?: number | null;
             rows: ReactNode[];
             footer?: ReactNode;
             showWhenEmpty?: boolean;
@@ -1306,6 +1305,7 @@ function ScopedTasksList(props: TasksListViewProps) {
             }
           }
           if (showDoneGroup) {
+            const doneFooter = renderGroupFooter("done");
             groups.push({
               id: "done",
               title: displayGroupTitle(t, "done"),
@@ -1314,8 +1314,8 @@ function ScopedTasksList(props: TasksListViewProps) {
               collapsible: true,
               count: visibleDoneCount,
               rows: byDisplay.done.map(renderRow),
-              footer: renderGroupFooter("done"),
-              showWhenEmpty: true,
+              footer: doneFooter,
+              showWhenEmpty: Boolean(doneFooter),
             });
           }
           return groups;
@@ -1342,7 +1342,7 @@ function ScopedTasksList(props: TasksListViewProps) {
               count,
               rows: items.map(renderRow),
               footer,
-              showWhenEmpty: Boolean(footer) || key === "done",
+              showWhenEmpty: Boolean(footer),
             };
           });
 
@@ -1491,7 +1491,11 @@ function ScopedTasksList(props: TasksListViewProps) {
               showGoal={Boolean(choice.facts.goal)}
               showDone={showDoneGroup}
               displayCounts={scopedDisplayCounts}
-              hasFailed={served?.hasFailed}
+              hasFailed={
+                displayGroupFilter && displayGroupFilter !== "needs_a_look"
+                  ? false
+                  : served?.hasFailed
+              }
               served={Boolean(served)}
               currentReader={reader}
               currentReaderId={readerId}

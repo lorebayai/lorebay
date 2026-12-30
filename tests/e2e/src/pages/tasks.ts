@@ -83,14 +83,6 @@ export class TaskPage {
     await this.page.goto(address.href);
   }
 
-  panel(): Locator {
-    return this.page.getByRole("complementary");
-  }
-
-  reviewDock(scope: Locator = this.panel()): Locator {
-    return scope.locator("[data-review-open]").locator("..");
-  }
-
   async openTested(scope: Page | Locator = this.page): Promise<Locator> {
     const inline = scope
       .locator("[data-result-checks], [data-result-decision-bar]")

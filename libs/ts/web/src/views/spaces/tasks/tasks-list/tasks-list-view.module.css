@@ -55,7 +55,7 @@
   min-inline-size: 0;
 }
 
-.page[data-phone] .toolbar {
+.page[data-phone][data-view="list"] .toolbar {
   padding-inline: var(--space-gutter-phone);
 }
 
@@ -117,8 +117,17 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
+  max-inline-size: 100%;
   min-inline-size: 0;
+  overflow: hidden;
   color: var(--color-on-surface-muted);
+}
+
+.reasonLine > :first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reasonLine[data-tone="attention"] {
