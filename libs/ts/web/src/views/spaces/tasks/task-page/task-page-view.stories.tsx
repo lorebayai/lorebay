@@ -1509,12 +1509,10 @@ const takeBackStanding: NonNullable<Story["play"]> = async ({
     ? relayedVerdicts.acceptance
     : relayedVerdicts.returned;
   const row = history.getByRole("button", {
-    name: acceptance
-      ? /^Accepted · Version .* took it back/u
-      : /^Returned · Version .* took it back/u,
+    name: `${verdict.words} · Version ${String(verdict.version)} · ${verdict.when} ${verdict.who} took it back`,
   });
   await expect(row).toBeVisible();
-  await expect(history.getByText(verdict.relayQuote)).not.toBeVisible();
+  await expect(history.queryByText(verdict.relayQuote)).not.toBeInTheDocument();
   await userEvent.click(row);
   await expect(history.getByText(verdict.relayQuote)).toBeVisible();
 };
@@ -1680,9 +1678,11 @@ export const RelayedVerdictHistory: Story = {
     await userEvent.click(
       await activity.findByRole("button", { name: "Previous chapter" }),
     );
-    await expect(
-      await activity.findByText(/taken back by Elena Ortiz \(Not me\)/),
-    ).toBeVisible();
+    await userEvent.click(
+      await activity.findByRole("button", {
+        name: /^Returned · Version \d+ · Nov 20 Elena Ortiz took it back$/u,
+      }),
+    );
     await expect(
       activity.getByText(/Hold off until answer 9 links the sheet/),
     ).toBeVisible();
