@@ -721,7 +721,13 @@ print one line per problem naming the keys only, never values.
 `WEB__API__TIMEOUT` bounds JSON API calls that pass no explicit timeout; live
 streams follow the browser's request signal. `WEB__API__PASSWORD_TIMEOUT_MS`
 keeps its own name, millisecond unit and `15000` default and applies only to
-password saves; the two timeouts are independent.
+password saves. `WEB__API__UPLOAD_REPORT_TIMEOUT` applies only to the call that
+reports an upload complete. The three timeouts are independent.
+
+The server holds an upload report while it scans an Office file: `25s`, or five
+sixths of `capacity.request_timeout` when that is shorter. The web process does
+not read the server's request timeout, so the range of
+`WEB__API__UPLOAD_REPORT_TIMEOUT` fits its `30s` default.
 
 List sizes and `WEB__LISTS__SPACES_AT_ONCE` are capped at `100`, the smallest
 largest page a server allows.
@@ -729,6 +735,7 @@ largest page a server allows.
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `WEB__API__TIMEOUT` | `10s` | `1s` to `5m` | Wait for JSON API calls that pass no explicit timeout. |
+| `WEB__API__UPLOAD_REPORT_TIMEOUT` | `27s` | `25001ms` to `29999ms` | Wait for the call that reports an upload complete. |
 | `WEB__LISTS__ROWS` | `20` | `1` to `100` | Rows per page in task, goal, member, outline, results and personal-update lists. |
 | `WEB__LISTS__CARDS` | `12` | `1` to `100` | Cards per page in the spaces directory. |
 | `WEB__LISTS__KNOWLEDGE_ROWS` | `60` | `1` to `100` | Entries per page in a knowledge library column. |
@@ -748,4 +755,5 @@ largest page a server allows.
 | `WEB__FORMS__BOT_CHECK_WAIT` | `15s` | `1s` to `5m` | Wait for bot-check script loading and challenge responses. |
 | `WEB__FORMS__SEEN_DELAY` | `55ms` | `1ms` to `10s` | Batching delay before sending Feed seen marks. |
 | `WEB__FORMS__DECISION_PRESS_DELAY` | `600ms` | `0ms` to `5s` | How long a decision button that has just appeared takes no pointer press, so a second press can't decide the next request. |
+| `WEB__FORMS__UPLOAD_REPORT_RETRY` | `60s` | `1s` to `10m` | How long a task's page repeats the report of a file the server is still scanning, counted from the first such answer. |
 | `WEB__FORMS__DIFF_CELLS` | `250000` | `1` to `10000000` | Alignment-cell budget before diff views fall back to ordered anchors. |
