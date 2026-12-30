@@ -121,6 +121,7 @@ async fn drop_g(
                 GoalDrop {
                     reason: reason.into(),
                     confirm,
+                    revision: None,
                 },
             )
             .await

@@ -24,7 +24,7 @@ use lorebay_messages::Message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::findings::{Team, goal, pass, pass_fail, record, start, team, try_record};
+use super::findings::{Team, fail, goal, pass, pass_fail, record, start, team, try_record};
 use super::health::clock as step_clock;
 use super::pursuit::{arrivals, assert_refused, at, pursue, read, release};
 use super::tasks::{start as start_task, try_plan};
@@ -78,6 +78,7 @@ async fn not_yet(t: &Team, caller: &Caller) -> Result<Goal, GoalError> {
         request: None,
         reason: NOT_YET.into(),
         quote: None,
+        revision: None,
     };
     t.state
         .run_write(async |write| not_yet_goal(write, caller, at("G-1"), input.clone()).await)
@@ -332,6 +333,20 @@ async fn not_yet_goal_waits_for_new_finding() {
         let t = waiting(f).await;
         arrivals(f, &t.quill).await;
         let first = request_key(&goal(f, &t).await).to_owned();
+        let stale = goal(f, &t).await.revision - 1;
+        let refused = GoalNotYetAnswer {
+            from_step_up_page: false,
+            request: None,
+            revision: Some(stale),
+            reason: NOT_YET.into(),
+            quote: None,
+        };
+        let res = t
+            .state
+            .run_write(async |write| not_yet_goal(write, &f.person, at("G-1"), refused).await)
+            .await;
+        assert_refused(res, "goal.version_changed", "");
+        assert_eq!(request_key(&goal(f, &t).await), first);
         let answered = not_yet(&t, &f.person).await.unwrap();
         let Some(GoalConfirmation::NotYet { not_yet }) = answered.confirmation else {
             panic!("no Not yet");
@@ -346,6 +361,28 @@ async fn not_yet_goal_waits_for_new_finding() {
         );
         record(&t, &t.dana, "C-1", pass()).await;
         assert_ne!(request_key(&goal(f, &t).await), first);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_yet_goal_refuses_stale_revision_after_lost_pass() {
+    databases(async |f| {
+        let t = waiting(f).await;
+        let stale = goal(f, &t).await.revision;
+        record(&t, &t.dana, "C-1", fail()).await;
+        let refused = GoalNotYetAnswer {
+            from_step_up_page: false,
+            request: None,
+            revision: Some(stale),
+            reason: NOT_YET.into(),
+            quote: None,
+        };
+        let res = t
+            .state
+            .run_write(async |write| not_yet_goal(write, &f.person, at("G-1"), refused).await)
+            .await;
+        assert_refused(res, "goal.version_changed", "");
     })
     .await;
 }
@@ -701,6 +738,7 @@ async fn assert_viewer_and_disconnected_agent_refusals(f: &Fixture, r: &RelayTea
         request: None,
         reason: NOT_YET.into(),
         quote: Some("No".into()),
+        revision: None,
     };
     let res = r
         .state
@@ -788,6 +826,7 @@ async fn pursuing_agent_relays_not_yet() {
             request: None,
             reason: NOT_YET.into(),
             quote: Some("Wait for the EU rollout.".into()),
+            revision: None,
         };
         r.state
             .run_write(async |w| not_yet_goal(w, &r.quill, at("G-1"), answer.clone()).await)
@@ -912,6 +951,16 @@ async fn not_me_confirmation_tells_pursuer_and_verifier() {
     .await;
 }
 
+fn not_yet_answer(request: Option<String>, quote: Option<&str>) -> GoalNotYetAnswer {
+    GoalNotYetAnswer {
+        from_step_up_page: false,
+        request,
+        reason: NOT_YET.into(),
+        quote: quote.map(str::to_owned),
+        revision: None,
+    }
+}
+
 #[tokio::test]
 async fn already_answered_still_runs_quote_and_relay_gate() {
     databases(async |f| {
@@ -921,20 +970,16 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
             .request
             .key
             .clone();
-        let ny = |req: Option<String>, quote: Option<&str>| GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: req,
-            reason: NOT_YET.into(),
-            quote: quote.map(str::to_owned),
-        };
         r.state
-            .run_write(async |w| not_yet_goal(w, &r.sam, at("G-1"), ny(None, None)).await)
+            .run_write(async |w| {
+                not_yet_goal(w, &r.sam, at("G-1"), not_yet_answer(None, None)).await
+            })
             .await
             .unwrap();
         let res = r
             .state
             .run_write(async |w| {
-                not_yet_goal(w, &r.sam, at("G-1"), ny(Some(req1), Some("No"))).await
+                not_yet_goal(w, &r.sam, at("G-1"), not_yet_answer(Some(req1), Some("No"))).await
             })
             .await;
         assert_refused(res, "validation.failed", "quote is only for an agent");
@@ -994,6 +1039,7 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
             request: None,
             reason: NOT_YET.into(),
             quote: Some("Wait.".into()),
+            revision: None,
         };
         let ny_call = |caller| WriteCall {
             caller,

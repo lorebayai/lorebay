@@ -292,6 +292,11 @@ pub struct RequestResolution {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub result_decline_detail: Option<String>,
+    /// The approval dropped its goal.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub drops_goal: Option<bool>,
     pub version: i64,
     pub bound: DecisionBound,
     #[schema(required = true)]
@@ -698,6 +703,10 @@ pub struct PersonRequestListItem {
     #[serde(skip)]
     #[builder(default = None)]
     pub(super) achievement_title: Option<String>,
+    /// Set on a goal decision, true for a change; `kind` names both `proposal`.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub(super) goal_change: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -1811,6 +1820,8 @@ impl RequestProjection<'_> {
             created_at: wire_time(row.created_at),
             opened_by: row.opened_by,
             achievement_title: self.achievement_title(row),
+            goal_change: matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
+                .then(|| row.kind == "goal_change"),
         })
     }
 
@@ -2381,6 +2392,7 @@ impl RequestProjection<'_> {
             outcome_bare: web.then_some(bare),
             outcome_names_take_back: web.then_some(names_take_back),
             result_decline_detail: detail,
+            drops_goal: drops_goal(row, decision),
             version: row.target_version,
             bound: self.resolution_bound(row),
             relay: resolution_relay,
@@ -3418,6 +3430,16 @@ fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
             not_me: None,
         })
         .collect()
+}
+
+fn drops_goal(row: &space_person_request::Model, decision: &str) -> Option<bool> {
+    let drops = row.kind == "goal_change"
+        && matches!(decision, "approve_goal" | "approve_request")
+        && row
+            .values
+            .as_ref()
+            .is_some_and(|values| values["drop_reason"].is_string());
+    drops.then_some(true)
 }
 
 fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {
