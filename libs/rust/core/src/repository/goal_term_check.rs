@@ -37,6 +37,20 @@ impl<C: ConnectionTrait> GoalTermCheckRepository<'_, C> {
             .await
     }
 
+    pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(super::unique_uuids(goals)))
+            .order_by_asc(Column::GoalId)
+            .order_by_asc(Column::Version)
+            .order_by_asc(Column::Position)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn for_versions(&self, pairs: &[(Uuid, i64)]) -> Result<Vec<Model>, DbErr> {
         let mut condition = Condition::any();
         for &(goal, version) in pairs {
