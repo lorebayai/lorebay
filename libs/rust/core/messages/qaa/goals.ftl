@@ -239,3 +239,27 @@ goal-outline-outcome = { $status ->
     [stale] Out of date
    *[other] { $outcome }
     }
+
+goal-offer-owner-only = [qaa] Only the goal's owner or a space Owner or Admin may offer it.
+goal-offer-already-owner = [qaa] That person already owns the goal.
+goal-offer-already-open = [qaa] This goal already has an open ownership offer.
+goal-offer-viewer = [qaa] A Viewer cannot accept ownership of a goal.
+goal-offer-no-version = [qaa] An ownership offer takes no version.
+goal-proposal-needs-version = [qaa] Give the version of the goal proposal to decline.
+goal-offer-restore-preview = [qaa] Return the goal to { $person }.
+goal-offer-withdraw-preview = [qaa] Withdraw the open ownership offer.
+request-withdrawn-goal-offer = [qaa] The person who made this offer took it back.
+request-withdrawn-goal-offer-superseded = [qaa] Another offer or a later ownership change supersedes this offer.
+request-withdrawn-goal-offer-owner = [qaa] The person offered { $goal } already owns it.
+request-withdrawn-already-owns-goal = [qaa] { $name } already owns the goal.
+goal-offer-cannot-withdraw = [qaa] An ownership offer cannot be withdrawn as a request.
+goal-offer-words = [qaa] { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-withdrawn-words = [qaa] { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-decide-as-goal = [qaa] Use the goal ownership decision to accept or decline this offer.
+goal-history-offered = [qaa] { $offerer } offered ownership of the goal.
+goal-history-owner-changed = [qaa] { $person } took over from { $previous }.
+goal-history-offer-declined = [qaa] { $person } declined ownership of the goal.
+
+goal-offer-person-only = [qaa] Only a person can own a goal.
+goal-offer-member-only = [qaa] Only people in { $space } can own a goal.
+goal-offer-non-viewer = [qaa] Viewers in { $space } cannot own a goal.

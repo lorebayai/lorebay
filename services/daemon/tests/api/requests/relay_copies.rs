@@ -148,6 +148,37 @@ async fn relayed_goal_confirmation_emails_copy_with_goal_key() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn relayed_goal_offer_emails_copy_and_updates_inbox() -> Result<()> {
+    let (server, _issuer, stub, juno, asked) = email_relay().await?;
+    let sam = login(&server, TEST_USERNAME).await;
+    let slug = asked["space"]["slug"].as_str().context("slug")?;
+    let path = format!("{}/goals", namespace_space_path(slug));
+    request(&server, &sam, Method::POST, &path,
+        json!({"title": "Launch plan", "outcome": "Ship refunds", "checks": [{"wording": "Ready"}], "due": "2099-12-31"}))
+        .await.error_for_status()?;
+    request(
+        &server,
+        &juno,
+        Method::POST,
+        &format!("{path}/G-1/offer"),
+        json!({"to": "bob", "quote": "Please own this launch plan"}),
+    )
+    .await
+    .error_for_status()?;
+    let email = wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
+        mail_contains(m, "G-1")
+            && mail_contains(m, "Launch plan")
+            && mail_contains(m, "Your offer was recorded.")
+    })
+    .await
+    .context("Owner's relay copy offering G-1 Launch plan")?;
+    ensure!(mail_contains(&email, "Not you? Open it and choose Not me."));
+    assert_relayed(&server, "G-1").await?;
+    server.stop().await;
+    Ok(())
+}
+
 async fn assert_relayed(server: &Server, key: &str) -> Result<()> {
     let sam = login(server, TEST_USERNAME).await;
     let page = wait_for_inbox_update(

@@ -1,3 +1,16 @@
+.addressStatus {
+  display: grid;
+  gap: var(--space-xs);
+  max-inline-size: var(--slug-field-width);
+  margin-inline: auto;
+}
+
+.addressStatus summary {
+  min-block-size: var(--space-target-touch);
+  padding-block: var(--space-xs);
+  cursor: pointer;
+}
+
 .desktop {
   max-inline-size: var(--slug-field-story-width);
   min-inline-size: 0;

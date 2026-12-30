@@ -10,6 +10,7 @@ mod digest;
 mod findings;
 mod health;
 mod history;
+mod offers;
 mod outline;
 mod plans;
 mod proposed_changes;
@@ -45,6 +46,7 @@ async fn databases(run: impl AsyncFn(&Fixture)) {
 
 pub(crate) fn input() -> NewGoal {
     NewGoal {
+        offer_to: None,
         title: "Launch plan".into(),
         outcome: "The team can use the release".into(),
         constraints: None,

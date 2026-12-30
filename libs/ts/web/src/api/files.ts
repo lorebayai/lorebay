@@ -72,6 +72,18 @@ const linkAudienceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+export const linkReportSchema = z.object({
+  person_id: z.string(),
+  name: z.string(),
+  former: z.boolean().optional(),
+  reported_at: z.string(),
+});
+
+export const linkReportsSchema = z
+  .array(linkReportSchema)
+  .readonly()
+  .default([]);
+
 const linkRecordSchema = z.object({
   address: z.string(),
   source: z.string().optional(),
@@ -85,6 +97,7 @@ const linkRecordSchema = z.object({
   recorded_for_person_id: z.string(),
   recorded_for_name: z.string(),
   recorded_for_former: z.boolean().optional(),
+  reports: linkReportsSchema,
 });
 
 export const fileStateSchema = z.enum([
@@ -130,6 +143,7 @@ export const spaceFileSummarySchema = z.object({
 });
 
 export type SpaceFileSummary = z.output<typeof spaceFileSummarySchema>;
+export type LinkReport = z.output<typeof linkReportSchema>;
 export type LinkRecord = z.output<typeof linkRecordSchema>;
 export type LinkAudience = z.output<typeof linkAudienceSchema>;
 export type FileTaskSummary = z.output<typeof fileTaskSchema>;
@@ -414,6 +428,30 @@ export const restoreFileVersion = endpoint({
     restored_from: z.string(),
     restored_from_version: z.number().int().positive(),
   }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+const linkReportAnswer = z.object({
+  outcome: z.literal("done"),
+  id: z.string(),
+  link: linkRecordSchema,
+});
+
+export const reportFileLink = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/report",
+  input: fileTarget,
+  answer: linkReportAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const withdrawLinkReport = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/withdraw-report",
+  input: fileTarget,
+  answer: linkReportAnswer,
   surface: "web_api",
   caller: "web_session",
 });

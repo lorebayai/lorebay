@@ -168,6 +168,13 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = "Skip the confirmation prompt")]
         yes: bool,
     },
+    /// Report that a link doesn't open for you.
+    Report {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+    },
     /// Copy a version of a Done task's file as its new latest version.
     Restore {
         #[arg(long, help = "Space containing the file")]
@@ -202,6 +209,13 @@ pub(crate) enum AgentFileCommand {
     Storage {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
+    },
+    /// Take back your report on a link.
+    WithdrawReport {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
     },
 }
 
@@ -285,6 +299,15 @@ pub(crate) struct FeedList {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Accept an ownership offer waiting on you.
+    Accept {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        request: Option<String>,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Answer a blocked goal as its named person.
     Answer {
         #[command(flatten)]
@@ -345,7 +368,7 @@ pub(crate) enum GoalCommand {
         #[arg(long)]
         part: Option<i64>,
     },
-    /// Decline a proposed goal with a reason.
+    /// Decline a goal proposal or ownership offer with a reason.
     Decline {
         #[command(flatten)]
         target: GoalReference,
@@ -398,6 +421,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "What is still missing")]
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
+    /// Offer a goal to a new owner; you keep it until they accept.
+    Offer {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        to: String,
+        #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
     /// Submit a revised plan for a goal you pursue.
@@ -672,6 +704,8 @@ pub(crate) struct GoalPropose {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSet {
+    #[arg(long, help = "Person invited to take ownership after the goal is set")]
+    pub offer_to: Option<String>,
     #[arg(long, help = SPACE_HELP)]
     pub space: Option<String>,
     #[arg(long, help = "Outcome to achieve")]
@@ -1102,6 +1136,13 @@ pub(crate) enum KnowledgeCommand {
         space: Option<String>,
         #[arg(help = "Folder path; omit to list the root")]
         folder: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "folder",
+            allow_hyphen_values = true,
+            help = "Search entries across the space by keyword"
+        )]
+        keyword: Option<String>,
         #[command(flatten)]
         page: Page,
     },
@@ -1336,6 +1377,15 @@ pub(crate) enum AddedRole {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonRequestCommand {
+    /// Accept a goal ownership offer.
+    Accept {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST")]
+        person_request: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Answer a Question.
     #[command(group(ArgGroup::new("answer_input").required(true).args(["answer", "option"])))]
     Answer {
