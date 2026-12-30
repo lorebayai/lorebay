@@ -1067,15 +1067,15 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(error.code(), "request.held_changed");
     let scope = lorebay_core::SpaceHoldScope::Tenant;
     hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
+    let hold_id = held.request.details.hold.as_ref().unwrap().id.clone();
     assert_eq!(
-        answer(fixture, &holder, id, json!({"undo":true}))
+        answer(fixture, &holder, id, json!({"undo":true,"held":hold_id}))
             .await
             .unwrap_err()
             .code(),
         "space.held"
     );
     lorebay_core::change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
-    let hold_id = held.request.details.hold.as_ref().unwrap().id.clone();
     let undone = answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
     assert_eq!(
         undone.request.details.hold.as_ref().unwrap().state,

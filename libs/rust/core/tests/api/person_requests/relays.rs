@@ -1959,12 +1959,13 @@ async fn not_me_reaches_relayer_when_task_is_unheld() {
             quote: Some("Go East.".into()),
             ..RequestAnswer::default()
         };
-        let answered = state
+        state
             .run_write(async |w| answer_request(w, &juno, SPACE, &id, answer).await)
             .await
             .unwrap();
-        let decision = answered
-            .request
+        let decision = read_person_request(&state, &f.person, SPACE, &id)
+            .await
+            .unwrap()
             .details
             .resolution
             .and_then(|r| r.not_me)
