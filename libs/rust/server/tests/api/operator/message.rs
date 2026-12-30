@@ -366,6 +366,15 @@ async fn assert_message_prechecks(cfg: &ServerConfig, body: &Path) -> Result<()>
         format!("{error:#}").contains("control characters"),
         "{error:#}"
     );
+    let mut short_body = cfg.clone();
+    short_body.operator = serde_json::from_value(json!({"body_limit": 1}))?;
+    let error = run_cmd(short_body, message_cmd(body, None)?)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("at most 1 characters"),
+        "{error:#}"
+    );
     Ok(())
 }
 

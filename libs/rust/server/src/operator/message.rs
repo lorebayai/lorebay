@@ -26,7 +26,6 @@ use uuid::Uuid;
 use super::{OperatorLimits, validate_text};
 use crate::messages;
 
-const MAX_BODY: usize = 100_000;
 // The lease must outlast the provider's timeout before another process can send.
 const LEASE_MARGIN: Duration = Duration::from_secs(60);
 
@@ -86,9 +85,10 @@ pub(crate) fn validate_message_args(
     let subject = validate_text("--subject", &cmd.subject, limits.text_limit)?;
     let body = fs::read_to_string(&cmd.body).context("--body must name a readable UTF-8 file")?;
     ensure!(!body.trim().is_empty(), "--body must not be empty");
+    let body_limit = limits.body_limit;
     ensure!(
-        body.chars().count() <= MAX_BODY,
-        "--body must contain at most {MAX_BODY} characters"
+        body.chars().count() <= body_limit,
+        "--body must contain at most {body_limit} characters"
     );
     let hash = sha256_hex(&format!("{subject}\n\0\n{body}"));
     Ok(PreparedMessage {

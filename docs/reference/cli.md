@@ -2364,7 +2364,7 @@ Usage: `lorebayd message send [OPTIONS] --subject <SUBJECT> --body <BODY> --by <
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `--subject <SUBJECT>` | Yes | One-line subject, with no control characters |
-| `--body <BODY>` | Yes | UTF-8 plain-text file, read once, with at most 100,000 characters |
+| `--body <BODY>` | Yes | UTF-8 plain-text file, read once, limited by operator.body_limit |
 | `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
 | `--reason <REASON>` | Yes | Why the message is being sent; never include an address or anyone's content |
 | `--confirm <CONFIRM>` | No | Confirm the displayed recipient count; the same subject and text resume their fixed audience |

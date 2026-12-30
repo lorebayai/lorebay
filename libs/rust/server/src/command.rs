@@ -129,7 +129,7 @@ pub enum MessageAction {
         /// One-line subject, with no control characters.
         #[arg(long)]
         subject: String,
-        /// UTF-8 plain-text file, read once, with at most 100,000 characters.
+        /// UTF-8 plain-text file, read once, limited by operator.body_limit.
         #[arg(long)]
         body: PathBuf,
         /// Operator name recorded on the act; never include an address or anyone's content.

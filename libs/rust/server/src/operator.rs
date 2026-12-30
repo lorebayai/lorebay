@@ -285,6 +285,8 @@ pub(crate) struct ExportDeps<'a> {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct OperatorConfig {
+    /// Maximum characters in a message body, at least `1`; `100000` by default.
+    pub body_limit: Option<usize>,
     /// Maximum characters in `--by`, `--subject` and each `--proof`, `1` to `1024`; `1024` by default.
     pub text_limit: Option<usize>,
     /// Maximum characters in `--reason`, `1` to `2048`; `2048` by default.
@@ -294,15 +296,21 @@ pub struct OperatorConfig {
 /// Validated operator command text limits.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OperatorLimits {
+    pub body_limit: usize,
     pub text_limit: usize,
     pub reason_limit: usize,
 }
 
 impl OperatorConfig {
     pub(crate) fn check(&self, group: &mut Group<'_>) -> OperatorLimits {
+        let body_limit = self.body_limit.unwrap_or(DEFAULT_BODY_LIMIT);
+        if body_limit == 0 {
+            group.refuse("body_limit", "at least 1");
+        }
         let text_limit = check_limit(self.text_limit, MAX_TEXT, "text_limit", group);
         let reason_limit = check_limit(self.reason_limit, MAX_REASON, "reason_limit", group);
         OperatorLimits {
+            body_limit,
             text_limit,
             reason_limit,
         }
@@ -342,6 +350,7 @@ struct ExportSettings {
     notifications: ExportEmailSettings,
 }
 
+const DEFAULT_BODY_LIMIT: usize = 100_000;
 const MAX_TEXT: usize = 1024;
 const MAX_REASON: usize = 2048;
 

@@ -116,7 +116,8 @@ before its send, is skipped. Transactional email and `help_email` are required;
 replies go to `help_email`.
 
 The subject is one non-empty line within `operator.text_limit`, with no control
-characters. The body file must be non-empty UTF-8, at most 100,000 characters.
+characters. The body file must be non-empty UTF-8, within `operator.body_limit`
+(100,000 characters by default).
 Its paragraphs are kept in both the plain-text and HTML mail. Each recipient's
 footer explains why this email is always sent.
 
