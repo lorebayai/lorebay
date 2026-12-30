@@ -26,6 +26,8 @@ export function StepUpShell({
   headingId,
   subtitle,
   kind = "rule",
+  hideAskerPrefix = false,
+  isReversal = false,
   online,
   allDecided,
   refreshFailed,
@@ -38,7 +40,9 @@ export function StepUpShell({
   title: string;
   headingId?: string;
   subtitle?: ReactNode;
-  kind?: "rule" | "goal";
+  kind?: "rule" | "goal" | "goal-decision";
+  hideAskerPrefix?: boolean;
+  isReversal?: boolean;
   online: boolean;
   allDecided: boolean;
   refreshFailed?: boolean;
@@ -85,33 +89,42 @@ export function StepUpShell({
         return t("web.stepUp.signInOtherAccount");
       case "cant_approve":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInCantApprove"
-            : "web.requestStepUp.dialog.signInCantApprove",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInCantApprove"
+            : kind === "goal"
+              ? "web.goalStepUp.signInCantApprove"
+              : "web.requestStepUp.dialog.signInCantApprove",
           {
             brand: t("brand"),
             kind,
+            refusal: isReversal ? "dismiss" : "decline",
           },
         );
       case "check_request":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInCheckRequest"
-            : "web.requestStepUp.dialog.signInCheckRequest",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInCheckRequest"
+            : kind === "goal"
+              ? "web.goalStepUp.signInCheckRequest"
+              : "web.requestStepUp.dialog.signInCheckRequest",
           { kind },
         );
       case "check_request_expired":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInCheckRequestExpired"
-            : "web.requestStepUp.dialog.signInCheckRequestExpired",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInCheckRequestExpired"
+            : kind === "goal"
+              ? "web.goalStepUp.signInCheckRequestExpired"
+              : "web.requestStepUp.dialog.signInCheckRequestExpired",
           { kind },
         );
       case "other_account_sent":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInOtherAccountSent"
-            : "web.requestStepUp.dialog.signInOtherAccountSent",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInOtherAccountSent"
+            : kind === "goal"
+              ? "web.goalStepUp.signInOtherAccountSent"
+              : "web.requestStepUp.dialog.signInOtherAccountSent",
           { kind },
         );
       case "missing":
@@ -151,8 +164,9 @@ export function StepUpShell({
             target: model.target,
           }}
           compactRule={kind === "rule"}
+          hideAskerPrefix={hideAskerPrefix}
           inboxHref={kind === "rule" ? model.inboxHref : undefined}
-          showTargetKey={kind === "goal"}
+          showTargetKey={kind === "goal" || kind === "goal-decision"}
           navigation={navigation}
         />
       }
@@ -188,7 +202,7 @@ export function StepUpShell({
       )}
       {model.status === "withdrawn" && (
         <Notice tone="stale" title={t("web.stepUp.withdrawnTitle")}>
-          {t("web.stepUp.withdrawnDetail")}
+          {model.reason ?? t("web.stepUp.withdrawnDetail")}
         </Notice>
       )}
       {children}

@@ -623,11 +623,22 @@ pub(crate) struct WaitingApprovalResponse {
     /// The Approval an agent's ask for a control operation raised.
     #[serde(skip_serializing_if = "Option::is_none")]
     request: Option<Box<PersonRequestResponse>>,
+    /// True when only a click in the person's browser can decide after Not me (no step-up hand-off).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    needs_click: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
 
 impl WaitingApprovalResponse {
+    /// Marks a waiting response that requires a direct browser click after Not me.
+    pub(crate) fn needs_click(wait: StepUpWait) -> Self {
+        Self {
+            needs_click: true,
+            ..wait.into()
+        }
+    }
+
     /// Answers an agent's ask for a change that waits for its person's approval.
     pub(crate) fn raised(
         wait: StepUpWait,
@@ -654,6 +665,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             detail: wait.detail.english(),
             destination: wait.destination,
             request: None,
+            needs_click: false,
             removed: wait.removed,
         }
     }

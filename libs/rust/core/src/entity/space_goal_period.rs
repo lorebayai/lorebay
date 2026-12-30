@@ -28,6 +28,9 @@ pub struct Model {
     pub finished_by_person_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub finish_reason: Option<String>,
+    pub tasks_done: Option<i64>,
+    pub tasks_failed: Option<i64>,
+    pub tasks_open: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
     pub health: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

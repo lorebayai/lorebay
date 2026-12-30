@@ -206,7 +206,7 @@ async fn own_goal_spaces(
     })
 }
 
-async fn read_record(
+pub(super) async fn read_record(
     (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
     row: space_goal::Model,
     authorized: &AuthorizedSpace,

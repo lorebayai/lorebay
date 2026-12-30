@@ -1,14 +1,18 @@
 use lorebay_messages::{Message, message};
-use sea_orm::DbErr;
+use sea_orm::entity::prelude::DateTimeWithTimeZone;
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use thiserror::Error;
 use utoipa::ToSchema;
 
+use super::id::primary_key;
 use super::task_access::{TaskAccessError, TaskStateHint, invalid_state_hint};
 use super::tasks::TaskError;
 use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task::Model;
+use crate::entity::space_task_goal_history;
+use crate::repository::TaskGoalHistoryRepository;
 use crate::{Caller, messages};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -130,6 +134,48 @@ pub(in crate::domain) fn change_state(
         task.holding_session_key = None;
     }
     Ok(())
+}
+
+pub(in crate::domain) fn goal_state_group(state: &str) -> Result<&'static str, DbErr> {
+    let parsed =
+        TaskState::try_from(state).map_err(|_| DbErr::Type("Invalid task state".into()))?;
+    Ok(if parsed.is_open() {
+        "open"
+    } else {
+        parsed.as_str()
+    })
+}
+
+pub(in crate::domain) async fn record_goal_states(
+    tx: &DatabaseTransaction,
+    rows: &[Model],
+    at: DateTimeWithTimeZone,
+) -> Result<(), DbErr> {
+    let Some(first) = rows.first() else {
+        return Ok(());
+    };
+    let repo = TaskGoalHistoryRepository::builder()
+        .connection(tx)
+        .tenant_id(first.tenant_id)
+        .build();
+    let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    let latest = repo.latest_changed_at(&ids).await?;
+    let mut models = Vec::with_capacity(rows.len());
+    for row in rows {
+        let changed_at = latest.get(&row.id).copied().map_or(at, |prev| at.max(prev));
+        models.push(space_task_goal_history::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(row.tenant_id),
+            space_id: Set(row.space_id),
+            task_id: Set(row.id),
+            goal_id: Set(row.goal_id),
+            state: Set(goal_state_group(&row.state)?.to_owned()),
+            changed_at: Set(changed_at),
+            created_at: Set(changed_at),
+            updated_at: Set(changed_at),
+        });
+    }
+    repo.upsert_many(models).await
 }
 
 pub(super) fn record_state_change(
