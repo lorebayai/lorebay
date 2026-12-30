@@ -1572,6 +1572,7 @@ pub(super) fn new_parent(
     now: i64,
 ) -> Result<person_request::Model, PersonRequestError> {
     Ok(person_request::Model {
+        gate: None,
         text_folded: String::new(),
         id: primary_key(),
         tenant_id: require_stored_id(tenant)?,

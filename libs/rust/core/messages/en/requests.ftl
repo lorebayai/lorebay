@@ -338,6 +338,15 @@ request-agent-departure-requests = Requests withdrawn
 request-agent-departure-goals = Goals released
 request-agent-departure-key = { $key } in { $space }
 
+core-validation-failed-gate-needs-goal = Name the goal when naming a gate.
+core-validation-failed-gate-task-goal = The task belongs to another goal.
+core-validation-failed-gate-decider = This gate waits on its designated person; omit to or name that person.
+core-validation-failed-goal-approval-no-gate = { $goal } has no such gate. Its gates: { $gates }.
+goal-state-invalid-gate-approval = { $goal } is not active, so it takes no Approval asks.
+request-approval-gate = { $goal } · Ask before: '{ $wording }'
+request-approval-gate-unlisted = { $goal } · Ask before: not listed
+request-stale-goal-gate-changed = The gate's wording or person changed
+request-stale-goal-gate-removed = The gate was removed
 core-validation-failed-hand-off-no-deciders = Nobody else may decide this request.
 core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.
