@@ -139,7 +139,7 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
     .getByRole("textbox", { name: "Why decline?" })
     .fill("This launch is for all partners.");
   await inbox.decide("Decline");
-  await expect(pane.getByText(/Declined/u).first()).toBeVisible();
+  await expect(pane.getByText(/\bdeclined\b/iu).first()).toBeVisible();
   expect(
     cliRecord(await session.cli.run("request", "show", declined, ...inSpace)),
   ).toMatchObject({ resolution: { decision: "decline_goal" } });
@@ -153,7 +153,7 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
     pane.getByText(`Title: ${goal.title} → Partner program rollout`),
   ).toBeVisible();
   await inbox.revealAndDecide("Approve");
-  await expect(pane.getByText(/Approved/u).first()).toBeVisible();
+  await expect(pane.getByText(/\bapproved\b/iu).first()).toBeVisible();
   expect((await show(goal.key)).title).toBe("Partner program rollout");
 });
 
