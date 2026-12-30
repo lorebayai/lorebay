@@ -142,7 +142,8 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
   await expect(pane.getByText(/Declined/u).first()).toBeVisible();
   expect(
     cliRecord(await session.cli.run("request", "show", declined, ...inSpace)),
-  ).toMatchObject({ status: "rejected" });
+  ).toMatchObject({ resolution: { decision: "decline_goal" } });
+  expect((await show(goal.key)).title).toBe(goal.title);
 
   const approved = await propose("Partner program rollout");
   await tab.goto(

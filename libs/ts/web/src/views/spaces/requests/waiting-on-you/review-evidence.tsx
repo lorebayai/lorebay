@@ -177,7 +177,7 @@ function TextLines({
 }) {
   return (
     <ul
-      className={reading ? `${css.lines} ${css.readingLines}` : css.lines}
+      className={reading ? [css.lines, css.readingLines].join(" ") : css.lines}
       role="list"
     >
       {lines.map((line, index) => (
