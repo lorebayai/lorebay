@@ -761,6 +761,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         root?.querySelector<HTMLElement>("[data-review-open]") ??
           root?.querySelector<HTMLElement>("[data-task-menu]") ??
           root?.querySelector<HTMLElement>("[data-task-status]") ??
+          root?.querySelector<HTMLElement>("[data-task-heading]") ??
           null,
       );
     });

@@ -340,6 +340,7 @@ macro_rules! isolation_sweep {
             ClaimTask => $crate::IsolationWriteDriver::Tool("claim_task"),
             CompleteAgentFile => $crate::IsolationWriteDriver::Case("complete_foreign_store"),
             RemoveFile => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}"),
+            ReportFile => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/report"),
             RestoreFile => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore"),
             CreateAccount => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             AddRun => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/agents/{agent}/runs"),
@@ -445,6 +446,7 @@ macro_rules! isolation_sweep {
             RecordStepUpOpener => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             SubmitPersonRequest => $crate::IsolationWriteDriver::Tool("propose_knowledge"),
             VerifyTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify"),
+            WithdrawReport => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/withdraw-report"),
             WithdrawRequest => $crate::IsolationWriteDriver::Tool("withdraw_request"),
             WithdrawPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
         }

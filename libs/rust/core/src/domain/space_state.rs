@@ -446,6 +446,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | JoinSpaceAsOwner
         | LeaveSpace
         | LinkFile
+        | ReportFile
+        | WithdrawReport
         | OkAgent
         | PassPersonRequest
         | MarkRequestOpened
@@ -634,6 +636,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | JoinSpaceAsOwner
         | LeaveSpace
         | LinkFile
+        | ReportFile
+        | WithdrawReport
         | MovePin
         | OkAgent
         | PassPersonRequest

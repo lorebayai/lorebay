@@ -97,6 +97,17 @@ pub(super) enum SpaceAgentFile {
     TenantId,
 }
 
+#[derive(DeriveIden)]
+pub(super) enum SpaceAgentFileReport {
+    CreatedAt,
+    FileId,
+    Id,
+    PersonId,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceAgentFileVersion {
     AgentId,

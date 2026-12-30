@@ -17,6 +17,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(agent_file()).await?;
         create_agent_file_indexes(manager).await?;
+        manager.create_table(agent_file_report()).await?;
         manager.create_table(agent_file_version()).await?;
         create_version_indexes(manager).await?;
         manager.create_table(task_result_deliverable()).await?;
@@ -1275,4 +1276,51 @@ fn finding_checks(table: &mut TableCreateStatement) {
             "space_goal_finding_evidence_note_check",
             length(EvidenceNote).between(1, TEXT_CEILING),
         ));
+}
+
+fn agent_file_report() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceAgentFileReport::Table)
+        .col(uuid(SpaceAgentFileReport::Id).primary_key())
+        .col(uuid(SpaceAgentFileReport::TenantId))
+        .col(uuid(SpaceAgentFileReport::SpaceId))
+        .col(uuid(SpaceAgentFileReport::FileId))
+        .col(uuid(SpaceAgentFileReport::PersonId))
+        .col(timestamp_with_time_zone(SpaceAgentFileReport::CreatedAt))
+        .index(
+            Index::create()
+                .name("space_agent_file_report_tenant_id_file_id_person_id_key")
+                .unique()
+                .col(SpaceAgentFileReport::TenantId)
+                .col(SpaceAgentFileReport::FileId)
+                .col(SpaceAgentFileReport::PersonId),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_report_tenant_id_space_id_fkey",
+            SpaceAgentFileReport::Table,
+            (
+                SpaceAgentFileReport::TenantId,
+                SpaceAgentFileReport::SpaceId,
+            ),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_report_tenant_id_file_id_fkey",
+            SpaceAgentFileReport::Table,
+            (SpaceAgentFileReport::TenantId, SpaceAgentFileReport::FileId),
+            SpaceAgentFile::Table,
+            (SpaceAgentFile::TenantId, SpaceAgentFile::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_report_tenant_id_person_id_fkey",
+            SpaceAgentFileReport::Table,
+            (
+                SpaceAgentFileReport::TenantId,
+                SpaceAgentFileReport::PersonId,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
 }
