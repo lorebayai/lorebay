@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   focusedCrewSpace,
   focusedHarbor,
@@ -535,9 +535,11 @@ export const LongApprovalPage: Story = {
   },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Read the rest" }),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(
+        page.getByRole("button", { name: "Read the rest" }),
+      ).toBeVisible();
+    });
     await expect(
       page.queryByRole("button", { name: "Approve" }),
     ).not.toBeInTheDocument();

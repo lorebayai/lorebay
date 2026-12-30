@@ -178,7 +178,11 @@ export const AllTaskRequests: Story = {
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
       await expect(
-        view.getByText(question, { selector: "strong", exact: true }),
+        view.getByText(
+          (_, element) =>
+            element?.tagName === "STRONG" &&
+            unisolate(element.textContent) === question,
+        ),
       ).toBeVisible();
       if (actorLabel) {
         await expect(unisolate(button.textContent)).toContain(actorLabel);
@@ -222,16 +226,26 @@ export const AllTaskRequestsPhone: Story = {
         throw new Error("Expected a source task and request question");
       const expectedLine =
         detail.words === question ? detail.title : detail.words;
-      const button = canvas.getByRole("button", {
-        name: (name) => name.includes(question),
+      const actorLabel = item.actor ? unisolate(item.actor) : undefined;
+      const buttons = canvas.getAllByRole("button", {
+        name: (name) => {
+          const plain = unisolate(name);
+          return (
+            plain.includes(question) &&
+            (!actorLabel || plain.includes(actorLabel))
+          );
+        },
       });
+      const button = buttons[0];
+      if (!button) throw new Error(`Expected row for ${question}`);
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
       await expect(
         view.getByText(
           (_, element) =>
-            element?.tagName === "STRONG" && element.textContent === question,
+            element?.tagName === "STRONG" &&
+            unisolate(element.textContent) === question,
         ),
       ).toBeVisible();
       await userEvent.click(button);
