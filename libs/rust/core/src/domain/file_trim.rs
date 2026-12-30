@@ -11,18 +11,18 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::file_deletion::{delete_versions_locked, deletion_reason};
-use super::space_access::{READ_ROLES, check_space};
 use super::stored::require_stored_id;
 use crate::entity::{
     space_agent_file as file, trim_plan as plan, trim_plan_version as candidate, trim_run as run,
 };
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, PinLockRepository, TrimPlanRepository,
-    TrimPlanVersionRepository, TrimRunRepository, lock_comments,
+    AgentFileRepository, AgentFileVersionRepository, MemberRepository, PinLockRepository,
+    TrimPlanRepository, TrimPlanVersionRepository, TrimRunRepository, lock_comments,
 };
 use crate::{
-    AgentFileError, CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, SpaceRole,
-    TRIM_SURFACE, TenantError, TenantKind, Write, WriteOperation,
+    AgentFileError, CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, SpaceEntry,
+    SpaceRole, TRIM_SURFACE, TenantError, TenantKind, Write, WriteOperation, lock_tenant_for_write,
+    open_space,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -383,6 +383,9 @@ async fn authorize(
         .await
         .map_err(trim_caller_error)?
         .ok_or(AgentFileError::NotFound)?;
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let (observed, _) =
         super::space_access::tenant_space(write.transaction(), &caller, space).await?;
     if pins {
@@ -390,13 +393,21 @@ async fn authorize(
             .lock(observed.tenant_id, observed.id)
             .await?;
     }
-    let found = check_space(write.access(), &caller, space, READ_ROLES).await?;
-    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+    // Hold the lead's space membership through commit so a concurrent demotion waits or is seen.
+    let member = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_person(observed.id, caller.person_id())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    let role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+    if !matches!(role, SpaceRole::Owner | SpaceRole::Admin) {
         return Err(AgentFileError::TrimRoleRequired {
-            space: found.space.name,
+            space: observed.name,
         });
     }
-    Ok((caller, found.space.id, found.space.name))
+    let space = open_space(write, observed.id, SpaceEntry::Target(role)).await?;
+    Ok((caller, space.id, space.name))
 }
 
 async fn step_versions(

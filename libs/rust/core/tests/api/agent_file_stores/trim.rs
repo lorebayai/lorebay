@@ -10,6 +10,7 @@ use lorebay_core::{
 };
 use sea_orm::DbBackend;
 use serde_json::json;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::support::StoreFixture;
@@ -345,6 +346,62 @@ async fn trim_resumes_after_crash() {
             ),
             ("done", 3, 0)
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn trim_step_waits_for_concurrent_demotion() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        if f.database.get_database_backend() != DbBackend::Postgres {
+            return;
+        }
+        f.space().await;
+        let mut settings = Settings::default();
+        settings.files.trim.batch = 1;
+        let gates = |core, before_commit, report_pid| Gates {
+            core,
+            before_commit,
+            report_pid,
+            ..Default::default()
+        };
+        let state = state(f, gates(Some(settings.clone()), None, None));
+        let (mut caller, _) = super::member(f, "lead", &[SPACE]).await;
+        caller.account_id = Some(Uuid::now_v7().to_string());
+        change_space_member_role(&f.state, &f.person, SPACE, "lead", SpaceRole::Admin)
+            .await
+            .unwrap();
+        let file = versions(store, "draft.bin", 3).await;
+        let plan = plan(&state, &caller).await;
+        start(&state, &caller, &plan).await.unwrap();
+        let mut claim = claim_file_trim(&state).await.unwrap().unwrap();
+        let pause = Pause::default();
+        let demoting = self::state(f, gates(None, Some(pause.gate()), None));
+        let owner = f.person.clone();
+        let demote = tokio::spawn(async move {
+            change_space_member_role(&demoting, &owner, SPACE, "lead", SpaceRole::Contributor).await
+        });
+        pause.reached().await;
+        let (pid_tx, mut pid_rx) = mpsc::unbounded_channel();
+        let stepping = self::state(f, gates(Some(settings), None, Some(pid_tx)));
+        let step = tokio::spawn(async move { step_file_trim(&stepping, &mut claim).await });
+        f.wait_for_lock(pid_rx.recv().await.unwrap()).await;
+        pause.release();
+        demote.await.unwrap().unwrap();
+        assert!(!step.await.unwrap().unwrap());
+        change_space_member_role(&f.state, &f.person, SPACE, "lead", SpaceRole::Admin)
+            .await
+            .unwrap();
+        let stopped = start(&state, &caller, &plan).await.unwrap();
+        assert_eq!(
+            stopped.stop_code.as_deref(),
+            Some("access.role_not_allowed")
+        );
+        assert!(matches!(
+            version(&state, &caller, &file.key, 2).await,
+            FileDetailBody::Live(_)
+        ));
     })
     .await;
 }
