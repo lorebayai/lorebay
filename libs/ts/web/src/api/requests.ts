@@ -2,8 +2,8 @@ import { z } from "zod";
 
 import {
   goalText,
+  requestGoalChange,
   requestKnowledgeReview,
-  selectedGoalChange,
   vendor,
 } from "./decision-review";
 import type { Endpoint } from "./endpoint";
@@ -354,8 +354,14 @@ const withdrawn = row.extend({
   decided_at: time.nullable().optional(),
   decided_by: z.string().nullable().optional(),
 });
+const stale = withdrawn.extend({ state: z.literal("stale") });
 const closedRow = z.union([resolved, withdrawn]);
-const requestRow = z.discriminatedUnion("state", [open, resolved, withdrawn]);
+const requestRow = z.discriminatedUnion("state", [
+  open,
+  resolved,
+  withdrawn,
+  stale,
+]);
 
 /** Leaves out a row the Inbox can't read, so the rest of its list still loads. */
 const readable = <Row extends z.ZodType>(row: Row, max?: number) => {
@@ -552,7 +558,7 @@ const detailWords = z
       z.object({
         erased_at: time.optional(),
         proposals: z.array(
-          z.union([requestKnowledgeReview, selectedGoalChange]),
+          z.union([requestKnowledgeReview, requestGoalChange]),
         ),
       }),
       words,
@@ -564,6 +570,7 @@ const detailRow = z.discriminatedUnion("state", [
   open.extend({ words: detailWords }),
   resolved.extend({ words: detailWords }),
   withdrawn.extend({ words: detailWords }),
+  stale.extend({ words: detailWords }),
 ]);
 const details = z.object({
   deciders: z.array(named).optional(),
@@ -722,6 +729,7 @@ export const requestDetail = z.object({
   key: z.string().nullable(),
   status: z.enum([
     "approved",
+    "dismissed",
     "pending",
     "rejected",
     "resolved",

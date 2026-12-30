@@ -278,6 +278,7 @@
     "kindGoalDecision": "Goal decision",
     "focusUnavailable": "This record is unavailable.",
     "requestClosed": "This request is no longer open.",
+    "requestOutOfDate": "Out of date",
     "linkedRequestStale": "The request you opened no longer applies.",
     "linkedRequestWithdrawn": "The request you opened was withdrawn.",
     "askerWithdrew": "The asker withdrew this request.",

@@ -104,10 +104,20 @@ export function operationVerb(operation: string) {
 }
 
 export function verbForRequest(
-  row: Pick<InboxRequest, "kind">,
+  row: Pick<InboxRequest, "kind"> & {
+    asker?: { kind: string };
+    target?: { kind: string } | null;
+  },
   operation: string,
 ) {
   if (row.kind === "question" && operation === "decline_request")
+    return "Dismissed";
+  if (
+    operation === "decline_goal" &&
+    row.kind === "proposal" &&
+    row.target?.kind === "goal" &&
+    row.asker?.kind === "person"
+  )
     return "Dismissed";
   return operationVerb(operation);
 }
@@ -245,6 +255,10 @@ export function decisionActions(
     if (
       !verb ||
       !canInline(decision) ||
+      (decision.operation === "decline_goal" &&
+        row.kind === "proposal" &&
+        row.target?.kind === "goal" &&
+        !review) ||
       !hasReview(decision, review, row.words)
     )
       continue;
@@ -338,8 +352,8 @@ function removedKnowledgeFromRow(
       words && "proposals" in words
         ? words.proposals.find((entry) => entry.id === proposal.id)
         : undefined;
-    const comparison = item && "difference" in item ? item : undefined;
-    const difference = comparison?.difference ?? [];
+    const comparison = item && "removes_rule" in item ? item : undefined;
+    const difference = item && "difference" in item ? item.difference : [];
     const body = difference
       .map((line) => markedRevision(line))
       .filter((part) => part.marked)
@@ -422,12 +436,21 @@ export function requestView(
       : row.target?.kind === "entry"
         ? "knowledge"
         : "tasks";
+  const review =
+    focus?.review && "value" in focus.review ? focus.review.value : undefined;
+  const goalChange = review?.kind === "goal";
   // Only a reader who may decide here is held to a step-up; "Not yet…" never is.
   const requiresStepUp =
     focus?.canDecide &&
     row.decisions.some(
       (decision) =>
-        decision.operation !== "not_yet_goal" && requiresInboxHandoff(decision),
+        decision.operation !== "not_yet_goal" &&
+        !(
+          row.kind === "proposal" &&
+          section === "goals" &&
+          decision.operation === "approve_goal"
+        ) &&
+        requiresInboxHandoff(decision),
     );
   const askingPerson = row.asker.kind === "person";
   const askerLabel =
@@ -507,8 +530,7 @@ export function requestView(
           ? row.resolution?.version
           : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,
-    review:
-      focus?.review && "value" in focus.review ? focus.review.value : undefined,
+    review,
     reviewError:
       focus?.review && "detail" in focus.review
         ? refusalText(t, focus.review)
@@ -517,8 +539,11 @@ export function requestView(
     ...(focus?.removedKnowledge?.entries
       ? { knowledgeEntries: focus.removedKnowledge.entries }
       : {}),
-    goalAction:
-      "proposals" in words && section === "goals"
+    goalAction: goalChange
+      ? row.asker.kind === "person"
+        ? "dismiss"
+        : "change"
+      : "proposals" in words && section === "goals"
         ? "proposal"
         : "ask" in words
           ? "ownership"
@@ -548,6 +573,12 @@ export function resolutionOutcome(
   row: InboxRequest,
   reader: string | undefined,
 ): Outcome | undefined {
+  if (row.state === "stale")
+    return {
+      verb: "Out of date",
+      answer: row.reason ?? t("web.catchUp.inbox.requestClosed"),
+      channel: "",
+    };
   if (row.state === "withdrawn") {
     const answer =
       row.reason ??
@@ -724,7 +755,7 @@ export function requestRowActivity(
           : request.question,
     };
   }
-  if (row.state === "withdrawn") {
+  if (row.state === "withdrawn" || row.state === "stale") {
     const at = row.decided_at ?? row.asked_at;
     const text = outcome?.answer || outcome?.message || "";
     return {
@@ -736,7 +767,7 @@ export function requestRowActivity(
       note: text,
       minutes: (now - Date.parse(at)) / minute,
       receipt: {
-        verb: "Withdrawn",
+        verb: row.state === "stale" ? "Out of date" : "Withdrawn",
         text,
         channel: "",
       },
