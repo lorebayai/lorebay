@@ -343,17 +343,20 @@ async fn goal_check_records_findings_from_the_terminal() {
             .run(&[&member[..], &["--space", &space]].concat())
             .await,
     );
-    let target = ["--target", "Load time at most 120 ms from 180 ms"];
+    let target = ["--target", "Load time [p95] at most 120 ms from 180 ms"];
     let judgment = ["--check", "Reads right", "--decided-by", SECOND_USERNAME];
     let checks = [&target[..], &judgment[..], &["--check", "Legal agrees"]].concat();
     let recorded = set(&server, &space, &checks).await;
     assert_success(&recorded);
     let receipt = String::from_utf8_lossy(&recorded.stdout);
     assert!(
-        receipt.contains("C-1 · Load time at most 120 ms · "),
+        receipt.contains(r"C-1 · Load time \[p95\] at most 120 ms · "),
         "{receipt}"
     );
-    assert!(receipt.contains("  Target: Load time: 180"), "{receipt}");
+    assert!(
+        receipt.contains("  Target: Load time [p95]: 180"),
+        "{receipt}"
+    );
     let me = &server.username;
     for (check, flags, start) in [
         ("C-3", vec!["--pass"], format!("C-3 · {me} checked this · ")),

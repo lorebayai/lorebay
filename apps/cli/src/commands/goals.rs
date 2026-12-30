@@ -130,12 +130,12 @@ fn check_wording(check: &Value, proposed: bool) -> String {
     if proposed || !target.is_object() {
         return words;
     }
-    let sentence = target_sentence(
+    let sentence = escape_markers(&target_sentence(
         &display_value(&target["name"]),
         direction_words(target),
         target["target"].as_f64().unwrap_or_default(),
         &display_value(&target["unit"]),
-    );
+    ));
     // Lorebay's own sentence isn't an agent's inference; a proposal keeps its marks.
     if words == format!("[inferred: {sentence}]") {
         sentence
