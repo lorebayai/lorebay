@@ -198,7 +198,7 @@
 .rowWords {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-3xs) var(--space-sm);
 }
@@ -212,6 +212,17 @@
   color: var(--color-on-surface);
   font: var(--type-body-md);
   white-space: nowrap;
+}
+
+@container goals-sheet (inline-size < 50rem) {
+  .rowWords {
+    flex-wrap: wrap;
+  }
+
+  .rowWord {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
 }
 
 .phoneRow .rowWord {
