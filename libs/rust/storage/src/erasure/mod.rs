@@ -32,7 +32,7 @@ mod purge_rows;
 mod registry;
 mod tombstones;
 
-const BYTES: &str = "bytes";
+pub(crate) const BYTES: &str = "bytes";
 const LOCATION: &str = "location";
 
 /// Each registered part's replay input, keyed by its purge function's name; IDs only, never text.

@@ -212,6 +212,7 @@ export function useAgentDisconnect({
     async (target: {
       id: string;
       name: string;
+      isSponsor?: boolean;
       /** Removes the agent from this space alone. */
       space?: { id: string; name: string };
       sponsor?: string;
@@ -273,8 +274,13 @@ export function useAgentDisconnect({
         );
         const { work, firstWorking } = finalizeWork(t, summary);
         const stopPrompt = firstWorking
-          ? `Finish “${firstWorking.title}” in ${firstWorking.spaceName}, then stop.`
-          : `Finish the work you are on in ${space?.name ?? namespaceName}, then stop.`;
+          ? t("web.agentPages.disconnect.stopTaskPrompt", {
+              title: firstWorking.title,
+              space: firstWorking.spaceName,
+            })
+          : t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
+              room: space?.name ?? namespaceName,
+            });
         let confirmKey = newIdempotencyKey();
         setSelection({
           subject: {
@@ -290,6 +296,8 @@ export function useAgentDisconnect({
             namespace: namespaceName,
             agentId: target.id,
             name: target.name,
+            showRelayedLink: target.isSponsor === true,
+            relayedAgentId: target.isSponsor === true ? target.id : undefined,
             stopPrompt,
             work,
           },
@@ -425,7 +433,10 @@ export function useAgentDisconnect({
           count: initialCount,
           namespaceId,
           namespace: namespaceName,
-          stopPrompt: `Finish the work you are on in ${namespaceName}, then stop.`,
+          showRelayedLink: true,
+          stopPrompt: t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
+            room: namespaceName,
+          }),
           work,
         },
         onClose: close,
@@ -579,6 +590,9 @@ export function useAgentDisconnect({
             kind: shared ? "shared" : "sign-in",
             namespaceId,
             namespace: namespaceName,
+            showRelayedLink: true,
+            relayedAgentId:
+              !shared && agents.length === 1 ? agents[0]?.id : undefined,
             signInId: target.signIn.id,
             tool: toolName,
             agents,

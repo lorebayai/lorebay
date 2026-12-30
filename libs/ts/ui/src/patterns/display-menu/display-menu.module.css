@@ -29,13 +29,67 @@
   padding: var(--space-2xs) var(--menu-item-padding);
 }
 
-.sectionLabel {
+.sectionLabel.sectionLabel {
+  padding: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }
 
 .viewControl {
+  display: flex;
+  box-sizing: border-box;
+  gap: var(--space-3xs);
   inline-size: 100%;
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--segmented-control-padding);
+  border-radius: var(--segmented-control-rounded);
+  background: var(--segmented-control-background-color);
+}
+
+.content .viewControl .viewOption.viewOption {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: var(--segmented-control-height);
+  border-radius: var(--segmented-control-item-rounded);
+  padding: var(--segmented-control-padding)
+    var(--segmented-control-item-padding);
+  background: transparent;
+  color: var(--segmented-control-text-color);
+  font: var(--segmented-control-typography);
+  text-align: center;
+  transition:
+    transform var(--duration-fast) var(--easing-out),
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out);
+}
+
+.content .viewControl .viewOption.viewOption:active:not([data-disabled]) {
+  transform: scale(var(--segmented-control-press-scale, var(--scale-press)));
+}
+
+.content .viewControl .viewOption.viewOption[data-checked] {
+  background: var(--segmented-control-selected-background-color);
+  color: var(--segmented-control-selected-text-color);
+  box-shadow: var(--shadow-control);
+}
+
+.content
+  .viewControl
+  .viewOption.viewOption[data-highlighted]:not(
+    [data-checked],
+    [data-disabled]
+  ) {
+  background: var(--menu-item-hover-background-color);
+  color: var(--color-on-surface);
+}
+
+@media (pointer: coarse) {
+  .content .viewControl .viewOption.viewOption {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .disclosureItem {

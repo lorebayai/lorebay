@@ -1,16 +1,21 @@
 use std::fmt::{self, Debug, Formatter};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_database::{Database, WriteError};
+use lorebay_storage::{ReleaseError, require_open_hold};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DbErr, DeriveActiveEnum, EntityTrait, EnumIter,
-    PaginatorTrait, QueryFilter, Set,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::entity::digest_setting::{Column as DigestCol, Entity as DigestEntity};
 use crate::entity::notification_delivery::{ActiveModel, Column, Entity, Model};
+use crate::entity::notification_relay_item::{Column as RelayCol, Entity as RelayEntity};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::{EmailClass, EmailSettings, NotificationClass};
 
@@ -90,6 +95,140 @@ pub async fn count_waiting_sends(connection: &impl ConnectionTrait) -> Result<u6
         .filter(Column::State.eq(DeliveryState::Pending.to_value()))
         .count(connection)
         .await
+}
+
+/// Closes waiting deliveries unsent (`restored`) and clears unassigned relay items and digest fan-outs.
+pub async fn close_waiting_deliveries(
+    db: &Database,
+    hold_id: Uuid,
+    now: SystemTime,
+    batch: u64,
+) -> Result<u64, ReleaseError> {
+    let now = DateTime::<Utc>::from(now).fixed_offset();
+    let mut closed = 0_u64;
+    for lane in [PRIORITY_LANE, STANDARD_LANE] {
+        loop {
+            let changed = close_lane_batch(db, hold_id, lane, now, batch).await?;
+            closed = closed.saturating_add(changed);
+            if changed == 0 {
+                break;
+            }
+        }
+    }
+    while run_release_batch(db, hold_id, async move |tx| {
+        delete_relay_batch(tx, batch).await
+    })
+    .await?
+        > 0
+    {}
+    while run_release_batch(db, hold_id, async move |tx| {
+        clear_fanout_batch(tx, batch).await
+    })
+    .await?
+        > 0
+    {}
+    Ok(closed)
+}
+
+async fn run_release_batch(
+    db: &Database,
+    hold_id: Uuid,
+    mut step: impl AsyncFnMut(&sea_orm::DatabaseTransaction) -> Result<u64, DbErr>,
+) -> Result<u64, ReleaseError> {
+    db.write(async |tx| -> Result<u64, ReleaseError> {
+        require_open_hold(tx, hold_id).await?;
+        Ok(step(tx).await?)
+    })
+    .await
+    .map_err(|error| match error {
+        WriteError::Database(error) => ReleaseError::Database(error),
+        WriteError::Operation(error) => error,
+        WriteError::Timeout(error) => ReleaseError::Database(DbErr::Custom(error.to_string())),
+    })
+}
+
+async fn close_lane_batch(
+    db: &Database,
+    hold_id: Uuid,
+    lane: i16,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    batch: u64,
+) -> Result<u64, ReleaseError> {
+    run_release_batch(db, hold_id, async move |tx| {
+        let pending = DeliveryState::Pending.to_value();
+        let ids: Vec<Uuid> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::State.eq(pending.clone()))
+            .filter(Column::Lane.eq(lane))
+            .order_by_asc(Column::NextAttemptAt)
+            .order_by_asc(Column::Id)
+            .limit(batch)
+            .into_tuple()
+            .all(tx)
+            .await?;
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let changes = ActiveModel {
+            state: Set(DeliveryState::Skipped.to_value()),
+            reason: Set(Some("restored".into())),
+            provider_status: Set(None),
+            address: Set(None),
+            updated_at: Set(now),
+            ..Default::default()
+        };
+        Ok(Entity::update_many()
+            .set(changes)
+            .filter(Column::Id.is_in(ids))
+            .filter(Column::State.eq(pending))
+            .exec(tx)
+            .await?
+            .rows_affected)
+    })
+    .await
+}
+
+async fn delete_relay_batch(tx: &sea_orm::DatabaseTransaction, batch: u64) -> Result<u64, DbErr> {
+    let ids: Vec<Uuid> = RelayEntity::find()
+        .select_only()
+        .column(RelayCol::Id)
+        .filter(RelayCol::DeliveryId.is_null())
+        .order_by_asc(RelayCol::Id)
+        .limit(batch)
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    Ok(RelayEntity::delete_many()
+        .filter(RelayCol::Id.is_in(ids))
+        .filter(RelayCol::DeliveryId.is_null())
+        .exec(tx)
+        .await?
+        .rows_affected)
+}
+
+async fn clear_fanout_batch(tx: &sea_orm::DatabaseTransaction, batch: u64) -> Result<u64, DbErr> {
+    let ids: Vec<Uuid> = DigestEntity::find()
+        .select_only()
+        .column(DigestCol::AccountId)
+        .filter(DigestCol::Fanout.is_not_null())
+        .order_by_asc(DigestCol::AccountId)
+        .limit(batch)
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    Ok(DigestEntity::update_many()
+        .col_expr(DigestCol::Fanout, Expr::value(Option::<Value>::None))
+        .filter(DigestCol::AccountId.is_in(ids))
+        .exec(tx)
+        .await?
+        .rows_affected)
 }
 
 pub(crate) const ACCOUNT_RECIPIENT: &str = "account";

@@ -1,10 +1,13 @@
+use std::io::Write;
 use std::process::Output;
 
 use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::time::timeout;
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_success, assert_write_retries, body, create, create_task,
-    list_items,
+    SECOND_USERNAME, Server, WAIT, assert_success, assert_write_retries, body, create, create_task,
+    list_items, terminal,
 };
 
 #[tokio::test]
@@ -91,4 +94,61 @@ async fn assert_human_and_repeated_disconnect(server: &Server, id: &str, first: 
     assert_success(&repeated);
     assert_eq!(body(&repeated)["agent"], body(first)["agent"]);
     assert_eq!(body(first)["outcome"], "done");
+}
+
+#[tokio::test]
+async fn agent_remove_with_sponsor_succeeds_for_org_admin_outside_private_space() {
+    let server = Server::signed_in().await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    let created = server
+        .run_as(
+            SECOND_USERNAME,
+            &["space", "create", "Hidden", "--visibility", "private"],
+        )
+        .await;
+    assert_success(&created);
+    let agent = server.agent_as("Hidden helper", SECOND_USERNAME).await;
+    create_task(&server, "hidden", &agent, "Work in hidden").await;
+    let listed = server
+        .run_as(SECOND_USERNAME, &["agent", "list", "--json"])
+        .await;
+    assert_success(&listed);
+    let agent_id = list_items(&listed)[0]["id"].as_str().unwrap().to_owned();
+
+    let (mut child, mut input) = terminal(
+        &server,
+        &[
+            "agent",
+            "remove",
+            &agent_id,
+            "--space",
+            "hidden",
+            "--sponsor",
+            SECOND_USERNAME,
+        ],
+    );
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut preview = String::new();
+    timeout(WAIT, async {
+        loop {
+            let mut line = String::new();
+            let read = stderr.read_line(&mut line).await.unwrap();
+            assert_ne!(read, 0, "agent remove did not show its prompt: {preview}");
+            preview.push_str(&line);
+            if line == "Confirm agent control? [y/N]\n" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("agent remove timed out waiting for confirmation prompt");
+    assert!(preview.contains("Outcome: preview"), "{preview}");
+    input.write_all(b"y\n").unwrap();
+    let mut output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    stderr.read_to_end(&mut output.stderr).await.unwrap();
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Outcome: done"));
 }

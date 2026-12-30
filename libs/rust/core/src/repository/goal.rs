@@ -1,6 +1,7 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Expr, ExprTrait, JoinType, LockBehavior, LockType, Order, Query, SelectStatement,
+    Alias, Expr, ExprTrait, IntoTableRef, JoinType, LockBehavior, LockType, Order, Query,
+    SelectStatement, UnionType,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -41,6 +42,37 @@ pub(crate) struct GoalPageQuery<'a> {
 }
 
 impl<C: ConnectionTrait> GoalRepository<'_, C> {
+    pub async fn agent_records(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, DateTimeWithTimeZone)>, DbErr> {
+        let at = Alias::new("at");
+        let [mut union, rest @ ..] = record_sources(tenant, goals);
+        for source in rest {
+            union.union(UnionType::All, source);
+        }
+        let query = Query::select()
+            .columns([Alias::new("goal_id"), Alias::new("agent_id")])
+            .expr(Expr::col(at).max())
+            .from_subquery(union, Alias::new("records"))
+            .group_by_col(Alias::new("goal_id"))
+            .group_by_col(Alias::new("agent_id"))
+            .to_owned();
+        self.connection
+            .query_all(&query)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get_by_index(0)?,
+                    row.try_get_by_index(1)?,
+                    row.try_get_by_index(2)?,
+                ))
+            })
+            .collect()
+    }
+
     pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
         let row = row.insert(self.connection).await?;
         SearchNameRepository(self.connection).insert(&row).await?;
@@ -102,27 +134,6 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         query.one(self.connection).await
     }
 
-    pub async fn share_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id(id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::Share);
-        }
-        query.one(self.connection).await
-    }
-
-    pub async fn share_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut query = Entity::find()
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::Share);
-        }
-        query.all(self.connection).await
-    }
-
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -152,6 +163,20 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
         }
         query.one(self.connection).await
+    }
+
+    pub async fn try_lock_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let ids = super::unique_uuids(ids);
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn health_candidates(
@@ -471,4 +496,152 @@ fn health_filter(health: &str) -> Expr {
     } else {
         Column::Health.eq(health)
     }
+}
+
+fn record_source<C: ColumnTrait>(
+    table: impl IntoTableRef,
+    (goal, agent, time, tenant): (C, C, C, C),
+    (tenant_id, goals): (Uuid, &[Uuid]),
+) -> SelectStatement {
+    Query::select()
+        .columns([goal, agent])
+        .expr_as(Expr::col(time).max(), Alias::new("at"))
+        .from(table)
+        .and_where(tenant.eq(tenant_id))
+        .and_where(goal.is_in(goals.iter().copied()))
+        .and_where(agent.is_not_null())
+        .group_by_col(goal)
+        .group_by_col(agent)
+        .to_owned()
+}
+
+fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 11] {
+    use crate::entity::{
+        space_goal_finding as finding, space_goal_plan as plan, space_goal_round as round,
+        space_goal_spend_report as spend, space_goal_update as update,
+    };
+    let scope = (tenant, goals);
+    use finding::Column as F;
+    use plan::Column as P;
+    use round::Column as R;
+    use spend::Column as S;
+    use update::Column as U;
+    let [
+        checkpoints,
+        requests,
+        results,
+        registrations,
+        files,
+        children,
+    ] = task_record_sources(scope);
+    [
+        record_source(
+            round::Entity,
+            (R::GoalId, R::AgentId, R::CreatedAt, R::TenantId),
+            scope,
+        ),
+        record_source(
+            plan::Entity,
+            (P::GoalId, P::AgentId, P::CreatedAt, P::TenantId),
+            scope,
+        ),
+        record_source(
+            finding::Entity,
+            (F::GoalId, F::AgentId, F::CreatedAt, F::TenantId),
+            scope,
+        ),
+        record_source(
+            update::Entity,
+            (U::GoalId, U::AgentId, U::CreatedAt, U::TenantId),
+            scope,
+        ),
+        record_source(
+            spend::Entity,
+            (S::GoalId, S::AgentId, S::CreatedAt, S::TenantId),
+            scope,
+        ),
+        checkpoints,
+        requests,
+        results,
+        registrations,
+        files,
+        children,
+    ]
+}
+
+fn task_record_sources(scope: (Uuid, &[Uuid])) -> [SelectStatement; 6] {
+    use crate::entity::{
+        space_agent_file_version as file, space_checkpoint as checkpoint,
+        space_person_request as request, space_task as task, space_task_result as result,
+    };
+    use checkpoint::Column as C;
+    use file::Column as F;
+    use request::Column as Q;
+    use result::Column as R;
+    use task::Column as T;
+    [
+        task_record_source(
+            checkpoint::Entity,
+            (C::TaskId, C::AgentId, C::CreatedAt, C::TenantId),
+            scope,
+        ),
+        task_record_source(
+            request::Entity,
+            (
+                Q::FromTaskId,
+                Q::RequesterAgentId,
+                Q::CreatedAt,
+                Q::TenantId,
+            ),
+            scope,
+        ),
+        task_record_source(
+            result::Entity,
+            (R::TaskId, R::AgentId, R::CreatedAt, R::TenantId),
+            scope,
+        ),
+        task_record_source(
+            file::Entity,
+            (F::TaskId, F::AgentId, F::CreatedAt, F::TenantId),
+            scope,
+        ),
+        task_record_source(
+            file::Entity,
+            (F::TaskId, F::AgentId, F::CompletedAt, F::TenantId),
+            scope,
+        ),
+        record_source(
+            task::Entity,
+            (T::GoalId, T::PlannerAgentId, T::CreatedAt, T::TenantId),
+            scope,
+        ),
+    ]
+}
+
+fn task_record_source<C: ColumnTrait>(
+    table: impl IntoTableRef,
+    (task_id, agent, time, tenant): (C, C, C, C),
+    (tenant_id, goals): (Uuid, &[Uuid]),
+) -> SelectStatement {
+    use crate::entity::space_task as task;
+    use task::Column as T;
+    Query::select()
+        .column((task::Entity, T::GoalId))
+        .column(agent.as_column_ref())
+        .expr_as(Expr::col(time.as_column_ref()).max(), Alias::new("at"))
+        .from(task::Entity)
+        .join(
+            JoinType::InnerJoin,
+            table,
+            Expr::col(task_id.as_column_ref())
+                .equals((task::Entity, T::Id))
+                .and(Expr::col(tenant.as_column_ref()).eq(tenant_id)),
+        )
+        .and_where(Expr::col((task::Entity, T::TenantId)).eq(tenant_id))
+        .and_where(Expr::col((task::Entity, T::GoalId)).is_in(goals.iter().copied()))
+        .and_where(Expr::col(agent.as_column_ref()).is_not_null())
+        .and_where(Expr::col(time.as_column_ref()).is_not_null())
+        .group_by_col((task::Entity, T::GoalId))
+        .group_by_col(agent.as_column_ref())
+        .to_owned()
 }

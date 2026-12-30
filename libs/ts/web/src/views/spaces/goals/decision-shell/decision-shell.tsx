@@ -62,7 +62,7 @@ export function DecisionShell({
     return (
       <FocusedPage
         className={css.focused}
-        brand={<Logo />}
+        brand={<Logo size="lg" />}
         variant="leading"
         title={<h1>{title}</h1>}
       >

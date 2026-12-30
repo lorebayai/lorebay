@@ -463,6 +463,16 @@ pub async fn remove_person(
     remove_person_in_tenant(write, tenant, id, Departure::Removed).await
 }
 
+/// Locks the person before any departure effects, marking the departure as `left`.
+pub async fn leave_person(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+) -> Result<Person, PersonError> {
+    write.begin_task_time(WriteOperation::RemovePerson)?;
+    remove_person_in_tenant(write, tenant, id, Departure::Left).await
+}
+
 /// Authorizes the caller and removes the person in the caller's tenant, marking self-removal as `left`.
 pub async fn remove_person_as(
     write: &mut Write<'_>,

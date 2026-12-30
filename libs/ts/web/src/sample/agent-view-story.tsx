@@ -26,7 +26,11 @@ import {
 import { ChevronRight, LifeBuoy, MessagesSquare, Tag } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../shell/app-frame";
-import { allowedRouteHref, basedRouteHref } from "../shell/route-navigation";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  relayedDecisionsHref,
+} from "../shell/route-navigation";
 import {
   intersectSampleRouteScope,
   sampleRouteAddress,
@@ -1196,7 +1200,21 @@ function AgentStory({
           phoneFooter={phoneFooter}
 
           state={recordId && !record ? "unknown" : addressState(state)}
-          record={viewRecord}
+          record={
+            viewRecord
+              ? {
+                  ...viewRecord,
+                  relayedHref:
+                    state !== "not-sponsor" && state !== "viewer"
+                      ? relayedDecisionsHref(
+                          webBase,
+                          navigation,
+                          viewRecord.identity.id,
+                        )
+                      : undefined,
+                }
+              : undefined
+          }
           roster={
             panel
               ? {

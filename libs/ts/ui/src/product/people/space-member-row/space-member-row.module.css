@@ -53,7 +53,8 @@
 }
 
 .row[data-former] .mark {
-  opacity: 0.65;
+  --avatar-background-color: var(--color-surface-sunken);
+  --avatar-text-color: var(--color-on-surface-muted);
 }
 
 .button:focus-visible {

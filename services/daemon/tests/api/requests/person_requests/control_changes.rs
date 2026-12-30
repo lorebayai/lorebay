@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+use crate::comments::add;
 use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, approval, assert_problem, authorize_for, call,
@@ -337,4 +338,80 @@ async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value
     let replay = call(server, agent, "ask_approval", ask_args).await;
     assert_eq!(replay["request"]["id"], id, "{replay}");
     assert_eq!(replay["request"]["status"], "resolved", "{replay}");
+}
+
+#[tokio::test]
+async fn erase_proposal_waits_for_owner_browser_approval() {
+    let users = [TEST_USERNAME, "bob"].map(|name| (name, TEST_PASSWORD));
+    let server = Server::configured_with_users(&users, |config| {
+        config["release"]["comments"] = json!(true);
+    })
+    .await;
+    let (server, owner, agent) = setup_agent(server).await;
+    let pending = submit(&server, &owner, creation("Private draft")).await;
+    let request_id = pending["id"].as_str().unwrap();
+    reject(&server, &owner, request_id).await;
+    let child = &pending["proposals"][0];
+    let path = format!(
+        "{}/knowledge/proposals/{}/text",
+        namespace_space_path("team"),
+        child["id"].as_str().unwrap()
+    );
+    let asked = waiting(
+        request(
+            &server,
+            &agent,
+            Method::DELETE,
+            &path,
+            json!({"name":child["proposed_title"]}),
+        )
+        .await,
+    )
+    .await;
+    assert_waits_on_alice(&asked);
+    let asked = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(), "operation":"erase_knowledge",
+            "arguments":{"proposal":child["id"], "name":child["proposed_title"]}}),
+    )
+    .await;
+    assert_waits_on_alice(&asked);
+    assert!(
+        read(&server, &owner, request_id).await["proposals"][0]
+            .get("erased")
+            .is_none()
+    );
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let id = asked["request"]["id"].as_str().unwrap();
+    let read_before_comment = approval(&server, &browser, &by_key(id)).await;
+    let comments = format!(
+        "{}/knowledge/proposals/{}/comments",
+        namespace_space_path("team"),
+        child["id"].as_str().unwrap()
+    );
+    let comment = json!({"body":"Keep a copy first."});
+    add(&server, &owner, &comments, comment).await;
+    let refused = browser_request(&server, &browser, Method::POST, &approve_path(id))
+        .json(&read_before_comment)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let refused: Value = refused.json().await.unwrap();
+    assert_eq!(refused["code"], "request.preview_changed", "{refused}");
+    let approved = browser_request(&server, &browser, Method::POST, &approve_path(id))
+        .json(&approval(&server, &browser, &by_key(id)).await)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        approved.status(),
+        StatusCode::OK,
+        "{}",
+        approved.text().await.unwrap()
+    );
+    assert!(read(&server, &owner, request_id).await["proposals"][0]["erased"].is_object());
+    server.stop().await;
 }
