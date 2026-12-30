@@ -4,15 +4,15 @@ use uuid::Uuid;
 
 use lorebay_core::{
     ActorChannel, Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState,
-    NotMeRequestInput, PersonRequestTarget, SpaceRole, accept_goal, decline_goal, not_me_request,
-    offer_goal, read_person_request,
+    NotMeRequestInput, PersonRequestTarget, SpaceRole, WaitingRequestFilters, accept_goal,
+    decline_goal, list_relayed_decisions, not_me_request, offer_goal, read_person_request,
 };
 
 use super::confirming::{confirm_not_me, relay_setup, sign_in, void_input};
 use super::findings::{pass, pass_fail, record, start, team};
 use super::pursuit::at;
 use super::*;
-use crate::helpers::{Gates, Pause, Records, change_space_member_role, next_pid};
+use crate::helpers::{Gates, Pause, Records, RefuseRead, change_space_member_role, next_pid};
 use crate::person_requests::{backdate, settlement_job_with};
 use crate::request_reads::RequestReadExt;
 
@@ -694,6 +694,46 @@ async fn held_not_me_on_declined_offer_withdraws_when_replacement_offer_exists()
         assert_eq!(
             goal.waiting[0].expect_full().waits_on.id.to_string(),
             pat.person_id()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn relayed_offer_and_acceptance_require_goal_read_access() {
+    databases(async |f| {
+        let r = relay_setup(f, input().checks, (true, false)).await;
+        let agent = sign_in(&r.resolver, f.agent.clone(), false);
+        offer(&r.state, &r.quill, &f.person, Some("Please own G-1"))
+            .await
+            .unwrap();
+        accept(&r.state, &agent, Some("I will own G-1"))
+            .await
+            .unwrap();
+        let filters = WaitingRequestFilters {
+            kind: Some("ownership".into()),
+            ..Default::default()
+        };
+        let refused = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        for person in [&r.sam, &f.person] {
+            let result = list_relayed_decisions(&refused, person, page(), filters.clone())
+                .await
+                .unwrap();
+            assert_eq!(result.total, 0);
+            assert!(result.items.is_empty());
+        }
+        let shown = list_relayed_decisions(&r.state, &r.sam, page(), filters)
+            .await
+            .unwrap();
+        assert_eq!(
+            shown.items[0].expect_full().relay.attribution.as_deref(),
+            Some("relayed by Quill, working on G-1")
         );
     })
     .await;
