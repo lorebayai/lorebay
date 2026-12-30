@@ -4,7 +4,7 @@ Core manages tenant people, spaces, tasks, checkpoints, files, Knowledge,
 requests, versioned Rule marks, shares, Rules lists, waiter rotation and
 departures. Hosts embed it (directly or through `lorebay-server`) and supply
 `CallerPolicy`, `CallerResolver`, `Entitlements`, `reach`, `takes_ownerless`
-and Space-role caps.
+and Space-role caps; names and attribution need no Auth tables.
 
 ## Usage
 
