@@ -166,6 +166,7 @@ typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
+  page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-md: {fontFamily: Fraunces, fontSize: 22px, fontWeight: 600, lineHeight: 1.25, fontVariation: "'WONK' 0"}
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}

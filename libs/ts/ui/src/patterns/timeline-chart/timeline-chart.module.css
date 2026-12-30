@@ -670,11 +670,23 @@
 }
 
 .rowsRow {
+  --row-bg: var(--color-surface-raised);
+
   display: grid;
   grid-template-columns: var(--timeline-chart-rows-label-width) minmax(0, 1fr);
   align-items: center;
   inline-size: 100%;
   min-block-size: 56px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rowsRow.rowLink:hover {
+    --row-bg: var(--color-surface-sunken);
+  }
+}
+
+.rowsRow.rowLink:active {
+  --row-bg: var(--color-surface-sunken);
 }
 
 .rowsNameCell {
@@ -727,7 +739,12 @@
 }
 
 .rowsTrack[data-meta-placement="above"] {
-  block-size: 76px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  block-size: auto;
+  min-block-size: 56px;
+  padding-block: 6px 26px;
 }
 
 .rowsBar,
@@ -744,7 +761,13 @@
 .rowsTrack[data-meta-placement="above"] .rowsBar,
 .rowsTrack[data-meta-placement="above"] .rowsOverrun,
 .rowsTrack[data-meta-placement="above"] .rowsMarker {
-  inset-block-start: calc(100% - 16px);
+  inset-block-start: auto;
+  inset-block-end: 12px;
+  translate: 0 50%;
+}
+
+.rowsTrack[data-meta-placement="above"] .rowsMarker {
+  translate: -50% 50%;
 }
 
 .rowsBar {
@@ -787,6 +810,9 @@
   align-items: center;
   gap: var(--space-sm);
   translate: 0 -50%;
+  padding-inline: var(--space-2xs);
+  border-radius: var(--radius-sm);
+  background: var(--row-bg);
   font: var(--type-body-md);
   white-space: nowrap;
 }
@@ -805,16 +831,25 @@
 }
 
 .rowsMeta[data-placement="above"] {
-  inset-block-start: 6px;
-  left: var(--timeline-x);
+  position: relative;
+  inset-block-start: auto;
+  left: auto;
+  align-self: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-sm);
   max-inline-size: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-inline-start: var(--timeline-x);
+  white-space: normal;
   translate: 0 0;
 }
 
 .rowsDate,
 .rowsCadence {
+  position: relative;
+  z-index: 2;
+  padding-inline: var(--space-3xs);
+  border-radius: var(--radius-sm);
+  background: var(--row-bg);
   color: var(--color-on-surface-muted);
 }
 
@@ -831,6 +866,15 @@
   block-size: 100%;
   padding-inline-start: var(--space-3xs);
   overflow: hidden;
+}
+
+.rowsPeriods .rowWord,
+.rowsUndatedWords .rowWord {
+  position: relative;
+  z-index: 2;
+  padding-inline: var(--space-3xs);
+  border-radius: var(--radius-sm);
+  background: var(--row-bg);
 }
 
 .rowsPeriodSquares {
@@ -970,8 +1014,8 @@
 }
 
 .datesTitle {
-  flex: 1 1 0;
-  min-inline-size: 5rem;
+  flex: 1 1 6rem;
+  min-inline-size: 6rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -984,7 +1028,7 @@
 .datesFact {
   flex: 0 1 auto;
   min-inline-size: 0;
-  max-inline-size: 10rem;
+  max-inline-size: 8rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1001,8 +1045,6 @@
 
 .datesBlockedIcon {
   flex: none;
-  inline-size: var(--space-icon-xs);
-  block-size: var(--space-icon-xs);
   color: var(--color-on-surface-muted);
 }
 

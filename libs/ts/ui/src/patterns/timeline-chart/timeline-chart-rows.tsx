@@ -140,6 +140,7 @@ function fitRowMeta(track: HTMLDivElement) {
   const trackRect = track.getBoundingClientRect();
   const endAttr = meta.dataset.endX;
   const startAttr = meta.dataset.startX;
+  const isPoint = meta.dataset.point !== undefined;
   const endPx =
     endAttr !== undefined
       ? trackRect.left + Number(endAttr) * trackRect.width
@@ -149,7 +150,7 @@ function fitRowMeta(track: HTMLDivElement) {
       ? trackRect.left + Number(startAttr) * trackRect.width
       : shape.getBoundingClientRect().left;
   const metaWidth = meta.getBoundingClientRect().width;
-  const gap = 8;
+  const gap = isPoint ? 12 : 8;
   const afterRoom = trackRect.right - endPx - gap;
   const beforeRoom = startPx - trackRect.left - gap;
   const placement =
@@ -172,10 +173,10 @@ function fitRowMeta(track: HTMLDivElement) {
     );
   } else {
     const targetLeft = startPx - trackRect.left;
-    const clampedLeft = Math.max(
-      0,
-      Math.min(Math.max(0, trackRect.width - metaWidth), targetLeft),
-    );
+    const clampedLeft =
+      metaWidth >= trackRect.width
+        ? 0
+        : Math.max(0, Math.min(trackRect.width - metaWidth, targetLeft));
     meta.style.setProperty("--timeline-x", `${String(clampedLeft)}px`);
   }
 }
@@ -330,8 +331,9 @@ export function TimelineRows({
                           className={styles.rowsBar}
                           data-shape=""
                           data-danger={danger || undefined}
-                          role="img"
-                          aria-label={barLabel}
+                          role={item.finished ? undefined : "img"}
+                          aria-label={item.finished ? undefined : barLabel}
+                          aria-hidden={item.finished || undefined}
                           style={segment(startX, dueX)}
                         />
                       ) : (
@@ -339,8 +341,9 @@ export function TimelineRows({
                           className={styles.rowsMarker}
                           data-shape=""
                           data-danger={danger || undefined}
-                          role="img"
-                          aria-label={barLabel}
+                          role={item.finished ? undefined : "img"}
+                          aria-label={item.finished ? undefined : barLabel}
+                          aria-hidden={item.finished || undefined}
                           style={position(dueX)}
                         />
                       ))}
@@ -496,11 +499,6 @@ export function TimelineDates({
                   <span className={styles.datesTitle} dir="auto">
                     {item.label}
                   </span>
-                  {item.facts && item.facts.length > 0 && (
-                    <span className={styles.datesFact} dir="auto">
-                      {item.facts.join(" · ")}
-                    </span>
-                  )}
                   {(primaryWord || showBlockedIcon) && (
                     <span className={styles.datesWordGroup}>
                       {showBlockedIcon && (
@@ -528,6 +526,11 @@ export function TimelineDates({
                           <span dir="auto">{primaryWord.text}</span>
                         </span>
                       )}
+                    </span>
+                  )}
+                  {item.facts && item.facts.length > 0 && (
+                    <span className={styles.datesFact} dir="auto">
+                      {item.facts.join(" · ")}
                     </span>
                   )}
                 </div>

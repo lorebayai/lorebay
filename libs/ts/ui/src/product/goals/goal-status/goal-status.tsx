@@ -247,6 +247,15 @@ export function GoalStatus({
             <div className={styles.rowLayout}>
               <InlineOverflow as="div" className={styles.rowHeading}>
                 <span className={styles.rowName}>{goal.name}</span>
+              </InlineOverflow>
+              <div className={styles.rowStatus}>
+                <GoalState state={goal.state} className={styles.rowState} />
+                <GoalStatusProgress
+                  checks={goal.checks}
+                  frozen={goal.state === "dropped"}
+                />
+              </div>
+              <div className={styles.rowDetails}>
                 <small>
                   {goal.copy && (
                     <>
@@ -267,13 +276,6 @@ export function GoalStatus({
                   </small>
                 )}
                 {goal.note && <small>{goal.note}</small>}
-              </InlineOverflow>
-              <div className={styles.rowStatus}>
-                <GoalState state={goal.state} className={styles.rowState} />
-                <GoalStatusProgress
-                  checks={goal.checks}
-                  frozen={goal.state === "dropped"}
-                />
               </div>
             </div>
           </>
