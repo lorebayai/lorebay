@@ -43,13 +43,8 @@ import {
   type SpaceOverviewViewProps,
 } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import type { OverviewQuestionReceipt } from "../../views/spaces/spaces/space-overview/overview-widgets";
-import {
-  overviewWidgetCode,
-  homeWidgets,
-  type OverviewSource,
-} from "../../widgets";
+import { overviewWidgetCode, type OverviewSource } from "../../widgets";
 import { newIdempotencyKey } from "../../shell/action-result";
-import { addHomeWidgetAction } from "../actions/home";
 import { answerRequestAction } from "../actions/request";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
@@ -103,15 +98,7 @@ export type OverviewClientProps = {
   requestOpen?: boolean;
 };
 
-type Panel =
-  | "waiting"
-  | "deadlines"
-  | "pinned"
-  | "spend"
-  | "results"
-  | "changes"
-  | "feed"
-  | "returned";
+type Panel = "waiting" | "deadlines" | "pinned" | "spend" | "returned";
 
 const verbLabelKeys = {
   answer: "web.spaceOverview.client.toAnswer",
@@ -298,13 +285,6 @@ export function OverviewClient(props: OverviewClientProps) {
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [waitingReceipt, setWaitingReceipt] =
     useState<OverviewQuestionReceipt>();
-  const [receipt, setReceipt] = useState<string>();
-  const [addedToHome, setAddedToHome] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const [addingToHome, setAddingToHome] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
   // A request can open without `onNavigate`, from search or history.
   if (props.requestOpen && panel) setPanel(undefined);
   const navigation: RouteNavigation = {
@@ -429,56 +409,6 @@ export function OverviewClient(props: OverviewClientProps) {
           },
         }
     : undefined;
-  const homeCodeByOverview: Readonly<Record<string, string>> = {
-    results: "latest_results",
-    changes: "since_you_looked",
-    feed: "feed",
-  };
-  const makeAddToHome = (overviewKey: string, title: string) => {
-    const homeCode = homeCodeByOverview[overviewKey];
-    const def = homeCode ? homeWidgets[homeCode] : undefined;
-    if (
-      props.readOnly ||
-      !homeCode ||
-      !def?.source ||
-      !navigation.released.has("home") ||
-      !navigation.released.has(def.surface) ||
-      addedToHome.has(homeCode) ||
-      addingToHome.has(homeCode)
-    )
-      return undefined;
-    return () => {
-      setAddingToHome((prev) => new Set([...prev, homeCode]));
-      void addHomeWidgetAction({
-        namespace: props.namespaceId,
-        kind: homeCode,
-        size: "m",
-        from_space: space.id,
-        filters: {},
-      })
-        .then((result) => {
-          if (result.ok) {
-            setAddedToHome((prev) => new Set([...prev, homeCode]));
-            setReceipt(
-              t("web.spaceOverview.overview.addedToHome", { widget: title }),
-            );
-          } else {
-            setReceipt(
-              t("web.spaceOverview.overview.addToHomeFailed", {
-                widget: title,
-              }),
-            );
-          }
-        })
-        .finally(() => {
-          setAddingToHome((prev) => {
-            const next = new Set(prev);
-            next.delete(homeCode);
-            return next;
-          });
-        });
-    };
-  };
   const waitingCardVisible = editor.saved.widgets.some(
     ({ kind }) => kind === "waiting_on_people",
   );
@@ -545,31 +475,24 @@ export function OverviewClient(props: OverviewClientProps) {
       },
       empty: !atWork.records.length && !atWork.presence.length,
     }),
-    results: {
-      ...widget(["results"], {
-        title: t("web.spaceOverview.client.latestResults"),
-        icon: Folder,
-        content: {
-          type: "results",
-          data: {
-            results: answers.results?.rows ?? [],
-            atLeast: answers.results && !answers.results.complete,
-            today,
-            arrivals: false,
-            readerId: viewer.id,
-            spaceId: space.id,
-            orders: ["newest-delivered", "for-me-first"],
-            seeAll: { href: routePath("files", params) },
-          },
+    results: widget(["results"], {
+      title: t("web.spaceOverview.client.latestResults"),
+      icon: Folder,
+      content: {
+        type: "results",
+        data: {
+          results: answers.results?.rows ?? [],
+          atLeast: answers.results && !answers.results.complete,
+          today,
+          arrivals: false,
+          readerId: viewer.id,
+          spaceId: space.id,
+          orders: ["newest-delivered", "for-me-first"],
+          seeAll: { href: routePath("files", params) },
         },
-        empty: !(answers.results?.rows.length ?? 0),
-        panel: "results",
-      }),
-      addToHome: makeAddToHome(
-        "results",
-        t("web.spaceOverview.client.latestResults"),
-      ),
-    },
+      },
+      empty: !(answers.results?.rows.length ?? 0),
+    }),
     returned: widget(["returned"], {
       title: t("web.spaceOverview.client.returnedAndFailed"),
       icon: Undo2,
@@ -577,11 +500,7 @@ export function OverviewClient(props: OverviewClientProps) {
         type: "returned",
         data: {
           records: returned,
-          seeAll: {
-            onClick: () => {
-              setPanel("returned");
-            },
-          },
+          seeAll: { href: `${routePath("tasks", params)}?view=outcomes` },
         },
       },
       empty: !returned.length,
@@ -607,47 +526,36 @@ export function OverviewClient(props: OverviewClientProps) {
       empty: !spendRecords.length,
       panel: spendRecords.length ? "spend" : undefined,
     }),
-    changes: {
-      ...widget(["seen"], {
-        title: t("web.spaceOverview.client.sinceYouLooked"),
-        icon: History,
-        content: {
-          type: "since",
-          data: {
-            space,
-            changes: answers.seen
-              ? [{ id: space.id, name: space.name, counts: answers.seen }]
-              : [],
-            orders: [],
-            seeAll: seeFeed,
-          },
-        },
-        empty:
-          !answers.seen ||
-          Object.values(answers.seen).every((count) => count === 0),
-        panel: "changes",
-      }),
-      addToHome: makeAddToHome(
-        "changes",
-        t("web.spaceOverview.client.sinceYouLooked"),
-      ),
-    },
-    feed: {
-      ...widget(["feed"], {
-        title: t("web.spaceOverview.client.feed"),
-        icon: Newspaper,
-        content: {
-          type: "rows",
-          empty: t("web.spaceOverview.client.nothingHappenedYet"),
-          rows: feed,
-          limit: feedRows[phone ? "phone" : feedSize],
+    changes: widget(["seen"], {
+      title: t("web.spaceOverview.client.sinceYouLooked"),
+      icon: History,
+      content: {
+        type: "since",
+        data: {
+          space,
+          changes: answers.seen
+            ? [{ id: space.id, name: space.name, counts: answers.seen }]
+            : [],
+          orders: [],
           seeAll: seeFeed,
         },
-        empty: !feed.length,
-        panel: "feed",
-      }),
-      addToHome: makeAddToHome("feed", t("web.spaceOverview.client.feed")),
-    },
+      },
+      empty:
+        !answers.seen ||
+        Object.values(answers.seen).every((count) => count === 0),
+    }),
+    feed: widget(["feed"], {
+      title: t("web.spaceOverview.client.feed"),
+      icon: Newspaper,
+      content: {
+        type: "rows",
+        empty: t("web.spaceOverview.client.nothingHappenedYet"),
+        rows: feed,
+        limit: feedRows[phone ? "phone" : feedSize],
+        seeAll: seeFeed,
+      },
+      empty: !feed.length,
+    }),
     deadlines: widget(["waiting"], {
       title: t("web.spaceOverview.client.deadlines"),
       icon: Hourglass,
@@ -795,7 +703,7 @@ export function OverviewClient(props: OverviewClientProps) {
         setupCardLine={props.setupCardLine}
         waitingLine={waitingLine}
         waiting={
-          leadWaiting && leadWaiting.canDecide
+          leadWaiting
             ? {
                 request: leadWaiting.request,
                 href: peopleRequestHref(
@@ -867,9 +775,7 @@ export function OverviewClient(props: OverviewClientProps) {
                 onUndo: async () => {
                   const version = leadWaiting.request.answerVersion;
                   if (version === undefined) {
-                    throw new Error(
-                      t("web.spaceOverview.overview.answerFailed"),
-                    );
+                    throw new Error(t("web.spaceOverview.overview.undoFailed"));
                   }
                   const result = await answerRequestAction({
                     namespace: props.namespaceId,
@@ -882,7 +788,7 @@ export function OverviewClient(props: OverviewClientProps) {
                   if (!result.ok) {
                     throw new Error(
                       result.detail ??
-                        t("web.spaceOverview.overview.answerFailed"),
+                        t("web.spaceOverview.overview.undoFailed"),
                     );
                   }
                   setWaitingReceipt(undefined);
@@ -900,7 +806,6 @@ export function OverviewClient(props: OverviewClientProps) {
             : undefined
         }
         unansweredNotice={unansweredNotice}
-        receipt={receipt}
         layout={editor.layout(unpinList)}
         widgets={widgets}
         record={record}

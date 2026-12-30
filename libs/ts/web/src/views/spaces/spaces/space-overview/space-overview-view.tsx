@@ -41,6 +41,7 @@ import { Dock } from "@lorebay/ui/dock";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
@@ -329,6 +330,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     null,
   );
   const [waitingVisible, setWaitingVisible] = useState(true);
+  const [undoError, setUndoError] = useState<string>();
   const candidate = props.waiting;
   const subject =
     candidate &&
@@ -874,15 +876,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               navigation={navigation}
             />
           );
-          return (
-            <CardGridItem key={item.id}>
-              {item.kind === "waiting" && waiting?.inLayout ? (
-                <div ref={setWaitingAnchor}>{node}</div>
-              ) : (
-                node
-              )}
-            </CardGridItem>
-          );
+          return <CardGridItem key={item.id}>{node}</CardGridItem>;
         })}
       </CardGrid>
       {props.phone && layoutEditorNode}
@@ -948,17 +942,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         {record && (
           <>
             {!framedDetail && <PageHeader title={record.title} />}
-            {detail?.addToHome && (
-              <div className={css.openedActions}>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={detail.addToHome}
-                >
-                  {t("web.spaceOverview.overview.addToHome")}
-                </Button>
-              </div>
-            )}
             {detail ? (
               <OverviewWidgetBody
                 data={detail.content}
@@ -1002,6 +985,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 backLabel={t("web.spaceOverview.overview.backToOverview")}
                 phone={props.phone}
                 onClose={() => {
+                  setUndoError(undefined);
                   shown.onOpenChange(false);
                 }}
               >
@@ -1010,6 +994,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   <h2>{shown.request.question}</h2>
                   {shown.request.meanwhile && (
                     <p dir="auto">{shown.request.meanwhile}</p>
+                  )}
+                  {undoError && (
+                    <Notice tone="danger" role="alert">
+                      {undoError}
+                    </Notice>
                   )}
                   <InlineDecision
                     navigation={navigation}
@@ -1026,6 +1015,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                         !matchedQuestion(waitingSubject, shownSubject, optionId)
                       )
                         return;
+                      setUndoError(undefined);
                       return questionActions.answer(shownSubject, () =>
                         shown.decide(shownSubject, text, optionId),
                       );
@@ -1050,10 +1040,22 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                                 pick.subject,
                                 pick.optionId,
                               )
-                            )
-                              void questionActions.undo(pick.subject, () =>
-                                undo(pick),
-                              );
+                            ) {
+                              setUndoError(undefined);
+                              void Promise.resolve(
+                                questionActions.undo(pick.subject, () =>
+                                  undo(pick),
+                                ),
+                              ).catch((error: unknown) => {
+                                setUndoError(
+                                  error instanceof Error && error.message
+                                    ? error.message
+                                    : t(
+                                        "web.spaceOverview.overview.undoFailed",
+                                      ),
+                                );
+                              });
+                            }
                           }
                         : undefined
                     }

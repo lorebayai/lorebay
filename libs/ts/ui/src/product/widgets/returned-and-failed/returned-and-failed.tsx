@@ -274,11 +274,33 @@ function compareRecords(
 }
 
 function goalBar(t: Translate, record: ReturnedAndFailedRecord): BarListRow {
+  const counts = record.currentKinds
+    ? [
+        ["resultsReturned", "ui.widgets.returnedAndFailed.resultsReturned"],
+        ["resultsDeclined", "ui.widgets.returnedAndFailed.resultsDeclined"],
+        ["tasksFailed", "ui.widgets.returnedAndFailed.tasksFailed"],
+      ]
+        .filter(
+          ([key]) =>
+            (record.currentKinds?.[key as keyof OutcomeCounts] ?? 0) > 0,
+        )
+        .map(([key, msg]) =>
+          t(msg as Parameters<Translate>[0], {
+            count: record.currentKinds?.[key as keyof OutcomeCounts] ?? 0,
+          }),
+        )
+        .join(" · ")
+    : record.kinds;
+  const reasons = record.reasons?.length
+    ? [...new Set(record.reasons)].join(" · ")
+    : undefined;
   return {
     id: record.id,
     label: record.goal ?? t("ui.widgets.atWorkNow.unfiled"),
     value: record.current,
     previousValue: record.previous,
+    sublabel: counts ? `· ${counts}` : undefined,
+    detail: reasons ? { text: `· ${reasons}` } : undefined,
   };
 }
 
@@ -343,7 +365,7 @@ function ReturnedAndFailedGoals({
 
   let content;
   const figureName = t("ui.widgets.returnedAndFailed.figureName");
-  if (size === "phone") {
+  if (size === "phone" && !full) {
     content = (
       <StatFigure
         className={styles.stat}
@@ -357,7 +379,7 @@ function ReturnedAndFailedGoals({
     );
   } else {
     const rows =
-      full && size !== "S"
+      full && (size === "phone" || size !== "S")
         ? [...scopedRecords]
             .sort((a, b) => compareRecords(a, b, activeOrder, format.compare))
             .map((record) => goalBar(t, record))
