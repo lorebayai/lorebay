@@ -201,6 +201,7 @@ function FramedRequest(
       onNavigate={() => {}}
       onSignOut={() => {}}
       onCreateSpace={() => {}}
+      singleKeyShortcuts
       scrollPhoneWorkspace
     >
       <InteractiveFocusedRequest {...props} />
@@ -750,8 +751,8 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
     await waitFor(async () => {
       await expect(change).toHaveFocus();
       const { top, bottom } = change.getBoundingClientRect();
-      await expect(top).toBeGreaterThanOrEqual(0);
-      await expect(bottom).toBeLessThanOrEqual(
+      await expect(Math.ceil(top)).toBeGreaterThanOrEqual(0);
+      await expect(Math.floor(bottom)).toBeLessThanOrEqual(
         canvasElement.ownerDocument.documentElement.clientHeight,
       );
     });

@@ -829,7 +829,9 @@ export function EntryRemovalNotice({
       notice.current?.focus({ preventScroll: true });
       notice.current?.scrollIntoView({ block: "nearest" });
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [message]);
   return (
     <Notice ref={notice} tone={tone} role="status" tabIndex={-1}>
