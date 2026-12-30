@@ -31,7 +31,7 @@ use super::request_not_me::{apply_due_void, closing_voids};
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
-use super::stored::require_stored_id;
+use super::stored::{require_stored_id, stored_id};
 use super::task_leases::reconcile_request;
 use super::task_offers::end_lost_keeping;
 use super::time::now_millis;
@@ -438,7 +438,7 @@ pub(super) async fn pass_goal_owner_requests(
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .open_on_goal(
+        .open_goal_owner_requests(
             goal.id,
             stored_time(write.now_millis()?)?.with_timezone(&Utc),
         )
@@ -446,7 +446,9 @@ pub(super) async fn pass_goal_owner_requests(
     let (mut changes, mut assignments, mut records, mut arrivals) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for row in rows.into_iter().filter(|row| {
-        matches!(row.kind.as_str(), "achievement" | "goal_change") && row.waits_on != Some(to)
+        row.waits_on != Some(to)
+            && (matches!(row.kind.as_str(), "achievement" | "goal_change")
+                || owner_fallback_gate(row, goal.owner_person_id))
     }) {
         let assignment = assignment_model(
             row.tenant_id,
@@ -468,6 +470,17 @@ pub(super) async fn pass_goal_owner_requests(
         (records, arrivals),
     )
     .await
+}
+
+fn owner_fallback_gate(row: &space_person_request::Model, owner: Uuid) -> bool {
+    row.kind == "approval"
+        && row.waits_on == Some(owner)
+        && row
+            .gate
+            .as_ref()
+            .and_then(|gate| gate["person_id"].as_str())
+            .and_then(stored_id)
+            .is_some_and(|person| person != owner)
 }
 
 async fn clear_lost_held_edits(

@@ -261,6 +261,35 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn open_goal_owner_requests(
+        &self,
+        goal: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Status.eq("pending"))
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.is_in(["achievement", "goal_change"]))
+                            .add(Column::FromTaskId.is_null()),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.eq("approval"))
+                            .add(Column::Gate.is_not_null()),
+                    ),
+            )
+            .order_by_asc(Column::Number);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn goal_request_history_through(
         &self,
         (tenant, goal): (Uuid, Uuid),
@@ -1148,6 +1177,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .exec(self.connection)
             .await?;
         // As in `update`; a join can pass its lead and keep its waiter.
@@ -1159,6 +1189,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             )
             .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .filter(
                 Column::WaitsOn
                     .is_null()

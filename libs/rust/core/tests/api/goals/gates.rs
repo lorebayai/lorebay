@@ -2,10 +2,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lorebay_core::{
-    AskApproval, AskedRequest, GoalGateChanges, GoalGateEdit, GoalHealthValue, LibraryState,
-    PersonRequest, PersonRequestError, PersonRequestStatus, RequestApproval, RequestWords,
-    SpendInput, TaskChanges, TaskGoalChange, TaskSettings, add_spend_report, approve_request,
-    ask_approval, change_goal_gates, change_task, read_person_request,
+    AskApproval, AskedRequest, GoalAccept, GoalGateChanges, GoalGateEdit, GoalHealthValue,
+    GoalOffer, LibraryState, PersonRequest, PersonRequestError, PersonRequestStatus,
+    RequestApproval, RequestWords, SpendInput, TaskChanges, TaskGoalChange, TaskSettings,
+    accept_goal, add_spend_report, approve_request, ask_approval, change_goal_gates, change_task,
+    offer_goal, read_person_request,
 };
 use lorebay_types::Clock;
 
@@ -423,6 +424,65 @@ async fn change_goal_gates_refreshes_other_goal_when_staled_task_was_filed_under
             .goal;
         assert_eq!(after.spend.coverage, Some(false));
         assert_ne!(after.health.health, Some(GoalHealthValue::AtRisk));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn accept_goal_moves_fallback_gate_approval_to_new_owner() {
+    databases(async |f| {
+        f.space().await;
+        let morgan = member(f, "morgan", SpaceRole::Contributor).await;
+        let taylor = member(f, "taylor", SpaceRole::Admin).await;
+        let priya = member(f, "priya", SpaceRole::Admin).await;
+        let mut terms = input();
+        terms.gates = vec![
+            NewGoalGate {
+                wording: "Send the print order".into(),
+                person: morgan.person_id.clone(),
+            },
+            NewGoalGate {
+                wording: "Publish the announcement".into(),
+                person: taylor.person_id.clone(),
+            },
+        ];
+        set(f, &taylor, SPACE, terms).await.unwrap();
+        let task = f.task("Prepare October print order").await;
+        let fallback = ask(
+            f,
+            json!({"goal":"G-1", "gate":"1", "action":"Send October print order", "task_id":task.task_id}),
+        )
+        .await
+        .unwrap();
+        let owner_gate = ask(
+            f,
+            json!({"goal":"G-1", "gate":"2", "action":"Publish launch announcement"}),
+        )
+        .await
+        .unwrap();
+        change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let offer = GoalOffer {
+            to: priya.person_id.clone(),
+            quote: None,
+        };
+        f.state
+            .run_write(async |w| offer_goal(w, &taylor, super::pursuit::at("G-1"), offer).await)
+            .await
+            .unwrap();
+        let accept = GoalAccept {
+            request: None,
+            quote: None,
+        };
+        f.state
+            .run_write(async |w| accept_goal(w, &priya, super::pursuit::at("G-1"), accept).await)
+            .await
+            .unwrap();
+        let moved = read(f, fallback.request.details.key.as_deref().unwrap()).await;
+        assert_eq!(moved.details.waits_on.unwrap().id, priya.person_id);
+        let kept = read(f, owner_gate.request.details.key.as_deref().unwrap()).await;
+        assert_eq!(kept.details.waits_on.unwrap().id, taylor.person_id);
     })
     .await;
 }
