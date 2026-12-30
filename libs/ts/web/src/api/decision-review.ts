@@ -224,52 +224,47 @@ export const goalTerms = z.object({
   gates: z.array(z.object({ id, wording: goalText, person: named })),
 });
 
-type TermValue = z.output<typeof goalText> | string | null;
-const goalChangeHealth = z.object({
-  health: z
-    .enum([
-      "off_track",
-      "blocked_goal",
-      "at_risk",
-      "update_missing",
-      "on_track",
-      "proposed",
-    ])
-    .nullable(),
-  reason: z.string(),
+const termValue = z.union([goalText, z.string(), z.null()]);
+const selectedGoalChange = z.object({
+  id,
+  title: z.string(),
+  proposed_by: z.object({
+    agent: named.extend({ vendor: vendor.optional() }),
+    for: named,
+    at: time,
+  }),
+  version: positive,
+  rationale: z.string(),
+  fields: z.array(
+    z.object({
+      field: z.string(),
+      before: termValue,
+      after: termValue,
+      tag: z.string().nullable(),
+    }),
+  ),
+  effects: lines,
+  preview: z.object({
+    health: z
+      .enum([
+        "off_track",
+        "blocked_goal",
+        "at_risk",
+        "update_missing",
+        "on_track",
+        "proposed",
+      ])
+      .nullable(),
+    reason: z.string(),
+    checks: z.array(
+      z.object({
+        id: id.optional(),
+        key: z.string(),
+        state: z.enum(["passed", "failed", "claimed_pass", "not_checked"]),
+      }),
+    ),
+  }),
 });
-const previewCheck = z.object({
-  key: z.string(),
-  state: z.enum(["passed", "failed", "claimed_pass", "not_checked"]),
-});
-type GoalChangeDetails = {
-  id: string;
-  title: string;
-  version: number;
-  rationale: string;
-  effects: string[];
-};
-
-type GoalChangeProposer = {
-  agent: z.output<typeof named> & { vendor?: z.output<typeof vendor> };
-  for: z.output<typeof named>;
-  at: string;
-};
-
-type GoalChangePreview = z.output<typeof goalChangeHealth> & {
-  checks: (z.output<typeof previewCheck> & { id?: string })[];
-};
-
-type SelectedGoalChange = GoalChangeDetails & {
-  proposed_by: GoalChangeProposer;
-  fields: {
-    field: string;
-    before: TermValue;
-    after: TermValue;
-    tag: string | null;
-  }[];
-  preview: GoalChangePreview;
-};
 
 export const requestGoalChange = z.object({
   id,
@@ -278,24 +273,28 @@ export const requestGoalChange = z.object({
   rationale: z.string(),
   difference: lines,
   effects: lines,
-  preview: goalChangeHealth.nullable(),
+  preview: selectedGoalChange.shape.preview.omit({ checks: true }).nullable(),
   goal: z
     .object({
       id,
-      terms: z.object({ checks: z.array(previewCheck.extend({ id })) }),
+      terms: z.object({
+        checks: z.array(
+          selectedGoalChange.shape.preview.shape.checks.element.extend({ id }),
+        ),
+      }),
     })
     .optional(),
 });
 
-type InboxGoalChange = GoalChangeDetails & {
+type SelectedGoalChange = z.output<typeof selectedGoalChange>;
+type InboxGoalChange = Omit<
+  SelectedGoalChange,
+  "fields" | "proposed_by" | "preview"
+> & {
   termsVersion: number;
   difference: string[];
-  proposed_by?: GoalChangeProposer;
-  preview:
-    | (GoalChangePreview & {
-        checks: (z.output<typeof previewCheck> & { id: string })[];
-      })
-    | null;
+  proposed_by?: SelectedGoalChange["proposed_by"];
+  preview: SelectedGoalChange["preview"] | null;
   freshSignIn: boolean;
 };
 

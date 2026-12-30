@@ -572,8 +572,9 @@ export function resolutionOutcome(
 ): Outcome | undefined {
   if (row.state === "stale")
     return {
-      verb: t("web.catchUp.inbox.requestOutOfDate"),
+      verb: "Out of date",
       answer: row.reason ?? t("web.catchUp.inbox.requestClosed"),
+      channel: "",
     };
   if (row.state === "withdrawn") {
     const answer =
@@ -744,7 +745,7 @@ export function requestRowActivity(
           : request.question,
     };
   }
-  if (row.state === "withdrawn") {
+  if (row.state === "withdrawn" || row.state === "stale") {
     const at = row.decided_at ?? row.asked_at;
     const text = outcome?.answer || outcome?.message || "";
     return {
@@ -756,7 +757,7 @@ export function requestRowActivity(
       note: text,
       minutes: (now - Date.parse(at)) / minute,
       receipt: {
-        verb: "Withdrawn",
+        verb: row.state === "stale" ? "Out of date" : "Withdrawn",
         text,
         channel: "",
       },

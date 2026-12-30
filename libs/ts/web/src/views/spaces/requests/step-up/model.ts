@@ -422,11 +422,15 @@ export function stepUpTermBinding(
   }
 }
 
-function goalTextKey({ parts }: GoalText) {
+function goalTextKey({ parts }: GoalText, includeName = true) {
   return viewStateKey(
     ...parts.map((part) =>
       "quoted" in part
-        ? viewStateKey(part.quoted, part.by.id, part.by.name)
+        ? viewStateKey(
+            part.quoted,
+            part.by.id,
+            includeName ? part.by.name : undefined,
+          )
         : viewStateKey(part.inferred),
     ),
   );
@@ -435,7 +439,35 @@ function goalTextKey({ parts }: GoalText) {
 export function goalChangeKey(
   change: Extract<DecisionReview, { kind: "goal" }>["change"],
 ) {
-  return JSON.stringify(change);
+  const value = (term: GoalText | string | null) =>
+    typeof term === "object" && term !== null ? goalTextKey(term, false) : term;
+  const inbox = "difference" in change;
+  return viewStateKey(
+    change.id,
+    change.version,
+    inbox ? change.termsVersion : undefined,
+    change.title,
+    change.rationale,
+    change.proposed_by?.agent.id,
+    change.proposed_by?.for.id,
+    change.proposed_by?.at,
+    viewStateKey(
+      ...(inbox
+        ? change.difference
+        : change.fields.map(({ field, before, after, tag }) =>
+            viewStateKey(field, value(before), value(after), tag),
+          )),
+    ),
+    viewStateKey(...change.effects),
+    change.preview?.health,
+    change.preview?.reason,
+    viewStateKey(
+      ...(change.preview?.checks.map(({ id, key, state }) =>
+        viewStateKey(id ?? key, state),
+      ) ?? []),
+    ),
+    inbox ? change.freshSignIn : undefined,
+  );
 }
 
 export function subjectDecisionKey(subject: Subject) {

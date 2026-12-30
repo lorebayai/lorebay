@@ -187,8 +187,9 @@ function showText(t: Translate, text: ClientText): string {
   return [primary, ...fields].join(" ");
 }
 
+type ClientProblem = ClientText & { intent?: InboxIntent["kind"] };
 type ClientReceipt = Omit<InboxWriteReceipt, "message"> & {
-  message: ClientText;
+  message: ClientProblem;
 };
 
 type SelectedRecord = { position: InboxSelection; source: InboxItem };
@@ -735,9 +736,9 @@ export function InboxClient({
   );
   const [listReadAt, setListReadAt] = useState(() => Date.now());
   const heldNotes = useHeldNotes();
-  const [errorRows, setErrors] = useState<Readonly<Record<string, ClientText>>>(
-    {},
-  );
+  const [errorRows, setErrors] = useState<
+    Readonly<Record<string, ClientProblem>>
+  >({});
   const [readError, setReadError] = useState<ClientText>();
   const [loading, setLoading] = useState(false);
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
@@ -1539,7 +1540,7 @@ export function InboxClient({
     }
   }
 
-  function recordError(row: string, detail?: ClientText) {
+  function recordError(row: string, detail?: ClientProblem) {
     setErrors((before) =>
       detail
         ? { ...before, [row]: detail }
@@ -1646,8 +1647,9 @@ export function InboxClient({
           return false;
         }
         finishApprovalResume(key);
-        const problem: ClientText = {
+        const problem: ClientProblem = {
           kind: "refusal",
+          intent: intent.kind,
           messageKey: response.messageKey,
           detail: response.detail,
           fieldErrors:
@@ -2039,6 +2041,14 @@ export function InboxClient({
       }
       return;
     }
+    if (
+      !selection &&
+      selected &&
+      selectedView?.id === subject.id &&
+      focusedRequest?.row.kind === "proposal" &&
+      focusedRequest.row.target?.kind === "goal"
+    )
+      select({ position: selectedView, source: selected });
     let applied: InboxDecisionResult | undefined;
     await accept(intent, subject.id, (result) => {
       if (result.kind !== "write") return;
@@ -2763,11 +2773,11 @@ export function InboxClient({
       : undefined;
   const shownErrors = Object.fromEntries(
     Object.entries(errorRows)
-      .filter(([id]) => id !== closed)
+      .filter(([id, text]) => id !== closed || text.intent !== "decision")
       .map(([id, text]) => [id, showText(t, text)]),
   );
   const shownReceipt =
-    receipt && receipt.row !== closed
+    receipt && (receipt.row !== closed || receipt.message.intent !== "decision")
       ? {
           ...receipt,
           message: showText(t, receipt.message),

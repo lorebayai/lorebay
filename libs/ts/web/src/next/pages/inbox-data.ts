@@ -886,7 +886,8 @@ export async function readInboxReview(
           asker.kind === "agent"
             ? {
                 agent: {
-                  ...asker,
+                  id: asker.id,
+                  vendor: asker.vendor,
                   name: agentName(
                     await getTranslations(),
                     asker.name,
