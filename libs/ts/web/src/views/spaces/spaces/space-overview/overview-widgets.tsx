@@ -1,5 +1,5 @@
 import { useTranslations } from "#translator";
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
 import {
@@ -95,7 +95,7 @@ export function overviewQuestionSubject(
   return request.kind === "Question"
     ? questionBinding(namespace, spaceId, spaceId, {
         id: request.id,
-        version: request.submittedVersion,
+        version: request.answerVersion ?? request.submittedVersion,
         wording: request.question,
         options: request.options,
       })
@@ -260,6 +260,7 @@ export type OverviewWidget = {
   loading?: boolean;
   retry?: () => void;
   addToHome?: () => void;
+  headerNotice?: ReactNode;
 };
 
 type OverviewScope = {
@@ -1068,40 +1069,58 @@ export function OverviewWidgetBody({
   switch (data.type) {
     case "goals":
       return data.goals.length ? (
-        <HomeGoals
-          variant="check-progress"
-          detail={size === "M" || size === "L"}
-          phone={phone}
-          day={data.day}
-          limit={full ? data.goals.length : rowLimits[size]}
-          history={size === "L"}
-          spaces={data.spaces}
-          goals={[...data.goals].sort((a, b) => {
-            const rank: Readonly<Record<string, number>> = {
-              off: 0,
-              blocked: 1,
-              risk: 2,
-              missing: 3,
-              on: 4,
-              unrated: 4,
-              noagent: 4,
-              proposed: 5,
-            };
-            const health = (state: string) => rank[state] ?? 4;
-            if (data.order === "deadline") {
-              if (!a.due && !b.due) return 0;
-              return (
-                ((a.due ?? "9999") < (b.due ?? "9999")
-                  ? -1
-                  : (a.due ?? "9999") > (b.due ?? "9999")
-                    ? 1
-                    : 0) || health(a.state) - health(b.state)
-              );
-            }
-            return health(a.state) - health(b.state);
-          })}
-          onOpen={data.onOpen}
-        />
+        <>
+          <HomeGoals
+            variant="check-progress"
+            detail={size === "M" || size === "L"}
+            phone={phone}
+            day={data.day}
+            limit={full ? data.goals.length : rowLimits[size]}
+            history={size === "L"}
+            spaces={data.spaces}
+            goals={[...data.goals].sort((a, b) => {
+              const rank: Readonly<Record<string, number>> = {
+                off: 0,
+                blocked: 1,
+                risk: 2,
+                missing: 3,
+                on: 4,
+                unrated: 4,
+                noagent: 4,
+                proposed: 5,
+              };
+              const health = (state: string) => rank[state] ?? 4;
+              if (data.order === "deadline") {
+                if (!a.due && !b.due) return 0;
+                return (
+                  ((a.due ?? "9999") < (b.due ?? "9999")
+                    ? -1
+                    : (a.due ?? "9999") > (b.due ?? "9999")
+                      ? 1
+                      : 0) || health(a.state) - health(b.state)
+                );
+              }
+              return health(a.state) - health(b.state);
+            })}
+            onOpen={data.onOpen}
+          />
+          {!full && data.goals.length > rowLimits[size] && data.create && (
+            <Button
+              variant="ghost"
+              size="page-action"
+              trailingIcon={ChevronRight}
+              render={<a href={data.create} />}
+              onClick={(event) => {
+                if (data.create)
+                  followRouteLink(event, data.create, navigation.onNavigate);
+              }}
+            >
+              {t("web.spaceOverview.overview.seeAllGoalsCount", {
+                count: data.goals.length,
+              })}
+            </Button>
+          )}
+        </>
       ) : (
         <div className={css.spread}>
           {t("web.spaceOverview.overview.noGoals")}{" "}
@@ -1216,6 +1235,8 @@ export function OverviewWidgetBody({
         <AgentSpend
           {...data.data}
           size={phone ? "phone" : "M"}
+          full={full}
+          seeAll={full ? undefined : data.data.seeAll}
           showLastReported
           headingLevel={2}
           onNavigateAgent={(href, event) => {
@@ -1347,6 +1368,7 @@ export function OverviewWidgetFrame({
       <AtWorkNow
         {...frame}
         {...data.data}
+        headerNotice={preview ? undefined : widget.headerNotice}
         state={pending}
         onOpen={preview ? undefined : data.data.onOpen}
         menu={preview ? { disabled: true } : menu}

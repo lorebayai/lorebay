@@ -27,6 +27,16 @@ import { Rows } from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Delayed } from "@lorebay/ui/delayed";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
 import { Dock } from "@lorebay/ui/dock";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
@@ -45,7 +55,6 @@ import {
   templateChanges,
   type LayoutListEntry,
   type PageWidget,
-  type WidgetPageProps,
 } from "@lorebay/ui/widget-grid";
 import {
   useCallback,
@@ -92,10 +101,10 @@ export type SpaceOverviewViewProps = {
   headline?: string;
   notice?: SpaceNoticeData;
   layout: SpaceLayout;
-  /** The sizes each widget's editor offers; every size where absent. */
-  controls?: WidgetPageProps["controls"];
   /** Failed task count and link for the red banner above/on At work now. */
   failedTasks?: { count: number; href: string };
+  /** Loading/retry notice for mandatory reads (waiting or tasks) when their cards are switched off. */
+  unansweredNotice?: ReactNode;
   widgets: Readonly<Record<string, OverviewWidget | undefined>>;
   setup?: Omit<
     SetupCardProps,
@@ -118,6 +127,7 @@ export type SpaceOverviewViewProps = {
   suggestion?: ReactNode;
   waiting?: {
     request: Request;
+    href?: string;
     chatHint?: string;
     actor: ReactNode;
     inLayout: boolean;
@@ -156,16 +166,13 @@ function OverviewHeading({
   title,
   mark,
   phone,
-  navigation,
-}: Pick<SpaceOverviewViewProps, "title" | "mark" | "phone" | "navigation">) {
+}: Pick<SpaceOverviewViewProps, "title" | "mark" | "phone">) {
   return (
     <PageHeader
       className={css.header}
       title={
         <span className={css.title}>
-          {!phone && isReleased("space_looks", navigation.released) && (
-            <Tile {...mark} size="lg" />
-          )}
+          {!phone && <Tile {...mark} size="lg" />}
           {title}
         </span>
       }
@@ -248,7 +255,6 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
         title={props.title}
         mark={props.mark}
         phone={props.phone}
-        navigation={navigation}
       />
     );
   return (
@@ -362,7 +368,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     };
   }, [waitingAnchor]);
 
-  const editing = layout.edit && !props.phone;
+  const editing = Boolean(layout.edit);
+  const editTriggerRef = useRef<HTMLButtonElement | null>(null);
   const visibleRoute = (
     route: RouteId,
     routeParams?: Readonly<Record<string, string>>,
@@ -420,17 +427,22 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {!setupInvite?.showInPeopleCount && invite}
     </div>
   );
-  const setupMenu = setup &&
-    !editing &&
-    lead &&
-    isReleased("suggestions", navigation.released) &&
-    props.onDismissSetup && (
+  const canEditPhone = Boolean(props.phone && canWrite && layout.onEdit);
+  const canDismissSetup = Boolean(
+    setup &&
+      lead &&
+      isReleased("suggestions", navigation.released) &&
+      props.onDismissSetup,
+  );
+  const setupMenu =
+    !editing && (canDismissSetup || canEditPhone) ? (
       // The menu leaves with the card, once the server has answered.
       <span className={css.menuFocus} ref={keepFocus}>
         <Menu presentation={props.phone ? "sheet" : undefined}>
           <MenuTrigger
             render={
               <IconButton
+                ref={props.phone ? editTriggerRef : undefined}
                 icon={Ellipsis}
                 label={t("web.spaceOverview.overview.spaceMenu")}
                 size="touch"
@@ -438,44 +450,58 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             }
           />
           <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
-            <MenuItem onSelect={props.onDismissSetup}>
-              {t("web.spaceOverview.overview.dismissForEveryone")}
-            </MenuItem>
+            {canEditPhone && layout.onEdit && (
+              <MenuItem onSelect={layout.onEdit}>
+                {t("web.spaceOverview.overview.editLayout")}
+              </MenuItem>
+            )}
+            {canDismissSetup && props.onDismissSetup && (
+              <MenuItem onSelect={props.onDismissSetup}>
+                {t("web.spaceOverview.overview.dismissForEveryone")}
+              </MenuItem>
+            )}
           </MenuContent>
         </Menu>
       </span>
-    );
+    ) : null;
   const line = props.waitingLine;
   const lineHref = line?.href;
   const heading = (
-    <OverviewHeading
-      title={props.title}
-      mark={props.mark}
-      phone={props.phone}
-      navigation={navigation}
-    />
+    <OverviewHeading title={props.title} mark={props.mark} phone={props.phone} />
   );
-  const [draft, setDraft] = useState<readonly PageWidget[]>(layout.items);
-  const [draftSession, setDraftSession] = useState<string | number | undefined>(
-    props.layout.editor?.session,
-  );
-  if (props.layout.editor && draftSession !== props.layout.editor.session) {
-    setDraftSession(props.layout.editor.session);
-    setDraft(layout.items);
-  }
+  const edit = layout.edit;
+  const draftItems = edit ? edit.items : layout.items;
   const hasFailed = Boolean(props.failedTasks && props.failedTasks.count > 0);
   const failedHref = props.failedTasks?.href;
+  const failedBanner =
+    hasFailed && failedHref && props.failedTasks ? (
+      <p className={css.failedLink}>
+        <Link
+          href={failedHref}
+          onClick={(event) => {
+            followRouteLink(event, failedHref, navigation.onNavigate);
+          }}
+        >
+          {props.phone
+            ? t("web.spaceOverview.overview.atWorkNowFailedPhone", {
+                count: props.failedTasks.count,
+              })
+            : t("web.spaceOverview.overview.failedCount", {
+                count: props.failedTasks.count,
+              })}
+        </Link>
+      </p>
+    ) : null;
   const displayedItems = (() => {
-    const baseItems = editing ? draft : layout.items;
     const withAgents =
       hasFailed &&
       widgets.agents &&
-      !baseItems.some(({ kind }) => kind === "agents")
+      !draftItems.some(({ kind }) => kind === "agents")
         ? [
             { id: "agents-forced", kind: "agents", size: "M" as const },
-            ...baseItems,
+            ...draftItems,
           ]
-        : baseItems;
+        : draftItems;
     return withAgents.filter((item) => {
       const widget = widgets[item.kind];
       if (!widget) return false;
@@ -486,8 +512,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   })();
   const editorData = props.layout.editor;
   const editButton =
-    canWrite && !editing && layout.onEdit ? (
+    canWrite && !editing && layout.onEdit && !props.phone ? (
       <Button
+        ref={editTriggerRef}
         variant="secondary"
         size="page-action"
         leadingIcon={LayoutGrid}
@@ -497,16 +524,16 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       </Button>
     ) : null;
   const layoutEditorNode =
+    edit &&
     editorData &&
     (() => {
       const catalog = editorData.catalog;
-      const onIds = new Set(draft.map(({ kind }) => kind));
-      const onEntries: LayoutListEntry[] = draft.map((item) => ({
+      const onIds = new Set(edit.items.map(({ kind }) => kind));
+      const onEntries: LayoutListEntry[] = edit.items.map((item) => ({
         id: item.id,
         kind: item.kind,
         label: widgets[item.kind]?.title ?? item.kind,
         on: true,
-        lockedOn: item.kind === "agents" && hasFailed,
       }));
       const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
         .flatMap((group) => group.widgets)
@@ -521,9 +548,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         id: entry.id,
         name: entry.name,
         description: entry.description,
-        active: entry.id === editorData.template,
+        active: entry.id === layout.template,
         changes: templateChanges(
-          draft.map((item) => ({
+          edit.items.map((item) => ({
             key: item.id,
             id: item.kind,
             size: item.size,
@@ -538,20 +565,20 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           },
         ),
       }));
-      const ownTemplate = catalog?.templates.find(
-        (entry) => entry.id === editorData.template,
-      );
       return (
         <LayoutList
           open
           phone={props.phone}
           mode="manual"
-          saving={editorData.saving}
-          saveDisabled={editorData.saveDisabled}
-          beforeSets={editorData.afterToolbar}
+          saving={edit.saving}
+          saveDisabled={edit.saveDisabled}
+          beforeSets={edit.afterToolbar}
+          footerNotice={t("web.spaceOverview.overview.layoutUpdatesEveryone")}
+          triggerRef={editTriggerRef}
           trigger={
             !props.phone ? (
               <Button
+                ref={editTriggerRef}
                 variant="secondary"
                 size="page-action"
                 leadingIcon={LayoutGrid}
@@ -563,59 +590,79 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           entries={[...onEntries, ...offEntries]}
           sets={sets}
           onOpenChange={(next) => {
-            if (!next && !editorData.saving) editorData.cancel();
+            if (!next && !edit.saving) edit.onCancel();
           }}
           onToggle={(id, on) => {
-            if (on) {
-              const kind = id.replace(/^off:/u, "");
-              const next = [
-                ...draft,
-                {
-                  id: `${kind}-${crypto.randomUUID()}`,
-                  kind,
-                  size: "M" as const,
-                },
-              ];
-              setDraft(next);
-              editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
-            } else {
-              const next = draft.filter((item) => item.id !== id);
-              setDraft(next);
-              editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
-            }
+            layout.toggleWidget?.(id, on);
           }}
           onReorder={(orderedIds) => {
-            const byId = new Map(draft.map((item) => [item.id, item]));
+            const byId = new Map(edit.items.map((item) => [item.id, item]));
             const next = orderedIds.flatMap((id) => {
               const found = byId.get(id);
               return found ? [found] : [];
             });
-            setDraft(next);
-            editorData.onDraftKinds?.(next.map(({ kind: k }) => k));
+            edit.onItemsChange(next);
           }}
           onApplySet={(id) => {
-            const picked = catalog?.templates.find((entry) => entry.id === id);
-            if (picked) editorData.save(picked.items, picked.id, true);
+            layout.applyTemplate?.(id);
           }}
-          onReset={
-            ownTemplate
-              ? () => {
-                  editorData.save(ownTemplate.items, ownTemplate.id, true);
-                }
-              : undefined
-          }
+          onReset={layout.resetTemplate}
           onVersions={
             isReleased("layout_versions", navigation.released)
               ? editorData.onVersions
               : undefined
           }
-          onCancel={editorData.cancel}
-          onSave={() => {
-            editorData.save(draft, editorData.template, false);
-          }}
+          onCancel={edit.onCancel}
+          onSave={edit.onSave}
         />
       );
     })();
+  const conflict = edit?.conflict;
+  const conflictDialog = conflict && (
+    <Dialog
+      open
+      presentation={props.phone ? "dialog" : undefined}
+      onOpenChange={(open) => {
+        if (!open && !edit.saving) conflict.onDismiss();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        layout={props.phone ? "full" : undefined}
+        initialFocus="content"
+        finalFocus={() => editTriggerRef.current}
+      >
+        <DialogHeader>
+          <DialogTitle>{conflict.title}</DialogTitle>
+          <DialogClose disabled={edit.saving} />
+          <DialogDescription>
+            {t("web.spaceOverview.overview.conflictDescription")}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            size="page-action"
+            disabled={edit.saving}
+            onClick={() => {
+              conflict.onUseLatest();
+            }}
+          >
+            {t("web.spaceOverview.overview.seeTheirs")}
+          </Button>
+          <Button
+            size="page-action"
+            variant="primary"
+            loading={edit.saving}
+            onClick={() => {
+              conflict.onSaveMine();
+            }}
+          >
+            {t("web.spaceOverview.overview.saveMine")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
   const canvas = (
     <div className={css.page} data-phone={props.phone || undefined}>
       <div className={css.intro}>
@@ -636,9 +683,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           ) : (
             props.counts
           )}
-          {props.phone && editButton && (
-            <div className={css.phoneEdit}>{editButton}</div>
-          )}
           {!props.phone && (editButton || layoutEditorNode || setupMenu) && (
             <div className={css.edit}>
               {layoutEditorNode ?? editButton}
@@ -651,6 +695,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         {props.headline && <p>{props.headline}</p>}
       </div>
       <SpaceNotice notice={props.notice} />
+      {props.unansweredNotice}
       {lead &&
         canWrite &&
         isReleased("suggestions", navigation.released) &&
@@ -665,6 +710,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   <>
                     {waiting.actor}
                     <span>{waiting.request.question}</span>
+                    {waiting.request.blocking && (
+                      <span className={css.waitingFirstMeta}>
+                        {t("web.spaceOverview.overview.blocking")}
+                      </span>
+                    )}
                   </>
                 ) : (
                   t("web.spaceOverview.overview.waitingOnYouCount", {
@@ -673,17 +723,41 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 )}
               </span>
               {waiting && !waiting.outcome ? (
-                <Button
-                  variant="primary"
-                  size={props.phone ? "touch" : "sm"}
-                  onClick={() => {
-                    waiting.onOpenChange(true);
-                  }}
-                >
-                  {waiting.request.options
-                    ? t("web.spaceOverview.overview.answer")
-                    : t("web.spaceOverview.overview.open")}
-                </Button>
+                waiting.request.options ? (
+                  <Button
+                    variant="primary"
+                    size={props.phone ? "touch" : "sm"}
+                    onClick={() => {
+                      waiting.onOpenChange(true);
+                    }}
+                  >
+                    {t("web.spaceOverview.overview.answer")}
+                  </Button>
+                ) : waiting.href ? (
+                  <Link
+                    href={waiting.href}
+                    onClick={(event) => {
+                      if (waiting.href)
+                        followRouteLink(
+                          event,
+                          waiting.href,
+                          navigation.onNavigate,
+                        );
+                    }}
+                  >
+                    {t("web.spaceOverview.overview.open")}
+                  </Link>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size={props.phone ? "touch" : "sm"}
+                    onClick={() => {
+                      waiting.onOpenChange(true);
+                    }}
+                  >
+                    {t("web.spaceOverview.overview.open")}
+                  </Button>
+                )
               ) : lineHref ? (
                 <Link
                   href={lineHref}
@@ -724,24 +798,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           )}
         </>
       )}
-      {!editing && hasFailed && failedHref && props.failedTasks && (
-        <p className={css.failedLink}>
-          <Link
-            href={failedHref}
-            onClick={(event) => {
-              followRouteLink(event, failedHref, navigation.onNavigate);
-            }}
-          >
-            {props.phone
-              ? t("web.spaceOverview.overview.atWorkNowFailedPhone", {
-                  count: props.failedTasks.count,
-                })
-              : t("web.spaceOverview.overview.failedCount", {
-                  count: props.failedTasks.count,
-                })}
-          </Link>
-        </p>
-      )}
+      {!editing && props.phone && failedBanner}
       {!editing && setup}
       {props.sample && (
         <WidgetFrame
@@ -789,7 +846,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           };
           const node = (
             <OverviewWidgetFrame
-              widget={widget}
+              widget={
+                item.kind === "agents" && !props.phone && !editing && failedBanner
+                  ? { ...widget, headerNotice: failedBanner }
+                  : widget
+              }
               frame={frame}
               phone={props.phone}
               navigation={navigation}
@@ -807,6 +868,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         })}
       </CardGrid>
       {props.phone && layoutEditorNode}
+      {conflictDialog}
     </div>
   );
   const asked = props.record?.widgetKind
@@ -867,6 +929,17 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         {record && (
           <>
             {!framedDetail && <PageHeader title={record.title} />}
+            {detail?.addToHome && (
+              <div className={css.openedActions}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={detail.addToHome}
+                >
+                  {t("web.spaceOverview.overview.addToHome")}
+                </Button>
+              </div>
+            )}
             {detail ? (
               <OverviewWidgetBody
                 data={detail.content}

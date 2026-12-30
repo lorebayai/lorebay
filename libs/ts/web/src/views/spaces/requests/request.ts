@@ -86,6 +86,8 @@ export type Request = {
   assignedToId?: string;
   askerSponsor?: string;
   submittedVersion?: number;
+  /** Bound request version from the allowed `answer_request` decision. */
+  answerVersion?: number;
   kind: RequestKind;
   asker: string;
   askerLabel?: string;

@@ -503,6 +503,15 @@ export function requestView(
         : row.kind === "result"
           ? row.resolution?.version
           : undefined,
+    answerVersion: (() => {
+      const decision = row.decisions.find(
+        (item) => item.operation === "answer_request",
+      );
+      const raw = decision?.bound.version;
+      return typeof raw === "number" && Number.isInteger(raw) && raw > 0
+        ? raw
+        : undefined;
+    })(),
     result: "headline" in words ? { name: words.headline } : undefined,
     review:
       focus?.review && "value" in focus.review ? focus.review.value : undefined,

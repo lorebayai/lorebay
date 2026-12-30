@@ -40,12 +40,35 @@
   min-inline-size: 0;
 }
 
+.page[data-phone] .waitingFirstRow {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.waitingFirstMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--color-danger);
+  font: var(--type-label-sm);
+  flex-shrink: 0;
+}
+
 .waitingFirstTitle {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-xs);
   min-inline-size: 0;
   font: var(--type-body-md);
+}
+
+.openedActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-xs);
 }
 
 .waitingFirstMore {
