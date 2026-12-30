@@ -2222,7 +2222,10 @@ pub(super) async fn decide_proposal(
         .await?;
     let outcome = result?;
     if outcome.body["outcome"] == OUTCOME_WAITING {
-        if outcome.body["destination"].is_string() {
+        if action == "approve"
+            && outcome.body["destination"].is_string()
+            && outcome.body["needs_click"] != true
+        {
             return super::person_requests::hand_off_goal_step_up(
                 &space.session,
                 outcome.body,

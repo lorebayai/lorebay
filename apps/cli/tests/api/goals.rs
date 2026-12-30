@@ -1842,7 +1842,11 @@ async fn goal_decline_infers_change_version_while_offer_waits_on_another_member(
     assert_eq!(body(&declined)["waiting"][0]["kind"], "ownership");
 }
 
-async fn complete_goal_approve_step_up(server: &Server, space: &str, req_id: &str) {
+async fn complete_goal_approve_step_up(
+    server: &Server,
+    space: &str,
+    req_id: &str,
+) -> Result<(), reqwest::Error> {
     let session = server.web_session(&server.username).await;
     server
         .internal_json(
@@ -1870,14 +1874,11 @@ async fn complete_goal_approve_step_up(server: &Server, space: &str, req_id: &st
         .header("Idempotency-Key", Uuid::now_v7().to_string())
         .json(&json!({"version": 1, "request": req_id}))
         .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        approve_req.status(),
-        StatusCode::OK,
-        "{}",
-        approve_req.text().await.unwrap()
-    );
+        .await?;
+    let status = approve_req.status();
+    let body = approve_req.text().await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -1923,7 +1924,9 @@ async fn goal_approve_hands_off_to_step_up_and_prints_receipt() {
         .spawn()
         .unwrap();
     assert_eq!(server.wait_for_browser_url(&marker).await, short_link);
-    complete_goal_approve_step_up(&server, &space, req_id).await;
+    complete_goal_approve_step_up(&server, &space, req_id)
+        .await
+        .unwrap();
     let output = timeout(Duration::from_secs(15), child.wait_with_output())
         .await
         .unwrap()
@@ -1935,4 +1938,46 @@ async fn goal_approve_hands_off_to_step_up_and_prints_receipt() {
         server.username
     );
     assert!(stdout.contains(&expected), "{stdout}");
+}
+
+#[tokio::test]
+async fn goal_decide_after_not_me_exits_without_opening_browser() {
+    let (server, space, key) = relayed_goal_change("approve", &[]).await.unwrap();
+    let undone = server
+        .run(&["request", "not-me", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&undone);
+    let (opener, marker) = server.browser_opener();
+    let approve = server
+        .cli(&["goal", "approve", "G-1", "--space", &space, "--json"])
+        .env("BROWSER", &opener)
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(approve.status.code(), Some(5));
+    assert_eq!(body(&approve)["needs_click"], true);
+    assert!(
+        body(&approve)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("took this answer back")
+    );
+    assert!(!marker.exists());
+    let decline = server
+        .cli(&[
+            "goal", "decline", "G-1", "--space", &space, "--reason", "Not now", "--json",
+        ])
+        .env("BROWSER", &opener)
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(decline.status.code(), Some(5));
+    assert_eq!(body(&decline)["needs_click"], true);
+    assert!(
+        body(&decline)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("took this answer back")
+    );
+    assert!(!marker.exists());
 }
