@@ -32,28 +32,38 @@ test("web/catch-up/inbox: a second pick right after an Undo keeps its Undo", asy
   // so the second pick meets it unfinished.
   const read = Promise.withResolvers<undefined>();
   const answer = Promise.withResolvers<undefined>();
-  let undone = false;
+  const undoBodies: string[] = [];
   let listed = false;
-  let undoBody: string | undefined;
   await tab.route("**/*", async (route) => {
     const body = route.request().postData();
     if (body?.includes('"undo":true')) {
-      undone = true;
-      undoBody = body;
-    } else if (undone && body?.includes('"tab":')) listed = true;
-    else if (listed && body?.includes('"request":{')) {
+      undoBodies.push(body);
+    } else if (undoBodies.length > 0 && body?.includes('"tab":')) {
+      listed = true;
+    } else if (listed && body?.includes('"request":{')) {
       read.resolve(undefined);
       await answer.promise;
     }
     await route.fallback();
   });
+  const uuid7 =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+  const heldOf = (body: string | undefined) => {
+    const match = /"held":"([^"]+)"/u.exec(body ?? "");
+    return match?.[1];
+  };
   await undo.click();
   await read.promise;
-  expect(undoBody).toMatch(
-    /"held":"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"/u,
-  );
+  const firstHeld = heldOf(undoBodies[0]);
+  expect(firstHeld).toMatch(uuid7);
   await expect(holdIt).toBeEnabled();
-  answer.resolve(undefined);
   await holdIt.click();
   await expect(undo).toBeVisible();
+  await undo.click();
+  await expect.poll(() => undoBodies.length).toBe(2);
+  const secondHeld = heldOf(undoBodies[1]);
+  expect(secondHeld).toMatch(uuid7);
+  expect(secondHeld).not.toBe(firstHeld);
+  answer.resolve(undefined);
+  await expect(holdIt).toBeEnabled();
 });
