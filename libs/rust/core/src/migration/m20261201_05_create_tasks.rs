@@ -1763,6 +1763,7 @@ fn member_suggestion() -> TableCreateStatement {
         .col(text_null(S::ReadBackLine))
         .col(uuid_null(S::CorrectsId))
         .col(timestamp_with_time_zone_null(S::AddressedAt))
+        .col(uuid_null(S::AnsweringAgentId))
         .col(timestamp_with_time_zone_null(S::DeclinedAt))
         .col(text_null(S::AddressedByKind))
         .col(uuid_null(S::AddressedById))

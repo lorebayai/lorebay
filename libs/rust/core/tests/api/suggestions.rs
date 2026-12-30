@@ -1897,12 +1897,13 @@ async fn assert_goal_address_without_read_back_and_change(
         .unwrap_err();
     assert_eq!(err_non_pursuer.code(), "suggestion.not_recipient");
 
-    // Addressing without reading back first succeeds and records a waiting warning on GoalRead.
+    handover_goal_pursuit(state, &f.agent, harbor).await;
+    // The warning names the answering agent, even when a different agent picked it up.
     state
         .run_write(async |write| {
             address_suggestion(
                 write,
-                &f.agent,
+                harbor,
                 suggestion_target(&s1.id),
                 AddressSuggestionInput::builder().by("D-1").build(),
             )
@@ -1914,16 +1915,25 @@ async fn assert_goal_address_without_read_back_and_change(
         .await
         .unwrap();
     let s1_read = read_warn.suggestions[0].expect_full();
-    assert!(
-        s1_read
-            .receipts
-            .last()
-            .and_then(|r| r.note.as_deref())
-            .is_some_and(|n| n.contains("didn't restate it first")),
-        "{:?}",
-        s1_read.receipts
+    assert_eq!(
+        s1_read.receipts.last().and_then(|r| r.note.as_deref()),
+        Some("Harbor didn't restate it first")
     );
+    handover_goal_pursuit(state, harbor, &f.agent).await;
     assert_goal_change_outdates_anchor(f, state).await;
+}
+
+async fn handover_goal_pursuit(state: &LibraryState, previous: &Caller, next: &Caller) {
+    state
+        .run_write(async |write| {
+            release_goal(write, previous, goal_at("G-1"), "Handing over").await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| pursue_goal(write, next, goal_at("G-1")).await)
+        .await
+        .unwrap();
 }
 
 async fn assert_goal_change_outdates_anchor(f: &Fixture, state: &LibraryState) {

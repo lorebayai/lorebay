@@ -558,7 +558,7 @@ pub async fn address_suggestion(
     let updated = MemberSuggestionRepository::builder()
         .connection(write.transaction())
         .build()
-        .address(row.tenant_id, row.id, by, now)
+        .address((row.tenant_id, row.id), by, caller.agent_id(), now)
         .await?;
     let Some(updated) = updated else {
         return Err(answer_miss_error(write.transaction(), &row).await);
@@ -1282,9 +1282,9 @@ pub(super) async fn address_goal_suggestion_in_plan(
         .connection(write.transaction())
         .build()
         .address(
-            found.tenant_id,
-            found.id,
+            (found.tenant_id, found.id),
             ("plan_revision", Some(plan_id), None),
+            caller.agent_id(),
             now,
         )
         .await?
@@ -1543,6 +1543,7 @@ async fn insert_suggestion(
         read_back_line: Set(None),
         corrects_id: Set(None),
         addressed_at: Set(None),
+        answering_agent_id: Set(None),
         declined_at: Set(None),
         addressed_by_kind: Set(None),
         addressed_by_id: Set(None),
@@ -1601,6 +1602,7 @@ async fn insert_goal_suggestion(
         read_back_line: Set(None),
         corrects_id: Set(corrects_id),
         addressed_at: Set(None),
+        answering_agent_id: Set(None),
         declined_at: Set(None),
         addressed_by_kind: Set(None),
         addressed_by_id: Set(None),
@@ -1794,8 +1796,8 @@ pub(super) async fn hydrate_suggestions(
             };
             let addressed_target =
                 addressed_target_for_row(&row, &addressed_by_id, &addressed_by_number);
-            let recipient_name = row
-                .recipient_agent_id
+            let answering_agent_name = row
+                .answering_agent_id
                 .and_then(|id| agents.get(&id).cloned())
                 .unwrap_or_else(|| message!(messages, "core-suggestion-default-agent").english());
             let relayed_by = suggestion_relay(&row, &agents);
@@ -1813,7 +1815,7 @@ pub(super) async fn hydrate_suggestions(
                     relayed_by,
                     waiting,
                     addressed_target,
-                    &recipient_name,
+                    &answering_agent_name,
                     corrects,
                 ),
             ))
@@ -2272,9 +2274,7 @@ fn suggestion_record(
     owner: SuggestionOwnerRef<'_>,
     row: suggestion::Model,
     on: Vec<SuggestionAnchor>,
-    (names, relayed_by, waiting, addressed_target, recipient_name, corrects): SuggestionRecordDetails<
-        '_,
-    >,
+    (names, relayed_by, waiting, addressed_target, answering_agent_name, corrects): SuggestionRecordDetails<'_>,
 ) -> Result<Suggestion, TaskError> {
     let author = PersonRef::builder()
         .id(row.author_person_id)
@@ -2287,7 +2287,7 @@ fn suggestion_record(
         .build();
     let key = format_key(KeyKind::Suggestion, row.number);
     let short = short_link(state.settings(), LinkKind::Suggestion, &row.link_token);
-    let receipts = suggestion_receipts(&row, addressed_target, recipient_name);
+    let receipts = suggestion_receipts(&row, addressed_target, answering_agent_name);
     let (task_id, goal_id) = match owner {
         SuggestionOwnerRef::Task(task) => (Some(encode_task_id(task.random_id)), None),
         SuggestionOwnerRef::Goal(goal) => (None, Some(goal.id.to_string())),
@@ -2312,7 +2312,7 @@ fn suggestion_record(
 fn suggestion_receipts(
     row: &suggestion::Model,
     addressed_target: Option<SuggestionReceiptTarget>,
-    recipient_name: &str,
+    answering_agent_name: &str,
 ) -> Vec<SuggestionReceipt> {
     let mut receipts = vec![simple_receipt("sent", row.sent_at, None)];
     if let Some(at) = row.picked_up_at {
@@ -2330,7 +2330,7 @@ fn suggestion_receipts(
             message!(
                 messages,
                 "core-suggestion-no-read-back",
-                agent = Value::Text(recipient_name.to_owned())
+                agent = Value::Text(answering_agent_name.to_owned())
             )
             .english()
         });

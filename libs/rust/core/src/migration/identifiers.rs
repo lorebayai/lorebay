@@ -1469,6 +1469,7 @@ pub(super) enum SpaceMemberSuggestion {
     AddressedById,
     AddressedByKind,
     AddressedByNumber,
+    AnsweringAgentId,
     AuthorPersonId,
     CorrectsId,
     CreatedAt,

@@ -199,13 +199,14 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
 
     pub async fn address(
         &self,
-        tenant: Uuid,
-        id: Uuid,
+        (tenant, id): (Uuid, Uuid),
         (kind, by_id, by_number): (&str, Option<Uuid>, Option<i64>),
+        answering_agent: Option<Uuid>,
         now: DateTimeWithTimeZone,
     ) -> Result<Option<Model>, DbErr> {
         Ok(Entity::update_many()
             .col_expr(Column::AddressedAt, Expr::value(now))
+            .col_expr(Column::AnsweringAgentId, Expr::value(answering_agent))
             .col_expr(Column::AddressedByKind, Expr::value(kind))
             .col_expr(Column::AddressedById, Expr::value(by_id))
             .col_expr(Column::AddressedByNumber, Expr::value(by_number))

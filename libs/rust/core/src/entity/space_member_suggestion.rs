@@ -37,6 +37,7 @@ pub struct Model {
     pub read_back_line: Option<String>,
     pub corrects_id: Option<Uuid>,
     pub addressed_at: Option<DateTimeWithTimeZone>,
+    pub answering_agent_id: Option<Uuid>,
     pub declined_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub addressed_by_kind: Option<String>,
