@@ -336,7 +336,7 @@
 
 .pane[data-phone] .recordRow .recordTrigger {
   min-block-size: var(--settings-phone-row-height);
-  font-size: 0.9375rem;
+  font-size: var(--member-row-record-size);
 }
 
 .pane[data-phone] .recordCount {

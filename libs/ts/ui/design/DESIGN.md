@@ -2039,6 +2039,7 @@ components:
   member-row-small-icon: {size: 14px}
   member-row-link-icon: {size: 18px}
   member-row-phone: {height: 52px, rounded: 8px}
+  member-row-record: {size: 0.9375rem}
   member-row-impact-label: {width: 60px}
   member-row-story: {width: 1162px}
   role-picker-menu: {width: 300px}
