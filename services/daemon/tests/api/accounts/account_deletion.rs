@@ -3,7 +3,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::database_accounts::{join_ren, restart_on_database_accounts, sign_in_ren};
-use crate::helpers::{DEVICE_A, Server, TEST_USERNAME, assert_problem};
+use crate::helpers::{
+    DEVICE_A, Server, TEST_USERNAME, assert_problem, authorize_for, create_space,
+    join_agent_in_space, request,
+};
+use crate::tasks::helpers::{SPACE, create, read, tasks_path};
 
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
 const REN_PASSWORD: &str = "password for the fixture";
@@ -88,6 +92,78 @@ async fn delete_own_account_previews_refuses_mismatch_deletes_and_stops_browsers
             .status(),
         StatusCode::OK
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn claim_returned_task_succeeds_after_sponsor_deletes_account() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    let server = restart_on_database_accounts(server.stop().await, &[TEST_USERNAME]).await;
+    let (ren, _) = join_ren(&server).await;
+    create_space(&server, &owner, "Team").await;
+    let members = format!("{}/members", crate::helpers::namespace_space_path(SPACE));
+    let added = request(
+        &server,
+        &owner,
+        Method::POST,
+        &members,
+        json!({"person":"ren","role":"contributor"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let agent = authorize_for(&server, &ren, "Research agent").await;
+    join_agent_in_space(&server, &ren, &agent, server.space_id(), "Research agent").await;
+    let task = create(&server, &agent, SPACE, "Check the report").await;
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/{key}", tasks_path());
+    let finished = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/finish"),
+        json!({"state":"done","result":{"headline":"Report checked"}}),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    let returned = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{path}/return"),
+        json!({"version":1,"review_revision":0,"reason":"Add the source"}),
+    )
+    .await;
+    assert_eq!(returned.status(), StatusCode::OK);
+
+    let token = ren["access_token"].as_str().unwrap();
+    let deletion_key = Uuid::now_v7().to_string();
+    let challenge =
+        fresh_challenge(delete_account(&server, token, &deletion_key, "ren@example.com").await)
+            .await;
+    let fresh = sign_in_ren_with_challenge(&server, challenge).await;
+    let token = fresh["access_token"].as_str().unwrap();
+    assert_eq!(
+        delete_account(&server, token, &deletion_key, "ren@example.com")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    let task = read(&server, &owner, key).await;
+    assert_eq!(task["agent_active"], false);
+    assert_eq!(task["sponsor_can_rework"], false);
+    let replacement = authorize_for(&server, &owner, "Replacement").await;
+    let claimed = request(
+        &server,
+        &replacement,
+        Method::POST,
+        &format!("{path}/claim"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+    assert_eq!(claimed.json::<Value>().await.unwrap()["attempt"], 2);
     server.stop().await;
 }
 

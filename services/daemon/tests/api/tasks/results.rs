@@ -5,11 +5,13 @@ use crate::idempotency;
 use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, create_space, demote_space_owners,
-    list_page, login, namespace_path, namespace_space_path, request, task_key, without_marks,
+    Server, agents_path, assert_problem, authorize_for, call, call_error, create_space,
+    demote_space_owners, list_page, login, named_agent_id, namespace_path, namespace_space_path,
+    request, task_key, without_marks,
 };
 use crate::space_members;
 
@@ -20,6 +22,35 @@ use super::{
     assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
     read_settled_outline, wait_for_outline_changes,
 };
+
+#[tokio::test]
+async fn read_task_reports_agent_availability_after_disconnect() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Check the report").await;
+    finish_done(
+        &server,
+        &agent,
+        &task,
+        json!({"state":"done","result":{"headline":"Report checked"}}),
+    )
+    .await;
+    let key = task["key"].as_str().unwrap();
+    assert_eq!(read(&server, &person, key).await["agent_active"], true);
+    let id = named_agent_id(&server, &agent).await;
+    let path = format!("{}/{id}/disconnect", agents_path());
+    let disconnected = idempotency::send(
+        &server,
+        &person,
+        (Method::POST, &path, &Uuid::now_v7().to_string()),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(disconnected.status(), StatusCode::OK);
+    let task = read(&server, &person, key).await;
+    assert_eq!(task["agent_active"], false);
+    assert_eq!(task["sponsor_can_rework"], true);
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn read_task_result_keeps_structured_provenance_and_deliverables() {
