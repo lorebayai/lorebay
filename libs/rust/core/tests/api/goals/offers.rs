@@ -845,3 +845,37 @@ async fn hidden_goal_ownership_reminder_uses_key_only() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn hidden_goal_ownership_offer_not_matched_by_title() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        set(f, &sam, SPACE, input()).await.unwrap();
+        let title = get_goal(&f.state, &sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal
+            .title;
+        offer(&f.state, &sam, &dana, None).await.unwrap();
+        let refused = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let found = list_person_requests(
+            &refused,
+            &dana,
+            SPACE,
+            page(),
+            PersonRequestFilters::new(None, Some(title)).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(found.items.is_empty(), "{:?}", found.items);
+    })
+    .await;
+}

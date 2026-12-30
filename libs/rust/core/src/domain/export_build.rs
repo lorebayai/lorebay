@@ -2439,6 +2439,13 @@ impl RequestNames {
 
 /// An Achievement request's title starts with its goal, which its words don't name.
 fn request_title(row: &request::Model, goals: &HashMap<Uuid, String>) -> String {
+    if row.kind == "ownership" {
+        return row
+            .goal_id
+            .and_then(|id| goals.get(&id))
+            .cloned()
+            .unwrap_or_else(|| row.kind.clone());
+    }
     let prompt = row.prompt.clone().unwrap_or_else(|| row.kind.clone());
     match row.goal_id.and_then(|id| goals.get(&id)) {
         Some(goal) => format!("{goal}: {prompt}"),

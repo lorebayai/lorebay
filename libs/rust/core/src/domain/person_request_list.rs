@@ -1110,7 +1110,10 @@ fn project_parent_row(
         && let Some(key) = &target.key
     {
         target.title.clone_from(key);
-        item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
+        item.achievement_title = (row.kind == "achievement")
+            .then_some(row.prompt.as_ref())
+            .flatten()
+            .map(|label| format!("{key}: {label}"));
     }
     if browser_title {
         item.source_task_title = title;
