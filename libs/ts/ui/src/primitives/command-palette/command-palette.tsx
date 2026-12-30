@@ -395,7 +395,11 @@ function PaletteBody({
             : []),
           ...(keyMode ? [] : groups.filter((group) => group.commands)),
         ];
-  const ranked =
+  const ranked: {
+    groups: readonly RankedGroup[];
+    headingBefore?: string;
+    alsoAfterFirst?: boolean;
+  } =
     hasQuery && !page && matched.length > 0
       ? groupBestMatch(
           rawVisible,
