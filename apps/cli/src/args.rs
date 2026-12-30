@@ -372,7 +372,7 @@ pub(crate) enum GoalCommand {
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
-    /// Send a correcting follow-up to an earlier picked-up or read-back suggestion.
+    /// Send a correcting follow-up to an unanswered, read-back goal suggestion.
     Correct {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,

@@ -1160,7 +1160,7 @@ fn read_back_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ReadBackSuggestion,
         format!(
-            "Restate a picked-up suggestion in one line (1 to {} characters) before acting on or answering it, by suggestion_id. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with your read-back.",
+            "Restate a picked-up suggestion in one line (1 to {} characters) before acting on or answering it, by suggestion_id. Goal suggestions and the current pursuing agent only. Returns outcome done and the suggestion with your read-back.",
             texts.suggestion
         ),
         json!({"suggestion_id":{"type":"string","format":"uuid"},"as":{"type":"string","minLength":1,"maxLength":texts.suggestion}}),
@@ -1173,7 +1173,7 @@ fn correct_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::CorrectSuggestion,
         format!(
-            "Send a correcting follow-up suggestion referencing an earlier picked-up or read-back suggestion by suggestion_id. Words take 1 to {} characters. Returns the new suggestion, author and dated Sent receipt.",
+            "Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. Words take 1 to {} characters. Returns the new suggestion, author and dated Sent receipt.",
             texts.suggestion
         ),
         json!({"suggestion_id":{"type":"string","format":"uuid"},"words":{"type":"string","minLength":1,"maxLength":texts.suggestion}}),
@@ -1185,7 +1185,7 @@ fn correct_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
 fn address_suggestion() -> (ToolName, Tool) {
     tool(
         ToolName::AddressSuggestion,
-        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, or by a plan revision ID or D-<n> round decision of its goal, by suggestion_id and by. Read the suggestion back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Addressed receipt.",
+        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, or by a plan revision ID or D-<n> round decision of its goal, by suggestion_id and by. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Addressed receipt.",
         json!({"suggestion_id":{"type":"string","format":"uuid"},"by":{"type":"string"}}),
         &["suggestion_id", "by"],
         false,
@@ -1196,7 +1196,7 @@ fn decline_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::DeclineSuggestion,
         format!(
-            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Read the suggestion back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Declined receipt.",
+            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Declined receipt.",
             texts.reason
         ),
         json!({"suggestion_id":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason}}),
