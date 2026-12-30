@@ -5,6 +5,11 @@ import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import {
   isTextRead,
   ReadFirstButton,
   showRest,
@@ -19,7 +24,9 @@ import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { Popover, PopoverContent, PopoverTitle } from "@lorebay/ui/popover";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { ReasonField, type ReasonFieldValue } from "@lorebay/ui/reason-field";
+import { Textarea } from "@lorebay/ui/textarea";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Check,
   ChevronRight,
@@ -362,8 +369,9 @@ export function ReviewSheetBody({
     </div>
   );
 
+  const smallPhoneChanges = phone && focusedChanges && picked === "changes";
   const footer =
-    !phone || picked || accepted ? (
+    smallPhoneChanges || (phone && !picked && !accepted) ? null : (
       <div className={css.footer} data-phone={phone || undefined}>
         <div className={css.footerActions}>
           {!phone && (
@@ -421,7 +429,7 @@ export function ReviewSheetBody({
           </p>
         )}
       </div>
-    ) : null;
+    );
 
   return (
     <div className={css.panel} data-phone={phone || undefined}>
@@ -485,7 +493,108 @@ export function ReviewSheetBody({
           className={css.choices}
           onSubmit={submit}
         >
-          {focusedChanges && picked === "changes" ? (
+          {smallPhoneChanges ? (
+            <div className={css.phoneChangesForm}>
+              <Textarea
+                className={css.phoneChangesTextarea}
+                dir="auto"
+                rows={4}
+                maxLength={2_000}
+                disabled={pending}
+                readOnly={locked}
+                aria-label={t("web.tasks.taskReview.whatShouldChange")}
+                placeholder={t("web.tasks.taskReview.inYourOwnWords")}
+                value={changeValue.text}
+                onChange={(event) => {
+                  onDraftChange({
+                    ...draft,
+                    changes: {
+                      ...changeValue,
+                      text: event.currentTarget.value,
+                    },
+                  });
+                }}
+              />
+              <div className={css.phoneChangesButtons}>
+                <Button
+                  type="submit"
+                  form={formId}
+                  variant="primary"
+                  size="touch"
+                  loading={pending}
+                  disabled={!canSubmit}
+                  aria-describedby={blockedReason ? blockedId : undefined}
+                >
+                  {t("web.tasks.taskReview.sendChanges", { agent })}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="touch"
+                  disabled={pending}
+                  onClick={onCancel}
+                >
+                  {t("web.tasks.taskPage.cancelAction")}
+                </Button>
+              </div>
+              {blockedReason &&
+                (readOnly ? (
+                  <p id={blockedId} className={css.blockedReason}>
+                    {blockedReason}
+                  </p>
+                ) : (
+                  <VisuallyHidden id={blockedId}>
+                    {blockedReason}
+                  </VisuallyHidden>
+                ))}
+              <Disclosure defaultOpen={Boolean(changeValue.selectedId)}>
+                <DisclosureTrigger
+                  variant="detail"
+                  className={css.phoneChangesMoreTrigger}
+                >
+                  {t("web.tasks.taskReview.more")}
+                </DisclosureTrigger>
+                <DisclosurePanel>
+                  <div className={css.phoneChangesMoreBody}>
+                    <p className={css.authority}>
+                      {t(
+                        hearsNextChat
+                          ? "web.tasks.reviewSheet.hearsNextChat"
+                          : "web.tasks.reviewSheet.hearsNextCall",
+                        { agent },
+                      )}
+                    </p>
+                    <ReasonField
+                      label={t("web.tasks.taskReview.whatShouldChange")}
+                      variant="optional"
+                      size="phone"
+                      options={changeTags(t)}
+                      written={false}
+                      disabled={pending}
+                      readOnly={locked}
+                      value={changeValue}
+                      onValueChange={(changes) => {
+                        onDraftChange({ ...draft, changes });
+                      }}
+                    />
+                    {!locked && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="touch"
+                        disabled={pending}
+                        onClick={() => {
+                          onDraftChange({ ...draft, picked: "declined" });
+                        }}
+                      >
+                        {t("web.tasks.taskReview.declineAction")}
+                      </Button>
+                    )}
+                  </div>
+                </DisclosurePanel>
+              </Disclosure>
+            </div>
+          ) : focusedChanges && picked === "changes" ? (
             <div className={css.reasonFields}>
               <p className={css.authority}>
                 {t(
@@ -761,6 +870,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         root?.querySelector<HTMLElement>("[data-review-open]") ??
           root?.querySelector<HTMLElement>("[data-task-menu]") ??
           root?.querySelector<HTMLElement>("[data-task-status]") ??
+          root?.querySelector<HTMLElement>("[data-task-heading]") ??
           null,
       );
     });
@@ -937,6 +1047,10 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       }}
     />
   );
+  const isSmallPhoneChanges =
+    view.phone &&
+    view.verdictDialog === "changes" &&
+    draft.picked === "changes";
   const sheetTitle = acceptedHere
     ? t("web.tasks.taskReview.statusAccepted")
     : draft.picked === "changes" && view.verdictDialog === "changes"
@@ -953,8 +1067,12 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         <PhoneSheetContent
           className={css.sheet}
           variant="question"
-          size="tall"
-          context={`${view.scene.key} · ${view.scene.title}`}
+          size={isSmallPhoneChanges ? "resting" : "tall"}
+          context={
+            isSmallPhoneChanges
+              ? undefined
+              : `${view.scene.key} · ${view.scene.title}`
+          }
           title={sheetTitle}
         >
           <div className={css.sheetBody}>{body}</div>

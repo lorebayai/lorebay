@@ -998,7 +998,7 @@ async fn refresh_goals_health(
     for goal in &goals {
         let derived = loaded.derive(goal, pursuits.get(&goal.id), at)?;
         if goal.health != derived.health() {
-            health::record_change(write, operation, goal, &derived);
+            health::record_change(write, operation, goal, &goal.state, &derived);
         }
         if goal.health != derived.health()
             || goal.health_rules != derived.rules_json()

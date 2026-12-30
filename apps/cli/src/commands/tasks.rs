@@ -436,7 +436,7 @@ fn verdict_output(body: Value) -> Outcome {
 }
 
 async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
-    let (space, task, verb, payload) = match command {
+    let (space, task, verb, mut payload) = match command {
         TaskCommand::Accept {
             space,
             task,
@@ -487,6 +487,10 @@ async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
         _ => return Err(Failure::local(CLI_USAGE, "Unknown task verdict command.")),
     };
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    if let Some(of) = payload["of"].as_str().map(str::to_owned) {
+        let resolved = records::same_space_item(&space, &of, RecordKind::Task, "--of").await?;
+        payload["of"] = json!(resolved);
+    }
     post_verdict(&space, &task, verb, payload).await
 }
 
@@ -609,7 +613,14 @@ async fn change(space: &Space, task_id: &str, options: TaskChangeOptions) -> Res
 
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
     let http = Http::new()?;
-    let path = space.path(&[TASKS, task_id, "cancel"])?;
+    let (space, id) = super::pin_target(
+        &http,
+        space,
+        Some((&space.path(&[TASKS, task_id])?, "task_id")),
+    )
+    .await?;
+    let id = id.ok_or_else(http::invalid_response)?;
+    let path = space.path(&[TASKS, &id, "cancel"])?;
     if !yes {
         let preview = match http
             .authorized(

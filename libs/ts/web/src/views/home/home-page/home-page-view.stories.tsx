@@ -484,7 +484,7 @@ async function selectDeclineReason(
   const review = within(
     await page.findByRole("dialog", { name: "Review result" }),
   );
-  await userClick(review.getByRole("button", { name: "Decline…" }));
+  await userClick(review.getByRole("button", { name: "Decline" }));
   await userClick(await review.findByRole("combobox", { name: "Reason" }));
   await userClick(await page.findByRole("option", { name: reason }));
   return review;
@@ -521,9 +521,7 @@ export const ResultReviewDeclinedNotNeeded: Story = {
       "Not needed",
       userEvent.click,
     );
-    await userEvent.click(
-      review.getByRole("button", { name: "Decline result" }),
-    );
+    await userEvent.click(review.getByRole("button", { name: "Decline" }));
     await expectHomeReviewReceipt(
       body,
       "declined",
@@ -547,9 +545,7 @@ export const ResultReviewDeclinedDuplicate: Story = {
       await review.findByRole("textbox", { name: "Duplicate task key" }),
       "T-22",
     );
-    await userEvent.click(
-      review.getByRole("button", { name: "Decline result" }),
-    );
+    await userEvent.click(review.getByRole("button", { name: "Decline" }));
     await expectHomeReviewReceipt(
       body,
       "declined",
@@ -573,13 +569,11 @@ export const ResultReviewDuplicateRefused: Story = {
     });
     await userEvent.type(duplicate, "T-19");
     await expect(
-      review.getByRole("button", { name: "Decline result" }),
+      review.getByRole("button", { name: "Decline" }),
     ).toBeDisabled();
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-47");
-    await userEvent.click(
-      review.getByRole("button", { name: "Decline result" }),
-    );
+    await userEvent.click(review.getByRole("button", { name: "Decline" }));
     const stored = new URLSearchParams(
       sessionStorage.getItem(homeReviewStorage) ?? "",
     );
@@ -603,7 +597,7 @@ export const ResultReviewAccepted: Story = {
     );
     const accept = await waitFor(async () => {
       await readToEnd(decision);
-      return decision.getByRole("button", { name: "Accept version 2" });
+      return decision.getByRole("button", { name: "Looks good" });
     });
     await userEvent.click(accept);
     await expectHomeReviewReceipt(
@@ -1135,7 +1129,7 @@ function HomeResultFilesSession() {
 
 export const HomeCrewResultFiles: Story = {
   ...Balanced,
-  name: "Home opens All files for the Crew FAQ task",
+  name: "Home opens Files for the Crew FAQ task",
   render: () => <HomeResultFilesSession />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
@@ -1143,7 +1137,7 @@ export const HomeCrewResultFiles: Story = {
       await page.findByRole("button", { name: /Crew FAQ and emails/u }),
     );
     await expect(
-      await page.findByRole("heading", { name: "All files" }),
+      await page.findByRole("heading", { name: "Files" }),
     ).toBeVisible();
     await expect(
       page.getByLabelText("Opened Home destination").textContent,

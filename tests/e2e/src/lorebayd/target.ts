@@ -11,6 +11,7 @@ import {
   requireFreePort,
   serverAdmin,
   startServerUntilClose,
+  type Addresses,
   type Server,
 } from "./server";
 import { webAdapters } from "./web-adapters";
@@ -32,7 +33,63 @@ export interface Pool {
 
 /** The variable naming the empty Postgres database an org of its own runs on, beside the run's own. */
 const ownDatabaseVariable = "LOREBAY_E2E_OWN_DATABASE_URL";
-const dbAccountsDatabaseVariable = "LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL";
+export const dbAccountsDatabaseVariable =
+  "LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL";
+/** The file holding the shared Postgres database-accounts server started by global setup. */
+export const dbAccountsFile = "db-accounts.json";
+
+export interface SharedDbAccounts {
+  readonly org: Org;
+  readonly at: Addresses;
+}
+
+async function readSharedDbAccounts(): Promise<SharedDbAccounts | undefined> {
+  try {
+    return JSON.parse(
+      await readFile(join(runFolder(), dbAccountsFile), "utf8"),
+    ) as SharedDbAccounts;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+export async function setupInitialAdminPassword(
+  at: Addresses,
+  code: string,
+  password: string,
+): Promise<void> {
+  const now = Date.now();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[0] = Math.floor(now / 2 ** 40) & 0xff;
+  bytes[1] = Math.floor(now / 2 ** 32) & 0xff;
+  bytes[2] = Math.floor(now / 2 ** 24) & 0xff;
+  bytes[3] = Math.floor(now / 2 ** 16) & 0xff;
+  bytes[4] = Math.floor(now / 2 ** 8) & 0xff;
+  bytes[5] = now & 0xff;
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  const idempotencyKey = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  const response = await fetch(`http://${at.internal}/v1/me/password`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+      "Lorebay-Device": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    },
+    body: JSON.stringify({ code, password }),
+  });
+  if (!response.ok) {
+    throw new Error(
+      `Failed to set initial database account password: ${String(response.status)} ${await response.text()}`,
+    );
+  }
+}
 
 function runFolder(): string {
   const folder = process.env[folderVariable];
@@ -184,34 +241,7 @@ async function orgOfItsOwn(
     if (!code) {
       throw new Error("Database-accounts server printed no setup link code");
     }
-    const now = Date.now();
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    bytes[0] = Math.floor(now / 2 ** 40) & 0xff;
-    bytes[1] = Math.floor(now / 2 ** 32) & 0xff;
-    bytes[2] = Math.floor(now / 2 ** 24) & 0xff;
-    bytes[3] = Math.floor(now / 2 ** 16) & 0xff;
-    bytes[4] = Math.floor(now / 2 ** 8) & 0xff;
-    bytes[5] = now & 0xff;
-    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
-    bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
-      "",
-    );
-    const idempotencyKey = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-    const response = await fetch(`http://${at.internal}/v1/me/password`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": idempotencyKey,
-        "Lorebay-Device": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-      },
-      body: JSON.stringify({ code, password: pool.password }),
-    });
-    if (!response.ok) {
-      throw new Error(
-        `Failed to set initial database account password: ${String(response.status)} ${await response.text()}`,
-      );
-    }
+    await setupInitialAdminPassword(at, code, pool.password);
     return {
       ...own,
       web: server.web,
@@ -260,6 +290,10 @@ export const lorebayd: Target = {
   ],
   facts: { timers: journeyTimers, offersLanguageChoice: localeFixture },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
+    if (options?.databaseAccounts) {
+      const shared = await readSharedDbAccounts();
+      if (shared) return shared.org;
+    }
     if (options?.own || options?.databaseAccounts) {
       return ownOperation(() =>
         orgOfItsOwn(people, options.databaseAccounts === true),
@@ -267,11 +301,13 @@ export const lorebayd: Target = {
     }
     return { ...org, people: await freshPeople(people) };
   },
-  webAdapters(given: Org) {
+  async webAdapters(given: Org) {
     if (given.web === undefined) return webAdapters(given, addresses());
     const server = ownServers.get(given.web);
-    if (!server) throw new Error("The target did not start this org's server");
-    return webAdapters(given, server.at);
+    if (server) return webAdapters(given, server.at);
+    const shared = await readSharedDbAccounts();
+    if (shared?.org.web === given.web) return webAdapters(given, shared.at);
+    throw new Error("The target did not start this org's server");
   },
   async renameOrg(given: Org, slug: string): Promise<Org> {
     return ownOperation(async () => {

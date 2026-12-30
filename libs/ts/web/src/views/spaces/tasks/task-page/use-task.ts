@@ -371,6 +371,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
+  /** Open Approval IDs that can still be declined from this task page. */
+  openDeclineIds?: readonly string[];
   /** Leaves closed drafts to a host that keeps them while switching requests. */
   keepClosedDrafts?: boolean;
   requestPager?: RequestPager;
@@ -688,7 +690,14 @@ export function useTask(
     scrollResultComments(heading, phone);
     heading.focus({ preventScroll: true });
     handledCommentJump.current = commentJump;
-  }, [commentJump, phone, sourceComments, resultCommentsHeading, tab]);
+  }, [
+    commentJump,
+    detailsOpen,
+    phone,
+    sourceComments,
+    resultCommentsHeading,
+    tab,
+  ]);
   const latestVersion = props.latestVersion ?? (stale ? undefined : version);
   const readingMode: ReadingMode =
     pickedMode?.version === version
@@ -1005,6 +1014,11 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
+  const openDeclineIds =
+    props.openDeclineIds ??
+    (ask?.kind === "approval" && (canDeclinePayment || paymentAccepted)
+      ? [ask.id]
+      : []);
   const [draftScope, setDraftScope] = useState(
     `${props.spaceId}:${props.taskId}`,
   );
@@ -1016,10 +1030,12 @@ export function useTask(
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
       draft.text.trim() &&
-      (draft.kind === "answer" || draft.wasReadOnly) &&
+      (draft.kind === "answer" ||
+        draft.wasReadOnly ||
+        !openDeclineIds.includes(id)) &&
       !(draft.kind === "answer"
         ? openAnswerIds.includes(id) || props.lostReplies?.has(id)
-        : ask?.id === id)
+        : openDeclineIds.includes(id) || (ask?.id === id && paymentAccepted))
         ? [{ id, ...draft }]
         : [],
   );
@@ -1206,6 +1222,7 @@ export function useTask(
   function openReview(chosen: Verdict | null = null) {
     if (!canDecideResult) return;
     props.onClearDecisionError?.();
+    setDetailsOpen(false);
     setMode("ask");
     setCompareOpen(false);
     setReviewOpen(true);
@@ -1575,6 +1592,7 @@ export function useTask(
     },
     compareOpen,
     openCompare() {
+      setDetailsOpen(false);
       setCompareOpen(true);
     },
     closeCompare() {
@@ -1851,9 +1869,11 @@ export function useTask(
     comments: commentsReleased ? base.comments : 0,
     resultComments,
     resultCommentsHeading,
+    commentJump,
     openResultComments: () => {
       setCompareOpen(false);
       props.onTabChange("result");
+      if (phone && base.kind === "canceled") showDetails(true);
       setCommentJump((current) => current + 1);
     },
     historyRequest,

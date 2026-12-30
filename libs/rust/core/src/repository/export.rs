@@ -78,7 +78,9 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
             .filter(Column::StartedBy.eq(starter))
             .filter(match space {
                 Some(space) => Column::SpaceId.eq(space),
-                None => Column::SpaceId.is_null(),
+                None => Column::SpaceId
+                    .is_null()
+                    .and(Column::SpaceDeleted.eq(false)),
             })
             // A scope's next export starts after the last lets go, so finish, else start, orders them.
             .order_by_desc(Func::coalesce([

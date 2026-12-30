@@ -1,13 +1,9 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Badge } from "@lorebay/ui/badge";
 import { Button } from "@lorebay/ui/button";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
+import { PromptCopyAction } from "../../prompt-copy-action";
+import { PhoneAskHeader, PhoneTaskScreen } from "./phone-task-screen";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { TextEnd, useReadFirstVersion } from "@lorebay/ui/read-first";
@@ -30,7 +26,8 @@ import {
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
 import { Notice } from "@lorebay/ui/notice";
-import { ChevronsDown, EyeOff } from "lucide-react";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import { Check, ChevronsDown, EyeOff } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -41,10 +38,11 @@ import {
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { CommentsPanel } from "../../comments/comments-panel";
+import { ChecksFold } from "./checks-fold";
 import { CompareView } from "./compare-view";
 import { FileCard, FileWarning } from "./file-card";
 import type { FileRecord } from "./files-model";
-import { Mark, Pips } from "./frame";
+import { Mark } from "./frame";
 import { isUnrequestedDelivery } from "./model";
 import {
   canAcceptResultNow,
@@ -117,6 +115,67 @@ function resultItems(view: TaskView): ResultItem[] {
   }
   return [...items.values()].sort(
     (a, b) => Number(b.id === requested) - Number(a.id === requested),
+  );
+}
+
+export function resultHasSummaryTab(view: TaskView) {
+  return resultHasBody(view) && resultItems(view).length > 0;
+}
+
+/** Centered phone screen for a returned result, keeping the requested change and prompt upfront. */
+export function ReturnedPhoneView({
+  view,
+  onOpenResult,
+}: {
+  view: TaskView;
+  onOpenResult: () => void;
+}) {
+  const t = useTranslations();
+  const { scene } = view;
+  const prompt =
+    view.decisionAsk?.kind === "prompt" ? view.decisionAsk.prompt : undefined;
+  const reason = view.verdictReason || scene.why;
+  const ageText = scene.settledAge
+    ? t("web.tasks.taskPage.returnedAgo", { age: scene.settledAge })
+    : scene.word;
+  const meta = [ageText, scene.verdictTag].filter(Boolean).join(" · ");
+  return (
+    <PhoneTaskScreen
+      center={
+        <>
+          <Mark
+            name={scene.statusBy ?? scene.agent}
+            harness={scene.harness}
+            size="xl"
+          />
+          <h2 className={css.returnedPhoneHeading}>
+            {reason ? <q dir="auto">{reason}</q> : scene.word}
+          </h2>
+          {meta !== (reason || scene.word) && (
+            <p className={css.returnedPhoneMeta}>{meta}</p>
+          )}
+        </>
+      }
+      foot={
+        <>
+          {prompt && (
+            <PromptCopyAction
+              variant="primary"
+              size="touch"
+              text={prompt.text}
+              label={t("web.tasks.taskReview.copyPromptShort")}
+              fallbackLabel={t(
+                "web.tasks.taskPage.nextAttemptPromptCopyFallback",
+              )}
+            />
+          )}
+          <Button variant="secondary" size="touch" onClick={onOpenResult}>
+            {t("web.tasks.taskPage.openResult")}
+          </Button>
+          <SeeDetailsLine view={view} />
+        </>
+      }
+    />
   );
 }
 
@@ -269,11 +328,6 @@ function FilesRow({
         {items.map((item) => (
           <TabsTab key={item.id} value={item.id}>
             {item.title}
-            {item.asks > 0 && (
-              <Badge variant="total" size="sm">
-                {item.asks}
-              </Badge>
-            )}
           </TabsTab>
         ))}
         <TabsIndicator />
@@ -336,13 +390,14 @@ function ResultChecks({
   const t = useTranslations();
   const unavailableHidden = hasUnavailableHiddenRuns(view);
   const hiddenCount = hiddenTextFilesCount(view);
-  const hasChecks = view.tested.length > 0;
-  const checksSummary = hasChecks
+  const states = view.tested.map((item) =>
+    item.state === "claimed" ? ("says" as const) : item.state,
+  );
+  const checksSummary = view.tested.length
     ? (view.verifiedCount ?? checkedWords(view.tested, t))
     : t("web.tasks.taskReview.noChecksAgreed");
-
-  return (
-    <div className={css.checksSlot} data-result-checks="">
+  const lead = (
+    <>
       {hiddenCount > 0 && (
         <p className={css.hiddenWarning}>
           <Icon icon={EyeOff} />
@@ -358,37 +413,43 @@ function ResultChecks({
           {t("web.tasks.taskPage.hiddenTextScanUnavailable")}
         </p>
       )}
-      {hasChecks ? (
-        <Disclosure open={open} onOpenChange={onOpenChange}>
-          <DisclosureTrigger variant="row" className={css.checksTrigger}>
-            <span className={css.checksInline}>
-              <Pips items={view.tested} />
-              <span>{checksSummary}</span>
-            </span>
-          </DisclosureTrigger>
-          <DisclosurePanel>
-            <TestedContent
-              view={view}
-              onOpenEvidence={(file) => {
-                view.openResultFile(file);
-              }}
-            />
-          </DisclosurePanel>
-        </Disclosure>
-      ) : (
-        <p className={css.checksPlain}>{checksSummary}</p>
-      )}
-    </div>
+    </>
+  );
+  return (
+    <ChecksFold
+      className={css.checksSlot}
+      triggerVariant={
+        view.phone && isWaitingResultReview(view) ? "detail" : "row"
+      }
+      triggerClassName={css.checksTrigger}
+      states={states}
+      summary={checksSummary}
+      emptyLabel={t("web.tasks.taskReview.noChecksAgreed")}
+      open={open}
+      onOpenChange={onOpenChange}
+      lead={hiddenCount > 0 || unavailableHidden ? lead : undefined}
+    >
+      <div className={css.checksScroll}>
+        <TestedContent
+          view={view}
+          onOpenEvidence={(file) => {
+            view.openResultFile(file);
+          }}
+        />
+      </div>
+    </ChecksFold>
   );
 }
 
 function ResultDecisionBar({
   view,
   showActions = true,
+  clipOverflow = false,
   onExpandPhone,
 }: {
   view: TaskView;
   showActions?: boolean;
+  clipOverflow?: boolean;
   onExpandPhone: () => void;
 }) {
   const t = useTranslations();
@@ -397,6 +458,7 @@ function ResultDecisionBar({
   const hadUnread = useRef(false);
   const unread = unreadResultPart(view, view.version);
   const isUnread = Boolean(unread);
+  const showReadRest = isUnread || clipOverflow;
   const failedDocs = view.failedDocuments;
   const canAcceptNow = canAcceptResultNow(view, view.version);
   const canShowMain =
@@ -407,15 +469,16 @@ function ResultDecisionBar({
     !view.compareOpen &&
     view.version === view.latestVersion &&
     failedDocs.length === 0;
+  const showPrimary = canShowMain || clipOverflow;
 
   useLayoutEffect(() => {
-    if (isUnread) {
+    if (showReadRest) {
       hadUnread.current = true;
       shownAt.current = performance.now();
     } else if (hadUnread.current) {
       shownAt.current = performance.now();
     }
-  }, [isUnread]);
+  }, [showReadRest]);
 
   const conflict =
     view.verdictConflict?.kind === "already_decided" ||
@@ -431,7 +494,7 @@ function ResultDecisionBar({
       {showActions && !view.canAccept && view.acceptanceAuthority && (
         <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
       )}
-      {showActions && (view.canRequestChanges || canShowMain) && (
+      {showActions && (view.canRequestChanges || showPrimary) && (
         <div className={css.decisionRow} data-phone={view.phone || undefined}>
           {view.canRequestChanges && (
             <Button
@@ -446,7 +509,7 @@ function ResultDecisionBar({
               {t("web.tasks.taskReview.requestChanges")}
             </Button>
           )}
-          {canShowMain && (
+          {showPrimary && (
             <Button
               type="button"
               variant="primary"
@@ -454,8 +517,8 @@ function ResultDecisionBar({
               data-main-action=""
               focusableWhenDisabled
               loading={view.pendingVerdict}
-              disabled={view.pendingVerdict || (!isUnread && !canAcceptNow)}
-              leadingIcon={isUnread ? ChevronsDown : undefined}
+              disabled={view.pendingVerdict || (!showReadRest && !canAcceptNow)}
+              leadingIcon={showReadRest ? ChevronsDown : undefined}
               onKeyDown={(event) => {
                 if (
                   event.repeat &&
@@ -466,6 +529,10 @@ function ResultDecisionBar({
               onClick={(event) => {
                 if (unread) {
                   revealUnreadPart(view, unread, view.version, onExpandPhone);
+                  return;
+                }
+                if (clipOverflow) {
+                  onExpandPhone();
                   return;
                 }
                 if (
@@ -486,7 +553,7 @@ function ResultDecisionBar({
                 }
               }}
             >
-              {isUnread
+              {showReadRest
                 ? t("web.tasks.taskReview.readTheRest")
                 : t("web.tasks.looksGood")}
             </Button>
@@ -516,7 +583,9 @@ export function ResultPage({
   const t = useTranslations();
   const [checksOpen, setChecksOpen] = useResultChecksOpen(view);
   const [phoneExpanded, setPhoneExpanded] = useState(false);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [initialToken] = useState(() => view.readingFileRequest?.token ?? 0);
+  const [initialCommentJump] = useState(() => view.commentJump);
   const [previewOverflow, setPreviewOverflow] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
   const delivered = view.scene.kind === "delivered";
@@ -529,7 +598,8 @@ export function ResultPage({
   );
   const waitingReview = isWaitingResultReview(view);
   const revealedByRequest =
-    (view.readingFileRequest?.token ?? 0) > initialToken;
+    (view.readingFileRequest?.token ?? 0) > initialToken ||
+    view.commentJump > initialCommentJump;
   const clipPhone =
     view.phone && waitingReview && !phoneExpanded && !revealedByRequest;
   useLayoutEffect(() => {
@@ -602,6 +672,7 @@ export function ResultPage({
         phone={view.phone}
         lineInBar={view.decisionAsk?.kind === "verdict"}
         modeControl={false}
+        hideStartButton={clipPhone}
         mode={mode}
         onModeChange={onMode}
         documents={view.documents}
@@ -647,12 +718,6 @@ export function ResultPage({
         position={phonePosition}
         onSelect={select}
       >
-        <AsksCount
-          view={view}
-          onJump={() => {
-            setPhoneExpanded(true);
-          }}
-        />
         {controls}
       </FilesRow>
     ) : null;
@@ -671,31 +736,66 @@ export function ResultPage({
         )}
       />
     ) : null;
-  const wrappedContent = clipPhone ? (
-    <>
+  const selectedItem = items.find(({ id }) => id === selected);
+  const phoneReviewCard = view.phone && waitingReview && !view.compareOpen;
+  const phoneReviewIntro = phoneReviewCard && (
+    <div className={css.phoneReviewBody}>
+      <PhoneAskHeader
+        name={view.scene.agent}
+        harness={view.scene.harness}
+        title={t(
+          view.decisionAsk?.kind === "verdict"
+            ? "web.tasks.taskPage.phoneAsksForReview"
+            : "web.tasks.taskPage.phoneDelivered",
+          { who: view.scene.agent },
+        )}
+        subtitle={view.scene.spaceName ?? view.scene.space}
+      />
+      <h2 className={css.phoneReviewHeadline}>
+        {view.scene.headline || view.scene.title}
+      </h2>
+    </div>
+  );
+  const phoneFileHeader =
+    items.length > 0 &&
+    selectedItem &&
+    (items.length > 1 && phonePosition ? (
+      <button
+        type="button"
+        className={css.phoneFileButton}
+        aria-haspopup="dialog"
+        onClick={() => {
+          setFilePickerOpen(true);
+        }}
+      >
+        <span className={css.phoneFileName}>{selectedItem.title}</span>{" "}
+        <span className={css.phoneFilePosition}>{phonePosition}</span>
+      </button>
+    ) : (
+      <div className={css.phoneFileBar}>
+        <span className={css.phoneFileName}>{selectedItem.title}</span>
+        {phonePosition && (
+          <span className={css.phoneFilePosition}>{phonePosition}</span>
+        )}
+      </div>
+    ));
+  const wrappedContent = phoneReviewCard ? (
+    <div className={css.phoneReviewPreview}>
+      {phoneFileHeader}
       <div
-        ref={previewRef}
-        className={css.previewClip}
-        data-phone-preview-clip=""
-        data-overflowing={previewOverflow || undefined}
+        ref={clipPhone ? previewRef : undefined}
+        className={clipPhone ? css.previewClip : css.phoneResultCard}
+        data-phone-preview-clip={clipPhone ? "" : undefined}
+        data-phone-result-card={!clipPhone ? "" : undefined}
+        data-overflowing={(clipPhone && previewOverflow) || undefined}
       >
         {content}
-        {textEnd}
+        {clipPhone ? textEnd : null}
       </div>
-      {previewOverflow && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="touch"
-          className={css.expandPreview}
-          onClick={() => {
-            setPhoneExpanded(true);
-          }}
-        >
-          {t("web.tasks.taskReview.readTheRest")}
-        </Button>
-      )}
-    </>
+      {!clipPhone && lead && <div className={css.phoneModeRow}>{lead}</div>}
+    </div>
+  ) : !view.phone && !view.compareOpen && content ? (
+    <div className={css.paperSheet}>{content}</div>
   ) : (
     content
   );
@@ -708,8 +808,14 @@ export function ResultPage({
           view.closeCompare();
         }}
       />
+    ) : phoneReviewCard ? (
+      <>
+        {phoneReviewIntro}
+        {wrappedContent}
+      </>
     ) : view.phone || !row ? (
       <>
+        {phoneReviewIntro}
         {row}
         {!row && controls && <div className={css.controlsOnly}>{controls}</div>}
         {lead}
@@ -724,17 +830,38 @@ export function ResultPage({
       >
         {row}
         <TabsPanel value={selected ?? ""} className={css.panel}>
-          {content}
+          {wrappedContent}
         </TabsPanel>
       </Tabs>
     );
   const checksNode = (
     <ResultChecks view={view} open={checksOpen} onOpenChange={setChecksOpen} />
   );
+  const selectedDoc = item?.doc;
+  const openingPlace =
+    selectedDoc && selectedDoc.id === view.readingFileRequest?.id
+      ? view.readingFileRequest.place
+      : undefined;
+  const docShowsChanges = Boolean(
+    selectedDoc &&
+    view.version > 1 &&
+    mode === "changes" &&
+    !selectedDoc.singleVersion,
+  );
+  const clipHasOmittedPrefix = Boolean(
+    selectedDoc && !docShowsChanges && openingPlace,
+  );
+  const clipHasMore =
+    previewOverflow ||
+    items.length > 1 ||
+    reading ||
+    clipHasOmittedPrefix ||
+    Boolean(view.fileComments?.length);
   const decisionBarNode = (
     <ResultDecisionBar
       view={view}
       showActions={waitingReview}
+      clipOverflow={clipPhone && clipHasMore}
       onExpandPhone={() => {
         setPhoneExpanded(true);
       }}
@@ -801,33 +928,86 @@ export function ResultPage({
     </>
   );
   const useWideLayout = wide && !view.phone && !view.compareOpen;
+  const stickyDesktopFoot = !view.phone && waitingReview && !view.compareOpen;
+  const desktopReading = stickyDesktopFoot ? (
+    <div className={css.readingArea}>
+      {noticesAndContent}
+      <div className={css.desktopFoot}>
+        {checksNode}
+        {decisionBarNode}
+      </div>
+    </div>
+  ) : (
+    <>
+      {noticesAndContent}
+      {checksNode}
+      {decisionBarNode}
+    </>
+  );
   return (
     <div
       className={css.result}
       data-result-root=""
       data-wide-result={useWideLayout || undefined}
       data-phone={view.phone || undefined}
+      data-phone-review={(view.phone && waitingReview) || undefined}
+      data-expanded={(view.phone && waitingReview && !clipPhone) || undefined}
+      data-checks-open={checksOpen || undefined}
     >
       {useWideLayout ? (
         <div className={css.wideResultGrid}>
           <div className={css.wideResultMain}>
             {strip}
-            {noticesAndContent}
-            {decisionBarNode}
+            {desktopReading}
             {afterBar}
           </div>
-          <aside className={css.wideResultSide}>
-            {checksNode}
-            {folds}
-          </aside>
+          <aside className={css.wideResultSide}>{folds}</aside>
         </div>
       ) : (
         <>
-          {noticesAndContent}
-          {checksNode}
-          {decisionBarNode}
-          {afterBar}
+          {desktopReading}
+          {!clipPhone && afterBar}
         </>
+      )}
+      {phoneReviewCard && items.length > 1 && (
+        <PhoneSheet open={filePickerOpen} onOpenChange={setFilePickerOpen}>
+          <PhoneSheetContent
+            variant="question"
+            size="resting"
+            title={t("web.tasks.taskPage.resultFiles")}
+          >
+            <ul className={css.filePickerList}>
+              {items.map((candidate, index) => {
+                const isSelected = candidate.id === selected;
+                return (
+                  <li key={candidate.id}>
+                    <button
+                      type="button"
+                      className={css.filePickerRow}
+                      aria-current={isSelected || undefined}
+                      onClick={() => {
+                        setPhoneExpanded(true);
+                        select(candidate.id);
+                        setFilePickerOpen(false);
+                      }}
+                    >
+                      <span>{candidate.title}</span>
+                      <span className={css.filePickerMeta}>
+                        <span>
+                          {t("web.tasks.taskPage.filePosition", {
+                            current: index + 1,
+                            total: items.length,
+                          })}
+                        </span>
+                        {isSelected && <Icon icon={Check} />}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </PhoneSheetContent>
+        </PhoneSheet>
       )}
     </div>
   );

@@ -33,7 +33,8 @@ pub(crate) use requests::{
 pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub use setup_links::*;
 pub(crate) use spaces::{
-    SPACES_ADDED, SPACES_ARCHIVED, SPACES_REMOVED, added_to, addition, is_owner_succession,
+    SPACES_ADDED, SPACES_ARCHIVED, SPACES_GOALS_RECEIVED, SPACES_REMOVED, SPACES_REQUESTS_RECEIVED,
+    added_to, addition, is_owner_succession,
 };
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
@@ -244,6 +245,9 @@ pub struct RenderContext {
     /// by ID, including proposal entry titles.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, MessageValue>,
+    /// The receiving person's ID in the update's organization, when the update has one.
+    #[builder(default = None)]
+    pub recipient_person_id: Option<Uuid>,
     /// The current authorized path or reason for this proposal update.
     #[builder(default = None)]
     pub proposal: Option<ProposalFacts>,

@@ -1895,7 +1895,7 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
         return ArrivalRoute::Session(*sign_in, session.clone());
     }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
-    if item.kind == "upstream_canceled" {
+    if matches!(item.kind, "upstream_canceled" | "link_reported") {
         return ArrivalRoute::Agent;
     }
     let Some(task) = task else {
@@ -3837,6 +3837,7 @@ pub enum WriteOperation {
     RemovePerson,
     RemovePin,
     ReopenGoal,
+    ReportFile,
     RestoreFile,
     RestoreHomeLayout,
     RestoreSpace,
@@ -3857,6 +3858,7 @@ pub enum WriteOperation {
     UpToDateKnowledge,
     VerifyTask,
     WithdrawPersonRequest,
+    WithdrawReport,
     WithdrawRequest,
 }
 

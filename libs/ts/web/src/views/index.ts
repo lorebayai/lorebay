@@ -131,8 +131,8 @@ export {
   type ConsentRequest,
   type ConsentTool,
   type ConsentViewProps,
+  type OrgOption,
 } from "./agents/joining/consent-view";
-export type { OrgOption } from "./agents/joining/org-pick";
 export {
   MyAgentsView,
   type MyAgentsViewProps,
@@ -431,16 +431,13 @@ export type {
   StepUpState,
 } from "./spaces/requests/step-up/model";
 export {
-  FilesPageView,
-  type FileReview,
-  type FilesPageViewProps,
-  type FilesWidget,
-} from "./spaces/files/files-page/files-page-view";
-export type { FileWidgetData } from "./spaces/files/files-page/files-widgets";
-export {
-  AllFilesView,
-  type AllFilesViewProps,
-} from "./spaces/files/all-files/all-files-view";
+  FilesListView,
+  type FilesHitGroup,
+  type FilesHitItem,
+  type FilesListItem,
+  type FilesListViewProps,
+  type FilesTaskChoice,
+} from "./spaces/files/files-page/files-list-view";
 export {
   FileView,
   type FileActionResult,

@@ -14,6 +14,7 @@ pub(super) enum Export {
     RevokedByTombstoneId,
     RunningScope,
     Size,
+    SpaceDeleted,
     SpaceId,
     StartedAt,
     StartedBy,
@@ -88,6 +89,17 @@ pub(super) enum SpaceAgentFile {
     Summary,
     Table,
     TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceAgentFileReport {
+    CreatedAt,
+    FileId,
+    Id,
+    PersonId,
+    SpaceId,
+    Table,
     TenantId,
 }
 

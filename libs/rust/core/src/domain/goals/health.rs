@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
 use lorebay_messages::message;
-use sea_orm::{DbErr, Set};
+use sea_orm::{ActiveValue, DbErr, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -231,7 +231,11 @@ pub(super) fn apply(
         let operation = write
             .current_operation()
             .context("Missing goal operation")?;
-        record_change(write, operation, before, &derived);
+        let after_state = match &row.state {
+            ActiveValue::Set(state) | ActiveValue::Unchanged(state) => state,
+            ActiveValue::NotSet => &before.state,
+        };
+        record_change(write, operation, before, after_state, &derived);
     }
     Ok(changed)
 }
@@ -241,6 +245,7 @@ pub(super) fn record_change(
     write: &mut Write<'_>,
     operation: WriteOperation,
     before: &space_goal::Model,
+    after_state: &str,
     derived: &Derived,
 ) {
     let refs = Refs::builder()
@@ -268,15 +273,7 @@ pub(super) fn record_change(
     if !failed.is_empty() {
         metadata.insert("failed_checks".into(), json!(failed));
     }
-    // Only active goals notify health changes; ending, returning to proposed, or activating/reactivating one does not.
-    if before.state == "active"
-        && !matches!(
-            operation,
-            WriteOperation::BlockGoal
-                | WriteOperation::ConfirmGoal
-                | WriteOperation::DropGoal
-                | WriteOperation::NotMeRequest
-        )
+    if before.state == "active" && after_state == "active" && operation != WriteOperation::BlockGoal
     {
         metadata.insert("recipients".into(), json!([before.owner_person_id]));
     }

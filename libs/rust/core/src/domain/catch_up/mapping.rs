@@ -27,6 +27,8 @@ const IGNORED: &[&str] = &[
     "file.bytes_freed",
     "file.linked",
     "file.removed",
+    "file.report_withdrawn",
+    "file.reported",
     "file.restored",
     "file.store_ended",
     "file.uploaded",
