@@ -131,7 +131,13 @@ impl Space {
             let space = Self::of_record(store, supplied, key, group).await?;
             return Ok((space, key.to_owned()));
         }
-        let target = qualified_space(prefix).map_err(|_| invalid_reference())?;
+        let target = qualified_space(prefix).map_err(|_| {
+            if prefix.contains('/') {
+                invalid_reference()
+            } else {
+                missing_namespace()
+            }
+        })?;
         if let Some(supplied) = supplied {
             let same = if supplied.contains('/') {
                 qualified_space(supplied)? == target
@@ -291,6 +297,13 @@ pub(crate) fn invalid_reference() -> Failure {
     Failure::local(
         CLI_USAGE,
         "Use #key or namespace/space#key with exactly one '#'.",
+    )
+}
+
+fn missing_namespace() -> Failure {
+    Failure::local(
+        CLI_USAGE,
+        "Include the namespace before '/': use namespace/space#key, or #key with --space.",
     )
 }
 

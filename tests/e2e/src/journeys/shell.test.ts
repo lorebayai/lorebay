@@ -315,7 +315,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         memberPage.getByRole("button", { name: /^Role for /i }),
       ).toHaveCount(0);
       await expect(
-        memberPage.getByRole("button", { name: "Remove" }),
+        memberPage.getByRole("button", { name: "Remove…" }),
       ).toHaveCount(0);
 
       if (targetRecord) {

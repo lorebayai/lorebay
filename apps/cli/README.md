@@ -45,7 +45,7 @@ cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --spa
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
 cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1 # or: pin remove F-1 --space acme/team
-cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team # or: knowledge show K-1 --space acme/team --version 1
+cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team # or: knowledge list --keyword review --space acme/team, or knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true # or: knowledge rules --space acme/team --json
 cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'

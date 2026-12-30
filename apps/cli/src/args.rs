@@ -1102,6 +1102,13 @@ pub(crate) enum KnowledgeCommand {
         space: Option<String>,
         #[arg(help = "Folder path; omit to list the root")]
         folder: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "folder",
+            allow_hyphen_values = true,
+            help = "Search entries across the space by keyword"
+        )]
+        keyword: Option<String>,
         #[command(flatten)]
         page: Page,
     },
@@ -2169,6 +2176,8 @@ pub(crate) enum TaskCommand {
     Show(TaskShowOptions),
     /// Start a task and hold its claim, as an agent.
     Start(TaskStartOptions),
+    /// Send a suggestion to the agent working on a task.
+    Suggest(TaskSuggestOptions),
     /// Record a verification pass or failure on one Verified item of a finished task.
     #[command(group(ArgGroup::new("verdict").required(true).args(["pass", "fail"])))]
     Verify {
@@ -2248,6 +2257,23 @@ pub(crate) struct TaskCreateOptions {
     pub blocked_by: Vec<String>,
     #[arg(long, help = "Linked Knowledge path or ID in this space; repeatable")]
     pub knowledge: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskSuggestOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(
+        long,
+        value_name = "KEY[@REV]",
+        help = "Record key or ID, optionally at its revision; repeat to select several"
+    )]
+    pub on: Vec<String>,
+    #[arg(long, help = "Suggestion words; omit to read standard input")]
+    pub words: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

@@ -273,6 +273,29 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
             .unwrap();
         f.space().await;
         let task = f.task("Store evidence").await;
+        let suggestions = f.state_with(Gates {
+            surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
+            ..Gates::default()
+        });
+        suggestions
+            .run_write(async |write| {
+                lorebay_core::suggest_task(
+                    write,
+                    &f.person,
+                    target(&task),
+                    lorebay_core::SuggestTaskInput::builder()
+                        .words("Keep the rollout evidence")
+                        .on(vec![
+                            lorebay_core::SuggestionAnchorInput::builder()
+                                .record(task.key.clone())
+                                .build(),
+                        ])
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
         seed_goal_and_knowledge(f).await;
         let live = create_named_space(f, "Live").await;
         f.join_agent(&f.agent, &live.id).await;
