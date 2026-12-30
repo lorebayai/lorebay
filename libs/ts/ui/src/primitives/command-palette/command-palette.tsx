@@ -76,23 +76,32 @@ export type CommandPalettePage = {
   emptyMessage?: string;
 };
 
+type RankedGroup = CommandPaletteGroup & {
+  originalCount?: number;
+  sourceLabel?: string;
+};
+
 function groupBestMatch(
   groups: readonly CommandPaletteGroup[],
   queryKey: string,
   bestLabel: string,
   alsoLabel: string,
 ): {
-  groups: readonly CommandPaletteGroup[];
+  groups: readonly RankedGroup[];
   headingBefore?: string;
   alsoAfterFirst?: boolean;
 } {
   const candidates = groups.flatMap((group) =>
-    group.commands ? [] : group.items.filter((item) => !item.more),
+    group.commands
+      ? []
+      : group.items
+          .filter((item) => !item.more)
+          .map((item) => ({ item, groupLabel: group.label })),
   );
   if (!candidates.length) return { groups };
   const exactCurrent = queryKey
     ? candidates.find(
-        (item) =>
+        ({ item }) =>
           item.current &&
           item.key != null &&
           parseCompleteKey(item.key) === queryKey,
@@ -100,23 +109,33 @@ function groupBestMatch(
     : undefined;
   const exactAny = queryKey
     ? candidates.find(
-        (item) => item.key != null && parseCompleteKey(item.key) === queryKey,
+        ({ item }) =>
+          item.key != null && parseCompleteKey(item.key) === queryKey,
       )
     : undefined;
   const best =
     exactCurrent ??
     exactAny ??
-    candidates.find((item) => item.current) ??
+    candidates.find(({ item }) => item.current) ??
     candidates[0];
   if (!best) return { groups };
-  const rest = groups
+  const rest: RankedGroup[] = groups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => item.id !== best.id),
+      originalCount: group.items.filter((item) => !item.more).length,
+      items: group.items.filter((item) => item.id !== best.item.id),
     }))
     .filter((group) => group.items.length > 0);
   return {
-    groups: [{ id: "best-match", label: bestLabel, items: [best] }, ...rest],
+    groups: [
+      {
+        id: "best-match",
+        label: bestLabel,
+        sourceLabel: best.groupLabel,
+        items: [best.item],
+      },
+      ...rest,
+    ],
     headingBefore: rest.length ? alsoLabel : undefined,
     alsoAfterFirst: rest.length > 0,
   };
@@ -251,7 +270,7 @@ export function CommandPalette({
       defaultOpen={defaultOpen}
       onOpenChange={onOpenChange}
       presentation="dialog"
-      modal
+      modal={layout !== "phone"}
       closeOnOutsidePress
     >
       {trigger && (
@@ -264,7 +283,7 @@ export function CommandPalette({
           }
         />
       )}
-      <DialogBackdrop className={styles.backdrop} />
+      <DialogBackdrop className={styles.backdrop} data-layout={layout} />
       <DialogContent
         className={styles.content}
         data-layout={layout}
@@ -549,10 +568,13 @@ function PaletteBody({
         aria-label={text.results}
         render={(props) => <div {...props} aria-labelledby={undefined} />}
       >
-        {visible.map((group, index) => (
+        {visible.map((group: RankedGroup, index) => (
           <div key={group.id}>
             {ranked.alsoAfterFirst && index === 1 && ranked.headingBefore && (
-              <div className={styles.sectionHeading} role="presentation">
+              <div
+                className={phone ? styles.srOnly : styles.sectionHeading}
+                role="presentation"
+              >
                 {ranked.headingBefore}
               </div>
             )}
@@ -560,9 +582,11 @@ function PaletteBody({
               <CommandGroup className={styles.group}>
                 <CommandGroupLabel
                   className={
-                    ranked.alsoAfterFirst && group.id !== "best-match"
+                    phone && ranked.alsoAfterFirst
                       ? styles.srOnly
-                      : styles.groupLabel
+                      : ranked.alsoAfterFirst && group.id !== "best-match"
+                        ? styles.srOnly
+                        : styles.groupLabel
                   }
                 >
                   {showCounts && group.id !== "best-match" ? (
@@ -570,14 +594,16 @@ function PaletteBody({
                       <span aria-hidden="true">{group.label}</span>
                       <span className={styles.groupCount} aria-hidden="true">
                         {formats.number(
-                          group.items.filter((item) => !item.more).length,
+                          group.originalCount ??
+                            group.items.filter((item) => !item.more).length,
                         )}
                       </span>
                       <VisuallyHidden>
                         {t("ui.primitives.commandPalette.groupResults", {
                           label: group.label,
                           count: text.resultCount(
-                            group.items.filter((item) => !item.more).length,
+                            group.originalCount ??
+                              group.items.filter((item) => !item.more).length,
                           ),
                         })}
                       </VisuallyHidden>
@@ -590,9 +616,13 @@ function PaletteBody({
                   <PaletteItem
                     key={item.id}
                     item={item}
+                    sourceLabel={
+                      group.id === "best-match" ? group.sourceLabel : undefined
+                    }
                     archivedLabel={text.archived}
                     showKey={showKeys}
                     phone={phone}
+                    hideDescription={phone && Boolean(ranked.alsoAfterFirst)}
                   />
                 ))}
               </CommandGroup>
@@ -604,6 +634,7 @@ function PaletteBody({
                   archivedLabel={text.archived}
                   showKey={showKeys}
                   phone={phone}
+                  hideDescription={phone && Boolean(ranked.alsoAfterFirst)}
                 />
               ))
             )}
@@ -619,20 +650,25 @@ function PaletteBody({
 
 function PaletteItem({
   item,
+  sourceLabel,
   archivedLabel,
   showKey,
   phone,
+  hideDescription,
 }: {
   item: CommandPaletteItem;
+  sourceLabel?: string;
   archivedLabel: string;
   showKey: boolean;
   phone: boolean;
+  hideDescription?: boolean;
 }) {
   return (
     <CommandItem
       className={styles.item}
       value={item.id}
       disabled={item.disabled}
+      title={hideDescription && item.description ? item.description : undefined}
     >
       {item.leading ??
         (item.icon && (
@@ -642,6 +678,7 @@ function PaletteItem({
         ))}
       <span className={styles.text}>
         <span className={styles.titleLine}>
+          {sourceLabel && <VisuallyHidden>{sourceLabel}: </VisuallyHidden>}
           {showKey && item.key && (
             <span className={styles.key}>{item.key}</span>
           )}
@@ -649,7 +686,11 @@ function PaletteItem({
           {item.titleEnd}
         </span>
         {item.description && (
-          <span className={styles.description}>{item.description}</span>
+          <span
+            className={hideDescription ? styles.srOnly : styles.description}
+          >
+            {item.description}
+          </span>
         )}
       </span>
       {(item.trailing || item.archived) && (

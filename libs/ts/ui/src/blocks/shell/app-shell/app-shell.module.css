@@ -354,19 +354,33 @@
 }
 
 .moreSheet .moreHeading {
-  padding: var(--space-xs) var(--space-sm) var(--space-sm);
+  padding: var(--space-xs) var(--space-md) var(--space-xs);
   color: var(--color-on-surface);
-  font: var(--type-headline-sm);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  font-size: 20px;
 }
 
-.moreSheet .moreItem {
-  min-block-size: 52px;
-  padding-inline: var(--space-sm);
+.moreSheet[data-presentation="sheet"]:not([data-variant="compact"]) .moreItem {
+  position: relative;
+  min-block-size: 56px;
+  padding-inline: var(--space-md);
   border-radius: 0;
+  font-weight: 600;
 }
 
-.moreSheet .moreItem + .moreItem {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+.moreSheet[data-presentation="sheet"]:not([data-variant="compact"])
+  .moreItem
+  + .moreItem::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(
+    var(--space-md) + var(--space-control-md) + var(--space-sm)
+  );
+  inset-inline-end: var(--space-md);
+  block-size: var(--space-border);
+  background: var(--color-outline-subtle);
 }
 
 .moreSheet .moreIconTile {

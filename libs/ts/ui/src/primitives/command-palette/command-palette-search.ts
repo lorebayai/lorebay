@@ -6,22 +6,31 @@ import type {
 
 const keyPattern = /^([gtkfr]) ?(\d+)$/;
 
-/** Parses a complete record key (with optional space or namespace/space prefix), matching server search. */
-export function parseCompleteKey(value: string): string {
+function stripKeyPrefix(value: string): string {
   const trimmed = value.trim();
   const hash = trimmed.lastIndexOf("#");
-  const raw = hash >= 0 ? trimmed.slice(hash + 1) : trimmed;
-  const match = keyPattern.exec(fold(raw));
+  return hash >= 0 ? trimmed.slice(hash + 1) : trimmed;
+}
+
+/** Parses a complete record key (with optional space or namespace/space prefix), matching server search. */
+export function parseCompleteKey(value: string): string {
+  const match = keyPattern.exec(fold(stripKeyPrefix(value)));
   const [, letter, digits] = match ?? [];
   return letter && digits
     ? `${letter.toUpperCase()}-${String(Number(digits))}`
     : "";
 }
 
-const partialKeyPattern = /^(?:(?:[^\s#/]+\/)?[^\s#/]+#)?[gtkfr]\s*-?$/i;
+const partialKeyPattern = /^[gtkfr]\s*-?$/i;
 
 export function isPartialKey(value: string): boolean {
-  return partialKeyPattern.test(value.trim());
+  const trimmed = value.trim();
+  const hash = trimmed.lastIndexOf("#");
+  if (hash >= 0) {
+    const scope = trimmed.slice(0, hash);
+    if (scope && !/^(?:[^\s#/]+\/)?[^\s#/]+$/.test(scope)) return false;
+  }
+  return partialKeyPattern.test(stripKeyPrefix(trimmed));
 }
 
 const hasKey = (item: CommandPaletteItem, key: string) =>
@@ -45,7 +54,7 @@ export function searchKey(
   const hits = items
     .filter((item) => hasKey(item, key))
     .sort((first, second) => spaceOrder(first) - spaceOrder(second));
-  const prefix = fold(query).toUpperCase().replace(/\s+/g, "");
+  const prefix = fold(stripKeyPrefix(query)).toUpperCase().replace(/\s+/g, "");
 
   return {
     groups: hits.length ? [{ id: "exact", items: hits }] : [],

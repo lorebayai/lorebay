@@ -6,11 +6,8 @@
   transition: none;
 }
 
-@media (width < 640px) {
-  .backdrop[data-slot] {
-    inset: 0 0 68px;
-    background: transparent;
-  }
+.backdrop[data-layout="phone"][data-slot] {
+  display: none;
 }
 
 .content[data-slot] {
@@ -161,9 +158,9 @@
 }
 
 .sectionHeading {
-  padding: var(--space-xs) 10px var(--space-3xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  padding: 12px 10px 4px;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
   font-weight: 600;
   line-height: 1.3;
 }
@@ -227,9 +224,10 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  padding: 6px 10px var(--space-2xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  padding: 12px 10px 4px;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -488,10 +486,22 @@
 }
 
 .content[data-layout="phone"] .item {
-  min-height: 52px;
+  position: relative;
+  min-height: 56px;
   padding-inline: var(--space-xs);
   border-radius: 0;
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.content[data-layout="phone"] .item::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: calc(
+    var(--space-xs) + var(--space-control-md) + var(--space-sm)
+  );
+  inset-inline-end: var(--space-xs);
+  block-size: var(--space-border);
+  background: var(--color-outline-subtle);
 }
 
 .content[data-layout="phone"] .item[aria-selected="true"]:not(:active) {

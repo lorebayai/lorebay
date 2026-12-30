@@ -49,7 +49,7 @@ choosing one opens it and shows it as the fourth tab with a chevron to reopen
 the same sheet. Every section stays within two taps. The bottom bar also bounds
 its tabs with an overflow More sheet when extra route or host entries are added.
 
-Stories: A contributor's space shell · Many server entries on a phone · The space sheet for a lead.
+Stories: A contributor's space shell · Phone More sheet · Many server entries on a phone · The space sheet for a lead.
 
 ## Search
 
@@ -64,7 +64,7 @@ one (outside a space: always). Nothing found shows no seal: "Nothing found for
 dock with a back arrow header, a separate 48 px boxed field, divided single-line
 rows, and no keyboard footer.
 
-Stories: Search, recent visits · Search by name · Search, no match · Search archived records.
+Stories: Search, recent visits · Search, ranked results · Search by name · Search, no match · Search archived records.
 
 ## Phone, the space sheet
 

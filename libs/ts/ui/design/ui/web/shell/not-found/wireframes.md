@@ -65,15 +65,28 @@ Stories in Storybook
 
 ## Removed
 
-For an authorized space reader only, a removed Knowledge entry shows its title,
+For an authorized space reader only, a removed Knowledge entry shows its title
+once on the cover (no repeated heading in the reading panel), a 112 px seal,
 “<Actor> removed this on <date>.”, a primary “Open Knowledge” button, and a
-quiet “See details” action reaching History while keeping Copy link available.
-Outsiders get the generic unavailable page.
+quiet “See details” action reaching History while keeping a direct Copy link
+control available on both desktop and phone covers. Outsiders get the generic
+unavailable page.
 
 Stories in Storybook
 
 - Removed
 - Removed on a phone
+
+## Agent-only link notice
+
+For an authorized record whose web page is not shown, the in-shell notice uses
+the rail-only workspace on desktop and the namespace header with Search on
+phones (no space sidebar or space tabs). It centers the 112 px seal, title,
+optional request status, tool-free instruction (“This <kind> opens in your
+agent. Copy the prompt and paste it in its chat.”; phone: “Copy the prompt and
+paste it in its chat.”), stacked 200 px primary “Copy prompt” and quiet
+“Open <Space>”, and a closed “Details” disclosure holding the prompt, metadata,
+and key (auto-opening and selecting the prompt on clipboard failure).
 
 ## Version not kept
 
