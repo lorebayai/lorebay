@@ -185,6 +185,7 @@
     "searchPlaceholder": "Search files",
     "filter": "Filter",
     "toReview": "To review",
+    "cantOpen": "Can’t open",
     "grid": "Grid",
     "list": "List",
     "bestMatch": "Best match",

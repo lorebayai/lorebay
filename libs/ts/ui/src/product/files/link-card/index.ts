@@ -8,8 +8,13 @@ export {
   type LinkVersion,
 } from "./link-card";
 export { LinkGlyph } from "./link-glyph";
-export type {
-  LinkAccessReports,
-  LinkReportAction,
-  LinkReporter,
+export {
+  formatLinkReports,
+  linkReportDisplayName,
+  type LinkReportEntry,
+} from "./link-report-format";
+export {
+  type LinkAccessReports,
+  type LinkReportAction,
+  type LinkReporter,
 } from "./link-reports";
