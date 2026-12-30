@@ -1429,7 +1429,7 @@ function LiveSurface({
                   words:
                     handoff.words ??
                     t("web.goalOutlines.live.pursuitPrompt", {
-                      goal: scene.goal,
+                      goal: scene.key ?? scene.id,
                       href: handoff.href,
                     }),
                 }}
