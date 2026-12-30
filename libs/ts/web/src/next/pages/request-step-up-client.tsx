@@ -26,6 +26,7 @@ import {
   type RuleStepUpCardState,
   type RequestStepUpModel,
   type RuleStepUpOpenChange,
+  type RuleStepUpRefusal,
   type RuleStepUpSignInNotice,
 } from "../../views/spaces/requests/step-up/rule-step-up-model";
 import { GoalStepUpView } from "../../views/spaces/requests/step-up/goal-step-up-view";
@@ -172,11 +173,24 @@ export function RequestStepUpClient({
   function applyReread(
     next: RequestStepUpModel,
     pressedId?: string,
-    pressedDetail?: string,
+    pressed?: {
+      detail?: string;
+      messageKey?: RuleStepUpRefusal["messageKey"];
+    },
   ) {
     const previousById = new Map(
       modelRef.current.changes.map((item) => [item.id, item]),
     );
+    const pressedRefusal =
+      pressed?.detail || pressed?.messageKey
+        ? {
+            refusal: {
+              code: "changed",
+              detail: pressed.detail,
+              messageKey: pressed.messageKey,
+            },
+          }
+        : {};
     if (next.kind === "goal") {
       if (
         modelRef.current.kind !== "goal" ||
@@ -189,9 +203,7 @@ export function RequestStepUpClient({
       }
       updateCard(next.requestId, () => ({
         ...initialCardState,
-        ...(pressedDetail
-          ? { refusal: { code: "changed", detail: pressedDetail } }
-          : {}),
+        ...pressedRefusal,
       }));
     }
     modelRef.current = next;
@@ -203,9 +215,7 @@ export function RequestStepUpClient({
         if (item.id === pressedId) {
           updated[item.id] = {
             ...initialCardState,
-            ...(pressedDetail
-              ? { refusal: { code: "changed", detail: pressedDetail } }
-              : {}),
+            ...pressedRefusal,
           };
           continue;
         }
@@ -509,7 +519,10 @@ export function RequestStepUpClient({
         }));
         return;
       case "changed":
-        applyReread(outcome.page, changeId, outcome.detail);
+        applyReread(outcome.page, changeId, {
+          detail: outcome.detail,
+          messageKey: outcome.messageKey,
+        });
         return;
       case "redirect":
         window.location.assign(outcome.href);
@@ -523,6 +536,7 @@ export function RequestStepUpClient({
           refusal: {
             code: "refresh_failed",
             detail: outcome.detail,
+            messageKey: outcome.messageKey,
             fallbackKey: "web.stepUp.refreshUnavailable",
           },
         }));
@@ -628,7 +642,10 @@ export function RequestStepUpClient({
         }));
         return;
       case "changed":
-        applyReread(outcome.page, changeId, outcome.detail);
+        applyReread(outcome.page, changeId, {
+          detail: outcome.detail,
+          messageKey: outcome.messageKey,
+        });
         return;
       case "done":
         applyReread(outcome.page, changeId);
@@ -640,6 +657,7 @@ export function RequestStepUpClient({
           refusal: {
             code: "refresh_failed",
             detail: outcome.detail,
+            messageKey: outcome.messageKey,
             fallbackKey: "web.stepUp.refreshUnavailable",
           },
         }));
@@ -707,6 +725,8 @@ export function RequestStepUpClient({
   }
   async function handleGoalNotYet(reason: string) {
     if (model.kind !== "goal") return;
+    const revision = model.goalRevision;
+    if (revision === undefined) return;
     const current = cards[model.requestId] ?? initialCardState;
     if (current.pending || offline) return;
     setSignInNotice(undefined);
@@ -716,7 +736,11 @@ export function RequestStepUpClient({
       refusal: undefined,
       declineError: undefined,
     }));
-    const sig = JSON.stringify({ goal: model.goal, reason });
+    const sig = JSON.stringify({
+      goal: model.goal,
+      revision,
+      reason,
+    });
     const previous = declineKeys.current.get(model.requestId);
     const idempotencyKey =
       previous?.sig === sig ? previous.key : newIdempotencyKey();
@@ -725,6 +749,7 @@ export function RequestStepUpClient({
       notYetGoalAction({
         token: model.token,
         goal: model.goal,
+        revision,
         reason,
         idempotencyKey,
       }),

@@ -1793,7 +1793,10 @@ export function GoalProposal({
   showPreview = true,
   headingLevel = 3,
   sheet,
+  approved = false,
 }: {
+  /** Heads terms that are already approved. */
+  approved?: boolean;
   headingLevel?: EvidenceHeadingLevel;
   /** Draws the changed fields in a band, for a decision's own sheet. */
   sheet?: { why?: ReactNode; claim?: string };
@@ -1809,14 +1812,21 @@ export function GoalProposal({
     const { terms, owner } = review;
     return (
       <section
-        aria-label={t("web.requestReview.evidence.goal.termsLabel")}
+        aria-label={t(
+          approved
+            ? "web.requestReview.evidence.goal.approvedTermsLabel"
+            : "web.requestReview.evidence.goal.termsLabel",
+        )}
         className={css.review}
       >
         <Title className={css.title}>
           {keepTogether(
-            t("web.requestReview.evidence.goal.termsTitle", {
-              version: terms.version,
-            }),
+            t(
+              approved
+                ? "web.requestReview.evidence.goal.approvedTermsTitle"
+                : "web.requestReview.evidence.goal.termsTitle",
+              { version: terms.version },
+            ),
           )}
         </Title>
         <DescriptionList

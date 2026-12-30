@@ -14,6 +14,7 @@ import { newIdempotencyKey } from "../shell/action-result";
 import { WebApiError } from "./caller";
 import { withPageQuery } from "../routes/web-address";
 import { getNamespace } from "../api/namespaces";
+import { getGoal } from "../api/objects";
 import {
   getPersonRequest,
   type PersonRequestDetail,
@@ -292,9 +293,20 @@ async function readRuleStepUpImpl(
       };
     }
     let preview: GoalStepUpModel["preview"];
+    let goalRevision: number | undefined;
+    let goalTitle: string | undefined;
+    let goalKey: string | undefined;
     const goal = request.target?.id;
     if (!goal) return undefined;
     if (!closed) {
+      const goalRecord = await call(getGoal, {
+        namespace: resolved.namespaceId,
+        space: resolved.spaceId,
+        goal,
+      });
+      goalRevision = goalRecord.revision;
+      goalTitle = goalRecord.title;
+      goalKey = goalRecord.key;
       try {
         await call(
           targetWrites.confirm_goal,
@@ -322,6 +334,7 @@ async function readRuleStepUpImpl(
       kind: "goal",
       changes: [],
       goal,
+      goalRevision,
       preview,
       token,
       namespaceId: resolved.namespaceId,
@@ -343,7 +356,7 @@ async function readRuleStepUpImpl(
               {
                 kind: "unlisted_open",
                 id: request.id,
-                title: request.target?.title ?? "",
+                title: goalTitle ?? request.target?.title ?? "",
               },
             ],
             viewerPersonId,
@@ -351,8 +364,8 @@ async function readRuleStepUpImpl(
       opener: request.step_up?.opener ?? null,
       waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
       target: {
-        title: request.target?.title ?? space.name,
-        objectKey: request.target?.key ?? undefined,
+        title: goalTitle ?? request.target?.title ?? space.name,
+        objectKey: goalKey ?? request.target?.key ?? undefined,
         space: space.name,
       },
       inboxHref: isReleased("inbox", released)

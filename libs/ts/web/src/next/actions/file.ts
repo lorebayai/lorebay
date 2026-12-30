@@ -6,7 +6,9 @@ import { z } from "zod";
 import {
   fileStorageLimit,
   getFileStorage,
+  reportFileLink,
   restoreFileVersion,
+  withdrawLinkReport,
 } from "../../api/files";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
@@ -106,4 +108,46 @@ export async function restoreFileVersionAction(
     { messageKey: "web.files.fileView.restoreUnanswered" },
   );
   return result.ok ? result : { ...result, limit };
+}
+
+const linkReportInput = reportFileLink.input.extend({
+  namespace: z.uuid(),
+  space: z.uuid(),
+  file: z.uuid(),
+  viewer: z.string().min(1),
+  idempotencyKey: z.uuidv7(),
+});
+
+async function runLinkReport(
+  action: typeof reportFileLink,
+  input: z.input<typeof linkReportInput>,
+) {
+  const checked = linkReportInput.safeParse(input);
+  if (!checked.success)
+    return { ok: false as const, code: "rejected", detail: undefined };
+  const { viewer, idempotencyKey, ...target } = checked.data;
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces()))
+        throw new WebApiError(404, "not_found.generic", "problem");
+      const namespace = await call(getNamespace, {
+        namespace: target.namespace,
+      });
+      if (namespace.person_id !== viewer)
+        throw new WebApiError(403, "access.denied", "problem");
+      return call(action, target, { idempotencyKey });
+    },
+    { messageKey: "web.files.fileView.restoreUnanswered" },
+  );
+}
+
+export async function reportLinkAction(input: z.input<typeof linkReportInput>) {
+  return runLinkReport(reportFileLink, input);
+}
+
+export async function withdrawLinkReportAction(
+  input: z.input<typeof linkReportInput>,
+) {
+  return runLinkReport(withdrawLinkReport, input);
 }
