@@ -1947,7 +1947,8 @@ async fn failed_task_sponsor_answer(fixture: &Fixture) {
         channel: Some(ActorChannel::Web),
         ..fixture.person.clone()
     };
-    let reopened = not_me_latest(&state, &web, id).await.unwrap();
+    let decision = decision(fixture, id).await;
+    let reopened = void(&state, &web, id, decision).await;
     assert_eq!(reopened.details.status, PersonRequestStatus::Pending);
     let read = read_person_request(&state, &bob, SPACE, id).await.unwrap();
     assert_eq!(read.details.status, PersonRequestStatus::Pending);
@@ -1972,19 +1973,6 @@ async fn assert_take_back_readback(fixture: &Fixture, entry: &str, request_id: &
             concealed
         );
     }
-}
-
-async fn not_me_latest(
-    state: &LibraryState,
-    caller: &Caller,
-    id: &str,
-) -> Result<PersonRequest, PersonRequestError> {
-    let input = serde_json::from_value(json!({})).unwrap();
-    let target = PersonRequestTarget::Id(id);
-    state
-        .run_write(async |w| not_me_request(w, caller, target, input).await)
-        .await
-        .map(|d| d.request)
 }
 
 async fn answered_question_id(fixture: &Fixture, state: &LibraryState, agent: &Caller) -> String {
