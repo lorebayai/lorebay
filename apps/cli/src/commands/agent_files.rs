@@ -199,6 +199,9 @@ async fn report_link(
     file: &str,
     route: &str,
 ) -> Result<Outcome> {
+    if supplied_space.is_none() {
+        records::reject_short_file_version(store, file, route)?;
+    }
     let (space, file, link_version) = locate(store, supplied_space, file).await?;
     if let Some(version) = link_version {
         return Err(Failure::local(
@@ -256,8 +259,11 @@ async fn report_target(
         .id(Uuid::parse_str(id).map_err(|_| invalid_response())?)
         .path(Some(path.clone()))
         .build();
-    write.bind_target(store, target).await?;
-    Ok(path)
+    write
+        .bind_target(store, target)
+        .await?
+        .path
+        .ok_or_else(invalid_response)
 }
 
 pub(super) fn format_link_reports(reports: &Value) -> Option<String> {
@@ -505,8 +511,14 @@ fn search_line(row: &Value) -> String {
             };
             format!(" · searched the first {amount} {unit}")
         });
+    let reports = if row["link"].is_object() {
+        format_link_reports(&row["link"]["reports"])
+            .map_or_else(String::new, |line| format!(" ({line})"))
+    } else {
+        String::new()
+    };
     format!(
-        "  {} {}{version} · {place}: {}{cut}",
+        "  {} {}{version} · {place}: {}{cut}{reports}",
         display_value(&row["key"]),
         display_value(&row["title"]),
         display_value(&matched["snippet"])

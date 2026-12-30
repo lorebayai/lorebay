@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use chrono::{DateTime, Local};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -1068,6 +1069,10 @@ async fn file_delete_returns_not_found_when_previewed_space_is_replaced() {
     assert!(body(&shown)["tombstone"].is_null());
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "The test helper reads the created task ID from the daemon."
+)]
 async fn setup_link_report_scenario() -> (Server, String, Value, Value, Value) {
     let server = Server::signed_in().await;
     let space = create(&server, "Team").await;
@@ -1122,7 +1127,11 @@ async fn file_report_shows_reporters_and_withdraw_leaves_other() {
     assert_eq!(reports.len(), 2);
     let owner = reports[0]["name"].as_str().unwrap();
     let viewer = reports[1]["name"].as_str().unwrap();
-    let expected = format!("{owner} and {viewer} can't open this · reported ");
+    let days = local_report_days(&reports);
+    let expected = format!(
+        "{owner} and {viewer} can't open this · reported {}",
+        days.join(", ")
+    );
     let task_key = task["key"].as_str().unwrap();
     assert_report_views(&server, &space, (key, task_key), &expected).await;
     let withdrawn = server
@@ -1134,14 +1143,29 @@ async fn file_report_shows_reporters_and_withdraw_leaves_other() {
     assert_success(&withdrawn);
     let text = String::from_utf8_lossy(&withdrawn.stdout);
     let line = text.lines().find(|l| l.starts_with("Reports: ")).unwrap();
-    assert!(
-        line.contains(&format!("{owner} can't open this · ")),
-        "{line}"
+    assert_eq!(
+        line,
+        format!("Reports: {owner} can't open this · {}", days[0])
     );
-    assert!(
-        !line.contains("reported ") && !line.contains(viewer),
-        "{line}"
-    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The test helper formats reported_at timestamps from the daemon."
+)]
+fn local_report_days(reports: &[Value]) -> Vec<String> {
+    let mut days = Vec::new();
+    for report in reports {
+        let day = DateTime::parse_from_rfc3339(report["reported_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Local)
+            .format("%b %-d")
+            .to_string();
+        if !days.contains(&day) {
+            days.push(day);
+        }
+    }
+    days
 }
 
 async fn assert_report_views(
@@ -1189,6 +1213,13 @@ async fn file_report_refuses_agent_and_outsider() {
         )
         .await;
     assert_json_error(&outsider, 4, "not_found.generic");
+    let short = format!("{}?v=9", link["short_link"].as_str().unwrap());
+    let versioned = server.run(&["file", "report", &short, "--json"]).await;
+    let error = assert_json_error(&versioned, 2, "cli.usage");
+    assert!(
+        error["detail"].as_str().unwrap().contains("whole link"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
