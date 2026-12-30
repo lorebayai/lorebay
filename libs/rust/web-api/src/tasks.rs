@@ -1,7 +1,9 @@
+use lorebay_core::RequestSizes;
 use lorebay_core::{
     NotMe, NotMeTaskInput, NotMeTaskOutcome, RequestRead, not_me_task as core_not_me_task,
     read_task_take_back,
 };
+use lorebay_http::apply_body_limit;
 use std::fmt::{self, Formatter};
 
 use axum::body::Bytes;
@@ -105,7 +107,7 @@ pub(crate) struct CreateTaskRequest {
     )]
     #[schema(nullable = false)]
     goal: Option<String>,
-    /// One line saying what a planned task is for, at most 4,000 characters. Only with `parent`.
+    /// One line saying what a planned task is for, at most 4,000 characters by default; a server may set another. Only with `parent`.
     #[serde(
         default,
         deserialize_with = "present",
@@ -3916,26 +3918,45 @@ fn read_arguments<S: WebApiState>(
     Ok((include, opening))
 }
 
-pub(crate) fn routes<S: WebApiState>() -> Router<S> {
+pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    let task = apply_body_limit(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks",
+                get(list::<S>).post(create::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}",
+                get(read::<S>).patch(change::<S>),
+            ),
+        sizes.task,
+    );
+    let checkpoint = apply_body_limit(
+        Router::new().route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
+            post(append_checkpoint::<S>),
+        ),
+        sizes.checkpoint,
+    );
+    let finish = apply_body_limit(
+        Router::new().route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish",
+            post(finish::<S>),
+        ),
+        sizes.finish,
+    );
+
     Router::new()
+        .merge(task)
+        .merge(checkpoint)
+        .merge(finish)
+        .merge(verdict_routes(sizes.verdict))
         .merge(suggestion_routes::<S>())
         .route("/namespaces/{namespace}/tasks", get(list_namespace::<S>))
         .route("/namespaces/{namespace}/tasks/{task}", get(read_by_id::<S>))
         .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks",
-            get(list::<S>).post(create::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}",
-            get(read::<S>).patch(change::<S>),
-        )
-        .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
             post(claim::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
-            post(append_checkpoint::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/history",
@@ -3945,38 +3966,41 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
             get(outline::<S>),
         )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish",
-            post(finish::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
-            post(cancel::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",
-            post(review::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
-            post(accept::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
-            post(return_task::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
-            post(not_me_task::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
-            post(decline::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
-            post(verify::<S>),
-        )
+}
+
+fn verdict_routes<S: WebApiState>(bytes: usize) -> Router<S> {
+    apply_body_limit(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
+                post(cancel::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",
+                post(review::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+                post(accept::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
+                post(return_task::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
+                post(not_me_task::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+                post(decline::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
+                post(verify::<S>),
+            ),
+        bytes,
+    )
 }
 
 #[derive(Clone)]

@@ -6,7 +6,7 @@ use rmcp::transport::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use url::Url;
 
-use lorebay_core::{FileStreams, LibraryState};
+use lorebay_core::{FileStreams, LibraryState, RequestSizes};
 use lorebay_database::Database;
 use lorebay_types::{Bases, Parts, Released};
 
@@ -37,7 +37,7 @@ impl fmt::Debug for McpState {
     }
 }
 
-/// Fails when Bases, Database, FileStreams, LibraryState or Released is missing, the public URL has no host or port, or a host tool's name is a duplicate or has no prefix.
+/// Fails when Bases, Database, FileStreams, LibraryState, Released or RequestSizes is missing, the public URL has no host or port, or a host tool's name is a duplicate or has no prefix.
 pub fn state(parts: &Parts) -> Result<McpState> {
     let library = parts
         .get::<LibraryState>()
@@ -52,7 +52,13 @@ pub fn state(parts: &Parts) -> Result<McpState> {
         streams,
         tools.clone(),
         released,
-        REQUEST_CARD_DISPLAY_NAME,
+        (
+            REQUEST_CARD_DISPLAY_NAME,
+            parts
+                .get::<RequestSizes>()
+                .context("missing RequestSizes")?
+                .mcp,
+        ),
     )?;
     Ok(McpState {
         database: parts.get::<Database>().context("missing Database")?,

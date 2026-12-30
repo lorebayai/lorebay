@@ -500,6 +500,7 @@ async fn insert_password_session(
             outside_session: Set(None),
             qualifying_signed_in_at: Set((created.method == "password").then_some(signed_in_at)),
             qualifying_method: Set((created.method == "password").then(|| "password".to_owned())),
+            fresh_challenge_hash: Set(fresh_challenge.as_deref().map(sha256_hex)),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
             recovery_hash: Set(created.recovery.as_ref().map(|proof| proof.hash.clone())),

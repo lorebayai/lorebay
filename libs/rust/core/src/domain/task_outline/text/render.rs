@@ -22,8 +22,7 @@ use crate::{
 };
 
 const BOUNDED_NAME_CHARS: usize = 100;
-const BOUNDED_TITLE_CHARS: usize = 200;
-// Every server must cut and shorten identically so shared revision numbers stay valid.
+// Revisions are event positions; changing a display cut only changes the rendered words.
 const WHOLE_DECISION_MAX_CHARS: usize = 2_000;
 
 #[derive(Clone, Copy)]
@@ -31,6 +30,7 @@ pub(super) struct AgentForms<'a> {
     pub names: &'a HashMap<Uuid, String>,
     pub viewer: Option<&'a str>,
     pub zone: &'a TimeZone,
+    pub cut_title: usize,
 }
 
 impl AgentForms<'_> {
@@ -64,7 +64,7 @@ pub(super) fn format_task_line(
     state: TaskState,
     agents: AgentForms<'_>,
 ) -> Marked {
-    let title = truncate_chars(&summary.title, BOUNDED_TITLE_CHARS);
+    let title = truncate_chars(&summary.title, agents.cut_title);
     let state_word = task_state_word(state);
     let sponsor = truncate_chars(&summary.person, BOUNDED_NAME_CHARS);
     let head = Marked::from(format!("{} · {title} · {state_word}", summary.key));
@@ -92,7 +92,7 @@ pub(super) fn format_end_line(
             let reason = summary
                 .state_reason
                 .as_deref()
-                .map(|r| format!(" · {}", truncate_chars(r, BOUNDED_TITLE_CHARS)))
+                .map(|r| format!(" · {}", truncate_chars(r, agents.cut_title)))
                 .unwrap_or_default();
             Some(format!("Ended: {}{reason}", task_state_word(summary.state)))
         }
@@ -618,7 +618,7 @@ fn format_child_in_chapter(
     child_checkpoints: &HashMap<Uuid, Vec<(String, i64)>>,
     agents: AgentForms<'_>,
 ) -> Marked {
-    let title = truncate_chars(&summary.title, BOUNDED_TITLE_CHARS);
+    let title = truncate_chars(&summary.title, agents.cut_title);
     if ch.heading.state == TaskOutlineChapterState::Live {
         let agent = format_holder(summary, agents, false)
             .map(|a| Marked::from(" · ").then(a))
@@ -626,7 +626,7 @@ fn format_child_in_chapter(
         let cp = summary
             .latest_checkpoint
             .as_ref()
-            .map(|c| format!(" · {}", c.headline))
+            .map(|c| format!(" · {}", truncate_chars(&c.headline, agents.cut_title)))
             .unwrap_or_default();
         return Marked::from(format!(
             "Child {}: {title} · {}",
@@ -1194,7 +1194,7 @@ fn chapter_base_name(ch: &Chapter, agents: AgentForms<'_>) -> String {
     if ch.heading.number == 1 {
         agents.time("Starting · since ", ch.heading.at).written()
     } else {
-        truncate_chars(&ch.heading.headline, BOUNDED_TITLE_CHARS)
+        truncate_chars(&ch.heading.headline, agents.cut_title)
     }
 }
 
