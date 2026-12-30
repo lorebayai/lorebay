@@ -198,6 +198,7 @@ impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
 pub(crate) struct KnowledgePutBackResponse {
     change: KnowledgePutBackChange,
     version: i64,
+    from_version: i64,
     by: PersonRequestPerson,
     at: ApiTime,
     line: String,
@@ -405,6 +406,7 @@ impl TryFrom<KnowledgePutBack> for KnowledgePutBackResponse {
         Ok(Self::builder()
             .change(put_back.change)
             .version(put_back.version)
+            .from_version(put_back.from_version)
             .by(put_back.by)
             .at(api_time(put_back.at)?)
             .line(put_back.line)
