@@ -24,6 +24,7 @@ lorebay-database.workspace = true
 lorebay-messages.workspace = true
 lorebay-problem.workspace = true
 lorebay-types.workspace = true
+opentelemetry.workspace = true
 percent-encoding.workspace = true
 pin-project-lite.workspace = true
 reqwest.workspace = true
@@ -35,6 +36,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 tower.workspace = true
 tracing.workspace = true
+tracing-opentelemetry.workspace = true
 typed-builder.workspace = true
 utoipa.workspace = true
 uuid.workspace = true

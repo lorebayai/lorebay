@@ -15,7 +15,7 @@ use crate::domain::access::{
     AccessError, AgentVerifyContext, PersonSignIn, missing_sign_in_error, save_use, verify_agent,
 };
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
-use crate::domain::operator::{has_unmarked_waiting_close_in, record_close_use};
+use crate::domain::operator::{has_unmarked_waiting_act_in, record_act_use};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, wire_time};
@@ -153,7 +153,13 @@ async fn record_session_use(
     touch: Option<(Uuid, i64)>,
 ) -> Result<(), LoginError> {
     if needs_close_use {
-        record_close_use(&parts.database, account_id, parts.clock.now()).await?;
+        record_act_use(
+            &parts.database,
+            account_id,
+            parts.clock.now(),
+            parts.org_objectors.as_ref(),
+        )
+        .await?;
     }
     if let Some((session_id, current)) = touch {
         save_use(&parts.database, async |write| {
@@ -194,7 +200,7 @@ async fn verify_outside_session(
     else {
         return Ok(None);
     };
-    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account).await?;
+    let needs_close_use = has_unmarked_waiting_act_in(&transaction, account).await?;
     transaction.commit().await?;
     let now = unix_millis(parts.clock.now())?;
     let settings = &parts.identity.settings;
@@ -237,7 +243,15 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
     let clock = parts.clock.as_ref();
-    match person_sign_in::verify(&parts.database, claims, &parts.identity.settings, clock).await {
+    match person_sign_in::verify(
+        &parts.database,
+        claims,
+        &parts.identity.settings,
+        clock,
+        parts.org_objectors.as_ref(),
+    )
+    .await
+    {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);
@@ -350,7 +364,7 @@ async fn verify_browser_session(
             });
         }
     };
-    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account_id).await?;
+    let needs_close_use = has_unmarked_waiting_act_in(&transaction, account_id).await?;
     transaction.commit().await?;
     record_session_use(parts, account_id, needs_close_use, None).await?;
     Ok(Verified::builder()

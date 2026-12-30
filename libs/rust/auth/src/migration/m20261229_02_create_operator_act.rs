@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::{index, length};
@@ -16,7 +16,8 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(operator_act_table()).await?;
-        create_indexes(manager).await
+        create_indexes(manager).await?;
+        manager.create_table(operator_act_recipient_table()).await
     }
 }
 
@@ -27,6 +28,7 @@ fn operator_act_table() -> TableCreateStatement {
         .col(uuid(A::Id).primary_key())
         .col(text(A::Command))
         .col(uuid(A::AccountId))
+        .col(uuid_null(A::TenantId))
         .col(text(A::ProofOne))
         .col(text(A::ProofTwo))
         .col(text(A::ByName))
@@ -49,7 +51,7 @@ fn add_operator_act_checks(mut table: TableCreateStatement) -> TableCreateStatem
     table
         .check((
             "operator_act_command_check",
-            Expr::col(A::Command).is_in(["account_export", "account_close"]),
+            Expr::col(A::Command).is_in(["account_export", "account_close", "org_owner"]),
         ))
         .check((
             "operator_act_state_check",
@@ -103,6 +105,7 @@ async fn create_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(A::Command)
                 .unique()
                 .and_where(Expr::col(A::State).eq("waiting"))
+                .and_where(Expr::col(A::Command).eq("account_close"))
                 .to_owned(),
         )
         .await?;
@@ -111,6 +114,13 @@ async fn create_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "operator_act_account_id_state_idx",
             A::Table,
             [A::AccountId, A::State, A::Command],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "operator_act_tenant_id_state_idx",
+            A::Table,
+            [A::TenantId, A::State, A::Command],
         ))
         .await?;
     manager
@@ -146,6 +156,7 @@ enum OperatorAct {
     Reason,
     State,
     Table,
+    TenantId,
     UpdatedAt,
     UsedAt,
     WaitStartedAt,
@@ -161,4 +172,42 @@ enum AccountIdentity {
 enum PersonSignIn {
     AccountId,
     Table,
+}
+
+fn operator_act_recipient_table() -> TableCreateStatement {
+    use OperatorActRecipient as R;
+    Table::create()
+        .table(R::Table)
+        .col(uuid(R::ActId))
+        .col(uuid(R::AccountId))
+        .col(text(R::State))
+        .col(timestamp_with_time_zone(R::CreatedAt))
+        .col(timestamp_with_time_zone(R::UpdatedAt))
+        .primary_key(
+            Index::create()
+                .name("operator_act_recipient_pkey")
+                .col(R::ActId)
+                .col(R::AccountId),
+        )
+        .check((
+            "operator_act_recipient_state_check",
+            Expr::col(R::State).is_in(["pending", "accepted", "refused"]),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("operator_act_recipient_act_id_fkey")
+                .from(R::Table, R::ActId)
+                .to(OperatorAct::Table, OperatorAct::Id),
+        )
+        .to_owned()
+}
+
+#[derive(DeriveIden)]
+enum OperatorActRecipient {
+    AccountId,
+    ActId,
+    CreatedAt,
+    State,
+    Table,
+    UpdatedAt,
 }

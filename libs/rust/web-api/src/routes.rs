@@ -4,7 +4,7 @@ use lorebay_http::idempotency_layer;
 
 use crate::{
     WebApiState, exports, goals, knowledge, namespaces, person_requests, personal_context,
-    space_members, spaces, tasks,
+    space_members, spaces, tasks, write_keys,
 };
 
 /// Exports API paths relative to the host's API prefix, without a fallback.
@@ -20,4 +20,5 @@ pub fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
         .merge(person_requests::routes(sizes))
         .layer(idempotency_layer())
         .merge(personal_context::routes(sizes))
+        .merge(write_keys::routes())
 }

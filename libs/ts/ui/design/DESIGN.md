@@ -1224,8 +1224,15 @@ here.
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
   the 400px overlay panel (a screen on phone).
-- **Audit rows.** One sentence says who did what. Dates are headings; Details
-  inside the opened row holds keys and addresses.
+- **Audit rows.** One sentence says who did what, with the actor in medium
+  weight and the AM/PM time beside it. Desktop rows are 50px inside a raised
+  card under calendar day headings (`Today`, `Yesterday`, then the date); a
+  32px actor mark (pale avatar for former members, square tile with a 16px
+  corner tool logo for agents, landmark icon for system actions) leads the row.
+  Opening a row reveals a sunken detail band holding the target (with its key
+  and link), space, sponsor, and exact time last. Phone rows are flat 56px
+  single lines that truncate with `…` and open a dedicated `One entry` screen
+  with the full sentence and a settings card of details.
 - **Supporting files.** The FileTile composition opens and closes its
   supporting rows with a `duration-slow` height fold and a 200ms fade.
   Both directions keep these durations. Reduced motion shows or hides the
@@ -2955,7 +2962,10 @@ components:
   figure-tip-value: {size: 0.875rem}
   figure-column-plot: {height: 116px, padding: 22px}
   organization-settings: {width: 1104px}
-  audit-row: {height: 68px}
+  audit-row: {height: 50px}
+  audit-row-phone: {height: 56px}
+  audit-row-badge: {size: 16px}
+  audit-row-detail-label: {width: 88px}
   vendor-bar: {height: 10px}
   track-record-cell: {width: 14px, padding: 3px, rounded: 3px}
   track-record-draft: {width: 1.5px}

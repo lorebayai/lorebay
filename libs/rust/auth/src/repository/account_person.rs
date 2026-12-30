@@ -60,6 +60,18 @@ pub(crate) struct OrgMemberRow {
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct OrgAccountRow {
+    pub account_id: Uuid,
+    pub role: Option<String>,
+    pub email: Option<String>,
+    pub email_verified_at: Option<DateTimeWithTimeZone>,
+    pub language: Option<String>,
+    pub language_detected: Option<String>,
+    pub deleting: bool,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct OrgRoleRow {
     pub role: Option<String>,
 }
@@ -132,6 +144,24 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
     pub async fn active_members(&self, tenant: Uuid) -> Result<Vec<OrgMemberRow>, DbErr> {
         let query = active_members_select(tenant);
         OrgMemberRow::find_by_statement(self.connection.get_database_backend().build(&query))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn active_org_accounts(
+        &self,
+        tenant: Uuid,
+        role: Option<&str>,
+    ) -> Result<Vec<OrgAccountRow>, DbErr> {
+        let mut query = active_members_select(tenant);
+        query.column((Entity, Column::AccountId)).columns([
+            (account::Entity, account::Column::Language),
+            (account::Entity, account::Column::LanguageDetected),
+        ]);
+        if let Some(role) = role {
+            query.and_where(Expr::col((Entity, Column::Role)).eq(role));
+        }
+        OrgAccountRow::find_by_statement(self.connection.get_database_backend().build(&query))
             .all(self.connection)
             .await
     }
@@ -604,5 +634,15 @@ fn people_select(join: JoinType) -> SelectStatement {
                         .equals((Entity, Column::TenantId)),
                 ),
         )
+        .to_owned()
+}
+
+pub(super) fn active_tenants_for_account(account: Uuid) -> SelectStatement {
+    let mut query = people_select(JoinType::InnerJoin);
+    query.clear_selects();
+    query
+        .column((Entity, Column::TenantId))
+        .and_where(Expr::col((Entity, Column::AccountId)).eq(account))
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
         .to_owned()
 }

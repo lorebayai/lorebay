@@ -18,7 +18,8 @@ use lorebay_core::{
 use lorebay_http::{
     AdmissionCount, Config, HttpSettings, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse,
     admit_requests, apply_deadlines, apply_limits, apply_listener, apply_problems,
-    count_open_answers, omit_exit_codes, openapi_route, without_exit_codes,
+    count_open_answers, mark_route, observe_requests, omit_exit_codes, openapi_route,
+    without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_messages::message;
@@ -69,22 +70,28 @@ impl Routers {
         let internal = internal_routes(&state, host_routes);
         Self {
             public: private_headers(problems(
-                finish(answers(public, ListenerKind::Public), ready.clone()),
+                finish(
+                    observe_requests(answers(public, ListenerKind::Public), ListenerKind::Public),
+                    ready.clone(),
+                ),
                 &state,
             )),
             internal: private_headers(problems(
                 finish(
-                    answers(
-                        listener(
-                            application(if roles.contains(&ProcessRole::Serve) {
-                                internal
-                            } else {
-                                Router::new()
-                            }),
+                    observe_requests(
+                        answers(
+                            listener(
+                                application(if roles.contains(&ProcessRole::Serve) {
+                                    internal
+                                } else {
+                                    Router::new()
+                                }),
+                                ListenerKind::Internal,
+                                http,
+                                None,
+                                Some(&requests),
+                            ),
                             ListenerKind::Internal,
-                            http,
-                            None,
-                            Some(&requests),
                         ),
                         ListenerKind::Internal,
                     ),
@@ -757,7 +764,7 @@ fn listener(
         ),
         None => router,
     };
-    public_web(router, proxy)
+    mark_route(public_web(router, proxy))
 }
 
 fn problems(router: Router, state: &AppState) -> Router {
@@ -955,12 +962,17 @@ fn identity_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn render_routes(state: &AppState, http: (&Config, &HttpSettings)) -> Router {
     problems(
-        listener(
-            application(without_exit_codes(render_source_routes(state)).with_state(state.clone())),
+        observe_requests(
+            listener(
+                application(
+                    without_exit_codes(render_source_routes(state)).with_state(state.clone()),
+                ),
+                ListenerKind::Render,
+                http,
+                None,
+                None,
+            ),
             ListenerKind::Render,
-            http,
-            None,
-            None,
         ),
         state,
     )

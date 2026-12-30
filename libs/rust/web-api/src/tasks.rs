@@ -47,6 +47,7 @@ use lorebay_core::{
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
+    write_once_or_refuse,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
@@ -69,7 +70,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_items, api_page, page_argument, page_options};
 use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
@@ -1442,6 +1443,9 @@ pub(crate) struct CheckpointAddedResponse {
     title: String,
     checkpoint: CheckpointResponse,
     lacks: Vec<CheckpointLackResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    next: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -2775,6 +2779,7 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
                     .map(Into::into)
                     .collect::<Vec<_>>(),
             )
+            .next(checkpoint.next)
             .removed(checkpoint.removed)
             .build())
     }
@@ -4075,7 +4080,12 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &VerdictExit| match exit {
+        VerdictExit::Problem(problem) if records_refusal => recorded_refusal_status(problem),
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let outcome = match command {
             VerdictCommand::Accept(input) => accept_task(write, caller, target, input).await?,
             VerdictCommand::Return(input) => core_return_task(write, caller, target, input).await?,
@@ -4103,7 +4113,10 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
             )
                 .into_response());
         }
-        Err(VerdictExit::Problem(problem)) => return Err(problem),
+        Err(VerdictExit::Problem(problem)) => {
+            keep_refusal(state.library(), caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
     };
     let say = lorebay_core::relay_copy_say(state.library(), caller, operation, &outcome.verdict.id)
         .await?;
@@ -4125,7 +4138,7 @@ const NOT_ME_TASK_PATH: &str = "/v1/namespaces/{namespace}/spaces/{space}/tasks/
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4156,7 +4169,13 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    let outcome = match write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |problem: &ApiProblem| {
+        records_refusal
+            .then(|| recorded_refusal_status(problem))
+            .flatten()
+    };
+    let written = match write_once_or_refuse(state.library(), call, refusal, async |write| {
         let outcome = core_not_me_task(write, &caller, target, input).await?;
         let decision = Uuid::parse_str(&outcome.decision).map_err(anyhow::Error::from)?;
         let recorded = RecordedOutcome {
@@ -4166,8 +4185,15 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         };
         Ok::<_, ApiProblem>((outcome, recorded))
     })
-    .await?
+    .await
     {
+        Ok(written) => written,
+        Err(problem) => {
+            keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
+    };
+    let outcome = match written {
         Written::First(outcome) => outcome,
         Written::Repeated(recorded) => {
             let decision = recorded
@@ -4200,7 +4226,7 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4246,7 +4272,7 @@ pub(crate) async fn accept<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -4292,7 +4318,7 @@ pub(crate) async fn return_task<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.already_decided; request.version_changed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -5061,11 +5087,264 @@ pub(crate) async fn suggest<S: WebApiState>(
     Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
 }
 
-fn suggestion_routes<S: WebApiState>() -> Router<S> {
-    Router::new().route(
-        "/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
-        post(suggest::<S>),
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SuggestionPath {
+    pub(crate) space: String,
+    pub(crate) suggestion: String,
+}
+
+#[derive(Clone)]
+enum SuggestionAction {
+    Address(lorebay_core::AddressSuggestionInput),
+    Decline(lorebay_core::DeclineSuggestionInput),
+    Withdraw,
+}
+
+impl SuggestionAction {
+    fn operation_and_route(&self) -> (WriteOperation, &'static str) {
+        match self {
+            Self::Address(_) => (
+                WriteOperation::AddressSuggestion,
+                "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address",
+            ),
+            Self::Decline(_) => (
+                WriteOperation::DeclineSuggestion,
+                "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline",
+            ),
+            Self::Withdraw => (
+                WriteOperation::WithdrawSuggestion,
+                "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw",
+            ),
+        }
+    }
+
+    fn keyed_body(&self) -> Result<Option<serde_json::Value>, ApiProblem> {
+        match self {
+            Self::Address(input) => Ok(Some(
+                serde_json::to_value(input).map_err(anyhow::Error::from)?,
+            )),
+            Self::Decline(input) => Ok(Some(
+                serde_json::to_value(input).map_err(anyhow::Error::from)?,
+            )),
+            Self::Withdraw => Ok(None),
+        }
+    }
+
+    async fn apply(
+        self,
+        write: &mut lorebay_core::Write<'_>,
+        caller: &Caller,
+        target: lorebay_core::SuggestionTarget<'_>,
+    ) -> Result<RequestRead<lorebay_core::Suggestion>, ApiProblem> {
+        Ok(match self {
+            Self::Address(input) => {
+                lorebay_core::address_suggestion(write, caller, target, input).await?
+            }
+            Self::Decline(input) => {
+                lorebay_core::decline_suggestion(write, caller, target, input).await?
+            }
+            Self::Withdraw => lorebay_core::withdraw_suggestion(write, caller, target).await?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum SuggestionActionResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        suggestion: Box<lorebay_core::Suggestion>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
+}
+
+impl From<RequestRead<lorebay_core::Suggestion>> for SuggestionActionResponse {
+    fn from(read: RequestRead<lorebay_core::Suggestion>) -> Self {
+        match read {
+            RequestRead::Full(suggestion) => Self::Full {
+                outcome: WriteOutcome::Done,
+                suggestion: Box::new(suggestion),
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+            },
+        }
+    }
+}
+
+async fn resolve_suggestion_write<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &SuggestionPath,
+    key: Option<IdempotencyKey>,
+    operation: WriteOperation,
+) -> Result<(String, String, Vec<Uuid>), ApiProblem> {
+    if key.is_none() {
+        return Ok((path.space.clone(), path.suggestion.clone(), Vec::new()));
+    }
+    let target = lorebay_core::SuggestionTarget {
+        path_space: Some(&path.space),
+        suggestion_id: &path.suggestion,
+    };
+    let (space, suggestion_id) =
+        lorebay_core::resolve_suggestion_ids(state.library(), caller, target).await?;
+    let space = resolve_write_space(state.library(), caller, &space, operation).await?;
+    let ids = vec![
+        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+        Uuid::parse_str(&suggestion_id).map_err(anyhow::Error::from)?,
+    ];
+    Ok((space, suggestion_id, ids))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw", operation_id = "withdraw_suggestion",
+    params(("namespace" = String, Path), ("space" = String, Path), ("suggestion" = String, Path)),
+    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "access.role_not_allowed; request.relay_not_allowed"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.already_picked_up; suggestion.state_invalid; space.held"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn withdraw_suggestion<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SuggestionPath>,
+    key: Option<IdempotencyKey>,
+) -> Result<Json<SuggestionActionResponse>, ApiProblem> {
+    let suggestion =
+        run_suggestion_action(&state, &caller, &path, key, SuggestionAction::Withdraw).await?;
+    Ok(Json(suggestion))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address", operation_id = "address_suggestion",
+    params(("namespace" = String, Path), ("space" = String, Path), ("suggestion" = String, Path)),
+    request_body = lorebay_core::AddressSuggestionInput,
+    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "suggestion.not_recipient"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.state_invalid; space.held"), (status = 422, description = "validation.failed"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn address_suggestion<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SuggestionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::AddressSuggestionInput>,
+) -> Result<Json<SuggestionActionResponse>, ApiProblem> {
+    let suggestion = run_suggestion_action(
+        &state,
+        &caller,
+        &path,
+        key,
+        SuggestionAction::Address(input),
     )
+    .await?;
+    Ok(Json(suggestion))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline", operation_id = "decline_suggestion",
+    params(("namespace" = String, Path), ("space" = String, Path), ("suggestion" = String, Path)),
+    request_body = lorebay_core::DeclineSuggestionInput,
+    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "suggestion.not_recipient"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.state_invalid; space.held"), (status = 422, description = "validation.failed"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn decline_suggestion<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SuggestionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::DeclineSuggestionInput>,
+) -> Result<Json<SuggestionActionResponse>, ApiProblem> {
+    let suggestion = run_suggestion_action(
+        &state,
+        &caller,
+        &path,
+        key,
+        SuggestionAction::Decline(input),
+    )
+    .await?;
+    Ok(Json(suggestion))
+}
+
+async fn run_suggestion_action<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &SuggestionPath,
+    key: Option<IdempotencyKey>,
+    action: SuggestionAction,
+) -> Result<SuggestionActionResponse, ApiProblem> {
+    if !state
+        .library()
+        .settings()
+        .released
+        .contains(lorebay_core::SUGGESTIONS_SURFACE)
+    {
+        return Err(lorebay_core::SuggestionError::Unsupported.into());
+    }
+    let (operation, route) = action.operation_and_route();
+    let (space, suggestion_id, ids) =
+        resolve_suggestion_write(state, caller, path, key, operation).await?;
+    let resolved_id = ids.get(1).copied();
+    let body = action.keyed_body()?;
+    let keyed = keyed_write(caller, key, ("POST", route, ids), body.as_ref())?;
+    let target = lorebay_core::SuggestionTarget {
+        path_space: Some(&space),
+        suggestion_id: &suggestion_id,
+    };
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: target.into(),
+    };
+    match write_once(state.library(), call, async |write| {
+        let updated = action.clone().apply(write, caller, target).await?;
+        let outcome = RecordedOutcome {
+            status: 200,
+            result_ids: resolved_id.into_iter().collect(),
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((updated, outcome))
+    })
+    .await?
+    {
+        Written::First(updated) => Ok(updated.into()),
+        Written::Repeated(outcome) => {
+            let id = outcome
+                .result_ids
+                .first()
+                .ok_or_else(ApiProblem::not_found)?
+                .to_string();
+            Ok(lorebay_core::read_suggestion(
+                state.library(),
+                caller,
+                lorebay_core::SuggestionTarget {
+                    path_space: Some(&path.space),
+                    suggestion_id: &id,
+                },
+            )
+            .await?
+            .into())
+        }
+    }
+}
+
+fn suggestion_routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
+            post(suggest::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw",
+            post(withdraw_suggestion::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address",
+            post(address_suggestion::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline",
+            post(decline_suggestion::<S>),
+        )
 }
 
 async fn repeated_suggestion(

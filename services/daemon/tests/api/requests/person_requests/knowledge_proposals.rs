@@ -188,11 +188,12 @@ async fn approve_knowledge_refuses_stale_hash_from_list_knowledge_proposals() {
     let fresh_hash = fresh["items"][0]["proposals"][0]["change"]["hash"]
         .as_str()
         .unwrap();
+    let retry_key = Uuid::now_v7().to_string();
     let approved = body(
         idempotency::send(
             &server,
             &owner,
-            (Method::POST, &approve_url, &key),
+            (Method::POST, &approve_url, &retry_key),
             json!({"hash": fresh_hash}),
         )
         .await,
