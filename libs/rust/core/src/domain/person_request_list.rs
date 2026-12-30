@@ -4645,7 +4645,7 @@ pub(super) async fn computed_requests(
 }
 
 /// The child step of a due Not me on a Knowledge batch: its declined proposal is pending again.
-fn reopen_voided_proposals(
+pub(super) fn reopen_voided_proposals(
     children: &mut [(proposal::Model, Option<entry::Model>)],
     holds: &[space_request_hold::Model],
     picks: &HashMap<Uuid, EffectivePick>,
