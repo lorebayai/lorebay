@@ -273,6 +273,14 @@ async fn assert_request_schema(server: &Server) {
             "/v1/namespaces/{namespace}/requests/{request}/withdraw",
             "post",
         ),
+        (
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off",
+            "post",
+        ),
+        (
+            "/v1/namespaces/{namespace}/requests/{request}/hand-off",
+            "post",
+        ),
         ("/v1/namespaces/{namespace}/requests", "get"),
         ("/v1/namespaces/{namespace}/requests/{request}", "get"),
         (
@@ -285,32 +293,40 @@ async fn assert_request_schema(server: &Server) {
             "get",
         ),
     ] {
-        let operation = &document["paths"][path][method];
-        assert!(operation.is_object(), "{method} {path}");
-        let statuses: &[&str] = if path.ends_with("/withdraw") {
-            &[
-                "400", "401", "402", "403", "404", "409", "413", "415", "422", "429", "500", "501",
-                "503",
-            ]
-        } else {
-            &["401", "403", "404", "500"]
-        };
-        for &status in statuses {
-            let content = &operation["responses"][status]["content"];
-            assert!(
-                content["application/problem+json"].is_object(),
-                "{method} {path} {status}"
-            );
-            assert!(
-                content.get("application/json").is_none(),
-                "{method} {path} {status} json"
-            );
-        }
+        assert_problem_responses(&document, path, method);
     }
     assert_request_schema_fields(&document["components"]["schemas"]);
     assert_file_detail_variants(&document["components"]["schemas"]);
     assert_waiting_schema_fields(&document["components"]["schemas"]);
     assert_join_and_proposal_schemas(&document);
+}
+
+fn assert_problem_responses(document: &Value, path: &str, method: &str) {
+    let operation = &document["paths"][path][method];
+    assert!(operation.is_object(), "{method} {path}");
+    let statuses: &[&str] = if path.ends_with("/withdraw") {
+        &[
+            "400", "401", "402", "403", "404", "409", "413", "415", "422", "429", "500", "501",
+            "503",
+        ]
+    } else if path.ends_with("/hand-off") {
+        &[
+            "400", "401", "403", "404", "409", "413", "415", "422", "500", "503",
+        ]
+    } else {
+        &["401", "403", "404", "500"]
+    };
+    for &status in statuses {
+        let content = &operation["responses"][status]["content"];
+        assert!(
+            content["application/problem+json"].is_object(),
+            "{method} {path} {status}"
+        );
+        assert!(
+            content.get("application/json").is_none(),
+            "{method} {path} {status} json"
+        );
+    }
 }
 
 fn assert_join_and_proposal_schemas(document: &Value) {
@@ -373,64 +389,75 @@ fn assert_waiting_schema_fields(schemas: &Value) {
     }
 }
 
+const REQUEST_SCHEMA_FIELDS: &[(&str, &[&str])] = &[
+    ("SubmitRequest", &["proposals"]),
+    (
+        "PersonRequestListItemResponse",
+        &[
+            "waits_on",
+            "proposals",
+            "assignments",
+            "kind",
+            "verb",
+            "space",
+            "blocking",
+            "task",
+            "agent_open_count",
+        ],
+    ),
+    (
+        "KnowledgeProposalResponse",
+        &[
+            "id",
+            "target",
+            "revision",
+            "status",
+            "clear_name",
+            "decisions",
+        ],
+    ),
+    (
+        "RequestAssignmentResponse",
+        &["from", "to", "by", "cause", "reason", "at"],
+    ),
+    (
+        "RequestHandOffResponse",
+        &["kind", "from", "to", "by", "reason", "at", "not_me"],
+    ),
+    ("HandOffRequest", &["to", "reason"]),
+    ("KnowledgeEntryResponse", &["state", "path", "name"]),
+    ("ResolvedWaitingResponse", &["decided_by", "decided_at"]),
+    (
+        "LiveFileDetailResponse",
+        &[
+            "id",
+            "key",
+            "name",
+            "title",
+            "kind",
+            "space",
+            "task",
+            "attached_to",
+        ],
+    ),
+    (
+        "ErasedVersionResponse",
+        &["number", "tombstone", "tombstone_code", "tombstone_values"],
+    ),
+];
+
 fn assert_request_schema_fields(schemas: &Value) {
     assert!(!required_schema_fields(schemas, "ReviseRequest").contains(&"proposal_id".to_owned()));
-    for (schema, fields) in [
-        ("SubmitRequest", &["proposals"][..]),
-        (
-            "PersonRequestListItemResponse",
-            &[
-                "waits_on",
-                "proposals",
-                "assignments",
-                "kind",
-                "verb",
-                "space",
-                "blocking",
-                "task",
-                "agent_open_count",
-            ][..],
-        ),
-        (
-            "KnowledgeProposalResponse",
-            &[
-                "id",
-                "target",
-                "revision",
-                "status",
-                "clear_name",
-                "decisions",
-            ][..],
-        ),
-        (
-            "RequestAssignmentResponse",
-            &["from", "to", "cause", "at"][..],
-        ),
-        ("KnowledgeEntryResponse", &["state", "path", "name"][..]),
-        ("ResolvedWaitingResponse", &["decided_by", "decided_at"][..]),
-        (
-            "LiveFileDetailResponse",
-            &[
-                "id",
-                "key",
-                "name",
-                "title",
-                "kind",
-                "space",
-                "task",
-                "attached_to",
-            ][..],
-        ),
-        (
-            "ErasedVersionResponse",
-            &["number", "tombstone", "tombstone_code", "tombstone_values"][..],
-        ),
-    ] {
+    for &(schema, fields) in REQUEST_SCHEMA_FIELDS {
         let required = required_schema_fields(schemas, schema);
         for field in fields {
             assert!(required.contains(&(*field).to_owned()), "{schema}.{field}");
         }
     }
+    assert!(
+        schemas["PersonRequestListItemResponse"]["properties"]["deciders"].is_object(),
+        "PersonRequestListItemResponse.deciders"
+    );
 }
 
 fn assert_file_detail_variants(schemas: &Value) {

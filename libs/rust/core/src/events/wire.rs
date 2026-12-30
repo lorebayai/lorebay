@@ -359,6 +359,11 @@ pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
     version: 1,
 };
+/// An Owner erased the text of one Knowledge version.
+pub const KNOWLEDGE_VERSION_ERASED: EventKind = EventKind {
+    name: "knowledge.version_erased",
+    version: 1,
+};
 /// The decided proposal keeps its decision and loses its words.
 pub const KNOWLEDGE_PROPOSAL_ERASED: EventKind = EventKind {
     name: "knowledge.proposal_erased",
@@ -447,6 +452,11 @@ pub const PERSON_SPACE_ROLE_CAP_CHANGED: EventKind = EventKind {
 /// Automatic membership or person departure passes an open request on, with its actual before and after assignees.
 pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
+    version: 1,
+};
+/// A person the request waits on handed it off to another eligible decider.
+pub const REQUEST_HANDED_OFF: EventKind = EventKind {
+    name: "request.handed_off",
     version: 1,
 };
 /// A relayed verdict that resolved no Result request was taken back.
@@ -695,6 +705,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
+    KNOWLEDGE_VERSION_ERASED,
     KNOWLEDGE_RULE_CHANGED,
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
@@ -714,6 +725,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_HOLD_TAKEN_BACK,
     REQUEST_OPENED,
     REQUEST_PASSED_ON,
+    REQUEST_HANDED_OFF,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
@@ -892,6 +904,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
+        WriteOperation::HandOffRequest => "HandOffRequest",
         WriteOperation::JoinOrg => "JoinOrg",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
@@ -1092,6 +1105,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
             Some(REQUEST_WITHDRAWN)
         }
         WriteOperation::PassPersonRequest => Some(REQUEST_PASSED_ON),
+        WriteOperation::HandOffRequest => Some(REQUEST_HANDED_OFF),
         WriteOperation::ProposePersonalContext => None,
         WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
         WriteOperation::RegisterAgentFile => None,
@@ -1279,6 +1293,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ApprovePersonRequest
         | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::ApproveRequest
+        | WriteOperation::HandOffRequest
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
@@ -1494,7 +1509,7 @@ async fn complete(
             role_moment(roles, event, record.operation);
             Ok(())
         }
-        REQUEST_PASSED_ON => take_passed_on_request(event),
+        REQUEST_PASSED_ON | REQUEST_HANDED_OFF => take_passed_on_request(event),
         // A role change or departure passes on goals nobody chose to hand over.
         GOAL_OWNER_CHANGED if is_automatic_goal_transfer(event) => take_owner(event),
         PERSON_ADDED | PERSON_REMOVED => person_change_moment(transaction, kind, event).await,

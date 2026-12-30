@@ -31,6 +31,8 @@ export type Activity = {
   account?: boolean;
   /** True when the viewer themselves performed this action. */
   actorIsYou?: boolean;
+  /** True when a resolved decision was taken back (structured voided state). */
+  takenBack?: boolean;
   /** True when an open request is still waiting on the viewer. */
   waiting?: boolean;
   /** True when the update reports removal from a space. */
@@ -51,7 +53,6 @@ export type Activity = {
   /** The second line of a two-line row: who did what. */
   note: string;
   title?: string;
-  taskRequest?: { title: string; words: string; asker: string };
   taskActivity?: string;
   /** One fact about the object, shown in the pane. */
   fact?: string;

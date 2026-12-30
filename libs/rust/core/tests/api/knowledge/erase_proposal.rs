@@ -164,6 +164,7 @@ pub(crate) async fn erase_text(
                 caller,
                 SPACE,
                 EraseKnowledgeInput {
+                    version: None,
                     target: None,
                     proposal: Some(id.into()),
                     confirm: true,
@@ -171,6 +172,7 @@ pub(crate) async fn erase_text(
                 },
             )
             .await
+            .map(|result| result.entry_id)
         })
         .await
 }

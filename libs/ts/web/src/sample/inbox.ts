@@ -176,9 +176,13 @@ export const requests = [
     minutes: 120,
     target: goalTarget(goal),
     question: payment.q,
-    amount: payment.fig,
-    payee: "Tidewater Print",
-    approvalPeriod: "October",
+    approval: {
+      values: [
+        { name: "Payee", value: "Tidewater Print" },
+        { name: "Amount", value: payment.fig },
+        { name: "Period", value: "October" },
+      ],
+    },
     due: 240,
     meanwhile: "Holding the print order.",
   },
@@ -454,9 +458,9 @@ const webinar = required(
   "Rowanfield record",
 );
 
-const storyGoalReady = { ...storyGoal, passed: 3 };
+export const storyGoalReady = { ...storyGoal, passed: 3 };
 
-const storyGoalEvidence = {
+export const storyGoalEvidence = {
   checks: storyGoal.checks.map((check, index) => ({
     key: check.key,
     text: check.text,
@@ -516,7 +520,6 @@ export const webinarOwnershipRequest = {
   question: "Miles asks you to own Crew launch webinar",
   target: goalTarget(webinar),
   goalAction: "ownership",
-  goalFact: webinar,
   meanwhile: undefined,
   options: undefined,
 } satisfies Request;
@@ -536,8 +539,12 @@ const goalRequests: readonly Request[] = [
     minutes: storyGoalConfirmation.minutes,
     target: goalTarget(storyGoalReady),
     goalAction: "confirm",
-    goalFact: storyGoalReady,
-    achievement: storyGoalEvidence,
+    achievementChecks: storyGoalEvidence.checks.map((check) => ({
+      key: check.key,
+      wording: quotedWords(check.text, storyGoal.owner),
+      evidence: check.proof ? [`${check.href} · ${check.proof}`] : [],
+      source: check.claim ?? `${check.by} checked this · ${check.when}`,
+    })),
     meanwhile: undefined,
     options: undefined,
   },
@@ -567,8 +574,13 @@ export const alsoRequest: Request = {
   assignedToId: "dana",
   asker: "Tide",
   question: "Can we pay Tidewater Print for the November handouts?",
-  amount: "$380",
-  approvalPeriod: "November",
+  approval: {
+    values: [
+      { name: "Payee", value: "Tidewater Print" },
+      { name: "Amount", value: "$380" },
+      { name: "Period", value: "November" },
+    ],
+  },
   note: "Waiting on Dana Brooks",
 };
 
@@ -677,7 +689,16 @@ export function stateRequests(
           ),
         };
       if (request.id !== "R-33") return request;
-      if (state === "refused") return { ...request, amount: "$1,310" };
+      if (state === "refused")
+        return {
+          ...request,
+          approval: {
+            ...request.approval,
+            values: request.approval.values.map((row) =>
+              row.name === "Amount" ? { ...row, value: "$1,310" } : row,
+            ),
+          },
+        };
       if (state === "already-holds")
         return {
           ...request,
@@ -687,11 +708,6 @@ export function stateRequests(
         return {
           ...request,
           stepUpHref: routePath("request_link", { token: "R-33" }),
-        };
-      if (later && state === "ask-before")
-        return {
-          ...request,
-          askBefore: octoberPrintGate,
         };
       return request;
     });
@@ -1575,6 +1591,7 @@ type BaseInboxState =
   | "search-names";
 type DecisionStory = {
   base: BaseInboxState;
+  agentGone?: true;
   reason?: number;
   knowledgeDecline?: true;
   write?: true;
@@ -1641,6 +1658,11 @@ const decisionStories = {
   },
   "knowledge-change-refused": { base: "knowledge-review" },
   "requesting-result-changes": { base: "result-review", reason: 0 },
+  "requesting-result-changes-gone": {
+    base: "result-review",
+    reason: 0,
+    agentGone: true,
+  },
   "declining-result": { base: "result-review", reason: 1 },
   "result-accepted": {
     base: "result-review",
