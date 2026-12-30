@@ -1423,6 +1423,46 @@ async fn assert_shared_decline_concealed(
     );
 }
 
+async fn withdraw_suggestion_refuses_shared_and_unattended_relays() {
+    databases(async |f| {
+        f.space().await;
+        let task = f.task("Handle relay withdrawals").await;
+        let s1 = send(&released(f), &f.person, &task, "Keep the first check").await;
+        for (kind, expected_phrase) in [
+            (
+                RelayKind::Shared,
+                "Withdraw in Lorebay; this sign-in cannot relay.",
+            ),
+            (
+                RelayKind::Unattended,
+                "An unattended run can't relay alice's suggestions",
+            ),
+        ] {
+            let (state, caller) = relay_agent(f, Gates::default(), kind);
+            let refused = state
+                .run_write(async |write| {
+                    withdraw_suggestion(write, &caller, suggestion_target(&s1.id)).await
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), "request.relay_not_allowed");
+            assert!(
+                refused.message().english().contains(expected_phrase),
+                "{}",
+                refused.message().english()
+            );
+        }
+        assert_eq!(
+            f.read(&task).await.suggestions[0]
+                .expect_full()
+                .receipts
+                .len(),
+            1
+        );
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn checkpoint_next_skips_suggestions_picked_up_by_previous_agent_after_takeover() {
     databases(async |f| {

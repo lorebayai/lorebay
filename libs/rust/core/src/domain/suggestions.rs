@@ -286,6 +286,14 @@ pub async fn withdraw_suggestion(
         .await??;
     let (row, task) = open_suggestion_for_write(write, caller, target).await?;
     require_suggestion_author(caller, &row)?;
+    super::request_relays::relay_gate(
+        write,
+        caller,
+        super::request_relays::RelayTarget::Suggestion(&task, &row),
+        (false, super::request_relays::RelayAct::WithdrawSuggestion),
+    )
+    .await
+    .map_err(super::task_verdicts::task_relay_error)?;
     if let Some(at) = row.picked_up_at {
         return Err(already_picked_up_error(write, caller, &row, at).await);
     }

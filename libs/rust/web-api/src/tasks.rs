@@ -5065,7 +5065,7 @@ async fn resolve_suggestion_write<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw", operation_id = "withdraw_suggestion",
     params(("namespace" = String, Path), ("space" = String, Path), ("suggestion" = String, Path)),
-    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "access.role_not_allowed"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.already_picked_up; suggestion.state_invalid; space.held"), (status = 501, description = "server.feature_unsupported")))]
+    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "access.role_not_allowed; request.relay_not_allowed"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.already_picked_up; suggestion.state_invalid; space.held"), (status = 501, description = "server.feature_unsupported")))]
 pub(crate) async fn withdraw_suggestion<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
