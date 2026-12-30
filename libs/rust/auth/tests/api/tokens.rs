@@ -39,7 +39,7 @@ use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_jobs::RunningJobs;
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -58,7 +58,7 @@ use super::helpers::{
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
     person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
     settings, timers_with_retention, token, token_sid, until, verbatim, verify_token,
-    with_database,
+    wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -149,6 +149,97 @@ async fn revoke_personal_token_commits_without_host_adapter() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn concurrent_personal_token_name_conflict_returns_name_taken_on_postgres() -> Result<()> {
+    with_database(async |db| {
+        if db.observer.is_none() {
+            return Ok(());
+        }
+        let (harness, auth, _) = setup_personal_token(db, "seed-bot").await?;
+        let auth = harness.with_policy(&auth, Arc::new(TokenRacePolicy))?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&browser)?.to_owned();
+        let (entered, resume) = harness.hold.pause_next_commit();
+        let create = |auth: AuthState, bearer: String, status| {
+            tokio::spawn(async move {
+                auth_json(
+                    &auth,
+                    (Method::POST, "/namespaces/org-a/tokens"),
+                    json!({"name": "racing-bot"}),
+                    Some(&bearer),
+                    status,
+                )
+                .await
+            })
+        };
+        let first = create(auth.clone(), bearer.clone(), StatusCode::CREATED);
+        entered.await?;
+        let second = create(auth.clone(), bearer.clone(), StatusCode::CONFLICT);
+        let waiting = wait_for_database_lock_waiters(db.observer.as_ref().unwrap(), 1, |queries| {
+            queries[0].contains("INSERT INTO \"personal_token\"")
+        })
+        .await;
+        let _ = resume.send(());
+        waiting?;
+        first.await??;
+        let refused = second.await??;
+        assert_eq!(refused["code"], "token.name_taken");
+        let listed = auth_json(
+            &auth,
+            (Method::GET, "/namespaces/org-a/tokens"),
+            Value::Null,
+            Some(&bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(
+            listed["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["name"] == "racing-bot")
+                .count(),
+            1
+        );
+        Ok(())
+    })
+    .await
+}
+
+struct TokenRacePolicy;
+
+impl CallerPolicy for TokenRacePolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        async move {
+            if call.operation == CallOperation::Write(WriteOperation::CreateToken) {
+                // The scenario holds both transactions, so their lifetime must not depend on machine speed.
+                let timeout = Func::cust(Alias::new("set_config")).args([
+                    "transaction_timeout".into(),
+                    "0".into(),
+                    true.into(),
+                ]);
+                transaction
+                    .execute(&Query::select().expr(timeout).to_owned())
+                    .await?;
+            }
+            Ok(Allowance::Allowed)
+        }
+        .boxed()
+    }
 }
 
 async fn setup_personal_token(

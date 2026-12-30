@@ -9,7 +9,7 @@ use lorebay_http::{
 };
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{DbErr, Set};
+use sea_orm::{DbErr, Set, SqlErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -431,11 +431,26 @@ async fn create_new(
             (now, days, space),
             &secret,
         )?)
-        .await?;
+        .await
+        .map_err(token_insert_error)?;
     Ok(CreatedToken {
         row,
         secret: Some(secret),
     })
+}
+
+fn token_insert_error(error: DbErr) -> PersonalTokenError {
+    match error.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(detail))
+            if detail.contains("personal_token_account_id_tenant_id_name_key")
+                || detail.contains(
+                    "personal_token.account_id, personal_token.tenant_id, personal_token.name",
+                ) =>
+        {
+            PersonalTokenError::NameTaken
+        }
+        _ => error.into(),
+    }
 }
 
 fn token_model(
