@@ -36,12 +36,20 @@ macro_rules! msg {
 
 mod periods;
 mod plans;
+mod proposals;
 mod pursuits;
 mod rounds;
 mod spend;
 
 use plans::ExportPlan;
+use proposals::ExportProposal;
 use rounds::ExportRound;
+
+#[derive(Clone, Copy)]
+enum TermsLevel {
+    Committed,
+    Proposed,
+}
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -53,6 +61,7 @@ struct GoalHistory {
     verifiers: Vec<verifier::Model>,
     periods: Vec<period::Model>,
     plans: Vec<ExportPlan>,
+    proposals: Vec<ExportProposal>,
     rounds: Vec<ExportRound>,
     spend: Vec<spend_report::Model>,
     updates: Vec<update::Model>,
@@ -96,6 +105,7 @@ pub(super) struct RenderedGoal {
     pub data: Vec<u8>,
     pub markdown: String,
     pub tasks: BTreeSet<Uuid>,
+    pub requests: Vec<Uuid>,
     pub people: Vec<ExportPerson>,
 }
 
@@ -161,6 +171,7 @@ impl GoalExportBatch {
             self.write_terms(&mut markdown, version, wordings)?;
             versions.push(terms_data(version, wordings, &self.check_keys));
         }
+        self.write_proposals(&mut markdown, &history.proposals)?;
         self.write_findings(&mut markdown, &history.findings)?;
         self.write_pursuits(&mut markdown, &history.pursuits, catalogs)?;
         self.write_verifiers(&mut markdown, &history.verifiers)?;
@@ -168,11 +179,17 @@ impl GoalExportBatch {
         self.write_plans(&mut markdown, &history.plans)?;
         self.write_rounds(&mut markdown, &history.rounds)?;
         self.write_spend_reports(&mut markdown, &history.spend, &history.rounds)?;
-        self.write_updates(&mut markdown, &history.updates, &history.periods)?;
+        self.write_updates(
+            &mut markdown,
+            &history.updates,
+            &history.periods,
+            &history.pursuits,
+        )?;
         let people = build_export_people(history.people, &self.people);
         let data = json!({
             "goal": goal_data(row, key),
             "terms": versions,
+            "proposals": history.proposals.iter().map(|row| self.proposal_data(row)).collect::<Vec<_>>(),
             "findings": history.findings.iter().map(|row| self.finding_data(row)).collect::<Vec<_>>(),
             "pursuits": history.pursuits.iter().map(|row| self.pursuit_data(row, catalogs)).collect::<Vec<_>>(),
             "verifiers": history.verifiers.iter().map(|row| self.verifier_data(row)).collect::<Vec<_>>(),
@@ -192,10 +209,12 @@ impl GoalExportBatch {
                 .flatten()
                 .map(|result| result.task_id),
         );
+        let requests: Vec<_> = history.proposals.iter().map(|p| p.request.id).collect();
         Ok(RenderedGoal::builder()
             .data(serde_json::to_vec_pretty(&data)?)
             .markdown(markdown)
             .tasks(tasks)
+            .requests(requests)
             .people(people)
             .build())
     }
@@ -224,6 +243,29 @@ impl GoalExportBatch {
             person = self.person(row.owner_person_id)
         );
         let mut md = format!("# {key} {}\n\n{state}\n{owner}\n", row.title);
+        if let (Some(from), Some(cause), Some(at)) =
+            (row.passed_from_person_id, &row.passed_cause, row.passed_at)
+        {
+            let to = self.person(row.owner_person_id);
+            let from = self.person(from);
+            let reason = msg!(
+                "export-goal-passed-cause",
+                cause = cause,
+                to = to.clone(),
+                from = from.clone()
+            );
+            writeln!(
+                md,
+                "{}",
+                msg!(
+                    "export-goal-passed-on",
+                    to = to,
+                    from = from,
+                    at = at.to_rfc3339(),
+                    reason = reason
+                )
+            )?;
+        }
         if let Some(at) = row.finished_at {
             let at = at.to_rfc3339();
             let line = match row.finished_by_person_id {
@@ -319,6 +361,11 @@ async fn load_activity(
     goals: &[Uuid],
     history: &mut HashMap<Uuid, GoalHistory>,
 ) -> Result<()> {
+    for proposal in proposals::load(tx, tenant, goals).await? {
+        if let Some(goal) = proposal.request.goal_id {
+            history.entry(goal).or_default().proposals.push(proposal);
+        }
+    }
     for row in pursuits::load_pursuits(tx, tenant, goals).await? {
         history.entry(row.goal_id).or_default().pursuits.push(row);
     }
@@ -351,6 +398,7 @@ async fn load_activity(
 fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
     let mut ids = text_person_ids(history);
     ids.extend([row.owner_person_id]);
+    ids.extend(row.passed_from_person_id);
     ids.extend(row.finished_by_person_id);
     ids.extend(row.not_yet_by);
     ids.extend(history.terms.iter().map(|terms| terms.made_by_person_id));
@@ -375,19 +423,40 @@ fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
     ids.extend(history.rounds.iter().map(|round| round.row.person_id));
     ids.extend(history.spend.iter().map(|row| row.sponsor_person_id));
     ids.extend(history.updates.iter().map(|row| row.sponsor_person_id));
+    for version in history.proposals.iter().flat_map(|p| &p.versions) {
+        ids.push(version.row.author_person_id);
+        if let Some(draft) = &version.draft {
+            ids.extend(
+                draft
+                    .checks
+                    .iter()
+                    .filter_map(|check| check.decider_person_id),
+            );
+        }
+    }
     ids
 }
 
 fn text_person_ids(history: &GoalHistory) -> Vec<Uuid> {
     let mut ids = HashSet::new();
-    for row in &history.terms {
+    let drafts = history
+        .proposals
+        .iter()
+        .flat_map(|p| &p.versions)
+        .filter_map(|v| v.draft.as_ref());
+    for row in history.terms.iter().chain(drafts.clone().map(|d| &d.terms)) {
         collect_text_ids(&row.outcome, &mut ids);
         for value in [&row.constraints, &row.budget_words].into_iter().flatten() {
             collect_text_ids(value, &mut ids);
         }
         collect_text_ids(&row.gates, &mut ids);
     }
-    for check in history.checks.values().flatten() {
+    for check in history
+        .checks
+        .values()
+        .flatten()
+        .chain(drafts.flat_map(|d| &d.checks))
+    {
         collect_text_ids(&check.wording, &mut ids);
         if let Some(evidence) = &check.evidence_needed {
             collect_text_ids(evidence, &mut ids);
@@ -484,6 +553,9 @@ fn goal_data(row: &goal::Model, key: &str) -> Value {
         "state": row.state,
         "kind": row.kind,
         "owner_id": row.owner_person_id,
+        "passed_from": row.passed_from_person_id,
+        "passed_cause": row.passed_cause,
+        "passed_at": row.passed_at,
         "terms_version": row.terms_version,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
@@ -502,12 +574,24 @@ fn terms_data(
     wordings: &[check::Model],
     keys: &HashMap<Uuid, String>,
 ) -> Value {
+    let mut data = terms_wording_data(row, wordings, keys);
+    data["version"] = json!(row.version);
+    data["made_by"] = json!(row.made_by_person_id);
+    data["made_at"] = json!(row.made_at);
+    data["made_channel"] = json!(row.made_channel);
+    data
+}
+
+fn terms_wording_data(
+    row: &terms::Model,
+    wordings: &[check::Model],
+    keys: &HashMap<Uuid, String>,
+) -> Value {
     let checks: Vec<_> = wordings
         .iter()
         .map(|check| check_data(check, keys))
         .collect();
     json!({
-        "version": row.version,
         "title": row.title,
         "outcome": row.outcome,
         "constraints": row.constraints,
@@ -519,9 +603,6 @@ fn terms_data(
         "budget_unit": row.budget_unit,
         "budget_words": row.budget_words,
         "gates": row.gates,
-        "made_by": row.made_by_person_id,
-        "made_at": row.made_at,
-        "made_channel": row.made_channel,
     })
 }
 
@@ -583,6 +664,7 @@ impl GoalExportBatch {
     fn update_data(&self, row: &update::Model) -> Value {
         json!({
             "id": row.id,
+            "pursuit_id": row.pursuit_id,
             "period_id": row.period_id,
             "spend_report_id": row.spend_report_id,
             "headline": row.headline,
@@ -613,12 +695,18 @@ impl GoalExportBatch {
             person = self.person(row.made_by_person_id),
             at = row.made_at.to_rfc3339(),
         );
-        writeln!(
-            md,
-            "\n{heading} · {}\n\n{author}\n\n{}",
-            row.title,
-            goal_words(&row.outcome)
-        )?;
+        writeln!(md, "\n{heading} · {}\n\n{author}\n", row.title)?;
+        self.write_terms_body(md, (row, wordings), &self.check_keys, TermsLevel::Committed)
+    }
+
+    fn write_terms_body(
+        &self,
+        md: &mut String,
+        (row, wordings): (&terms::Model, &[check::Model]),
+        keys: &HashMap<Uuid, String>,
+        level: TermsLevel,
+    ) -> Result<()> {
+        writeln!(md, "{}", goal_words(&row.outcome))?;
         if let Some(constraints) = &row.constraints {
             writeln!(
                 md,
@@ -628,21 +716,29 @@ impl GoalExportBatch {
         }
         writeln!(md)?;
         write_goal_schedule(md, row)?;
-        self.write_gates(md, &row.gates)?;
+        self.write_gates(md, &row.gates, level)?;
         if !wordings.is_empty() {
-            writeln!(md, "\n{}\n", msg!("export-goal-checks"))?;
+            let heading = match level {
+                TermsLevel::Committed => msg!("export-goal-checks"),
+                TermsLevel::Proposed => msg!("export-goal-proposal-checks"),
+            };
+            writeln!(md, "\n{heading}\n")?;
             for check in wordings {
-                self.write_check(md, check)?;
+                self.write_check(md, check, keys)?;
             }
         }
         Ok(())
     }
 
-    fn write_gates(&self, md: &mut String, gates: &Value) -> Result<()> {
+    fn write_gates(&self, md: &mut String, gates: &Value, level: TermsLevel) -> Result<()> {
         let Some(gates) = gates.as_array().filter(|gates| !gates.is_empty()) else {
             return Ok(());
         };
-        writeln!(md, "\n{}\n", msg!("export-goal-gates"))?;
+        let heading = match level {
+            TermsLevel::Committed => msg!("export-goal-gates"),
+            TermsLevel::Proposed => msg!("export-goal-proposal-gates"),
+        };
+        writeln!(md, "\n{heading}\n")?;
         for gate in gates {
             let wording = goal_words(&gate["wording"]);
             let person = gate["person_id"]
@@ -661,11 +757,13 @@ impl GoalExportBatch {
         Ok(())
     }
 
-    fn write_check(&self, md: &mut String, row: &check::Model) -> Result<()> {
-        let key = self
-            .check_keys
-            .get(&row.check_id)
-            .map_or("", String::as_str);
+    fn write_check(
+        &self,
+        md: &mut String,
+        row: &check::Model,
+        keys: &HashMap<Uuid, String>,
+    ) -> Result<()> {
+        let key = keys.get(&row.check_id).map_or("", String::as_str);
         let kind = msg!("export-goal-check-kind", kind = &row.kind);
         writeln!(md, "- {key} {} ({kind})", goal_words(&row.wording))?;
         if let Some(person) = row.decider_person_id {
@@ -777,6 +875,7 @@ impl GoalExportBatch {
         md: &mut String,
         rows: &[update::Model],
         periods: &[period::Model],
+        pursuits: &[pursuit::Model],
     ) -> Result<()> {
         if !rows.is_empty() {
             writeln!(md, "\n{}\n", msg!("export-goal-updates"))?;
@@ -794,14 +893,22 @@ impl GoalExportBatch {
                         number = period.number.to_string()
                     )
                 });
-            match period {
-                Some(period) => writeln!(
-                    md,
-                    "### {}\n\n{period} · {health} · {author} · {at}",
-                    row.headline
-                )?,
-                None => writeln!(md, "### {}\n\n{health} · {author} · {at}", row.headline)?,
+            writeln!(md, "### {}\n", row.headline)?;
+            if let Some(period) = period {
+                write!(md, "{period} · ")?;
             }
+            write!(md, "{health} · {author} · {at}")?;
+            if let Some(pursuit) = pursuits.iter().find(|p| p.id == row.pursuit_id) {
+                write!(
+                    md,
+                    " · {}",
+                    msg!(
+                        "export-goal-update-pursuit",
+                        at = pursuit.started_at.to_rfc3339()
+                    )
+                )?;
+            }
+            writeln!(md)?;
             self.write_update_details(md, row)?;
         }
         Ok(())

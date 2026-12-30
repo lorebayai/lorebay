@@ -114,15 +114,62 @@ pub(super) fn gate_lines(body: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .enumerate()
-        .map(|(index, gate)| {
-            format!(
+        .flat_map(|(index, gate)| {
+            let mut lines = vec![format!(
                 "{}. {} · asks {}",
                 index + 1,
                 attributed_text(&gate["wording"]),
                 person_name(&gate["person"]["name"], gate["person"]["former"] == true)
-            )
+            )];
+            lines.extend(
+                gate["approvals"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(gate_approval_line),
+            );
+            if let Some(more) = gate["approvals_more"].as_u64().filter(|more| *more > 0) {
+                lines.push(format!("   {more} more approvals"));
+            }
+            lines
         })
         .collect()
+}
+
+fn gate_approval_line(approval: &Value) -> String {
+    if let Some(say) = approval["say"].as_str() {
+        return format!("   {say}");
+    }
+    let values = approval["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|value| {
+            format!(
+                "{}: {}",
+                display_value(&value["name"]),
+                display_value(&value["value"])
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let values = if values.is_empty() {
+        String::new()
+    } else {
+        format!(" · {values}")
+    };
+    format!(
+        "   {} · {}{} · approved by {} · {} · {}",
+        display_value(&approval["request"]["key"]),
+        display_value(&approval["action"]),
+        values,
+        person_name(
+            &approval["approver"]["name"],
+            approval["approver"]["former"] == true
+        ),
+        display_time(&approval["when"]),
+        display_value(&approval["channel"])
+    )
 }
 
 pub(super) fn health_line(health: &Value) -> String {

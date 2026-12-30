@@ -12,6 +12,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::confirmation::{self, Touched};
+use super::finish::{LockedGoal, lock_ending_goal, lock_goal_with_gate_tasks};
 use super::health;
 use super::input::{
     PersonLookup, clean, clean_changed, invalid, is_target_sentence, resolve_person,
@@ -39,7 +40,7 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
-    PersonRepository, TaskRepository,
+    PersonRepository,
 };
 use crate::{
     CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
@@ -48,7 +49,7 @@ use crate::{
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct Draft {
+pub(in crate::domain) struct Draft {
     #[serde(with = "draft_serde::Terms")]
     pub terms: space_goal_terms::Model,
     #[serde(with = "draft_serde::checks")]
@@ -66,17 +67,18 @@ pub async fn change_goal(
     goal: &str,
     mut changes: GoalChanges,
 ) -> Result<GoalWrite, GoalError> {
-    let (authorized, row) =
+    let (authorized, locked) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::ChangeGoal).await?;
-    require_state(write, &row).await?;
+    let row = &locked.goal;
+    require_state(write, row).await?;
     if row.terms_version != changes.version {
         return Err(GoalError::VersionChanged {
-            goal: goal_key(&row),
+            goal: goal_key(row),
             current: row.terms_version,
             given: changes.version,
         });
     }
-    let mut draft = draft(write.transaction(), &row).await?;
+    let mut draft = draft(write.transaction(), row).await?;
     validate_terms(
         &mut changes,
         health::now(write)?.date_naive(),
@@ -92,16 +94,16 @@ pub async fn change_goal(
             PersonLookup::ActiveDecider,
         ),
         (caller, &authorized),
-        &row,
+        row,
         &mut draft,
         changes,
     )
     .await?;
-    next_version(write, caller, &row, &mut draft).await?;
+    next_version(write, caller, row, &mut draft).await?;
     save_version(
         write,
         (caller, &authorized),
-        row,
+        locked,
         draft,
         WriteOperation::ChangeGoal,
     )
@@ -116,16 +118,17 @@ pub async fn change_goal_gates(
     goal: &str,
     changes: GoalGateChanges,
 ) -> Result<GoalWrite, GoalError> {
-    let (authorized, row) =
+    let (authorized, locked) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::ChangeGoalGates).await?;
-    require_state(write, &row).await?;
+    let row = &locked.goal;
+    require_state(write, row).await?;
     if changes.add.is_none() && changes.edit.is_none() && changes.remove.is_none() {
         return Err(invalid(
             "gates",
             message!(messages, "core-validation-failed-goal-gate-change-required"),
         ));
     }
-    let mut draft = draft(write.transaction(), &row).await?;
+    let mut draft = draft(write.transaction(), row).await?;
     let mut gates = draft
         .terms
         .gates
@@ -139,17 +142,17 @@ pub async fn change_goal_gates(
             PersonLookup::ActiveDecider,
         ),
         (caller, &authorized),
-        &row,
+        row,
         &mut gates,
         changes,
     )
     .await?;
     draft.terms.gates = json!(gates);
-    next_version(write, caller, &row, &mut draft).await?;
+    next_version(write, caller, row, &mut draft).await?;
     save_version(
         write,
         (caller, &authorized),
-        row,
+        locked,
         draft,
         WriteOperation::ChangeGoalGates,
     )
@@ -162,36 +165,31 @@ pub(super) async fn lock_owned_goal(
     space: &str,
     goal: &str,
     operation: WriteOperation,
-) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+) -> Result<(AuthorizedSpace, LockedGoal), GoalError> {
     write
         .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
     let mut authorized =
         check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
-    let row = if operation == WriteOperation::DropGoal {
+    let locked = if operation == WriteOperation::DropGoal {
         crate::repository::MemberRepository::builder()
             .connection(write.transaction())
             .build()
             .share_space(&authorized.space.id.to_string())
             .await?;
-        super::finish::lock_ending_goal(write, authorized.space.id, goal).await?
+        lock_ending_goal(write, authorized.space.id, goal).await?
     } else {
-        GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_in_space(authorized.space.id, goal)
-            .await?
-            .ok_or(GoalError::NotFound)?
+        lock_goal_with_gate_tasks(write, authorized.space.id, goal).await?
     };
-    require_owner(write.handle(), caller, &row).await?;
-    super::periods::hold_after_close(write, &[row.id]).await?;
+    require_owner(write.handle(), caller, &locked.goal).await?;
+    super::periods::hold_after_close(write, &locked.goal_ids()).await?;
     authorized.space = open_space(
         write,
         authorized.space.id,
         SpaceEntry::Target(authorized.role),
     )
     .await?;
-    Ok((authorized, row))
+    Ok((authorized, locked))
 }
 
 pub(crate) async fn authorize_owner_repeat(
@@ -642,7 +640,7 @@ fn stored_check(row: &space_goal_term_check::Model) -> Result<NewGoalCheck, Goal
     })
 }
 
-pub(super) fn text_words(value: &Value) -> Result<String, GoalError> {
+pub(in crate::domain) fn text_words(value: &Value) -> Result<String, GoalError> {
     Ok(value["parts"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("Invalid goal text"))?
@@ -860,24 +858,27 @@ pub(super) async fn next_version(
 pub(super) async fn save_version(
     write: &mut Write<'_>,
     (caller, space): (&Caller, &AuthorizedSpace),
-    row: space_goal::Model,
+    locked: LockedGoal,
     draft: Draft,
     operation: WriteOperation,
 ) -> Result<GoalWrite, GoalError> {
+    let row = locked.goal.clone();
     let now = health::now(write)?;
     let latest = latest_row(write, row.id).await?;
-    let open = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_open_under_goal(row.id)
-        .await?;
-    super::change_proposal::lock_requests(write, row.id, None).await?;
+    let open = super::change_proposal::lock_tasks_and_requests(
+        write,
+        &locked,
+        super::change_proposal::TaskScope::Open,
+        None,
+    )
+    .await?;
     let synced = sync_confirmation(write, (caller, space), (&row, &draft)).await?;
     let (mut facts, mut active) = synced.columns.map_or_else(
         || (row.clone(), row.clone().into_active_model()),
         |columns| columns.apply(&row),
     );
     facts.terms_version = draft.terms.version;
+    super::gates::stale_gate_approvals(write, caller, &facts).await?;
     let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);
     let derived = loaded.derive(&facts, latest.as_ref(), at)?;
@@ -1052,25 +1053,17 @@ fn gate_index(
     reference: &str,
     field: &'static str,
 ) -> Result<usize, GoalError> {
-    gates
-        .iter()
-        .enumerate()
-        .find(|(index, gate)| {
-            reference.parse::<usize>().ok() == Some(index + 1)
-                || gate["id"].as_str() == Some(reference)
-        })
-        .map(|(index, _)| index)
-        .ok_or_else(|| {
-            invalid(
-                field,
-                message!(
-                    messages,
-                    "core-validation-failed-goal-no-gate",
-                    goal = MessageValue::Text(goal_key(row)),
-                    reference = MessageValue::Text(reference.to_owned())
-                ),
-            )
-        })
+    super::gates::gate_index(gates, reference).ok_or_else(|| {
+        invalid(
+            field,
+            message!(
+                messages,
+                "core-validation-failed-goal-no-gate",
+                goal = MessageValue::Text(goal_key(row)),
+                reference = MessageValue::Text(reference.to_owned())
+            ),
+        )
+    })
 }
 
 async fn gate_person(

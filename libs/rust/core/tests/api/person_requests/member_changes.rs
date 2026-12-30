@@ -22,7 +22,7 @@ use uuid::Uuid;
 use zip::ZipArchive;
 
 use super::super::agent_file_stores::support::{StoreFixture, bytes};
-use super::super::catch_up::index_feed;
+use super::super::catch_up::{flat_lines, index_feed};
 use super::super::exports::{build_export, fresh_state};
 use super::super::goals;
 use super::super::helpers::{
@@ -136,6 +136,24 @@ async fn reads_reason(store: &StoreFixture) -> anyhow::Result<()> {
     decline(fixture, &fixture.person, &id, Some(DECLINE_REASON)).await?;
     index_feed(fixture, 2, |record| record.kind == "request").await;
     let state = fresh_state(store, Gates::default());
+
+    let feed = list_feed(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await?;
+    let expected =
+        format!("Declined “A change only the people it concerns can see” · {DECLINE_REASON}");
+    assert!(
+        feed.items
+            .iter()
+            .flat_map(|card| flat_lines(&card.lines))
+            .any(|line| line.text == expected),
+        "{feed:?}"
+    );
 
     for party in [&fixture.person, &fixture.agent] {
         assert!(

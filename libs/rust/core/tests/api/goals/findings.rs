@@ -1,17 +1,19 @@
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use lorebay_core::{
     AgentFileError, Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind,
     GoalDirection, GoalError, GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding,
-    NewGoalCheck, NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole, add_finding,
-    add_space_member, change_goal, list_goals, read_space, remove_space_member, set_goal,
+    NewGoalCheck, NewGoalReading, RecordedFinding, RemovalConfirmation, Settings, SpaceRole,
+    add_finding, add_space_member, change_goal, list_goals, read_space, remove_space_member,
+    set_goal,
 };
 
 use super::pursuit::{assert_refused, at, clocked, drop_key, pursue, read};
 use super::*;
 use crate::agent_file_stores::{support::StoreFixture, uploaded_as};
 use crate::helpers::{
-    change_space_member_role, delete, file_short_link, new_space, new_task_in_space, page,
+    Gates, change_space_member_role, delete, file_short_link, new_space, new_task_in_space, page,
     preview_delete, target, with_blob_stores,
 };
 use crate::task_claims::StepClock;
@@ -239,6 +241,45 @@ async fn add_finding_keeps_the_pursuing_agents_pass_a_claim() {
             assert_eq!(recorded.check.state, state);
             assert_eq!(check(f, &t, number).await.state, state);
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_read_keeps_the_finding_that_set_a_checks_state() {
+    databases(async |f| {
+        let mut t = team(f).await;
+        let mut settings = Settings::default();
+        settings.check_findings_shown = NonZeroU32::new(2).unwrap();
+        t.state = f.state_with(Gates {
+            clock: Some(t.clock.clone()),
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
+            core: Some(settings),
+            ..Gates::default()
+        });
+        start(f, &t, vec![pass_fail("The release is usable")]).await;
+        let dana = record(&t, &t.dana, "C-1", pass()).await.finding;
+        let recent = check(f, &t, 1).await;
+        assert_eq!(recent.state, "passed");
+        assert_eq!(recent.state_finding, Some(dana.id));
+        assert_eq!(recent.findings.len(), 1);
+        let rendered = serde_json::to_value(&recent.findings[0]).unwrap();
+        let mut claims = Vec::new();
+        for _ in 0..3 {
+            claims.push(record(&t, &t.quill, "C-1", pass()).await.finding.id);
+        }
+        let later = check(f, &t, 1).await;
+        assert_eq!(later.state, "passed");
+        assert_eq!(later.state_finding, Some(dana.id));
+        assert_eq!(
+            later
+                .findings
+                .iter()
+                .map(|finding| finding.id)
+                .collect::<Vec<_>>(),
+            vec![claims[2], claims[1], dana.id]
+        );
+        assert_eq!(serde_json::to_value(&later.findings[2]).unwrap(), rendered);
     })
     .await;
 }
