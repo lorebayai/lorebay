@@ -10,6 +10,8 @@ idempotency-key-expired = This Idempotency-Key is more than { $kept } old. Send 
     .title = Idempotency key expired
 idempotency-key-reused = This Idempotency-Key was used for a different request. Send the new request with a new key.
     .title = Idempotency key reused
+idempotency-not-recorded = This call was not recorded. Send it again with a new key.
+    .title = Call not recorded
 not-found-generic = This route doesn't exist.
     .title = Not found
 # A notice about the caller, then what was refused.

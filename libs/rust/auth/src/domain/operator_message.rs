@@ -361,6 +361,7 @@ async fn fix_recipients(
                 act_id: Set(id),
                 account_id: Set(*account_id),
                 state: Set(MessageRecipientState::Pending.to_value()),
+                created_at: Set(DateTime::<Utc>::from(input.now).fixed_offset()),
                 updated_at: Set(DateTime::<Utc>::from(input.now).fixed_offset()),
             })
             .collect();

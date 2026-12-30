@@ -425,7 +425,6 @@ const REQUEST_SCHEMA_FIELDS: &[(&str, &[&str])] = &[
         &["kind", "from", "to", "by", "reason", "at", "not_me"],
     ),
     ("HandOffRequest", &["to", "reason"]),
-    ("ReviseRequest", &["proposal_id"]),
     ("KnowledgeEntryResponse", &["state", "path", "name"]),
     ("ResolvedWaitingResponse", &["decided_by", "decided_at"]),
     (
@@ -448,6 +447,7 @@ const REQUEST_SCHEMA_FIELDS: &[(&str, &[&str])] = &[
 ];
 
 fn assert_request_schema_fields(schemas: &Value) {
+    assert!(!required_schema_fields(schemas, "ReviseRequest").contains(&"proposal_id".to_owned()));
     for &(schema, fields) in REQUEST_SCHEMA_FIELDS {
         let required = required_schema_fields(schemas, schema);
         for field in fields {

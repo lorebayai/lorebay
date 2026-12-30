@@ -54,6 +54,11 @@ pub use domain::{
         mark_operator_message_recipient, operator_act_recipients, preview_operator_message,
         release_operator_message, settle_operator_message_recipient, start_operator_message,
     },
+    operator_org::{
+        FinishOrgInput, OperatorRecipient, OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook,
+        OrgOwnerHookInput, StartOrgOwnerInput, StartedOrgOwner, finish_org_owner,
+        mark_recipient_mailed, org_owner_done_recipients, start_org_owner,
+    },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,

@@ -21,3 +21,7 @@ server-account-close-action = [qaa] Open Lorebay
 
 # The operator supplies these words; only the footer is translated.
 server-operator-message-text = { $text }
+server-org-owner-subject = Ownership of { $org }
+server-org-owner-target-body = The server's operator will add you to { $org } as an admin after { $wait }. Reason: { $reason }. Reply to this email if you object.
+server-org-owner-admin-body = The server's operator will give { $org } a new admin after { $wait }. Reason: { $reason }. Signing in or using your session stops this act. Reply to this email if you object.
+server-org-owner-done-body = The server's operator gave { $org } a new admin. Reason: { $reason }.

@@ -28,6 +28,7 @@ fn operator_act_table() -> TableCreateStatement {
         .col(uuid(A::Id).primary_key())
         .col(text(A::Command))
         .col(uuid_null(A::AccountId))
+        .col(uuid_null(A::TenantId))
         .col(text_null(A::ProofOne))
         .col(text_null(A::ProofTwo))
         .col(text(A::ByName))
@@ -57,6 +58,7 @@ fn add_operator_act_checks(mut table: TableCreateStatement) -> TableCreateStatem
                 "account_export",
                 "account_close",
                 "message_send",
+                "org_owner",
                 "record_erase",
             ]),
         ))
@@ -107,7 +109,7 @@ fn add_message_checks(mut table: TableCreateStatement) -> TableCreateStatement {
         .check((
             "operator_act_account_proofs_check",
             Expr::col(A::Command)
-                .is_in(["account_export", "account_close"])
+                .is_in(["account_export", "account_close", "org_owner"])
                 .and(Expr::col(A::AccountId).is_not_null())
                 .and(Expr::col(A::ProofOne).is_not_null())
                 .and(Expr::col(A::ProofTwo).is_not_null())
@@ -152,6 +154,7 @@ async fn create_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(A::Command)
                 .unique()
                 .and_where(Expr::col(A::State).eq("waiting"))
+                .and_where(Expr::col(A::Command).eq("account_close"))
                 .to_owned(),
         )
         .await?;
@@ -160,6 +163,13 @@ async fn create_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "operator_act_account_id_state_idx",
             A::Table,
             [A::AccountId, A::State, A::Command],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "operator_act_tenant_id_state_idx",
+            A::Table,
+            [A::TenantId, A::State, A::Command],
         ))
         .await?;
     manager
@@ -198,6 +208,7 @@ enum OperatorAct {
     Reason,
     State,
     Table,
+    TenantId,
     UpdatedAt,
     UsedAt,
     WaitStartedAt,
@@ -210,6 +221,7 @@ fn recipient_table() -> TableCreateStatement {
         .col(uuid(R::ActId))
         .col(uuid(R::AccountId))
         .col(text(R::State))
+        .col(timestamp_with_time_zone(R::CreatedAt))
         .col(timestamp_with_time_zone(R::UpdatedAt))
         .primary_key(
             Index::create()
@@ -226,7 +238,9 @@ fn recipient_table() -> TableCreateStatement {
         )
         .check((
             "operator_act_recipient_state_check",
-            Expr::col(R::State).is_in(["pending", "marked", "sent", "skipped"]),
+            Expr::col(R::State).is_in([
+                "pending", "marked", "sent", "skipped", "accepted", "refused",
+            ]),
         ))
         .to_owned()
 }
@@ -235,6 +249,7 @@ fn recipient_table() -> TableCreateStatement {
 enum OperatorActRecipient {
     AccountId,
     ActId,
+    CreatedAt,
     State,
     Table,
     UpdatedAt,

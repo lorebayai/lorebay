@@ -28,6 +28,11 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: MessageAction,
     },
+    /// Operator commands for an organization.
+    Org {
+        #[command(subcommand)]
+        action: OrgAction,
+    },
     /// Inspect or hold a restored database.
     Restore {
         #[command(subcommand)]
@@ -76,6 +81,27 @@ pub enum AccountAction {
     },
 }
 
+/// Operator actions on one organization.
+#[derive(Clone, Debug, Subcommand)]
+pub enum OrgAction {
+    /// Start a waiting act that adds or promotes a verified account to org admin.
+    Owner {
+        /// Org UUID or current or kept slug.
+        org: String,
+        /// Account UUID or verified email address.
+        account: String,
+        /// Operator name; include no address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Reason; include no address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Give twice: one known before the request and learned without the mailbox or account; no address or content.
+        #[arg(long = "proof", required = true, num_args = 1)]
+        proofs: Vec<String>,
+    },
+}
+
 /// Actions on recorded operator acts.
 #[derive(Clone, Debug, Subcommand)]
 pub enum ActAction {
@@ -90,7 +116,7 @@ pub enum ActAction {
         #[arg(long)]
         reason: String,
     },
-    /// Finish a waiting account close act and start account deletion.
+    /// Finish a waiting operator act after its safety checks.
     Finish {
         /// Operator act UUID.
         act: String,

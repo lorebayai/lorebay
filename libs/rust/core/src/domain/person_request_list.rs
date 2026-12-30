@@ -369,6 +369,7 @@ pub struct RelayTool {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RequestHold {
+    pub id: String,
     pub kind: String,
     /// The option of a held pick.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3209,6 +3210,7 @@ impl RequestProjection<'_> {
             }
         });
         Ok(Some(RequestHold {
+            id: hold.id.to_string(),
             kind: hold.kind.clone(),
             option,
             decision: hold
@@ -3725,7 +3727,9 @@ impl RequestProjection<'_> {
                         effects: None,
                         preview: None,
                         rationale: None,
-                        base_version: None,
+                        base_version: (row.kind == "goal_change")
+                            .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
+                            .flatten(),
                         target: ProposalWordTarget {
                             kind: "goal".into(),
                             id: goal.id.to_string(),

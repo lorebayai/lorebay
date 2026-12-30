@@ -10,6 +10,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub command: String,
     pub account_id: Option<Uuid>,
+    pub tenant_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub proof_one: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

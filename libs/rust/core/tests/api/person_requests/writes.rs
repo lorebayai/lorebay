@@ -646,6 +646,7 @@ async fn selected_revision(fixture: &Fixture) -> anyhow::Result<()> {
                 SPACE,
                 &parent.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: submitted.proposal_ids[1].clone(),
                     changes: Some(lorebay_core::KnowledgeChanges::new(
                         None,
@@ -697,6 +698,7 @@ async fn refuse_stale_and_wrong_child(
                 SPACE,
                 &other.person_request.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: submitted.proposal_ids[1].clone(),
                     changes: None,
                     rationale: None,
@@ -796,6 +798,7 @@ async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
             .state
             .run_write(async |write| {
                 let revision = PersonRequestRevision {
+                    goal: None,
                     proposal_id: proposal.clone(),
                     changes,
                     rationale: rationale.map(str::to_owned),
@@ -845,6 +848,7 @@ async fn reason_revision(fixture: &Fixture) -> anyhow::Result<()> {
     let id = &submitted.person_request.details.id;
     let seen = submitted.person_request.details.proposals[0].hash.clone();
     let revision = PersonRequestRevision {
+        goal: None,
         proposal_id: submitted.proposal_ids[0].clone(),
         changes: None,
         rationale: Some("Another reason".into()),
@@ -895,6 +899,7 @@ async fn call_revise(
 ) -> Result<RevisedPersonRequest, PersonRequestError> {
     let id = &submitted.person_request.details.id;
     let revision = PersonRequestRevision {
+        goal: None,
         proposal_id: submitted.proposal_ids[0].clone(),
         changes,
         rationale: None,
@@ -2705,6 +2710,7 @@ async fn assert_withdrawn_proposal(
                     SPACE,
                     parent,
                     PersonRequestRevision {
+                        goal: None,
                         proposal_id: proposal.to_owned(),
                         changes: None,
                         rationale: None,
@@ -2926,6 +2932,7 @@ async fn proposer_only_revision(
                     SPACE,
                     &before.details.id,
                     PersonRequestRevision {
+                        goal: None,
                         proposal_id: submitted.proposal_ids[0].clone(),
                         changes: None,
                         rationale: None,
@@ -2961,6 +2968,7 @@ async fn person_proposer_only(fixture: &Fixture) -> anyhow::Result<()> {
                 SPACE,
                 &personal.person_request.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: personal.proposal_ids[0].clone(),
                     changes: None,
                     rationale: None,

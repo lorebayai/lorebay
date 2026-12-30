@@ -34,15 +34,19 @@ export default function NamespaceSettingsLoading() {
   if (auditLog) {
     return (
       <AuditLogClient
-        namespace={{ id: slug, slug, name }}
+        namespace={{
+          id: context?.frame.namespace.id ?? slug,
+          slug,
+          name,
+        }}
         released={[...released]}
         permissions={[]}
         restrictedTo={restrictedTo ? [...restrictedTo] : null}
         spaces={spaces}
         webBase={webBase}
         events={[]}
-        query={{ page: 1 }}
-        hasNext={false}
+        query={{}}
+        nextCursor={null}
         who={[]}
         availability="loading"
       />

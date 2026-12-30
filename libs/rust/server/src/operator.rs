@@ -12,13 +12,15 @@ use lorebay_auth::{
     AccountExportBinding, AccountExportCore, AuthState, CancelActInput, ExportedAccount,
     ExportedAddress, ExportedAgentSignIn, ExportedAppearance, ExportedCliSignIn, ExportedDevice,
     ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishCloseInput, FinishExportInput,
-    OperatorActRecipientRow, OperatorActState, OperatorCommand, RecordExportInput, StartCloseInput,
-    cancel_operator_act, find_operator_act, finish_account_close, finish_export,
-    list_operator_acts, mark_close_mailed, operator_act_recipients, read_account_export_in,
-    record_export, resolve_account_target, start_account_close,
+    FinishOrgInput, OperatorAct, OperatorActRecipientRow, OperatorActState, OperatorCommand,
+    OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook, RecordExportInput, StartCloseInput,
+    StartOrgOwnerInput, cancel_operator_act, find_operator_act, finish_account_close,
+    finish_export, finish_org_owner, list_operator_acts, mark_close_mailed, mark_recipient_mailed,
+    operator_act_recipients, org_owner_done_recipients, read_account_export_in, record_export,
+    resolve_account_target, start_account_close, start_org_owner,
 };
 use lorebay_config::Group;
-use lorebay_core::LibraryState;
+use lorebay_core::{LibraryState, resolve_tenant};
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue, message};
 use lorebay_notifications::{
@@ -51,6 +53,8 @@ pub type AccountExportRecordsHook = Arc<
 #[derive(Clone, Default)]
 pub struct OperatorHooks {
     account_records: Option<AccountExportRecordsHook>,
+    pub(crate) org_objectors: Option<OrgObjectorsHook>,
+    org_owner: Option<OrgOwnerHook>,
 }
 
 impl OperatorHooks {
@@ -59,6 +63,18 @@ impl OperatorHooks {
     /// codes or content.
     pub fn account_records(mut self, hook: AccountExportRecordsHook) -> Self {
         self.account_records = Some(hook);
+        self
+    }
+
+    /// Supplies the accounts whose use stops org acts; reads only and takes no locks.
+    pub fn org_objectors(mut self, hook: OrgObjectorsHook) -> Self {
+        self.org_objectors = Some(hook);
+        self
+    }
+
+    /// Runs after the OSS admin change; finish the write and stamp any Host events with the act ID.
+    pub fn org_owner(mut self, hook: OrgOwnerHook) -> Self {
+        self.org_owner = Some(hook);
         self
     }
 
@@ -225,33 +241,40 @@ pub(crate) async fn cancel_act(
             .build(),
     )
     .await?;
-    Ok(format!(
-        "act={} account={} state={}",
-        act.id,
-        act.account_id
-            .map_or_else(|| "-".to_owned(), |id| id.to_string()),
-        act.state
-    ))
+    Ok(format!("{} state={}", act_target(&act), act.state))
+}
+
+pub(crate) struct FinishDeps<'a> {
+    pub database: &'a Database,
+    pub auth: &'a AuthState,
+    pub clock: &'a dyn Clock,
+    pub notifier: &'a dyn Notifier,
+    pub help_email: Option<&'a str>,
+    pub web_base: &'a Url,
+    pub catalogs: &'a Catalogs,
+    pub hooks: &'a OperatorHooks,
 }
 
 pub(crate) async fn finish_act(
-    database: &Database,
-    auth: &AuthState,
+    deps: FinishDeps<'_>,
     (act_id, by, reason): (Uuid, String, String),
 ) -> Result<String> {
-    let act = find_operator_act(database, act_id)
+    let act = find_operator_act(deps.database, act_id)
         .await?
         .context("operator act does not exist")?;
-    ensure!(
-        act.command == OperatorCommand::AccountClose.to_value(),
-        "operator act is not an account close"
-    );
     ensure!(
         act.state == OperatorActState::Waiting.to_value(),
         "operator act is not waiting"
     );
+    if act.command == OperatorCommand::OrgOwner.to_value() {
+        return finish_owner(deps, &act, (act_id, by, reason)).await;
+    }
+    ensure!(
+        act.command == OperatorCommand::AccountClose.to_value(),
+        "operator act cannot be finished"
+    );
     finish_account_close(
-        auth,
+        deps.auth,
         FinishCloseInput::builder()
             .act_id(act.id)
             .account_id(act.account_id.context("account close has no account")?)
@@ -260,11 +283,68 @@ pub(crate) async fn finish_act(
             .build(),
     )
     .await?;
-    Ok(format!(
-        "act={} account={} state=finished",
-        act.id,
-        act.account_id.context("account close has no account")?
-    ))
+    Ok(format!("{} state=finished", act_target(&act)))
+}
+
+pub(crate) async fn start_owner(
+    deps: FinishDeps<'_>,
+    (org, account): (&str, &str),
+    hash_key: &HashKey,
+    (by, reason, proof_one, proof_two): (String, String, String, String),
+) -> Result<String> {
+    let notice = checked_notice(&deps)?;
+    let tx = begin_read(deps.database.connection()).await?;
+    let tenant = resolve_tenant(&tx, org).await?;
+    tx.commit().await?;
+    let (account_id, expected_email_key) =
+        resolve_account_target(deps.database, hash_key, account).await?;
+    let started = start_org_owner(
+        deps.auth,
+        StartOrgOwnerInput {
+            tenant_id: Uuid::parse_str(&tenant.id)?,
+            account_id,
+            expected_email_key,
+            proof_one,
+            proof_two,
+            by_name: by,
+            reason,
+            now: deps.clock.now(),
+        },
+    )
+    .await?;
+    let mut act = started.act.clone();
+    let mut unmailed = started
+        .unmailed
+        .iter()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>();
+    if started.created {
+        for recipient in &started.recipients {
+            let kind = if recipient.account_id == account_id {
+                OwnerNotice::Target
+            } else {
+                OwnerNotice::Admin
+            };
+            let text = owner_notice(
+                &started.org_name,
+                &started.act.reason,
+                deps.auth.settings.operator_wait,
+                kind,
+                deps.web_base,
+            );
+            let delivery =
+                if send_operator_notice(&notice, &recipient.address, &recipient.language, text)
+                    .await
+                {
+                    OperatorRecipientState::Accepted
+                } else {
+                    unmailed.push(recipient.address.clone());
+                    OperatorRecipientState::Refused
+                };
+            act = mark_recipient_mailed(deps.auth, act.id, recipient.account_id, delivery).await?;
+        }
+    }
+    Ok(owner_start_output(&act, &unmailed))
 }
 
 pub(crate) struct ExportDeps<'a> {
@@ -386,6 +466,9 @@ pub(crate) async fn list_acts(
             );
             if let Some(hash) = act.message_hash {
                 line.push_str(&message_audience(act.id, &hash, &recipients));
+            }
+            if let Some(org) = act.tenant_id {
+                line.push_str(&format!(" org={org}"));
             }
             if let Some(at) = act.wait_started_at {
                 line.push_str(&format!(" wait_started={}", at.to_rfc3339()));
@@ -562,6 +645,51 @@ async fn send_close_mail(
                 .build(),
         ))
         .build();
+    send_operator_notice(
+        &NoticeDeps {
+            notifier: deps.notifier,
+            help_email: deps.help_email,
+            web_base: deps.web_base,
+            catalogs: deps.catalogs,
+        },
+        address,
+        language,
+        text,
+    )
+    .await
+}
+
+struct NoticeDeps<'a> {
+    notifier: &'a dyn Notifier,
+    help_email: &'a str,
+    web_base: &'a Url,
+    catalogs: &'a Catalogs,
+}
+
+fn checked_notice<'a>(deps: &FinishDeps<'a>) -> Result<NoticeDeps<'a>> {
+    let help_email = deps
+        .help_email
+        .context("help_email must be configured for org owner")?;
+    ensure!(
+        deps.notifier
+            .capabilities()
+            .offers_email(EmailClass::Security),
+        "Security email notifier must be configured for org owner"
+    );
+    Ok(NoticeDeps {
+        notifier: deps.notifier,
+        help_email,
+        web_base: deps.web_base,
+        catalogs: deps.catalogs,
+    })
+}
+
+async fn send_operator_notice(
+    deps: &NoticeDeps<'_>,
+    address: &str,
+    language: &AccountLanguage,
+    text: RenderedText,
+) -> bool {
     let mail = HostMail::builder()
         .class(EmailClass::Security)
         .to(address.to_owned())
@@ -676,4 +804,128 @@ fn message_audience(act_id: Uuid, hash: &str, recipients: &[OperatorActRecipient
         audience.len(),
         audience.join(",")
     )
+}
+
+async fn finish_owner(
+    deps: FinishDeps<'_>,
+    act: &OperatorAct,
+    (act_id, by, reason): (Uuid, String, String),
+) -> Result<String> {
+    let notice = checked_notice(&deps)?;
+    let finished = finish_org_owner(
+        deps.auth,
+        deps.hooks.org_owner.as_ref(),
+        FinishOrgInput {
+            act_id,
+            by_name: by,
+            reason,
+        },
+    )
+    .await?;
+    let tenant = finished.tenant_id.context("org owner act has no org")?;
+    let (org, recipients, missing) = org_owner_done_recipients(
+        deps.auth,
+        tenant,
+        finished
+            .account_id
+            .context("org owner act has no account")?,
+    )
+    .await?;
+    let mut output = format!("{} state=finished", act_target(&finished));
+    for account in missing {
+        output.push_str(&format!("\nunmailed={account}"));
+    }
+    for recipient in recipients {
+        let text = owner_notice(
+            &org,
+            &act.reason,
+            deps.auth.settings.operator_wait,
+            OwnerNotice::Done,
+            deps.web_base,
+        );
+        if !send_operator_notice(&notice, &recipient.address, &recipient.language, text).await {
+            output.push_str(&format!("\nunmailed={}", recipient.address));
+        }
+    }
+    Ok(output)
+}
+
+fn act_target(act: &OperatorAct) -> String {
+    let mut target = format!(
+        "act={} account={}",
+        act.id,
+        act.account_id
+            .map_or_else(|| "-".to_owned(), |id| id.to_string())
+    );
+    if let Some(org) = act.tenant_id {
+        target.push_str(&format!(" org={org}"));
+    }
+    target
+}
+
+fn owner_start_output(act: &OperatorAct, unmailed: &[String]) -> String {
+    let status = act.wait_started_at.map_or_else(
+        || "not_mailed".to_owned(),
+        |at| format!("wait_started={}", at.to_rfc3339()),
+    );
+    let mut output = format!("{} {status}", act_target(act));
+    for recipient in unmailed {
+        output.push_str(&format!("\nunmailed={recipient}"));
+    }
+    output
+}
+
+enum OwnerNotice {
+    Admin,
+    Done,
+    Target,
+}
+
+fn owner_notice(
+    org: &str,
+    reason: &str,
+    wait: Duration,
+    kind: OwnerNotice,
+    web_base: &Url,
+) -> RenderedText {
+    let body = match kind {
+        OwnerNotice::Admin => message!(
+            messages,
+            "server-org-owner-admin-body",
+            org = MessageValue::Text(org.to_owned()),
+            reason = MessageValue::Text(reason.to_owned()),
+            wait = MessageValue::Duration(wait)
+        ),
+        OwnerNotice::Done => message!(
+            messages,
+            "server-org-owner-done-body",
+            org = MessageValue::Text(org.to_owned()),
+            reason = MessageValue::Text(reason.to_owned())
+        ),
+        OwnerNotice::Target => message!(
+            messages,
+            "server-org-owner-target-body",
+            org = MessageValue::Text(org.to_owned()),
+            reason = MessageValue::Text(reason.to_owned()),
+            wait = MessageValue::Duration(wait)
+        ),
+    };
+    RenderedText::builder()
+        .subject(message!(
+            messages,
+            "server-org-owner-subject",
+            org = MessageValue::Text(org.to_owned())
+        ))
+        .lines(vec![body])
+        .action(Some(
+            Action::builder()
+                .link(Some(
+                    Link::builder()
+                        .label(message!(messages, "server-account-close-action"))
+                        .url(web_base.clone())
+                        .build(),
+                ))
+                .build(),
+        ))
+        .build()
 }

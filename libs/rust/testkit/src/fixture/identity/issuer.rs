@@ -15,7 +15,7 @@ macro_rules! __identity_issuer {
             use ::jsonwebtoken::jwk::{Jwk, PublicKeyUse};
             use ::jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
             use ::lorebay_auth::{ClaimsConfig, IssuerConfig};
-            use ::lorebay_http::{HttpLimits, serve};
+            use ::lorebay_http::{ListenerKind, serve};
             use ::lorebay_types::Secret;
             use ::reqwest::Client;
             use ::serde_json::{Value, json};
@@ -60,7 +60,7 @@ macro_rules! __identity_issuer {
                         .with_state(state.clone())
                         .merge(credential_routes(credentials.clone()));
                     let (stopped, receiver) = watch::channel(false);
-                    let task = spawn(serve(listener, router, receiver, HttpLimits::default().accept_retry, lorebay_http::ConnectionLimits::default()));
+                    let task = spawn(serve(listener, router, receiver, ListenerKind::Public, lorebay_http::ConnectionLimits::default()));
                     Ok((
                         Self::builder().url(url).state(state).build(),
                         IssuerGuard { stopped, task },
