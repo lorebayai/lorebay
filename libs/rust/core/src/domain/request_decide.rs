@@ -43,7 +43,9 @@ use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_context,
     shared_relay_refusal,
 };
-use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
+use super::request_routing::{
+    caller_error, lock_caller_account, lock_caller_for_people_change, lock_request_space,
+};
 use super::short_links::request_short_link;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
@@ -71,10 +73,10 @@ use crate::repository::{
     ResolvedPick, SpaceRepository, TaskRepository,
 };
 use crate::{
-    ActorChannel, CallContext, CallTarget, Caller, CallerError, HOLDER_ACCOUNT_ID, HostRequestKind,
-    HostTarget, KindDecider, KindDecisionAsk, KindOperation, LibraryState, OperationHandle, Refs,
-    Refusal, SpaceEntry, TargetKind, TextSanitizer, Write, WriteAsk, WriteOperation,
-    space_of_target,
+    ActorChannel, CallContext, CallTarget, Caller, CallerError, FreshAction, FreshAsk, FreshNeed,
+    HOLDER_ACCOUNT_ID, HostRequestKind, HostTarget, KindDecider, KindDecisionAsk, KindOperation,
+    LibraryState, OperationHandle, Refs, Refusal, SpaceEntry, TargetKind, TextSanitizer, Write,
+    WriteAsk, WriteOperation, space_of_target,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -2018,6 +2020,17 @@ pub(super) async fn lock_decision_target(
     {
         return Ok((row, role));
     }
+    // Fresh sign-in locks the account; take it before tenant, member, and request locks to avoid deadlocks with account deletion.
+    if operation == WriteOperation::ApproveRequest
+        && !caller.is_agent()
+        && control_operations::observe(write.transaction(), caller, target)
+            .await?
+            .is_some_and(|row| row.host_kind.is_some())
+    {
+        lock_caller_account(write, caller)
+            .await
+            .map_err(unknown_request)?;
+    }
     match target {
         PersonRequestTarget::Space { space, request } => {
             let authorized = lock_request_space(write, caller, space, WRITE_ROLES)
@@ -2764,6 +2777,7 @@ async fn resolve_immediate(
         return Ok(());
     }
     let decider = kind_decider(caller)?;
+    host_fresh_sign_in(write, caller, row, &decider, (operation, &input)).await?;
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
     }
@@ -3606,6 +3620,54 @@ fn host_ask<'a>(
         text: input.text.as_deref(),
         asking_agent: row.requester_agent_id,
     }
+}
+
+async fn host_fresh_sign_in(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    decider: &KindDecider,
+    decision: (WriteOperation, &RequestAnswer),
+) -> Result<(), PersonRequestError> {
+    if decision.0 != WriteOperation::ApproveRequest {
+        return Ok(());
+    }
+    let Some(kind) = host_kind(write.state(), row)? else {
+        return Ok(());
+    };
+    let target = host_target(row)?;
+    let Some(fresh) = kind
+        .approval_fresh_sign_in(
+            write.transaction(),
+            &host_ask(row, decider, decision, target.as_ref()),
+        )
+        .await?
+    else {
+        return Ok(());
+    };
+    let Some(keyed) = write.keyed_write() else {
+        return Err(invalid(
+            "Idempotency-Key",
+            message!(messages, "core-export-idempotency-key-required"),
+        ));
+    };
+    write
+        .state()
+        .require_fresh_sign_in(
+            write.transaction(),
+            caller,
+            FreshAsk {
+                need: FreshNeed::Write(keyed),
+                action: FreshAction {
+                    operation: "approve_request",
+                    step: fresh.step,
+                    target: &fresh.target,
+                },
+            },
+        )
+        .await
+        .map_err(caller_error)?;
+    Ok(())
 }
 
 async fn host_check(

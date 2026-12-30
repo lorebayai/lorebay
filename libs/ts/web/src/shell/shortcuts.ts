@@ -70,7 +70,7 @@ export function shortcuts(t: Translate): readonly Shortcut[] {
     },
     {
       id: "answer",
-      keys: ["1–9"],
+      keys: ["1–4"],
       label: t("web.shell.shortcuts.answer"),
     },
     { id: "help", keys: ["?"], label: t("web.shell.shortcuts.help") },

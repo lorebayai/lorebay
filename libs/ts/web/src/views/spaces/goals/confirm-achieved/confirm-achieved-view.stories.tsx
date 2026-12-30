@@ -177,7 +177,7 @@ export const ReviewFocused: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const confirm = await page.findByRole("button", {
-      name: "Confirm achieved",
+      name: "Confirm",
     });
     await expect(confirm).toBeDisabled();
     await userEvent.click(
@@ -210,7 +210,7 @@ export const RestrictedShortLink: Story = {
       canvas.queryByText("Launch asset checklist · Priya Nair"),
     ).not.toBeInTheDocument();
     await expect(
-      canvas.queryByRole("button", { name: "Confirm achieved" }),
+      canvas.queryByRole("button", { name: "Confirm" }),
     ).not.toBeInTheDocument();
     await expect(
       canvasElement.ownerDocument.querySelector(

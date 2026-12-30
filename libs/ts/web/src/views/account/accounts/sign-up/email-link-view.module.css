@@ -35,4 +35,13 @@
   .lines p {
     min-block-size: auto;
   }
+
+  .lines:has(> p + p) {
+    --link-target-size: var(--space-target-touch);
+    --link-touch-hit-area: none;
+  }
+
+  .lines:has(> p + p) p {
+    min-block-size: var(--space-target-touch);
+  }
 }

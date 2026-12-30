@@ -24,9 +24,10 @@ async fn assert_view_choices(fixture: &Fixture) {
 
     let defaults = get_view_choice(&state, &person, &namespace).await.unwrap();
     assert_eq!(defaults, LiveViewChoice::default());
+    assert_eq!(defaults.view, LiveViewMode::Outline);
 
     let change = LiveViewChange::builder()
-        .view(Some(LiveViewMode::Outline))
+        .view(Some(LiveViewMode::Canvas))
         .twin_order(Some(TwinOrder::Oldest))
         .zoom(None)
         .build();
@@ -37,7 +38,7 @@ async fn assert_view_choices(fixture: &Fixture) {
     assert_eq!(
         saved,
         LiveViewChoice {
-            view: LiveViewMode::Outline,
+            view: LiveViewMode::Canvas,
             twin_order: TwinOrder::Oldest,
             zoom: LiveViewZoom::Chapters,
         }

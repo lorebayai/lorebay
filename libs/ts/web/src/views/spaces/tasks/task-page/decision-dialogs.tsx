@@ -129,7 +129,9 @@ export function CancelTaskDialog({
       finalFocus={() => {
         const root = focusRoot.current;
         const opener = root?.querySelector<HTMLElement>("[data-cancel-task]");
-        const status = root?.querySelector<HTMLElement>("[data-task-status]");
+        const status =
+          root?.querySelector<HTMLElement>("[data-task-status]") ??
+          root?.querySelector<HTMLElement>("[data-task-heading]");
         if (status && !opener) return status;
         return origin.current instanceof HTMLElement &&
           origin.current.isConnected &&
@@ -270,13 +272,19 @@ export function StopPromptDialog({
 export function SponsorQuestionAction({
   label,
   receipt,
+  ellipsis = true,
+  variant = "ghost",
   ...button
-}: ButtonProps & { label: string; receipt?: string }) {
+}: ButtonProps & {
+  label: string;
+  receipt?: string;
+  ellipsis?: boolean;
+}) {
   return (
     <>
       {button.onClick && (
-        <Button variant="ghost" aria-haspopup="dialog" {...button}>
-          {label}…
+        <Button variant={variant} aria-haspopup="dialog" {...button}>
+          {ellipsis ? `${label}…` : label}
         </Button>
       )}
       {receipt && <small role="status">{receipt}</small>}

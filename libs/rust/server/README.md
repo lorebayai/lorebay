@@ -22,7 +22,8 @@ when unchanged. A `users_file` needs `users_file_accounts` without a custom `acc
 `.openapi(document)` registers full logical Host paths under its route prefixes;
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
-`.request_kinds(kinds)` registers kinds distinct from Core's and each other; one may change people and show details to the request's parties alone.
+`.request_kinds(kinds)` registers kinds distinct from Core's and each other; one
+may change people, show details to its parties alone, or ask a fresh sign-in.
 Auth registers disconnect and add/change/remove-person `control_operations`.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` overrides or skips `ServerWordPlace` words (missing
@@ -87,7 +88,6 @@ with the purge job or orphan scan are checked after the store opens.
 `release.<surface>` takes `true` or `false`, quoted or not, from JSON, dotenv or the environment; other values refuse loading with the full key.
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default. `.catalogs(…)` adds a Host's messages.
 Core defaults remain fixed; config overrides apply to both tables. Routes and jobs read `lorebay_types::Released` from state or `Parts`.
-
 `HostRoute.listener` selects `Public` or `Internal`; unsigned Public `/v1/` entries also
 answer on Internal. Namespaced paths use `/v1/namespaces/{namespace}/<prefix>` off reserved
 Core areas. `surface` gates the router; `method_surfaces` gates individual methods and paths.
