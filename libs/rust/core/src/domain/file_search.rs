@@ -1008,7 +1008,7 @@ type HitGroupContext<'a> = (
     HashMap<Uuid, space_agent_file_version::Model>,
     HashMap<Uuid, Owner>,
     HashMap<Uuid, String>,
-    HashMap<String, String>,
+    HashMap<String, (String, bool)>,
     &'a TurnedDown,
     &'a LinkReports,
 );
