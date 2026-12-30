@@ -156,7 +156,7 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.row {
+.sheet .row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -169,6 +169,12 @@
   font: var(--type-body-md);
   text-align: start;
   text-decoration: none;
+}
+
+.rowTrailing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
 }
 
 a.row {
@@ -314,8 +320,7 @@ a.row:focus-visible {
 }
 
 .phoneRow {
-  display: grid;
-  gap: var(--space-xs);
+  display: block;
   inline-size: 100%;
   min-block-size: 56px;
   padding-block: var(--space-sm);
@@ -324,6 +329,13 @@ a.row:focus-visible {
   font: var(--type-body-md);
   text-align: start;
   text-decoration: none;
+}
+
+.phoneStack {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 
 a.phoneRow {
@@ -341,15 +353,15 @@ a.phoneRow:focus-visible {
 
 .phoneTop {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-3xs) var(--space-sm);
   min-inline-size: 0;
 }
 
 .phoneTitle {
-  flex: 1 1 6rem;
-  min-inline-size: 0;
+  flex: 1 1 5rem;
+  min-inline-size: 4.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -363,13 +375,12 @@ a.phoneRow:focus-visible {
   align-items: center;
   gap: var(--space-xs);
   min-inline-size: 0;
-  max-inline-size: 100%;
+  max-inline-size: 65%;
 }
 
 .phoneExtra {
   flex: 0 1 auto;
   min-inline-size: 0;
-  max-inline-size: 9rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

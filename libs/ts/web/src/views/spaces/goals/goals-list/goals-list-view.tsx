@@ -7,6 +7,7 @@ import { CheckPipsBar } from "@lorebay/ui/check-pips";
 import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import { GroupedListRow } from "@lorebay/ui/grouped-list";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
@@ -30,7 +31,6 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type MouseEvent,
   type ReactNode,
 } from "react";
 import { isReleased } from "../../../../capabilities";
@@ -697,22 +697,6 @@ function ScopedGoalsList({
     return { text: dueDay ? dateFmt.monthDay(dueDay) : goal.due };
   }
 
-  function openLinkHandler(goal: GoalListGoal) {
-    return (event: MouseEvent<HTMLAnchorElement>) => {
-      if (
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      ) {
-        return;
-      }
-      event.preventDefault();
-      onOpenGoal(goal);
-    };
-  }
-
   function renderGoalRow(goal: GoalListGoal) {
     const href = sceneRouteHref(webBase, scope, "goal", goal.key);
     const daysLate = goalDaysLate(goal, resolvedToday, dateReference);
@@ -720,6 +704,11 @@ function ScopedGoalsList({
     const bar = goalBarProps(goal);
     const dateInfo = formatDateValue(goal);
     const lastChange = goalLastChange(goal);
+    const onOpen = href
+      ? () => {
+          onOpenGoal(goal);
+        }
+      : undefined;
 
     if (phone) {
       const extraFact =
@@ -734,59 +723,53 @@ function ScopedGoalsList({
         !goal.finished &&
         (goal.health === "Blocked goal" || request?.kind === "blocked") &&
         word?.text !== t("web.goalPages.list.blocked");
-      const inner = (
-        <>
-          <div className={css.phoneTop}>
-            <span className={css.phoneTitle} dir="auto">
-              {goal.title}
-            </span>
-            {(word || extraFact || showBlockedIcon) && (
-              <span className={css.phoneTrailing}>
-                {showBlockedIcon && (
-                  <Icon
-                    icon={Pause}
-                    className={css.blockedIcon}
-                    label={t("web.goalPages.list.blocked")}
-                  />
-                )}
-                {word && <WordBadge word={word} />}
-                {extraFact && (
-                  <span className={css.phoneExtra} dir="auto">
-                    {extraFact}
-                  </span>
-                )}
-              </span>
-            )}
-          </div>
-          <div className={css.phoneBottom}>
-            <div className={css.phoneBar}>
-              <CheckPipsBar states={bar.states} unit={bar.unit} />
-            </div>
-            {dateInfo.text && (
-              <span
-                className={css.phoneDate}
-                data-late={dateInfo.late || undefined}
-                dir="auto"
-              >
-                {dateInfo.text}
-              </span>
-            )}
-          </div>
-        </>
-      );
       return (
         <li key={goal.id} className={css.listItem} data-row-id={goal.id}>
-          {href ? (
-            <a
-              href={href}
-              className={css.phoneRow}
-              onClick={openLinkHandler(goal)}
-            >
-              {inner}
-            </a>
-          ) : (
-            <div className={css.phoneRow}>{inner}</div>
-          )}
+          <GroupedListRow
+            className={css.phoneRow}
+            href={href}
+            onOpen={onOpen}
+            title={
+              <span className={css.phoneStack}>
+                <span className={css.phoneTop}>
+                  <span className={css.phoneTitle} dir="auto">
+                    {goal.title}
+                  </span>
+                  {(word || extraFact || showBlockedIcon) && (
+                    <span className={css.phoneTrailing}>
+                      {showBlockedIcon && (
+                        <Icon
+                          icon={Pause}
+                          className={css.blockedIcon}
+                          label={t("web.goalPages.list.blocked")}
+                        />
+                      )}
+                      {word && <WordBadge word={word} />}
+                      {extraFact && (
+                        <span className={css.phoneExtra} dir="auto">
+                          {extraFact}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </span>
+                <span className={css.phoneBottom}>
+                  <span className={css.phoneBar}>
+                    <CheckPipsBar states={bar.states} unit={bar.unit} />
+                  </span>
+                  {dateInfo.text && (
+                    <span
+                      className={css.phoneDate}
+                      data-late={dateInfo.late || undefined}
+                      dir="auto"
+                    >
+                      {dateInfo.text}
+                    </span>
+                  )}
+                </span>
+              </span>
+            }
+          />
         </li>
       );
     }
@@ -807,43 +790,42 @@ function ScopedGoalsList({
       );
     }
 
-    const inner = (
-      <>
-        <div className={css.rowMain}>
-          <span className={css.rowTitle} dir="auto">
-            {goal.title}
-          </span>
-          {facts.length > 0 && <div className={css.rowFacts}>{facts}</div>}
-          {words.length > 0 && (
-            <div className={css.rowWords}>
-              {words.map((word) => (
-                <WordBadge key={word.text} word={word} />
-              ))}
-            </div>
-          )}
-        </div>
-        <div className={css.rowBar}>
-          <CheckPipsBar states={bar.states} unit={bar.unit} />
-        </div>
-        <span
-          className={css.rowDate}
-          data-late={dateInfo.late || undefined}
-          dir="auto"
-        >
-          {dateInfo.text}
-        </span>
-      </>
-    );
-
     return (
       <li key={goal.id} className={css.listItem} data-row-id={goal.id}>
-        {href ? (
-          <a href={href} className={css.row} onClick={openLinkHandler(goal)}>
-            {inner}
-          </a>
-        ) : (
-          <div className={css.row}>{inner}</div>
-        )}
+        <GroupedListRow
+          className={css.row}
+          href={href}
+          onOpen={onOpen}
+          title={
+            <span className={css.rowTitle} dir="auto">
+              {goal.title}
+            </span>
+          }
+          facts={facts.length > 0 ? facts : undefined}
+          reason={
+            words.length > 0 ? (
+              <span className={css.rowWords}>
+                {words.map((word) => (
+                  <WordBadge key={word.text} word={word} />
+                ))}
+              </span>
+            ) : undefined
+          }
+          trailing={
+            <span className={css.rowTrailing}>
+              <span className={css.rowBar}>
+                <CheckPipsBar states={bar.states} unit={bar.unit} />
+              </span>
+              <span
+                className={css.rowDate}
+                data-late={dateInfo.late || undefined}
+                dir="auto"
+              >
+                {dateInfo.text}
+              </span>
+            </span>
+          }
+        />
       </li>
     );
   }
