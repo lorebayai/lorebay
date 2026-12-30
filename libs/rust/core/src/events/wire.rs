@@ -52,6 +52,21 @@ enum Source<'a> {
     Transition(&'a BTreeMap<Uuid, FactName>),
 }
 
+/// Records a member withdrawing an unpicked-up suggestion.
+pub const SUGGESTION_WITHDRAWN: EventKind = EventKind {
+    name: "suggestion.withdrawn",
+    version: 1,
+};
+/// Records an agent addressing a member's suggestion.
+pub const SUGGESTION_ADDRESSED: EventKind = EventKind {
+    name: "suggestion.addressed",
+    version: 1,
+};
+/// Records an agent declining a member's suggestion.
+pub const SUGGESTION_DECLINED: EventKind = EventKind {
+    name: "suggestion.declined",
+    version: 1,
+};
 /// Records the first delivery of a member's suggestion.
 pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
     name: "suggestion.picked_up",
@@ -732,8 +747,11 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SUGGESTION_ADDRESSED,
+    SUGGESTION_DECLINED,
     SUGGESTION_PICKED_UP,
     SUGGESTION_SENT,
+    SUGGESTION_WITHDRAWN,
     SPACE_ARCHIVED,
     SPACE_DELETED,
     SPACE_HOLD_CHANGED,
@@ -791,6 +809,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
         WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
         WriteOperation::SuggestTask => "SuggestTask",
+        WriteOperation::WithdrawSuggestion => "WithdrawSuggestion",
+        WriteOperation::AddressSuggestion => "AddressSuggestion",
+        WriteOperation::DeclineSuggestion => "DeclineSuggestion",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -975,6 +996,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordKnowledgeReads => None,
         WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
         WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::WithdrawSuggestion => Some(SUGGESTION_WITHDRAWN),
+        WriteOperation::AddressSuggestion => Some(SUGGESTION_ADDRESSED),
+        WriteOperation::DeclineSuggestion => Some(SUGGESTION_DECLINED),
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
@@ -1395,6 +1419,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::SuggestTask
+        | WriteOperation::WithdrawSuggestion
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery

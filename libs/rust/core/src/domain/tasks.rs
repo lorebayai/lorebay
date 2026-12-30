@@ -19,7 +19,6 @@ use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -87,9 +86,8 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings,
-    LibraryState, OperationHandle, PersonRequestStatus, RequestAudience, RequestRead,
-    ServerWordsInput, SpaceRole, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation,
-    fold_letters, messages,
+    LibraryState, OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, SpaceRole,
+    TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 use crate::{StoredReason, TaskFlag};
 
@@ -317,6 +315,9 @@ pub struct CheckpointAdded {
     pub title: String,
     pub checkpoint: Checkpoint,
     pub lacks: Vec<CheckpointLack>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
@@ -2925,27 +2926,25 @@ async fn complete_read(
         });
     }
     if !read.suggestions.is_empty()
-        && state.request_audience(tx, caller).await.map_err(|error| {
-            error
-                .downcast::<CallerError>()
-                .map_or_else(TaskError::Internal, TaskError::Caller)
-        })? == RequestAudience::SharedChannel
+        && super::suggestions::is_shared_channel(state, tx, caller).await?
     {
-        let words = waiting_words_input(state.settings(), tx, caller, "")
-            .await
-            .map_err(anyhow::Error::from)?;
-        let address = format!(
-            "{}/tasks/{}",
-            super::space_address(&words.host, &words.namespace, &read.space.slug),
-            read.task.key
-        );
+        let address = super::suggestions::task_suggestion_address_for_slug(
+            state,
+            tx,
+            caller,
+            &read.space.slug,
+            &read.task.key,
+        )
+        .await?;
         let task_open = matches!(read.task.state, TaskState::Working | TaskState::Waiting);
         for suggestion in &mut read.suggestions {
             let waiting = task_open
                 && matches!(
                     suggestion,
                     RequestRead::Full(item)
-                        if !item.receipts.iter().any(|receipt| receipt.kind == "picked_up")
+                        if !item.receipts.iter().any(|receipt| {
+                            matches!(receipt.kind.as_str(), "withdrawn" | "addressed" | "declined")
+                        })
                 );
             *suggestion = RequestRead::Waiting {
                 say: super::agent_waiting::generic_suggestion_notice(&address, waiting),
@@ -3450,6 +3449,8 @@ async fn checkpoint_added(
     )
     .await?;
     let lacks = checkpoint_lacks(handle, (state, caller), task, checkpoint.result.as_ref()).await?;
+    let next =
+        super::suggestions::next_unanswered_suggestion(state, transaction, caller, task).await?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
@@ -3459,6 +3460,7 @@ async fn checkpoint_added(
         title: task.title.clone(),
         checkpoint,
         lacks,
+        next,
         removed: Vec::new(),
     })
 }

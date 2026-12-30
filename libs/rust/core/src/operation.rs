@@ -3801,6 +3801,7 @@ pub enum WriteOperation {
     AddRound,
     AddRun,
     AddSpendReport,
+    AddressSuggestion,
     AnswerGoal,
     AnswerRequest,
     ApproveGoal,
@@ -3862,6 +3863,7 @@ pub enum WriteOperation {
     DeclineGoal,
     DeclinePersonalContextProposal,
     DeclineRequest,
+    DeclineSuggestion,
     DeclineTask,
     DeleteAccount,
     DeleteCliSignIn,
@@ -3956,6 +3958,7 @@ pub enum WriteOperation {
     WithdrawPersonRequest,
     WithdrawReport,
     WithdrawRequest,
+    WithdrawSuggestion,
 }
 
 /// How delivery verification checks the agent inside the write transaction.

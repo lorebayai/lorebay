@@ -2118,6 +2118,15 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
+    /// Record that a picked-up suggestion was addressed by a checkpoint or result decision.
+    Address {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
+        #[arg(long, value_name = "ID", help = "Checkpoint or result decision ID")]
+        by: String,
+    },
     /// Ask a quiet task's agent sponsor a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
@@ -2174,6 +2183,16 @@ pub(crate) enum TaskCommand {
             help = "Latest review revision you read (defaults to 0)"
         )]
         after: i64,
+    },
+    /// Decline a picked-up suggestion with a reason.
+    #[command(name = "decline-suggestion")]
+    DeclineSuggestion {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
+        #[arg(long, help = "Why the suggestion wasn't taken up")]
+        reason: String,
     },
     /// Finish a task you hold, with a result headline or failure reason.
     Finish(TaskFinishOptions),
@@ -2285,6 +2304,13 @@ pub(crate) enum TaskCommand {
             help = "Result version; defaults to the latest version"
         )]
         version: Option<i64>,
+    },
+    /// Withdraw an unpicked-up suggestion you or your agent sent.
+    Withdraw {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
     },
 }
 

@@ -1440,6 +1440,9 @@ pub(crate) struct CheckpointAddedResponse {
     title: String,
     checkpoint: CheckpointResponse,
     lacks: Vec<CheckpointLackResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    next: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -2773,6 +2776,7 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
                     .map(Into::into)
                     .collect::<Vec<_>>(),
             )
+            .next(checkpoint.next)
             .removed(checkpoint.removed)
             .build())
     }
@@ -5037,11 +5041,264 @@ pub(crate) async fn suggest<S: WebApiState>(
     Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
 }
 
-fn suggestion_routes<S: WebApiState>() -> Router<S> {
-    Router::new().route(
-        "/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
-        post(suggest::<S>),
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SuggestionPath {
+    pub(crate) space: String,
+    pub(crate) suggestion: String,
+}
+
+#[derive(Clone)]
+enum SuggestionAction {
+    Address(lorebay_core::AddressSuggestionInput),
+    Decline(lorebay_core::DeclineSuggestionInput),
+    Withdraw,
+}
+
+impl SuggestionAction {
+    fn operation_and_route(&self) -> (WriteOperation, &'static str) {
+        match self {
+            Self::Address(_) => (
+                WriteOperation::AddressSuggestion,
+                "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address",
+            ),
+            Self::Decline(_) => (
+                WriteOperation::DeclineSuggestion,
+                "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline",
+            ),
+            Self::Withdraw => (
+                WriteOperation::WithdrawSuggestion,
+                "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw",
+            ),
+        }
+    }
+
+    fn keyed_body(&self) -> Result<Option<serde_json::Value>, ApiProblem> {
+        match self {
+            Self::Address(input) => Ok(Some(
+                serde_json::to_value(input).map_err(anyhow::Error::from)?,
+            )),
+            Self::Decline(input) => Ok(Some(
+                serde_json::to_value(input).map_err(anyhow::Error::from)?,
+            )),
+            Self::Withdraw => Ok(None),
+        }
+    }
+
+    async fn apply(
+        self,
+        write: &mut lorebay_core::Write<'_>,
+        caller: &Caller,
+        target: lorebay_core::SuggestionTarget<'_>,
+    ) -> Result<RequestRead<lorebay_core::Suggestion>, ApiProblem> {
+        Ok(match self {
+            Self::Address(input) => {
+                lorebay_core::address_suggestion(write, caller, target, input).await?
+            }
+            Self::Decline(input) => {
+                lorebay_core::decline_suggestion(write, caller, target, input).await?
+            }
+            Self::Withdraw => lorebay_core::withdraw_suggestion(write, caller, target).await?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum SuggestionActionResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        suggestion: Box<lorebay_core::Suggestion>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
+}
+
+impl From<RequestRead<lorebay_core::Suggestion>> for SuggestionActionResponse {
+    fn from(read: RequestRead<lorebay_core::Suggestion>) -> Self {
+        match read {
+            RequestRead::Full(suggestion) => Self::Full {
+                outcome: WriteOutcome::Done,
+                suggestion: Box::new(suggestion),
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+            },
+        }
+    }
+}
+
+async fn resolve_suggestion_write<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &SuggestionPath,
+    key: Option<IdempotencyKey>,
+    operation: WriteOperation,
+) -> Result<(String, String, Vec<Uuid>), ApiProblem> {
+    if key.is_none() {
+        return Ok((path.space.clone(), path.suggestion.clone(), Vec::new()));
+    }
+    let target = lorebay_core::SuggestionTarget {
+        path_space: Some(&path.space),
+        suggestion_id: &path.suggestion,
+    };
+    let (space, suggestion_id) =
+        lorebay_core::resolve_suggestion_ids(state.library(), caller, target).await?;
+    let space = resolve_write_space(state.library(), caller, &space, operation).await?;
+    let ids = vec![
+        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+        Uuid::parse_str(&suggestion_id).map_err(anyhow::Error::from)?,
+    ];
+    Ok((space, suggestion_id, ids))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw", operation_id = "withdraw_suggestion",
+    params(("namespace" = String, Path), ("space" = String, Path), ("suggestion" = String, Path)),
+    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "access.role_not_allowed; request.relay_not_allowed"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.already_picked_up; suggestion.state_invalid; space.held"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn withdraw_suggestion<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SuggestionPath>,
+    key: Option<IdempotencyKey>,
+) -> Result<Json<SuggestionActionResponse>, ApiProblem> {
+    let suggestion =
+        run_suggestion_action(&state, &caller, &path, key, SuggestionAction::Withdraw).await?;
+    Ok(Json(suggestion))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address", operation_id = "address_suggestion",
+    params(("namespace" = String, Path), ("space" = String, Path), ("suggestion" = String, Path)),
+    request_body = lorebay_core::AddressSuggestionInput,
+    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "suggestion.not_recipient"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.state_invalid; space.held"), (status = 422, description = "validation.failed"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn address_suggestion<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SuggestionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::AddressSuggestionInput>,
+) -> Result<Json<SuggestionActionResponse>, ApiProblem> {
+    let suggestion = run_suggestion_action(
+        &state,
+        &caller,
+        &path,
+        key,
+        SuggestionAction::Address(input),
     )
+    .await?;
+    Ok(Json(suggestion))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline", operation_id = "decline_suggestion",
+    params(("namespace" = String, Path), ("space" = String, Path), ("suggestion" = String, Path)),
+    request_body = lorebay_core::DeclineSuggestionInput,
+    responses((status = 200, body = SuggestionActionResponse), (status = 403, description = "suggestion.not_recipient"), (status = 404, description = "not_found.generic"), (status = 409, description = "suggestion.state_invalid; space.held"), (status = 422, description = "validation.failed"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn decline_suggestion<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SuggestionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::DeclineSuggestionInput>,
+) -> Result<Json<SuggestionActionResponse>, ApiProblem> {
+    let suggestion = run_suggestion_action(
+        &state,
+        &caller,
+        &path,
+        key,
+        SuggestionAction::Decline(input),
+    )
+    .await?;
+    Ok(Json(suggestion))
+}
+
+async fn run_suggestion_action<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &SuggestionPath,
+    key: Option<IdempotencyKey>,
+    action: SuggestionAction,
+) -> Result<SuggestionActionResponse, ApiProblem> {
+    if !state
+        .library()
+        .settings()
+        .released
+        .contains(lorebay_core::SUGGESTIONS_SURFACE)
+    {
+        return Err(lorebay_core::SuggestionError::Unsupported.into());
+    }
+    let (operation, route) = action.operation_and_route();
+    let (space, suggestion_id, ids) =
+        resolve_suggestion_write(state, caller, path, key, operation).await?;
+    let resolved_id = ids.get(1).copied();
+    let body = action.keyed_body()?;
+    let keyed = keyed_write(caller, key, ("POST", route, ids), body.as_ref())?;
+    let target = lorebay_core::SuggestionTarget {
+        path_space: Some(&space),
+        suggestion_id: &suggestion_id,
+    };
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: target.into(),
+    };
+    match write_once(state.library(), call, async |write| {
+        let updated = action.clone().apply(write, caller, target).await?;
+        let outcome = RecordedOutcome {
+            status: 200,
+            result_ids: resolved_id.into_iter().collect(),
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((updated, outcome))
+    })
+    .await?
+    {
+        Written::First(updated) => Ok(updated.into()),
+        Written::Repeated(outcome) => {
+            let id = outcome
+                .result_ids
+                .first()
+                .ok_or_else(ApiProblem::not_found)?
+                .to_string();
+            Ok(lorebay_core::read_suggestion(
+                state.library(),
+                caller,
+                lorebay_core::SuggestionTarget {
+                    path_space: Some(&path.space),
+                    suggestion_id: &id,
+                },
+            )
+            .await?
+            .into())
+        }
+    }
+}
+
+fn suggestion_routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
+            post(suggest::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw",
+            post(withdraw_suggestion::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address",
+            post(address_suggestion::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline",
+            post(decline_suggestion::<S>),
+        )
 }
 
 async fn repeated_suggestion(
