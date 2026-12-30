@@ -11,6 +11,7 @@ import type { Slots } from "./slots";
 export type {
   AddPeopleForm,
   InboxKindChoice,
+  MemberDisplayColumn,
   NavEntry,
   NotificationGroup,
   SlotAgent,
@@ -37,6 +38,7 @@ export interface Brand {
 
 /** An org role as the host presents it in the role picker. */
 export interface HostRole {
+  readonly badge?: string;
   readonly id: string;
   readonly label: string;
   readonly description: string;

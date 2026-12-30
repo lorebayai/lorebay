@@ -319,10 +319,11 @@ page's question, never a row of numbers.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (goal, or task below 1000px), settings and Search (not
   a dialog); task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
-  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records;
-  1080px Home and Overview; up to 1120px centered for Tasks and Goals lists; full width Files and
-  Knowledge (reading prose ≤680px); 400px side panel always over the page. List
-  rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
+  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
+  up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
+  lists; full width Files and Knowledge (reading prose ≤680px); 400px side panel always over the
+  page. List rows: 44px on desktop, 50px for People, and 56px for goals, spaces, rows with a button
+  and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
   pages: centered seal, title, one line, one button — 112px in app, 184px outside when no record's
@@ -343,9 +344,9 @@ page's question, never a row of numbers.
   someone typed one. Clicks open the page (except Knowledge beside its column, Inbox beside its
   list, and pageless items like a person in the 400px panel).
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
-  Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
-  people ("You" first, then names in order, no bars). **Files** opens directly on its list (no card
-  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
+  Role) and Show (Email, Work, Former members, plus organization-only member fields). "You" labels
+  the reader in sort order. **Files** opens directly on its list. **Logs:** sentences under date
+  headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
@@ -584,7 +585,7 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | --- | --- |
   | One thing (goal, or task below 1000px) and settings | 640px |
   | Task page from 1000px (740px + 64px + 304px) | 1108px |
-  | List of people, agents, spaces or records | 880px |
+  | List of people, agents, spaces or records | 880px, up to 1120px on wide pages |
   | Home and Space Overview | 1080px |
   | Tasks and Goals lists | Up to 1120px centered |
   | Files and Knowledge (prose ≤680px) | Full width |
@@ -1082,9 +1083,10 @@ here.
   username on a phone, put the prefix above the field and make Save full width.
   Keep the field's `outline-strong` border at rest and identify availability and
   errors with a message and icon below it. Start checking 300ms after editing
-  stops. Show up to three free suggestions for an address that's taken and keep
-  the old-links guidance under the result. Show Save when the value changes and
-  enable it when the address is free.
+  stops. The availability line and its suggestions can sit outside a closed
+  address editor. Show up to three suggestions for a taken address, each with
+  a Use action. Keep old-link guidance with the editor. Show Save when the
+  value changes and enable it when the address is available.
 - **Checkboxes.** `primary` when on, with the label on the right. Unchecked
   checkboxes have an `outline-strong` border. A disabled checkbox, whether
   unchecked, checked or mixed, has a
@@ -1198,9 +1200,10 @@ here.
   or Idle) and Former members sit in Display. What waits on you stands above
   the list. Clicking an agent opens the 400px panel, whose name links to the
   agent's page when the reader may open it.
-- **People rows.** Face, name and role on one line (reader first as "You",
-  then sorted by name or role, arrow at end). Email, Work, Former members and
-  any organization-only member fields sit in Display. People who haven't
+- **People rows.** Face, name and role on one line, 50px on a computer and
+  56px on a phone, sorted by name or role.
+  "You" labels the reader in place and the arrow ends the row. Email, Work,
+  Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
   the 400px overlay panel (a screen on phone).
 - **Audit rows.** One sentence says who did what. Dates are headings; Details
@@ -1674,7 +1677,7 @@ here.
   outside row counts, and renders closed groups ("Planned 3", "Done 12") as
   flat disclosure rows. One list holds one kind of thing; what waits stands
   above as its own group. `GroupedListRow` renders one line, same height
-  (44px desktop; 56px phone), mark 18px, title keeping at least 45% before
+  (44px desktop, 50px for People; 56px phone), mark 18px, title keeping at least 45% before
   optional facts drop, ending in `…`, with wait time at the end once over a
   day.
 - **SortableList.** Reorder with pointer, touch or keyboard (Space to pick up
@@ -1729,8 +1732,10 @@ here.
   closed sections with counts ("Activity 24") and "Details" for keys, exact
   times and provenance.
 - **Settings layout.** One centered 640px column (widening to 880px from
-  1000px of page width via container query; 1280px viewports keep 640px). On
-  phones, a single `← <Title>` head line opens pages above the bottom tabs.
+  1000px of page width via container query; 1280px viewports keep 640px). A
+  list in Settings can use the 880px column at every width, widening to 1120px
+  when the page has 1240px of room. On phones, a single `← <Title>` head line
+  opens pages above the bottom tabs.
 - **Settings tray.** A card without a head bar holding settings rows.
 - **Reading preferences.** Motion and text size segments keep the widths
   their labels need, at least 44px high on touch.
@@ -2079,6 +2084,7 @@ components:
   member-row-small-icon: {size: 14px}
   member-row-link-icon: {size: 18px}
   member-row-phone: {height: 52px, rounded: 8px}
+  member-row-record: {size: 0.9375rem}
   member-row-impact-label: {width: 60px}
   member-row-story: {width: 1162px}
   role-picker-menu: {width: 300px}
@@ -2510,7 +2516,7 @@ components:
   sort-control-phone: {height: 36px}
   sort-control-reorder: {size: 200ms}
   display-menu: {width: 280px}
-  space-member-row: {height: 44px}
+  space-member-row: {height: 50px}
   space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
@@ -3351,6 +3357,8 @@ components:
   settings-layout-sidebar: {width: 232px}
   settings-layout-page: {width: 640px}
   settings-layout-page-wide: {width: 880px}
+  settings-layout-list: {width: 880px}
+  settings-layout-list-wide: {width: 1120px}
   page-column-record: {width: 1120px}
   page-column-task: {width: 640px}
   page-column-task-result: {width: 640px}
@@ -3404,6 +3412,7 @@ components:
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"
   consequence-list-label: {width: 112px}
   reason-field-textarea: {height: 72px}
+  side-panel-member: {width: 400px}
   side-panel: {width: 440px, typography: "600 1.375rem/1.25 var(--font-fraunces)"}
   side-panel-pinned: {width: 540px}
   side-panel-slide: {size: 260ms}
