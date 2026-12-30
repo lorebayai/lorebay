@@ -1798,10 +1798,7 @@ pub(super) async fn hydrate_suggestions(
                 .recipient_agent_id
                 .and_then(|id| agents.get(&id).cloned())
                 .unwrap_or_else(|| message!(messages, "core-suggestion-default-agent").english());
-            let relayed_by = row.relayed_by_agent_id.map(|id| AgentIdentity {
-                id: id.to_string(),
-                name: agents.get(&id).cloned().unwrap_or_else(|| id.to_string()),
-            });
+            let relayed_by = suggestion_relay(&row, &agents);
             let corrects = row
                 .corrects_id
                 .and_then(|id| corrects_keys.get(&id))
@@ -1822,6 +1819,16 @@ pub(super) async fn hydrate_suggestions(
             ))
         })
         .collect()
+}
+
+fn suggestion_relay(
+    row: &suggestion::Model,
+    agents: &HashMap<Uuid, String>,
+) -> Option<AgentIdentity> {
+    row.relayed_by_agent_id.map(|id| AgentIdentity {
+        id: id.to_string(),
+        name: agents.get(&id).cloned().unwrap_or_else(|| id.to_string()),
+    })
 }
 
 async fn load_corrects_keys(
