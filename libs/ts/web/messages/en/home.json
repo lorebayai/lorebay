@@ -369,7 +369,6 @@
     "staleNotice": "Home shows your last view.",
     "setupComplete": "Home is set up for you",
     "switchToDecide": "Switch Home to Decide",
-    "change": "Change",
     "dismissSetup": "Dismiss setup message",
     "addWidgetQuestion": "Add {title} to Home?",
     "findOpenSpace": "Find an open space in <spaceMark>{space}</spaceMark>.",

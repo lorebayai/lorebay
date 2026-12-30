@@ -41,43 +41,37 @@ Story: Home, a Viewer's first visit.
 
 ## Home, the Lead goals template
 
-Elena's heading says two things need her and Crew launch is off
-track. Waiting on you leads with Quill's question. The remaining request
-is one link away in the Inbox. A picked option keeps the same question
-and the chosen answer with Undo for ten seconds, as in
-[Waiting on you](../../../spaces/requests/waiting-on-you/wireframes.md#waiting-on-you-the-inboxs-default-tab).
-My goals shows the reason, checks and recent health. Agent spend and
-Done lately give their counts in figures.
+Elena's heading omits the greeting while something waits: "Two things are
+waiting on you. Crew launch is off track." Each sentence is a link. When
+nothing waits, it reads "Nothing is waiting on you, Elena." followed by the
+goal clause ("All goals are on track." or the off-track goal). Waiting on you
+always leads while something waits, and its switch stays locked on. When
+nothing waits, Waiting on you leaves and Done lately takes the end when it has
+data. All cards share one equal size with no tray around them in a 1080 px
+column (two columns on desktop, three from 1600 px, three across when exactly
+three cards show, odd counts leave the last place empty).
 
 Story: Home, the Lead goals template.
 
 ## Home, editing the layout
 
-Edit layout keeps the dashboard in place. The toolbar opens five
-illustrated templates or the gallery grouped by question. A widget's
-grip moves it by pointer or keyboard. Each widget has its size, space
-filters and a remove action. A line marks where a move lands. Save
-applies the draft, Cancel restores the saved layout and Reset to
-template restores the selected template. The gallery's Upkeep group ends
-with its `homeUpkeep` place, where a server may add widgets.
+Edit layout opens one popover list (or a phone sheet) from the grid-icon
+button at the end of the page head, keeping the dashboard visible behind it.
+On cards sit first inside a drag-and-keyboard sortable list: grip, name,
+optional space-scope arrow, and switch. Off cards follow below with no grip.
+Saved second copies appear with their space name so they can be switched off;
+no new duplicate can be added. Pins and the `homeUpkeep` place sit above Ready-made
+sets, which previews the card count that changes before applying a template
+(without sizes). Re-enabling a card removed while the list stays open restores
+its position and filters. Changes save immediately on Home.
 
 Story: Home, editing the layout.
 
 ## Phone, editing the layout
 
-On a phone, Edit layout opens full screen titled “Editing your Home”, with
-Back in the header. The tools row holds Templates, Reset to template and
-Add widget. One row per widget follows in phone order: a grip, the widget’s
-name and Remove at the row’s end, then its size S, M or L, Move up and
-Move down. Home adds Spaces and its chips when the widget can be limited.
-Move up is disabled on the first row and Move down on the last; with one
-widget, the grip and both moves are disabled. Remove has no confirmation,
-and Cancel restores everything. With no widgets, one line says “No widgets.
-Add one from the gallery.” Templates and the gallery open in phone sheets
-with Done at the foot; the gallery’s categories wrap above its cards.
-Pinned items follows the widgets when pins are released. Save and Cancel
-stack full width at the foot, Save first, and Save writes the same layout
-a computer shows.
+On a phone, Edit layout opens the same list in a phone sheet with Done at the
+foot. On cards drag and reorder by grip or arrow keys; off cards sit below
+with switches only. Ready-made sets previews changes before applying.
 
 Stories in Storybook
 

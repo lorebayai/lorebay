@@ -16,16 +16,14 @@ Read-only.
 - Space pins as a Viewer
 - Live now · Tasks panel
 
-The Overview on the Balanced template, filled with Crew launch's
-records as Elena, a space Owner, sees them. Counts and Edit layout
-stand above the template's widgets, each at its size: M two thirds of a
-row, S one third. The row of the question waiting on Elena opens it beside
-the Overview, where she answers it.
-Each widget's rows are shown in its own area: the
-[Goals widget](../../goals/widgets/wireframes.md#goals-widget),
-[Waiting on people](../../requests/waiting-on-people/wireframes.md#waiting-on-people-a-spaces-full-list),
-[At work now](../../tasks/widgets/wireframes.md#at-work-now) and the [Feed](../../../catch-up/catch-up/feed/wireframes.md#feed-1);
-Deadlines, Since you looked and the Feed are drawn at S.
+The Overview sits in a 1080 px column. The heading pairs a 44 px tile, the
+space name in 28 px Fraunces, "5 people, 5 agents" linking to Members, and
+Edit layout (grid icon) for Owners and Admins. Above the cards, any waiting
+request appears with Answer (or Open) and "N more waiting on you" underneath;
+failed tasks show a red "N failed" link to Tasks filtered to failed, keeping
+At work now visible even when switched off. All cards share one equal size
+with no tray around them (two columns on desktop, three from 1600 px, three
+across when exactly three cards show; empty cards are omitted).
 
 ## Overview on a phone
 
@@ -73,15 +71,12 @@ its compact form.
 ## Edit layout
 
 Story: Edit layout.
-Where `layout_versions` is released, Versions › sits beside Reset to template.
-
-A lead takes a pin off the Pinned list with Unpin, without Save. Once the
-server answers, the row stays in its place, reads “Unpinned” and the pin's
-name, and offers Undo for ten seconds. A refusal stands in the row, which
-keeps Undo where trying again can help. Closing Edit layout ends the offer,
-and a refusal that lands after that shows in a toast.
-
-- Manage pins in Edit layout
+Edit layout opens the shared popover list (or a phone sheet) with on cards in
+a drag-and-keyboard sortable list (grip, name, switch) and off cards below
+with switches only. There are no card sizes and no separate phone-order list.
+Ready-made sets previews changes before applying and holds Reset to template
+and Versions (when `layout_versions` is released). Nothing is written until
+Save; Cancel discards the draft. Unpin sits under the rows for leads.
 
 ## Edit layout on a phone
 
