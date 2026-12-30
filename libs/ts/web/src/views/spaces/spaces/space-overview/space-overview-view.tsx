@@ -488,7 +488,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const editButton =
     canWrite && !editing && layout.onEdit ? (
       <Button
-        variant="ghost"
+        variant="secondary"
         size="page-action"
         leadingIcon={LayoutGrid}
         onClick={layout.onEdit}
@@ -548,7 +548,18 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           mode="manual"
           saving={editorData.saving}
           saveDisabled={editorData.saveDisabled}
-          error={editorData.afterToolbar}
+          beforeSets={editorData.afterToolbar}
+          trigger={
+            !props.phone ? (
+              <Button
+                variant="secondary"
+                size="page-action"
+                leadingIcon={LayoutGrid}
+              >
+                {t("web.spaceOverview.overview.editLayout")}
+              </Button>
+            ) : undefined
+          }
           entries={[...onEntries, ...offEntries]}
           sets={sets}
           onOpenChange={(next) => {
@@ -628,9 +639,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           {props.phone && editButton && (
             <div className={css.phoneEdit}>{editButton}</div>
           )}
-          {!props.phone && (editButton || setupMenu) && (
+          {!props.phone && (editButton || layoutEditorNode || setupMenu) && (
             <div className={css.edit}>
-              {editButton}
+              {layoutEditorNode ?? editButton}
               {setupMenu}
             </div>
           )}
@@ -646,46 +657,48 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         props.suggestion}
       {props.footer}
       {!editing && (waiting || line) && (
-        <div className={css.waitingFirst} ref={keepFocus}>
-          <div className={css.waitingFirstRow}>
-            <span className={css.waitingFirstTitle}>
-              {waiting ? (
-                <>
-                  {waiting.actor}
-                  <span>{waiting.request.question}</span>
-                </>
-              ) : (
-                t("web.spaceOverview.overview.waitingOnYouCount", {
-                  count: line?.count ?? 0,
-                })
-              )}
-            </span>
-            {waiting && !waiting.outcome ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  waiting.onOpenChange(true);
-                }}
-              >
-                {waiting.request.options
-                  ? t("web.spaceOverview.overview.answer")
-                  : t("web.spaceOverview.overview.open")}
-              </Button>
-            ) : lineHref ? (
-              <Link
-                href={lineHref}
-                onClick={(event) => {
-                  followRouteLink(event, lineHref, navigation.onNavigate);
-                }}
-              >
-                {t("web.spaceOverview.overview.open")}
-              </Link>
-            ) : line ? (
-              <Link render={<button type="button" />} onClick={line.onOpen}>
-                {t("web.spaceOverview.overview.open")}
-              </Link>
-            ) : null}
+        <>
+          <div className={css.waitingFirst} ref={keepFocus}>
+            <div className={css.waitingFirstRow}>
+              <span className={css.waitingFirstTitle}>
+                {waiting ? (
+                  <>
+                    {waiting.actor}
+                    <span>{waiting.request.question}</span>
+                  </>
+                ) : (
+                  t("web.spaceOverview.overview.waitingOnYouCount", {
+                    count: line?.count ?? 0,
+                  })
+                )}
+              </span>
+              {waiting && !waiting.outcome ? (
+                <Button
+                  variant="primary"
+                  size={props.phone ? "touch" : "sm"}
+                  onClick={() => {
+                    waiting.onOpenChange(true);
+                  }}
+                >
+                  {waiting.request.options
+                    ? t("web.spaceOverview.overview.answer")
+                    : t("web.spaceOverview.overview.open")}
+                </Button>
+              ) : lineHref ? (
+                <Link
+                  href={lineHref}
+                  onClick={(event) => {
+                    followRouteLink(event, lineHref, navigation.onNavigate);
+                  }}
+                >
+                  {t("web.spaceOverview.overview.open")}
+                </Link>
+              ) : line ? (
+                <Link render={<button type="button" />} onClick={line.onOpen}>
+                  {t("web.spaceOverview.overview.open")}
+                </Link>
+              ) : null}
+            </div>
           </div>
           {line && line.count > 1 && (
             <p className={css.waitingFirstMore}>
@@ -709,7 +722,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               )}
             </p>
           )}
-        </div>
+        </>
       )}
       {!editing && hasFailed && failedHref && props.failedTasks && (
         <p className={css.failedLink}>
@@ -793,7 +806,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           );
         })}
       </CardGrid>
-      {layoutEditorNode}
+      {props.phone && layoutEditorNode}
     </div>
   );
   const asked = props.record?.widgetKind

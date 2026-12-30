@@ -7,6 +7,7 @@ import {
   ChevronRight,
   LayoutGrid,
   RotateCcw,
+  X,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../icon";
@@ -92,9 +93,11 @@ export interface LayoutListProps {
 function ScopePicker({
   entry,
   disabled,
+  phone,
 }: {
   entry: LayoutListEntry;
   disabled?: boolean;
+  phone?: boolean;
 }) {
   const t = useTranslations();
   const spaces = entry.spaces;
@@ -113,7 +116,7 @@ function ScopePicker({
             count: selected.size,
           }));
   return (
-    <Menu presentation="popover">
+    <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
         render={
           <Button
@@ -215,7 +218,7 @@ export function LayoutList({
     label: entry.label,
     trailing: (
       <span className={css.rowActions}>
-        <ScopePicker entry={entry} disabled={controlsDisabled} />
+        <ScopePicker entry={entry} disabled={controlsDisabled} phone={phone} />
         <Switch
           checked
           disabled={controlsDisabled || entry.lockedOn}
@@ -247,7 +250,7 @@ export function LayoutList({
             <div className={css.setActions}>
               <Button
                 variant="ghost"
-                size="sm"
+                size={phone ? "touch" : "sm"}
                 disabled={controlsDisabled}
                 onClick={() => {
                   setPreviewSetId(null);
@@ -257,7 +260,7 @@ export function LayoutList({
               </Button>
               <Button
                 variant="primary"
-                size="sm"
+                size={phone ? "touch" : "sm"}
                 disabled={controlsDisabled}
                 onClick={() => {
                   onApplySet?.(previewSet.id);
@@ -472,7 +475,7 @@ export function LayoutList({
   const defaultTrigger = (
     <Button
       ref={buttonRef}
-      variant="ghost"
+      variant="secondary"
       size="page-action"
       leadingIcon={LayoutGrid}
       aria-label={heading}
@@ -489,7 +492,7 @@ export function LayoutList({
         setOpen(next);
       }}
     >
-      {!isControlled && (
+      {(!isControlled || trigger !== undefined) && (
         <PopoverTrigger
           render={trigger ? (trigger as React.ReactElement) : defaultTrigger}
         />
@@ -518,7 +521,17 @@ export function LayoutList({
                 : heading}
             </span>
           </PopoverTitle>
-          <PopoverClose disabled={saving} />
+          <PopoverClose
+            disabled={saving}
+            render={
+              <IconButton
+                size="sm"
+                icon={X}
+                disabled={saving}
+                label={t("ui.widgetPatterns.widgetGrid.done")}
+              />
+            }
+          />
         </div>
         {error && <div className={css.error}>{error}</div>}
         <div className={css.scroll}>{body}</div>

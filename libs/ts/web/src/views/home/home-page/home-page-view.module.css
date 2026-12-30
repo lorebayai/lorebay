@@ -62,8 +62,9 @@
 }
 
 .phoneMore {
-  margin: 0;
+  margin: var(--space-sm) 0 0;
   font: var(--type-body-md);
+  text-align: center;
 }
 
 .failedAgents {
@@ -72,9 +73,15 @@
 
 .slot {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-inline-size: 0;
   block-size: 100%;
+}
+
+.slot > * {
+  flex: 1 1 auto;
+  min-inline-size: 0;
 }
 
 .headArrow {

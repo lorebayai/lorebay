@@ -1,5 +1,5 @@
 .popover[data-presentation="popover"] {
-  --content-width: 320px;
+  --content-width: 348px;
 
   display: flex;
   flex-direction: column;
@@ -73,11 +73,14 @@
 
 .scopeButton {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--space-3xs);
-  max-inline-size: 7.5rem;
+  max-inline-size: 8.5rem;
+  padding-inline: var(--space-2xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
+  white-space: nowrap;
 }
 
 .scopeText {
@@ -101,8 +104,10 @@
   display: grid;
   gap: var(--space-2xs);
   padding: var(--space-xs);
-  border-radius: var(--radius-md);
-  border: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.setCard + .setCard {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .setHead {

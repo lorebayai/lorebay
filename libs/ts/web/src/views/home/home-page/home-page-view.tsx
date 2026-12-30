@@ -394,6 +394,7 @@ function arrangement(
   phone: boolean,
   items: readonly LayoutItem[],
   render: (item: LayoutItem) => ReactNode,
+  afterWaiting?: ReactNode,
 ) {
   return (
     <CardGrid count={items.length} phone={phone}>
@@ -405,6 +406,9 @@ function arrangement(
             style={{ "--reading-order": index + 1 } as CSSProperties}
           >
             {render(item)}
+            {afterWaiting && index === 0 && item.kind === "waiting"
+              ? afterWaiting
+              : null}
           </div>
         </CardGridItem>
       ))}
@@ -465,7 +469,7 @@ function EditLayoutButton({
   return (
     <Button
       className={css.editLayout}
-      variant="ghost"
+      variant="secondary"
       leadingIcon={LayoutGrid}
       data-home-edit-start=""
       onClick={() => {
@@ -2316,6 +2320,192 @@ function HomePageContent({
                   canEdit &&
                   !activeEdit &&
                   onStartEdit && <EditLayoutButton onStartEdit={onStartEdit} />}
+                {!phone &&
+                  editing &&
+                  (() => {
+                    const draftItems = editing.layout.items;
+                    const currentTitles = (kind: string) =>
+                      spaceWidgets?.[kind]?.title ??
+                      (widgetKind(kind) ? widgetCatalog[kind].title : kind);
+                    const kindCounts = new Map<string, number>();
+                    for (const item of draftItems)
+                      kindCounts.set(
+                        item.kind,
+                        (kindCounts.get(item.kind) ?? 0) + 1,
+                      );
+                    const onEntries: LayoutListEntry[] = draftItems
+                      .filter(
+                        (item) =>
+                          !widgetKind(item.kind) ||
+                          widgetAllowed(item.kind, item),
+                      )
+                      .map((item) => {
+                        const baseTitle = currentTitles(item.kind);
+                        const scopeIds =
+                          item.scope ?? (item.space ? [item.space] : []);
+                        const duplicate = (kindCounts.get(item.kind) ?? 0) > 1;
+                        const label =
+                          duplicate && scopeIds.length === 1
+                            ? `${baseTitle} (${spaceName(scopeIds[0])})`
+                            : baseTitle;
+                        const canScope =
+                          widgetKind(item.kind) &&
+                          !leftItems?.has(item.id) &&
+                          !item.subjectSpaceId &&
+                          takesSpaces(item.kind) &&
+                          spaces.length > 0;
+                        return {
+                          id: item.id,
+                          kind: item.kind,
+                          label,
+                          on: true,
+                          lockedOn: item.kind === "waiting" && hadWaiting,
+                          spaces: canScope
+                            ? spaces.map(({ id, name }) => ({ id, name }))
+                            : undefined,
+                          selectedSpaceIds: scopeIds,
+                          onScopeChange: canScope
+                            ? (id, nextSpaces) => {
+                                changeDraft(
+                                  draftItems.map((other) =>
+                                    other.id === id
+                                      ? {
+                                          ...other,
+                                          scope: nextSpaces.length
+                                            ? [...nextSpaces]
+                                            : undefined,
+                                          space: nextSpaces[0],
+                                        }
+                                      : other,
+                                  ),
+                                );
+                              }
+                            : undefined,
+                        };
+                      });
+                    const onKinds = new Set(draftItems.map(({ kind }) => kind));
+                    const offEntries: LayoutListEntry[] = galleryOptions
+                      .filter(({ kind }) => !onKinds.has(kind))
+                      .map(({ kind, title }) => ({
+                        id: `off:${kind}`,
+                        kind,
+                        label: title,
+                        on: false,
+                      }));
+                    const setItems = templates(t).map((entry) => {
+                      const allowed = entry.items.filter(
+                        ({ kind }) => !widgetKind(kind) || widgetAllowed(kind),
+                      );
+                      return {
+                        id: entry.id,
+                        name: entry.name,
+                        description: entry.job,
+                        active: entry.id === editing.layout.id,
+                        changes: templateChanges(
+                          draftItems.map((item) => ({
+                            key: item.id,
+                            id: item.kind,
+                            size: item.size,
+                            scope: item.scope,
+                          })),
+                          {
+                            id: entry.id,
+                            name: entry.name,
+                            items: allowed.map((item) => ({
+                              id: item.kind,
+                              size: item.size,
+                              scope: item.scope,
+                            })),
+                          },
+                        ),
+                      };
+                    });
+                    const atLimit =
+                      (editing.itemCount ?? draftItems.length) >=
+                      homeWidgetLimit;
+                    return (
+                      <LayoutList
+                        open
+                        phone={false}
+                        disabled={offline}
+                        mode="manual"
+                        trigger={
+                          <Button
+                            className={css.editLayout}
+                            variant="secondary"
+                            leadingIcon={LayoutGrid}
+                          >
+                            {t("web.home.view.editLayout")}
+                          </Button>
+                        }
+                        entries={[...onEntries, ...offEntries]}
+                        error={
+                          (editing.layoutChanged || actionError) && (
+                            <Notice tone="danger" role="alert">
+                              {editing.layoutChanged
+                                ? t("web.home.edit.layoutChanged")
+                                : actionError}
+                            </Notice>
+                          )
+                        }
+                        limitReached={
+                          atLimit
+                            ? t("web.home.edit.limitNotice", {
+                                limit: homeWidgetLimit,
+                              })
+                            : undefined
+                        }
+                        onOpenChange={(next) => {
+                          if (!next) cancelEdit();
+                        }}
+                        onToggle={(id, on) => {
+                          if (on) {
+                            const kind = id.replace(/^off:/u, "");
+                            editing.onAdd(kind);
+                          } else {
+                            changeDraft(
+                              draftItems.filter((item) => item.id !== id),
+                            );
+                          }
+                        }}
+                        onReorder={(onIds) => {
+                          const byId = new Map(
+                            draftItems.map((item) => [item.id, item]),
+                          );
+                          const next = onIds.flatMap((id) => {
+                            const found = byId.get(id);
+                            return found ? [found] : [];
+                          });
+                          const untouched = draftItems.filter(
+                            (item) => !onIds.includes(item.id),
+                          );
+                          changeDraft([...next, ...untouched]);
+                        }}
+                        beforeSets={
+                          <>
+                            {editing.onPinOrderChange &&
+                              isReleased("pins", navigation.released) && (
+                                <EditablePins
+                                  pins={pinsInOrder(
+                                    pinRecords,
+                                    editing.layout.pinIds ?? pinIds,
+                                  )}
+                                  onReorder={changePinOrder}
+                                />
+                              )}
+                            {homeUpkeep}
+                          </>
+                        }
+                        sets={setItems}
+                        onApplySet={(id) => {
+                          onTemplateChange?.(id, actionScope());
+                        }}
+                        onReset={resetEdit}
+                        onCancel={cancelEdit}
+                        onSave={saveEdit}
+                      />
+                    );
+                  })()}
               </header>
             )}
 
@@ -2463,24 +2653,6 @@ function HomePageContent({
               </div>
             ) : (
               <>
-                {!activeEdit && phone && open.length > 1 && inboxHref && (
-                  <p className={css.phoneMore}>
-                    <Link
-                      href={inboxHref}
-                      onClick={(event) => {
-                        followRouteLink(
-                          event,
-                          inboxHref,
-                          navigation.onNavigate,
-                        );
-                      }}
-                    >
-                      {t("web.home.sentence.phoneMoreInInbox", {
-                        count: open.length - 1,
-                      })}
-                    </Link>
-                  </p>
-                )}
                 {roster.some((agent) => agent.state === "Failed") &&
                   (phone ||
                     !renderItems.some(({ kind }) => kind === "agents")) && (
@@ -2518,8 +2690,27 @@ function HomePageContent({
                         item.id === connectSlot
                           ? emptyCard
                           : renderWidget(item),
+                      phone && open.length > 1 && inboxHref ? (
+                        <p className={css.phoneMore}>
+                          <Link
+                            href={inboxHref}
+                            onClick={(event) => {
+                              followRouteLink(
+                                event,
+                                inboxHref,
+                                navigation.onNavigate,
+                              );
+                            }}
+                          >
+                            {t("web.home.sentence.phoneMoreInInbox", {
+                              count: open.length - 1,
+                            })}
+                          </Link>
+                        </p>
+                      ) : undefined,
                     )}
-                {editing &&
+                {phone &&
+                  editing &&
                   (() => {
                     const draftItems = editing.layout.items;
                     const currentTitles = (kind: string) =>
