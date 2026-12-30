@@ -1026,7 +1026,9 @@ pub async fn not_me_request(
         ))
         .await;
     }
-    dispatch_not_me(write, caller, target, (&observed, &relay, step, input)).await
+    dispatch_not_me(write, caller, target, (&observed, &relay, step, input))
+        .boxed()
+        .await
 }
 
 async fn dispatch_not_me(
