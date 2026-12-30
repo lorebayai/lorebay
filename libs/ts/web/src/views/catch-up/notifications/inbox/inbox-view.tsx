@@ -525,6 +525,20 @@ function InboxContent(projection: InboxViewProps) {
     setWritten((prior) => without(prior, keys));
     setWrittenTitles((prior) => without(prior, keys));
   };
+  const [lastClosed, setLastClosed] = useState(projection.closed);
+  const previousClosedId = useRef(projection.closed?.id);
+  if (lastClosed?.id !== projection.closed?.id) {
+    setLastClosed(projection.closed);
+    if (lastClosed) {
+      setWritten((prior) => without(prior, [lastClosed.id]));
+      setWrittenTitles((prior) => without(prior, [lastClosed.id]));
+    }
+  }
+  useEffect(() => {
+    const before = previousClosedId.current;
+    previousClosedId.current = projection.closed?.id;
+    if (before && before !== projection.closed?.id) forgetDraft(before);
+  }, [projection.closed?.id, forgetDraft]);
   const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
   const [phoneMoreEl, setPhoneMoreEl] = useState<HTMLElement | null>(null);
   const queueList = useRef<HTMLDivElement>(null);
@@ -588,7 +602,9 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
-  const holdDraft = Object.values(written).some(({ text }) => text !== "");
+  const holdDraft = Object.values(written).some(
+    ({ text, requestId }) => text !== "" && requestId !== projection.closed?.id,
+  );
   useDraftMoveHold(holdDraft);
   useEffect(() => {
     if (!holdDraft) return;
@@ -843,6 +859,13 @@ function InboxContent(projection: InboxViewProps) {
         : resolvedRows
       ).find(({ id }) => id === selectedId) ??
       (tab === "waiting" &&
+      view.resolvedFilter === "relayed" &&
+      (open ||
+        view.selected?.section === "queue" ||
+        view.closed?.id === selectedId)
+        ? resolved.find(({ id }) => id === selectedId)
+        : undefined) ??
+      (tab === "waiting" &&
       focused &&
       (focused.request || view.resolvedFilter === "relayed") &&
       !isOpenRequest(focused)
@@ -1043,11 +1066,18 @@ function InboxContent(projection: InboxViewProps) {
     };
   }, [vanished]);
 
+  function endClosed(keepId?: string) {
+    if (!view.closed || view.closed.id === keepId) return;
+    dropWritten(view.closed.id);
+    forgetDraft(view.closed.id);
+  }
+
   function pick(
     id: string,
     section: InboxSelection["section"],
     keyboard: boolean,
   ) {
+    endClosed(id);
     view.onSelect({ id, section });
     setOpen(true);
     if (keyboard) {
@@ -1357,6 +1387,7 @@ function InboxContent(projection: InboxViewProps) {
     const newIndex = listStep(index, key, rowNavigation.length);
     target ??= rowNavigation[newIndex];
     if (!target) return false;
+    endClosed(target.id);
     setCues(new Set());
     view.onSelect(target);
     focusRow(target.id);
@@ -1374,6 +1405,10 @@ function InboxContent(projection: InboxViewProps) {
   }, [registerInboxKey, view.frame]);
 
   function closePane(id: string) {
+    if (view.closed?.id === id) {
+      endClosed();
+      view.onCloseClosed?.(id);
+    }
     setOpen(false);
     focusRow(id);
   }
@@ -1382,7 +1417,11 @@ function InboxContent(projection: InboxViewProps) {
     if (phone && open) {
       if (currentId) closePane(currentId);
       else setOpen(false);
-      return holdDraft;
+      return view.closed?.id === currentId
+        ? Object.values(written).some(
+            (entry) => entry.text !== "" && entry.requestId !== currentId,
+          )
+        : holdDraft;
     }
     setDiscardOpen(true);
     return true;
@@ -1506,6 +1545,18 @@ function InboxContent(projection: InboxViewProps) {
         paneRequest && sentHere(paneRequest.id) && !heldPicks[paneRequest.id],
       )}
       onWrite={(id, text) => {
+        if (
+          text &&
+          !written[id] &&
+          (projection.selected?.id === id ||
+            (!projection.selected && current?.id === id))
+        )
+          projection.onSelect(
+            projection.selected ?? {
+              id,
+              section: tab === "all" ? "all" : "queue",
+            },
+          );
         setWritten((prior) => ({
           ...prior,
           [id]: { requestId: id, selectedId: null, text },
@@ -1646,17 +1697,23 @@ function InboxContent(projection: InboxViewProps) {
     phonePane && currentId && view.recordDialog?.id === currentId
       ? view.recordDialog.content
       : undefined;
+  const closedPane =
+    view.closed && view.closed.id === currentId ? view.closed : undefined;
   const pane = currentId && (
     <InboxPane
       phone={phone}
       open={phonePane}
       detail={detail}
-      positionLabel={positionLabel}
-      moreActions={phone ? <span ref={setPhoneMoreEl} /> : undefined}
-      status={view.destinationStatus}
-      initialFocus={paneFocus}
+      positionLabel={
+        closedPane?.reason === "no-access" ? undefined : positionLabel
+      }
+      moreActions={
+        phone && !closedPane ? <span ref={setPhoneMoreEl} /> : undefined
+      }
+      status={closedPane ? undefined : view.destinationStatus}
+      initialFocus={closedPane ? undefined : paneFocus}
       title={
-        tab === "all" || !queueRecord
+        closedPane?.reason === "no-access" || tab === "all" || !queueRecord
           ? t("web.catchUp.inbox.activityDetails")
           : picked
             ? t("web.catchUp.inbox.resolvedKind", {
@@ -1697,6 +1754,7 @@ function InboxContent(projection: InboxViewProps) {
       allRows.flatMap(({ request }) => (request ? [request] : [])),
     ),
   ]);
+  const authorizedIds = new Set(inboxRequests(view).map(({ id }) => id));
   // An activity's record shows no words, so only the request's own record takes them off this list.
   const paneRequestId = paneRecordId && paneRequest?.id;
   const leftList = Object.entries(written).flatMap(
@@ -1708,7 +1766,16 @@ function InboxContent(projection: InboxViewProps) {
       !(proposalId
         ? sent && sendOpen(requestId, proposalId)
         : busy.has(`decision:${requestId}`))
-        ? [{ id: key, text, title: writtenTitles[key] }]
+        ? [
+            {
+              id: key,
+              text,
+              title:
+                authorizedIds.has(requestId) && view.closed?.id !== requestId
+                  ? writtenTitles[key]
+                  : undefined,
+            },
+          ]
         : [],
   );
   const receiptShown =
@@ -1948,6 +2015,7 @@ function InboxContent(projection: InboxViewProps) {
           }
           onChange={(value) => {
             if (value !== "waiting" && value !== "all") return;
+            endClosed();
             setOpen(false);
             view.onTabChange(value);
           }}

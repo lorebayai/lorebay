@@ -26,6 +26,7 @@ use crate::{
 mod changes;
 mod cursor;
 mod records;
+pub(super) use self::text::ordinal;
 mod text;
 
 pub use text::{

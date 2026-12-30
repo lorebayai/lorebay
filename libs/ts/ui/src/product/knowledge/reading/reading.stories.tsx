@@ -41,6 +41,7 @@ const body =
 
 const args: ReadingProps = {
   id: "crew-plan-limits",
+  hue: "contracts",
   summary: entry.title,
   body,
   byline: {
@@ -58,7 +59,6 @@ const args: ReadingProps = {
   },
   outgoing: [{ name: reference.title, entryId: "vendor-list" }],
   backlinks: [],
-  next: { name: reference.title, entryId: "vendor-list" },
   onEntry: () => undefined,
   onAddress: () => false,
 };
@@ -124,6 +124,15 @@ export const WaitingRule: Story = {
   args: { ...args, rule: true, changeWaiting: true },
 };
 
+export const WaitingReview: Story = {
+  ...Reference,
+  args: {
+    ...args,
+    changeWaiting: true,
+    changeLink: { label: "Review", href: "#change" },
+  },
+};
+
 export const BrokenLinks: Story = {
   ...Reference,
   args: {
@@ -133,7 +142,7 @@ export const BrokenLinks: Story = {
       { name: "Old press kit" },
       { name: "Fall event page" },
     ],
-    fix: { text: "2 links broken", action: "Fix links" },
+    fix: { text: "2 links broken", action: "Edit the links" },
   },
 };
 
@@ -159,7 +168,7 @@ export const ReviewDatePassed: Story = {
   ...Reference,
   args: {
     ...args,
-    fix: { text: "Review date passed · Nov 1", action: "Mark up to date" },
+    fix: { text: "Review date passed · Nov 1", action: "Still right" },
   },
 };
 
