@@ -119,6 +119,7 @@ export function DisplayMenu({
   const showViews = Boolean(views && views.options.length >= 2);
   const showAlsoShow = Boolean(alsoShow && alsoShow.options.length > 0);
   const showFacts = Boolean(facts && facts.length > 0);
+  const sortSectionId = "display-sort";
   const sections = [
     ...filters.map((filter) => ({
       ...filter,
@@ -140,7 +141,7 @@ export function DisplayMenu({
       ? [
           {
             ...sorts,
-            id: "display-sort",
+            id: sortSectionId,
             label: t("ui.patterns.displayMenu.sort"),
           },
         ]
@@ -236,13 +237,13 @@ export function DisplayMenu({
                       </span>
                       <Icon
                         icon={
-                          expanded === section.id || section.id === "sort"
+                          expanded === section.id || section.id === sortSectionId
                             ? ChevronDown
                             : ChevronRight
                         }
                         className={cx(
                           styles.chevron,
-                          section.id !== "sort" &&
+                          section.id !== sortSectionId &&
                             expanded !== section.id &&
                             styles.chevronForward,
                         )}
