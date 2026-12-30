@@ -141,7 +141,7 @@ async fn apply_take_back(
     }
     let next = match mode {
         ChangeUndo::Dropped => {
-            super::finish::reopen_locked(write, caller, (&space, locked.goal.clone()))
+            super::finish::reopen_locked(write, caller, (&space, locked.locked_goal()))
                 .await?
                 .terms
                 .version
@@ -166,7 +166,7 @@ async fn restore_terms(
     let saved = save_version(
         write,
         (caller, space),
-        locked.goal.clone(),
+        locked.locked_goal(),
         restored,
         WriteOperation::NotMeRequest,
     )

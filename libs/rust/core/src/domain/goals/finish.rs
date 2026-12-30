@@ -42,6 +42,18 @@ pub(super) enum PreviewCase {
     Separate,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct LockedGoal {
+    pub(super) goal: space_goal::Model,
+    pub(super) goals: BTreeSet<Uuid>,
+}
+
+impl LockedGoal {
+    pub(super) fn goal_ids(&self) -> Vec<Uuid> {
+        self.goals.iter().copied().collect()
+    }
+}
+
 /// How an active goal ends.
 #[derive(Clone, Debug)]
 pub(super) enum Ending {
@@ -85,9 +97,10 @@ pub async fn drop_goal(
     goal: &str,
     mut input: GoalDrop,
 ) -> Result<GoalWrite, GoalError> {
-    let (authorized, row) =
+    let (authorized, locked) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::DropGoal).await?;
-    require_state(write, &row).await?;
+    let row = &locked.goal;
+    require_state(write, row).await?;
     super::input::clean_line(
         &mut input.reason,
         "reason",
@@ -97,7 +110,7 @@ pub async fn drop_goal(
     if !input.confirm {
         super::change_proposal::lock_tasks_and_requests(
             write,
-            row.id,
+            &locked,
             super::change_proposal::TaskScope::None,
             None,
         )
@@ -105,13 +118,13 @@ pub async fn drop_goal(
         let pursuer = pursuer_name(write, caller, row.id).await?;
         let open = preview_open_with_descendants(write.transaction(), row.id).await?;
         return Err(GoalError::DropPreview {
-            goal: goal_key(&row),
-            preview: ending_preview_lines(&row, pursuer.as_ref(), &open, PreviewCase::Separate),
+            goal: goal_key(row),
+            preview: ending_preview_lines(row, pursuer.as_ref(), &open, PreviewCase::Separate),
         });
     }
-    let open = lock_open_with_descendants(write, row.id, &[]).await?;
+    let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
     let ending = Ending::Dropped(input.reason);
-    let updated = end_goal(write, caller, &row, (ending, open)).await?;
+    let updated = end_goal(write, caller, row, (ending, open)).await?;
     let actor = (caller, &authorized);
     confirmation::sync(write, actor, &updated, Touched::Nothing).await?;
     render(
@@ -332,6 +345,7 @@ pub(super) async fn lock_open_with_descendants(
     write: &Write<'_>,
     goal_id: Uuid,
     also: &[Uuid],
+    locked_goals: &BTreeSet<Uuid>,
 ) -> Result<Vec<space_task::Model>, GoalError> {
     let tx = write.transaction();
     let repo = TaskRepository::builder().connection(tx).build();
@@ -349,9 +363,15 @@ pub(super) async fn lock_open_with_descendants(
     ids.dedup();
     let scope: BTreeSet<_> = ids.iter().copied().collect();
     ids.extend_from_slice(also);
-    let open: Vec<_> = repo
-        .lock_no_key_update(&ids)
-        .await?
+    let locked = repo.lock_no_key_update(&ids).await?;
+    if locked
+        .iter()
+        .any(|task| task.goal_id.is_some_and(|id| !locked_goals.contains(&id)))
+    {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    let open: Vec<_> = locked
         .into_iter()
         .filter(|task| {
             scope.contains(&task.id)
@@ -492,24 +512,25 @@ pub async fn reopen_goal(
     space: &str,
     goal: &str,
 ) -> Result<GoalWrite, GoalError> {
-    let (authorized, row) =
+    let (authorized, locked) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::ReopenGoal).await?;
-    require_state(write, &row).await?;
-    reopen_locked(write, caller, (&authorized, row)).await
+    require_state(write, &locked.goal).await?;
+    reopen_locked(write, caller, (&authorized, locked)).await
 }
 
 pub(super) async fn reopen_locked(
     write: &mut Write<'_>,
     caller: &Caller,
-    (authorized, row): (&AuthorizedSpace, space_goal::Model),
+    (authorized, locked): (&AuthorizedSpace, LockedGoal),
 ) -> Result<GoalWrite, GoalError> {
     super::change_proposal::lock_tasks_and_requests(
         write,
-        row.id,
+        &locked,
         super::change_proposal::TaskScope::Open,
         None,
     )
     .await?;
+    let row = locked.goal;
     let mut draft = draft(write, &row).await?;
     next_version(write, caller, &row, &mut draft).await?;
     let now = health::now(write)?;
@@ -539,21 +560,8 @@ pub(super) async fn reopen_locked(
         .build()
         .update(active)
         .await?;
-    notify_reopened(write, caller, &updated, now).await?;
     super::change_proposal::stale_changes(write, caller, &updated, None).await?;
-    write.record_kind_metadata(
-        write.current_operation().ok_or(GoalError::NotFound)?,
-        crate::GOAL_REOPENED,
-        &caller.tenant_id,
-        (
-            vec![object_refs("goal", row.id, Some(row.space_id))],
-            [
-                ("version".into(), json!(updated.terms_version)),
-                ("recipients".into(), json!([row.owner_person_id])),
-            ]
-            .into(),
-        ),
-    );
+    notify_reopened(write, caller, &updated, now).await?;
     render(
         (write.transaction(), write.state(), caller),
         updated,
@@ -569,6 +577,19 @@ async fn notify_reopened(
     updated: &space_goal::Model,
     now: DateTime<Utc>,
 ) -> Result<(), GoalError> {
+    write.record_kind_metadata(
+        write.current_operation().ok_or(GoalError::NotFound)?,
+        crate::GOAL_REOPENED,
+        &caller.tenant_id,
+        (
+            vec![object_refs("goal", updated.id, Some(updated.space_id))],
+            [
+                ("version".into(), json!(updated.terms_version)),
+                ("recipients".into(), json!([updated.owner_person_id])),
+            ]
+            .into(),
+        ),
+    );
     let latest = latest_row(write, updated.id).await?;
     if let Some(pursuit) = latest.as_ref() {
         let version = Some(updated.terms_version);
@@ -591,17 +612,26 @@ pub(super) async fn lock_ending_goal(
     write: &Write<'_>,
     space: Uuid,
     reference: &str,
-) -> Result<space_goal::Model, GoalError> {
-    let tx = write.transaction();
-    let repo = GoalRepository::builder().connection(tx).build();
-    let observed = repo
-        .by_space_and_number(space, reference)
-        .await?
-        .ok_or(GoalError::NotFound)?;
+) -> Result<LockedGoal, GoalError> {
+    lock_goal_scope(write, space, reference, true).await
+}
+
+pub(super) async fn lock_goal_with_gate_tasks(
+    write: &Write<'_>,
+    space: Uuid,
+    reference: &str,
+) -> Result<LockedGoal, GoalError> {
+    lock_goal_scope(write, space, reference, false).await
+}
+
+async fn descendant_tasks(
+    tx: &DatabaseTransaction,
+    goal_id: Uuid,
+) -> Result<Vec<space_task::Model>, GoalError> {
     let direct = TaskRepository::builder()
         .connection(tx)
         .build()
-        .open_under_goal(observed.id)
+        .open_under_goal(goal_id)
         .await?;
     let roots: Vec<_> = direct
         .iter()
@@ -609,14 +639,45 @@ pub(super) async fn lock_ending_goal(
         .map(|t| t.id)
         .collect();
     let descendants = open_descendant_ids(tx, &roots).await?;
-    let descendants = TaskRepository::builder()
+    Ok(TaskRepository::builder()
         .connection(tx)
         .build()
         .by_ids(&descendants)
+        .await?)
+}
+
+async fn lock_goal_scope(
+    write: &Write<'_>,
+    space: Uuid,
+    reference: &str,
+    with_descendants: bool,
+) -> Result<LockedGoal, GoalError> {
+    let tx = write.transaction();
+    let repo = GoalRepository::builder().connection(tx).build();
+    let observed = repo
+        .by_space_and_number(space, reference)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let extra = if with_descendants {
+        descendant_tasks(tx, observed.id).await?
+    } else {
+        Vec::new()
+    };
+    let gates = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .gate_approvals_to_stale(observed.id)
+        .await?;
+    let also_before: BTreeSet<Uuid> = gates.iter().filter_map(|row| row.from_task_id).collect();
+    let gate_tasks = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&also_before.iter().copied().collect::<Vec<_>>())
         .await?;
     let ids = unique_uuids(
         &once(observed.id)
-            .chain(descendants.iter().filter_map(|t| t.goal_id))
+            .chain(extra.iter().filter_map(|t| t.goal_id))
+            .chain(gate_tasks.iter().filter_map(|t| t.goal_id))
             .collect::<Vec<_>>(),
     );
     let goals = repo.lock_by_ids(&ids).await?;
@@ -624,20 +685,23 @@ pub(super) async fn lock_ending_goal(
         .into_iter()
         .find(|g| g.id == observed.id)
         .ok_or(GoalError::NotFound)?;
-    // Lock gate-approval source tasks in the same ascending-ID pass so a follow-up request lock adds no earlier task lock.
+    let locked_goals: BTreeSet<Uuid> = ids.into_iter().collect();
+    // Re-read pending gate approvals under `goal.id` lock so no new gate ask misses its goal lock; lock source tasks with open tasks in one ID-ordered pass.
     let gates = PersonRequestRepository::builder()
         .connection(tx)
         .build()
         .gate_approvals_to_stale(goal.id)
         .await?;
     let also: Vec<_> = gates.iter().filter_map(|row| row.from_task_id).collect();
-    let tasks = lock_open_with_descendants(write, goal.id, &also).await?;
-    if tasks
-        .iter()
-        .any(|t| t.goal_id.is_some_and(|id| !ids.contains(&id)))
-    {
+    if also.iter().any(|id| !also_before.contains(id)) {
         write.mark_stale_plan();
         return Err(SpaceAccessError::StalePlan.into());
     }
-    Ok(goal)
+    if with_descendants {
+        lock_open_with_descendants(write, goal.id, &also, &locked_goals).await?;
+    }
+    Ok(LockedGoal {
+        goal,
+        goals: locked_goals,
+    })
 }

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use serde_json::Value;
@@ -17,7 +19,7 @@ use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::task_leases;
 use crate::entity::{space_goal, space_person_request};
 use crate::repository::{
-    GoalRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository,
+    GoalRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository, TaskRepository,
 };
 use crate::{AskApproval, Caller, PersonRequestError, StoredReason, Write, messages};
 use crate::{LibraryState, PersonRequestStatus, RequestRead, ServerWordsInput};
@@ -142,6 +144,10 @@ pub(super) async fn stale_gate_approvals(
         .map(|row| row.id)
         .collect::<Vec<_>>();
     let mut rows = repo.locked_ids(&ids).await?;
+    let before: HashMap<Uuid, String> = rows
+        .iter()
+        .map(|row| (row.id, row.status.clone()))
+        .collect();
     settle_held_voids(write, &mut rows, |_, _| HoldAction::Keep)
         .await
         .map_err(anyhow::Error::from)?;
@@ -151,6 +157,14 @@ pub(super) async fn stale_gate_approvals(
         .at_version(goal.id, goal.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
+    let mut reconciled = Vec::new();
+    for row in &rows {
+        if before.get(&row.id) != Some(&row.status)
+            && let Some(task_id) = row.from_task_id
+        {
+            reconciled.push(task_id);
+        }
+    }
     for mut row in rows.into_iter().filter(|row| row.status == "pending") {
         if let Some(reason) = changed_gate_reason(&terms.gates, &row)? {
             row.waits_on = None;
@@ -159,9 +173,34 @@ pub(super) async fn stale_gate_approvals(
             StoredReason::set_request(&reason, &mut row);
             confirmation::stale(write, caller, row.clone(), reason).await?;
             task_leases::reconcile_request(write, &row).await?;
+            if let Some(task_id) = row.from_task_id {
+                reconciled.push(task_id);
+            }
             queue_answer_arrival(write, &row, (health::now(write)?, None));
         }
     }
+    refresh_reconciled_goals(write, goal.id, &reconciled).await
+}
+
+async fn refresh_reconciled_goals(
+    write: &mut Write<'_>,
+    goal_id: Uuid,
+    reconciled: &[Uuid],
+) -> Result<(), GoalError> {
+    if reconciled.is_empty() {
+        return Ok(());
+    }
+    let tasks = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(reconciled)
+        .await?;
+    let other_goals: Vec<_> = tasks
+        .into_iter()
+        .filter_map(|task| task.goal_id)
+        .filter(|id| *id != goal_id)
+        .collect();
+    super::pursuit::refresh_goals(write, &other_goals).await?;
     Ok(())
 }
 

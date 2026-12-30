@@ -5,12 +5,13 @@ use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
 
 use super::change::{Draft, draft, goal_key};
+use super::finish::LockedGoal;
 use super::propose_change::ProposedGoalChange;
 use super::{GoalError, confirmation};
 use crate::domain::person_request_events::request_event_metadata;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::{HoldAction, queue_answer_arrival, settle_held_voids};
-use crate::domain::space_access::AuthorizedSpace;
+use crate::domain::space_access::{AuthorizedSpace, SpaceAccessError};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_goal_proposal_version, space_person_request, space_task};
 use crate::operation::object_refs;
@@ -209,10 +210,11 @@ pub(super) async fn detail(
 
 pub(super) async fn lock_tasks_and_requests(
     write: &Write<'_>,
-    goal: uuid::Uuid,
+    locked: &LockedGoal,
     scope: TaskScope,
     extra: Option<uuid::Uuid>,
 ) -> Result<Vec<space_task::Model>, GoalError> {
+    let goal = locked.goal.id;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -221,7 +223,7 @@ pub(super) async fn lock_tasks_and_requests(
         .iter()
         .filter_map(|row| row.from_task_id)
         .collect::<Vec<_>>();
-    let tasks = lock_tasks(write, goal, scope, &also).await?;
+    let tasks = lock_tasks(write, locked, scope, &also).await?;
     let mut ids = repo
         .goal_changes_to_stale(goal)
         .await?
@@ -242,12 +244,13 @@ pub(super) async fn lock_tasks_and_requests(
 
 async fn lock_tasks(
     write: &Write<'_>,
-    goal: uuid::Uuid,
+    locked: &LockedGoal,
     scope: TaskScope,
     also: &[uuid::Uuid],
 ) -> Result<Vec<space_task::Model>, GoalError> {
+    let goal = locked.goal.id;
     if matches!(scope, TaskScope::WithDescendants) {
-        return super::finish::lock_open_with_descendants(write, goal, also).await;
+        return super::finish::lock_open_with_descendants(write, goal, also, &locked.goals).await;
     }
     let repo = TaskRepository::builder()
         .connection(write.transaction())
@@ -262,9 +265,17 @@ async fn lock_tasks(
         .map(|task| task.id)
         .chain(also.iter().copied())
         .collect::<BTreeSet<_>>();
-    Ok(repo
+    let tasks = repo
         .lock_no_key_update(&ids.into_iter().collect::<Vec<_>>())
-        .await?
+        .await?;
+    if tasks
+        .iter()
+        .any(|task| task.goal_id.is_some_and(|id| !locked.goals.contains(&id)))
+    {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok(tasks
         .into_iter()
         .filter(|task| {
             matches!(scope, TaskScope::Open)

@@ -1,13 +1,19 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use lorebay_core::{
-    AskApproval, AskedRequest, GoalGateChanges, GoalGateEdit, PersonRequest, PersonRequestError,
-    PersonRequestStatus, RequestApproval, RequestWords, approve_request, ask_approval,
-    change_goal_gates, read_person_request,
+    AskApproval, AskedRequest, GoalGateChanges, GoalGateEdit, GoalHealthValue, LibraryState,
+    PersonRequest, PersonRequestError, PersonRequestStatus, RequestApproval, RequestWords,
+    SpendInput, TaskChanges, TaskGoalChange, TaskSettings, add_spend_report, approve_request,
+    ask_approval, change_goal_gates, change_task, read_person_request,
 };
+use lorebay_types::Clock;
 
 use super::*;
 use crate::catch_up::shared_channel_state;
-use crate::helpers::{browser, change_space_member_role};
+use crate::helpers::{Gates, browser, change_space_member_role, target};
 use crate::request_reads::RequestReadExt;
+use crate::task_claims::StepClock;
 
 async fn setup(f: &Fixture) -> Caller {
     f.space().await;
@@ -241,4 +247,182 @@ async fn change_goal_gates_keeps_approval_when_only_wording_attribution_changes(
         f.state.run_write(async |write| change_goal_gates(write, &f.person, SPACE, "G-1", changes).await).await.unwrap();
         assert_eq!(read(f, asked.request.details.key.as_deref().unwrap()).await.details.status, PersonRequestStatus::Pending);
     }).await;
+}
+
+fn budget_state(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
+    let clock = super::health::clock();
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(TaskSettings {
+            claim_lease: Duration::from_secs(3 * 86_400),
+            lapse: Duration::from_secs(4 * 86_400),
+            ..Default::default()
+        }),
+        ..Gates::default()
+    });
+    (state, clock)
+}
+
+async fn setup_budget_goal(f: &Fixture, state: &LibraryState, with_gate: bool) -> String {
+    let mut goal = input();
+    goal.due = "2026-12-31".into();
+    goal.cadence = Some("daily".into());
+    goal.budget = Some(NewGoalBudget {
+        amount: 400.0,
+        unit: "USD".into(),
+        words: None,
+    });
+    if with_gate {
+        goal.gates = vec![NewGoalGate {
+            wording: "Send the print order".into(),
+            person: f.person.person_id.clone(),
+        }];
+    }
+    let created = state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    super::pursuit::pursue(state, &f.agent, &created.key)
+        .await
+        .unwrap();
+    created.key
+}
+
+async fn spend_on(
+    state: &LibraryState,
+    clock: &StepClock,
+    agent: &Caller,
+    goal_key: &str,
+    amount: f64,
+) {
+    let now: chrono::DateTime<chrono::Utc> = clock.now().into();
+    let input = SpendInput::builder()
+        .amount(Some(amount))
+        .unit(Some("USD".into()))
+        .basis(Some("metered".into()))
+        .as_of(Some(now.to_rfc3339()))
+        .build();
+    state
+        .run_write(async |w| add_spend_report(w, agent, super::pursuit::at(goal_key), input).await)
+        .await
+        .unwrap();
+}
+
+async fn ask_gate_with_task(
+    state: &LibraryState,
+    worker: &Caller,
+    task: &lorebay_core::CreatedTask,
+) {
+    let input: AskApproval = serde_json::from_value(
+        json!({"goal":"G-1", "gate":"1", "action":"Send October print order", "task_id":task.task_id}),
+    )
+    .unwrap();
+    state
+        .run_write(async |w| ask_approval(w, worker, SPACE, input).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn change_goal_gates_refreshes_goal_health_after_staling_gate_ask() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = budget_state(f);
+        setup_budget_goal(f, &state, true).await;
+        let worker = f.agent_named(&f.agent, "Worker").await;
+        let task = super::tasks::start(&state, &worker, SPACE, "Print run", Some("G-1")).await;
+        clock.advance(2 * 86_400 + 1);
+        super::health::tick(&state).await;
+        spend_on(&state, &clock, &f.agent, "G-1", 352.0).await;
+        let before_ask = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(before_ask.spend.coverage, Some(false));
+        assert_ne!(before_ask.health.health, Some(GoalHealthValue::AtRisk));
+        ask_gate_with_task(&state, &worker, &task).await;
+        let waiting = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(waiting.spend.coverage, Some(true));
+        assert_eq!(waiting.health.health, Some(GoalHealthValue::AtRisk));
+
+        let changes = GoalGateChanges {
+            edit: Some(GoalGateEdit {
+                gate: "1".into(),
+                wording: Some("Send the revised print order".into()),
+                person: None,
+            }),
+            ..Default::default()
+        };
+        let changed = state
+            .run_write(async |w| change_goal_gates(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        assert_eq!(changed.spend.coverage, Some(false));
+        assert_ne!(changed.health.health, Some(GoalHealthValue::AtRisk));
+        let after = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(after.revision, changed.revision);
+        assert_eq!(after.health.health, changed.health.health);
+        assert_eq!(after.health.reason, changed.health.reason);
+        super::health::assert_recipients(f, "ChangeGoalGates", &[uid(f.person.person_id())]).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_goal_gates_refreshes_other_goal_when_staled_task_was_filed_under_it() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = budget_state(f);
+        let mut first = input();
+        first.gates = vec![NewGoalGate {
+            wording: "Send the print order".into(),
+            person: f.person.person_id.clone(),
+        }];
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, first).await)
+            .await
+            .unwrap();
+        setup_budget_goal(f, &state, false).await;
+        let worker = f.agent_named(&f.agent, "Worker").await;
+        let task = super::tasks::start(&state, &worker, SPACE, "Print run", None).await;
+        clock.advance(2 * 86_400 + 1);
+        super::health::tick(&state).await;
+        spend_on(&state, &clock, &f.agent, "G-2", 352.0).await;
+        ask_gate_with_task(&state, &worker, &task).await;
+        let file = TaskChanges::builder()
+            .goal(TaskGoalChange::Under("G-2".into()))
+            .build();
+        state
+            .run_write(async |w| change_task(w, &f.person, target(&task), file).await)
+            .await
+            .unwrap();
+        let waiting = get_goal(&state, &f.person, SPACE, "G-2", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(waiting.spend.coverage, Some(true));
+        assert_eq!(waiting.health.health, Some(GoalHealthValue::AtRisk));
+
+        let changes = GoalGateChanges {
+            remove: Some("1".into()),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| change_goal_gates(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        let after = get_goal(&state, &f.person, SPACE, "G-2", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(after.spend.coverage, Some(false));
+        assert_ne!(after.health.health, Some(GoalHealthValue::AtRisk));
+    })
+    .await;
 }

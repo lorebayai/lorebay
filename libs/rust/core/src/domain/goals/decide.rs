@@ -11,10 +11,11 @@ use utoipa::ToSchema;
 
 use super::change::goal_key;
 use super::confirm::{
-    decided, goal_relay_error, lock_decided_goal, reject_person_quote, resolve,
+    decided, goal_relay_error, lock_decided_goal_scope, reject_person_quote, resolve,
     stale_request_error, withdrawn,
 };
 use super::confirmation::{self, Touched};
+use super::finish::LockedGoal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::DeciderRefusal;
@@ -178,12 +179,14 @@ async fn decide(
     target: PursuitTarget<'_>,
     (mut input, decision): (GoalApproval, GoalDecision),
 ) -> Result<super::ConfirmGoalOutcome, GoalError> {
-    let (space, row) = lock_decided_goal(write, caller, target, decision.operation()).await?;
+    let (space, locked) =
+        lock_decided_goal_scope(write, caller, target, decision.operation()).await?;
+    let row = &locked.goal;
     reject_person_quote(caller, input.quote.as_deref())?;
     let request =
-        lock_proposal_decision(write, caller, (&space, &row), (&input, &decision)).await?;
+        lock_proposal_decision(write, caller, (&space, &locked), (&input, &decision)).await?;
     let target = RelayTarget::Goal {
-        goal: &row,
+        goal: row,
         request: Some(&request),
     };
     let sign_in = relay_gate(
@@ -195,7 +198,7 @@ async fn decide(
     .await
     .map_err(goal_relay_error)?;
     if matches!(decision, GoalDecision::Approve) && caller.is_agent() {
-        kept_from_proposal_relay(write, caller, (&row, &request), sign_in.as_ref()).await?;
+        kept_from_proposal_relay(write, caller, (row, &request), sign_in.as_ref()).await?;
     }
     let relay = relay_words(
         write,
@@ -206,7 +209,7 @@ async fn decide(
     .await
     .map_err(goal_relay_error)?;
     if request.status == "resolved" {
-        return repeated(write, caller, row, &space)
+        return repeated(write, caller, locked.goal, &space)
             .await
             .map(|goal| super::ConfirmGoalOutcome::Done(Box::new(goal)));
     }
@@ -214,7 +217,7 @@ async fn decide(
         return decide_change(
             write,
             caller,
-            (&space, &row, request),
+            (&space, &locked, request),
             (input, decision),
             relay.as_ref(),
         )
@@ -223,7 +226,7 @@ async fn decide(
     commit_decision(
         write,
         caller,
-        (&space, &row, request),
+        (&space, row, request),
         (input, decision),
         relay.as_ref(),
     )
@@ -567,14 +570,11 @@ async fn repeated(
 async fn decide_change(
     write: &mut Write<'_>,
     caller: &Caller,
-    (space, goal, request): (
-        &AuthorizedSpace,
-        &space_goal::Model,
-        space_person_request::Model,
-    ),
+    (space, locked, request): (&AuthorizedSpace, &LockedGoal, space_person_request::Model),
     (input, decision): (GoalApproval, GoalDecision),
     relay: Option<&RelayContext>,
 ) -> Result<super::ConfirmGoalOutcome, GoalError> {
+    let goal = &locked.goal;
     let version = super::change_proposal::version(write.transaction(), &request).await?;
     if goal.terms_version != version.base_terms_version {
         return Err(GoalError::ChangeStale {
@@ -601,7 +601,13 @@ async fn decide_change(
         .by_id(&id.to_string())
         .await?
         .ok_or(GoalError::NotFound)?;
-    let saved = apply_change(write, caller, (space, goal, &answered), (version, approved)).await?;
+    let saved = apply_change(
+        write,
+        caller,
+        (space, locked, &answered),
+        (version, approved),
+    )
+    .await?;
     queue_answer_arrival(
         write,
         &answered,
@@ -682,9 +688,10 @@ async fn change_wait(
 async fn lock_proposal_decision(
     write: &mut Write<'_>,
     caller: &Caller,
-    (space, row): (&AuthorizedSpace, &space_goal::Model),
+    (space, locked): (&AuthorizedSpace, &LockedGoal),
     (input, decision): (&GoalApproval, &GoalDecision),
 ) -> Result<space_person_request::Model, GoalError> {
+    let row = &locked.goal;
     let observed = selected_request(write, caller, (space, row), input.request.as_deref()).await?;
     let scope = if !matches!(decision, GoalDecision::Approve) {
         super::change_proposal::TaskScope::None
@@ -698,7 +705,7 @@ async fn lock_proposal_decision(
     } else {
         super::change_proposal::TaskScope::Open
     };
-    super::change_proposal::lock_tasks_and_requests(write, row.id, scope, Some(observed.id))
+    super::change_proposal::lock_tasks_and_requests(write, locked, scope, Some(observed.id))
         .await?;
     let request = request(
         write,
@@ -768,13 +775,10 @@ async fn change_step_up(
 async fn apply_change(
     write: &mut Write<'_>,
     caller: &Caller,
-    (space, goal, answered): (
-        &AuthorizedSpace,
-        &space_goal::Model,
-        &space_person_request::Model,
-    ),
+    (space, locked, answered): (&AuthorizedSpace, &LockedGoal, &space_person_request::Model),
     (version, approved): (space_goal_proposal_version::Model, bool),
 ) -> Result<GoalWrite, GoalError> {
+    let goal = &locked.goal;
     let saved = if !approved {
         write.record_kind_metadata(
             crate::WriteOperation::DeclineGoal,
@@ -793,7 +797,8 @@ async fn apply_change(
         )
         .await?
     } else if let Some(reason) = version.drop_reason {
-        let tasks = super::finish::lock_open_with_descendants(write, goal.id, &[]).await?;
+        let tasks =
+            super::finish::lock_open_with_descendants(write, goal.id, &[], &locked.goals).await?;
         let saved = super::finish::end_goal(
             write,
             caller,
@@ -821,7 +826,7 @@ async fn apply_change(
         super::change::save_version(
             write,
             (caller, space),
-            goal.clone(),
+            locked.clone(),
             draft,
             WriteOperation::ApproveGoal,
         )

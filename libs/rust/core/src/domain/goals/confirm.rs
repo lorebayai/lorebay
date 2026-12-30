@@ -14,7 +14,7 @@ use super::change::goal_key;
 use super::confirmation::{self, ConfirmEvidence, ConfirmationColumns, StandingCheck, Touched};
 use super::findings::{FindingInput, insert_findings};
 use super::finish::{
-    Ending, PreviewCase, end_goal, ending_preview_lines, preview_open_with_descendants,
+    Ending, LockedGoal, PreviewCase, end_goal, ending_preview_lines, preview_open_with_descendants,
 };
 use super::health;
 use super::input::invalid;
@@ -139,7 +139,7 @@ pub async fn confirm_goal(
     input: GoalConfirm,
 ) -> Result<ConfirmGoalOutcome, GoalError> {
     let operation = WriteOperation::ConfirmGoal;
-    let (space, mut row) = lock_decided_goal(write, caller, target, operation).await?;
+    let (space, locked) = lock_decided_goal_scope(write, caller, target, operation).await?;
     reject_person_quote(caller, input.quote.as_deref())?;
     if input.confirm && input.revision.is_none() {
         return Err(invalid(
@@ -150,7 +150,7 @@ pub async fn confirm_goal(
     let open = if input.confirm {
         super::change_proposal::lock_tasks_and_requests(
             write,
-            row.id,
+            &locked,
             super::change_proposal::TaskScope::WithDescendants,
             None,
         )
@@ -158,6 +158,7 @@ pub async fn confirm_goal(
     } else {
         Vec::new()
     };
+    let mut row = locked.goal;
     let answer = Answer::Confirm(input.revision.filter(|_| input.confirm));
     let context = resolve_goal_request(
         write,
@@ -722,6 +723,16 @@ pub(super) async fn lock_decided_goal(
     target: PursuitTarget<'_>,
     operation: WriteOperation,
 ) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+    let (space, locked) = lock_decided_goal_scope(write, caller, target, operation).await?;
+    Ok((space, locked.goal))
+}
+
+pub(super) async fn lock_decided_goal_scope(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    operation: WriteOperation,
+) -> Result<(AuthorizedSpace, LockedGoal), GoalError> {
     write
         .begin_operation(caller, operation, target.into())
         .await??;
@@ -760,26 +771,45 @@ pub(super) async fn lock_decided_goal(
         .await?;
     let mut authorized =
         check_space_membership(write.access(), caller, &space_id, READ_ROLES, false).await?;
-    let row = if operation == WriteOperation::ConfirmGoal {
-        super::finish::lock_ending_goal(write, authorized.space.id, target.goal_id).await?
-    } else {
-        GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_in_space(authorized.space.id, target.goal_id)
-            .await?
-            .ok_or(GoalError::NotFound)?
-    };
+    let locked = lock_decision_goals(write, operation, authorized.space.id, target.goal_id).await?;
     if !matches!(
         operation,
         WriteOperation::AnswerGoal | WriteOperation::BlockGoal | WriteOperation::ProposeGoalChange
     ) {
-        require_decider(write.handle(), caller, operation, &authorized, &row).await?;
+        require_decider(write.handle(), caller, operation, &authorized, &locked.goal).await?;
     }
-    super::periods::hold_after_close(write, &[row.id]).await?;
+    super::periods::hold_after_close(write, &locked.goal_ids()).await?;
     let entry = SpaceEntry::Target(authorized.role);
     authorized.space = open_space(write, authorized.space.id, entry).await?;
-    Ok((authorized, row))
+    Ok((authorized, locked))
+}
+
+async fn lock_decision_goals(
+    write: &Write<'_>,
+    operation: WriteOperation,
+    space: Uuid,
+    goal: &str,
+) -> Result<LockedGoal, GoalError> {
+    match operation {
+        WriteOperation::ConfirmGoal | WriteOperation::ApproveGoal => {
+            super::finish::lock_ending_goal(write, space, goal).await
+        }
+        WriteOperation::DeclineGoal => {
+            super::finish::lock_goal_with_gate_tasks(write, space, goal).await
+        }
+        _ => {
+            let row = GoalRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .lock_in_space(space, goal)
+                .await?
+                .ok_or(GoalError::NotFound)?;
+            Ok(LockedGoal {
+                goals: BTreeSet::from([row.id]),
+                goal: row,
+            })
+        }
+    }
 }
 
 async fn require_decider(
