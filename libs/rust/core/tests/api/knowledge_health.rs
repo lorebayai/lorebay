@@ -976,3 +976,77 @@ async fn assert_member_agent_refused(fixture: &Fixture) {
     .await;
     assert!(matches!(refused, Err(KnowledgeError::Caller(_))));
 }
+
+#[tokio::test]
+async fn removed_entry_refusals_report_removed_to_readable_person() {
+    with_sqlite(async |fixture, _| assert_removed_entry_refusals(fixture).await).await;
+    with_postgres(assert_removed_entry_refusals).await;
+}
+
+async fn assert_removed_entry_refusals(fixture: &Fixture) {
+    fixture.space().await;
+    let entry = seed_entry(&fixture.state, &fixture.person, "Removed guide", "Body").await;
+    let id = &entry.id;
+    let v1 =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(id.clone())).unwrap(), 1)
+            .unwrap();
+    let v2 =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(id.clone())).unwrap(), 2)
+            .unwrap();
+    fixture
+        .state
+        .run_write(async |write| delete_knowledge_entry(write, &fixture.person, SPACE, v1).await)
+        .await
+        .unwrap();
+    let edit_err = edit_removed(&fixture.state, &fixture.person, &v2).await;
+    let del_err = fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, &fixture.person, SPACE, v2.clone()).await
+        })
+        .await
+        .unwrap_err();
+    let mark_err = mark_entry(fixture, &fixture.person, vec![(id, 2)])
+        .await
+        .unwrap_err();
+    let agent_err = mark_entry(fixture, &fixture.agent, vec![(id, 2)])
+        .await
+        .unwrap_err();
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: id.clone(),
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    assert_eq!(
+        [edit_err.code(), del_err.code(), mark_err.code()],
+        ["knowledge.entry_removed"; 3]
+    );
+    assert_eq!(agent_err.code(), "knowledge.not_found");
+    assert_eq!(
+        edit_removed(&denied, &fixture.person, &v2).await.code(),
+        "knowledge.not_found"
+    );
+}
+
+async fn edit_removed(
+    state: &LibraryState,
+    caller: &Caller,
+    target: &VersionedKnowledgeTarget,
+) -> KnowledgeError {
+    state
+        .run_write(async |write| {
+            let changes = KnowledgeChanges::new(
+                None,
+                DisplayNameChange::Keep,
+                None,
+                Some("New".into()),
+                None,
+            )?;
+            change_knowledge_entry(write, caller, SPACE, target.clone(), changes).await
+        })
+        .await
+        .unwrap_err()
+}

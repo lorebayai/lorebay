@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 use super::super::agent_files::file_display_name;
 use super::super::key::{ItemRef, KeyKind, is_key_shaped as key, parse_key};
-use super::super::knowledge::{find_entry_in_space, resolved_display_name};
+use super::super::knowledge::{
+    find_entry_in_space, policy_readable_entries, resolved_display_name,
+};
 use super::super::knowledge_proposals::proposal_visible;
 use super::super::person_requests::request_in_space;
 use super::super::short_links::{FoundLink, find_space_item_link};
@@ -284,6 +286,7 @@ impl Resolver<'_> {
                 }
                 Ok(entry) => found = Some(entry),
                 Err(PinError::NotFound) => {}
+                Err(PinError::EntryRemoved) if found.is_some() => {}
                 Err(error) => return Err(error),
             }
         }
@@ -402,10 +405,27 @@ impl Resolver<'_> {
             &target,
         )
         .await?
-        .filter(|entry| entry.latest_version.is_some() && entry.deleted_at.is_none())
+        .filter(|entry| entry.latest_version.is_some())
         .ok_or(PinError::NotFound)?;
         self.require_live(&[scope(ScopeKind::Record, entry.id)])
             .await?;
+        if entry.deleted_at.is_some() {
+            if self.caller.is_agent() {
+                return Err(PinError::NotFound);
+            }
+            let visible = policy_readable_entries(
+                self.state,
+                self.handle.transaction(),
+                Some(self.caller),
+                vec![entry],
+            )
+            .await?;
+            return Err(if visible.is_empty() {
+                PinError::NotFound
+            } else {
+                PinError::EntryRemoved
+            });
+        }
         Ok(Target {
             kind: PinTargetKind::Entry,
             id: entry.id,

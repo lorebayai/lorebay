@@ -97,6 +97,8 @@ pub enum PinError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{}", self.message().english())]
+    EntryRemoved,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
@@ -125,6 +127,7 @@ impl PinError {
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::EntryRemoved => message!(messages, "knowledge-entry-removed"),
             Self::InvalidCursor => message!(messages, "core-validation-failed-cursor"),
             Self::InvalidLimit(error) => {
                 let largest = Value::Count(error.largest.into());

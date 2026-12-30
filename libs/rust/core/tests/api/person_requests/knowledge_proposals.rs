@@ -1144,3 +1144,83 @@ async fn assert_approval_edit_refuses_long_body(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn delete_request_on_removed_entry_is_refused_and_leaves_restore_pending() {
+    with_sqlite(async |fixture, _| assert_delete_on_removed_refused(fixture).await).await;
+    with_postgres(assert_delete_on_removed_refused).await;
+}
+
+async fn assert_delete_on_removed_refused(fixture: &Fixture) {
+    fixture.space().await;
+    let key = create_entry(
+        &fixture.state,
+        &fixture.person,
+        "Removed guide",
+        "Summary",
+        "Body",
+    )
+    .await
+    .unwrap()
+    .key;
+    let v1 =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(key.clone()).unwrap(), 1)
+            .unwrap();
+    let v2 =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(key).unwrap(), 2).unwrap();
+    fixture
+        .state
+        .run_write(async |write| delete_knowledge_entry(write, &fixture.person, SPACE, v1).await)
+        .await
+        .unwrap();
+    let restore = submit_removed(fixture, &fixture.person, restore_content(v2.clone()))
+        .await
+        .unwrap();
+    let delete = |target| PersonRequestContent::Delete {
+        target,
+        rationale: None,
+    };
+    let err = submit_removed(fixture, &fixture.person, delete(v2.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "knowledge.entry_removed");
+    let agent_err = submit_removed(fixture, &fixture.agent, delete(v2))
+        .await
+        .unwrap_err();
+    assert_eq!(agent_err.code(), "knowledge.not_found");
+    let id = &restore.person_request.details.id;
+    let after = read_person_request(&fixture.state, &fixture.person, SPACE, id)
+        .await
+        .unwrap();
+    assert_eq!(after.details.status, PersonRequestStatus::Pending);
+}
+
+fn restore_content(target: VersionedKnowledgeTarget) -> PersonRequestContent {
+    let changes = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some("Restore".into()),
+        Some("Body".into()),
+        None,
+    )
+    .unwrap();
+    PersonRequestContent::Change {
+        target,
+        changes,
+        rationale: None,
+    }
+}
+
+async fn submit_removed(
+    fixture: &Fixture,
+    caller: &Caller,
+    content: PersonRequestContent,
+) -> Result<SubmittedPersonRequest, PersonRequestError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            let source = PersonRequestSource::Space(SPACE);
+            submit_person_request(write, caller, source, content).await
+        })
+        .await
+}
