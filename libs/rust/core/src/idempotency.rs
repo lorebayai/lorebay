@@ -231,12 +231,18 @@ pub async fn write_once_or_refuse<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
-    write_once_or_release_or_refuse(state, call, refusal_status, async move |context| {
-        write(context)
-            .await
-            .map(|(value, outcome)| OnceOutcome::Record(value, outcome))
-    })
-    .await
+    let keyed = call.keyed;
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(state.run_retrying_write(async move |context| {
+        let wrap = async move |context: &mut Write<'_>| {
+            write(context)
+                .await
+                .map(|(value, outcome)| OnceOutcome::Record(value, outcome))
+        };
+        claim_and_write_outcome(context, keyed, refusal_status, wrap).await
+    }))
+    .await;
+    finish_refusable(state, &call, result).await
 }
 
 async fn finish_refusable<T, E>(

@@ -976,7 +976,7 @@ async fn perform_prepared(
         prepare_decision_approval(state, caller, target, keyed.as_ref(), input).await?;
     }
     let records_refusal = is_request_decision(operation) && !caller.is_agent();
-    let written = write_once_or_refuse(
+    let written = Box::pin(write_once_or_refuse(
         state,
         call,
         |exit: &ApproveExit| match exit {
@@ -990,7 +990,7 @@ async fn perform_prepared(
             let outcome = action_outcome(operation, status, &result.0, erasure_entry_id)?;
             Ok::<_, ApproveExit>((result, outcome))
         },
-    )
+    ))
     .await;
     if records_refusal && let Err(ApproveExit::Problem(problem)) = &written {
         keep_refusal(state, caller, keyed.as_ref(), problem).await;
