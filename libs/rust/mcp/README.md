@@ -71,9 +71,8 @@ its rules on requests, decisions, writes and Personal context. On 2026-07-28, ea
 An answer to a call that names no `session_id` leaves out `binding.session`, inside `session_start` too, and keeps `binding.connection`.
 
 `get_personal_context`, `set_personal_context` and `propose_personal_context`
-read, directly save or propose private Personal context per person and space,
-using route-only idempotency (storing no submitted text) and returning
-`Cache-Control: private, no-store`.
+read, save or propose private Personal context per person and space, using
+route-only idempotency (no submitted text); `Cache-Control: private, no-store`.
 
 `link_file` records or updates an external `http`/`https` link on a held
 working or waiting task. `list_files` pages a space's library (grouped by
