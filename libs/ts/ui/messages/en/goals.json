@@ -14,6 +14,10 @@
     "claims": "{number, plural, one {{hasReporter, select, yes {<v>{reporter}</v>} other {The agent}} says {count} more passes} other {{hasReporter, select, yes {<v>{reporter}</v>} other {The agent}} says {count} more pass}}",
     "failed": "<keys></keys> failed"
   },
+  "checkPipsBar": {
+    "checks": "{totalNumber, plural, one {{passed} of {total} check passed} other {{passed} of {total} checks passed}}{hasFailed, select, yes {, {failed} failed} other {}}{hasSays, select, yes {, {saysNumber, plural, one {the agent says {says} more passes} other {the agent says {says} more pass}}} other {}}",
+    "periods": "{totalNumber, plural, one {{passed} of {total} period held} other {{passed} of {total} periods held}}{hasFailed, select, yes {, {failed} failed} other {}}"
+  },
   "goalStatus": {
     "checksProposed": "{number, plural, one {{count} check proposed, none run yet} other {{count} checks proposed, none run yet}}",
     "checksProposedBand": "{number, plural, one {{count} check proposed, none run yet.} other {{count} checks proposed, none run yet.}}",
