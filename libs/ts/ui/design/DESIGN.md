@@ -2535,6 +2535,9 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
+  file-upload-row: {height: 56px}
+  file-upload-glyph: {size: 36px}
+  file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}
   file-tile-supporting-fade: {size: 200ms}

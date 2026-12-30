@@ -1210,7 +1210,8 @@ function FileRecordStory({
 
       spacePageLayout
       scrollPhoneWorkspace
-      hideDesktopHeader={unavailable}
+      hideDesktopHeader={!allFiles || unavailable}
+      phonePage={allFiles || unavailable ? undefined : "full"}
       onNavigate={navigate}
       {...spaceMenu.frame(fileFrame.spaces, navigate)}
       onSignOut={
