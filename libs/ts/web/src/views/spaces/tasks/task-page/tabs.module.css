@@ -459,6 +459,10 @@
   outline: none;
 }
 
+:global([data-slot="collapsible-panel"]):has(> .moreVerdicts) {
+  overflow: visible clip;
+}
+
 .moreVerdicts {
   margin-block-start: var(--space-xs);
 }
