@@ -94,7 +94,6 @@ struct OpenContext<'a> {
     space_names: HashMap<Uuid, String>,
     agent_names: HashMap<Uuid, String>,
     identical_counts: HashMap<QuestionKey, u32>,
-    erase_titles: HashMap<Uuid, String>,
 }
 
 pub(super) type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
@@ -197,7 +196,11 @@ pub async fn request_notifications_in(
     }
     let context =
         load_open_context(tx, web_base, (tenant_id, person_id), &open, (now, reader)).await?;
-    for row in open {
+    let mut erase_titles = erase_request_titles(tx, reader, tenant_id, &open).await?;
+    for mut row in open {
+        if let Some(title) = erase_titles.remove(&row.id) {
+            row.prompt = Some(title);
+        }
         if let Some(facts) = build_open_facts(&row, &context) {
             out.insert(row.id, RequestNotificationRead::Open(Box::new(facts)));
         }
@@ -248,7 +251,6 @@ async fn load_open_context<'a>(
     let space_slugs = load_space_slugs(tx, tenant_id, open).await?;
     let (space_names, agent_names) = load_join_names(tx, (tenant_id, person_id), open).await?;
     let identical_counts = load_identical_counts(tx, tenant_id, person_id, open, now).await?;
-    let erase_titles = erase_request_titles(tx, reader, tenant_id, open).await?;
     Ok(OpenContext {
         web_base,
         tenant_id: tenant_id.to_string(),
@@ -260,7 +262,6 @@ async fn load_open_context<'a>(
         space_names,
         agent_names,
         identical_counts,
-        erase_titles,
     })
 }
 
@@ -496,12 +497,7 @@ fn build_open_facts(
             .checks(AchievementValues::read(row).ok()?.checks)
             .build()
             .wordings(),
-        _ => context
-            .erase_titles
-            .get(&row.id)
-            .or(row.prompt.as_ref())
-            .cloned()
-            .unwrap_or_default(),
+        _ => row.prompt.clone().unwrap_or_default(),
     };
     let identical_open = if row.kind == "question" {
         context
