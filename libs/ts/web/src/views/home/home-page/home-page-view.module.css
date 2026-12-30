@@ -37,7 +37,7 @@
   letter-spacing: var(--type-headline-lg-tracking);
 }
 
-.pageHead button {
+.pageHead > button {
   min-block-size: var(--space-target-touch);
   white-space: normal;
 }

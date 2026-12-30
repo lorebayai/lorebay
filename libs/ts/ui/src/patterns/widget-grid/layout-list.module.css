@@ -83,12 +83,6 @@
   white-space: nowrap;
 }
 
-.scopeText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .setsRow {
   display: flex;
   align-items: center;

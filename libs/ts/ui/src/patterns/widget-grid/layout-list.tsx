@@ -123,13 +123,13 @@ function ScopePicker({
             variant="ghost"
             size="sm"
             className={css.scopeButton}
+            trailingIcon={ChevronRight}
             disabled={disabled}
             aria-label={t("ui.widgetPatterns.widgetGrid.spacesFor", {
               widget: entry.label,
             })}
           >
-            <span className={css.scopeText}>{currentLabel}</span>
-            <Icon icon={ChevronRight} />
+            {currentLabel}
           </Button>
         }
       />
