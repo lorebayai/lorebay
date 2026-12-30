@@ -37,11 +37,14 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   outcomeCue?: boolean;
   href?: string;
   onLinkClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
-  trailing?: ReactNode;
   actor: KindActor;
   phone?: boolean;
   variant?: "compact";
   unread?: boolean;
+  unreadLabel?: string;
+  waiting?: boolean;
+  waitingLabel?: string;
+  accessibleSuffix?: ReactNode;
   read?: boolean;
   reserveDot?: boolean;
   allRow?: boolean;
@@ -86,11 +89,14 @@ export function QueueRow({
   outcomeCue,
   href,
   onLinkClick,
-  trailing,
   actor,
   phone,
   variant,
   unread,
+  unreadLabel,
+  waiting,
+  waitingLabel,
+  accessibleSuffix,
   read,
   reserveDot,
   allRow,
@@ -161,6 +167,15 @@ export function QueueRow({
             {phone && actor.name && (
               <VisuallyHidden> · {actor.name}</VisuallyHidden>
             )}
+            {phone && (accessibleSuffix ?? detailSuffix) && (
+              <VisuallyHidden>
+                {" · "}
+                {accessibleSuffix ?? detailSuffix}
+              </VisuallyHidden>
+            )}
+            {unread && unreadLabel && (
+              <VisuallyHidden> · {unreadLabel}</VisuallyHidden>
+            )}
             {preview && (
               <strong
                 className={css.shortenedWords}
@@ -214,6 +229,13 @@ export function QueueRow({
           )}
         </span>
         <span className={css.compactEnd}>
+          {phone && waiting && (
+            <span
+              className={css.waitingDot}
+              role="img"
+              aria-label={waitingLabel}
+            />
+          )}
           {!phone && showKind && (
             <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
           )}
@@ -255,6 +277,15 @@ export function QueueRow({
             </strong>
             {phone && actor.name && (
               <VisuallyHidden> · {actor.name}</VisuallyHidden>
+            )}
+            {phone && (accessibleSuffix ?? detailSuffix) && (
+              <VisuallyHidden>
+                {" · "}
+                {accessibleSuffix ?? detailSuffix}
+              </VisuallyHidden>
+            )}
+            {unread && unreadLabel && (
+              <VisuallyHidden> · {unreadLabel}</VisuallyHidden>
             )}
             {preview && (
               <strong
@@ -350,7 +381,6 @@ export function QueueRow({
                 {t("ui.requests.queueRow.undo")}
               </Button>
             )}
-            {trailing && <span className={css.trailingAction}>{trailing}</span>}
           </>
         ),
       },

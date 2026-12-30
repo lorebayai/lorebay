@@ -339,36 +339,12 @@
   font-weight: 400;
 }
 
-.trailingAction {
-  position: absolute;
-  inset-inline-end: var(--space-2xs);
-  inset-block-start: 50%;
-  translate: 0 -50%;
-  z-index: 1;
-  margin-inline-end: 0;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--easing-out);
-}
-
-.indexEntry:focus-within .trailingAction {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.indexEntry:has(.trailingAction):focus-within .compactEnd {
-  opacity: 0;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .indexEntry:hover .trailingAction {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .indexEntry:has(.trailingAction):hover .compactEnd {
-    opacity: 0;
-  }
+.waitingDot {
+  inline-size: var(--queue-row-dot-size);
+  block-size: var(--queue-row-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  flex: none;
 }
 
 .indexAttribution,

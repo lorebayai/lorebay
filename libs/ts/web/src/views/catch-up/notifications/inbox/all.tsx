@@ -69,63 +69,6 @@ function requestObject(t: Translate, item: Activity): string {
   return item.object ?? "";
 }
 
-function taskRequestParts(
-  t: Translate,
-  item: Activity,
-  actor: string,
-  phone?: boolean,
-) {
-  const task = item.taskRequest;
-  const request = item.request;
-  if (!task || !request) return [];
-  const words =
-    phone && request.question && task.words === request.question
-      ? task.title
-      : task.words !== task.title
-        ? task.words
-        : undefined;
-  if (!item.receipt) {
-    const note =
-      actor &&
-      t("web.catchUp.inbox.requestNote", {
-        kind: kindSelectKey(request.kind),
-        actor: `\u2068${actor}\u2069`,
-      });
-    return [note, words];
-  }
-  const { text, attribution, closingDecision } = item.receipt;
-  const verb = item.outcomeVerb ?? item.receipt.verb;
-  const verdict = taskVerdict(t, {
-    version: request.submittedVersion,
-    verb,
-    actor,
-    text,
-  });
-  const answer = verdict ? verdict.reason : text;
-  const decision =
-    verdict?.decision ??
-    (actor
-      ? t("web.catchUp.inbox.requestResolvedNote", {
-          actor: `\u2068${actor}\u2069`,
-          verb: verbSelectKey(verb),
-        })
-      : verbLabel(t, verb));
-  const asker =
-    task.asker &&
-    t("web.catchUp.inbox.requestAskedBy", {
-      asker: `\u2068${task.asker}\u2069`,
-    });
-  return [
-    decision,
-    asker,
-    words,
-    answer,
-    item.after,
-    attribution && closingDecision,
-    attribution,
-  ];
-}
-
 function Sentence({ item }: { item: Activity }) {
   const t = useTranslations();
   if (item.text) return item.text;
@@ -341,7 +284,168 @@ function rowActor(
   );
 }
 
-/** One update in the All tab's row form; with `href`, the row links to its object. */
+function requestCompactStatus(
+  t: Translate,
+  item: Activity,
+  actor: string,
+  takenBack: boolean,
+): ReactNode {
+  const takenBackLabel = takenBack ? t("web.catchUp.inbox.takenBack") : "";
+  const outcomeLabel = item.outcomeState
+    ? item.outcomeState.answer
+      ? t("web.catchUp.inbox.outcomePair", {
+          verb: verbLabel(t, item.outcomeState.verb),
+          answer: item.outcomeState.answer,
+        })
+      : verbLabel(t, item.outcomeState.verb)
+    : undefined;
+  const verdict = item.receipt
+    ? taskVerdict(t, {
+        version: item.request?.submittedVersion,
+        verb: item.outcomeVerb ?? item.receipt.verb,
+        actor,
+        text: item.receipt.text,
+      })
+    : undefined;
+  const receiptVerb = item.receipt
+    ? verbLabel(t, item.outcomeVerb ?? item.receipt.verb)
+    : "";
+  const receiptText =
+    item.receipt?.text &&
+    item.receipt.text.trim().toLowerCase() !== receiptVerb.trim().toLowerCase()
+      ? item.receipt.text
+      : undefined;
+  const base =
+    outcomeLabel ??
+    (verdict
+      ? [verdict.decision, verdict.reason, item.after]
+          .filter(Boolean)
+          .join(" · ")
+      : item.receipt
+        ? [receiptVerb, receiptText, item.after].filter(Boolean).join(" · ")
+        : item.state);
+  if (takenBackLabel) {
+    const alreadySaysTakenBack =
+      typeof base === "string" &&
+      base.toLowerCase().includes(takenBackLabel.toLowerCase());
+    return alreadySaysTakenBack ? (
+      base
+    ) : base ? (
+      <>
+        {base} · {takenBackLabel}
+      </>
+    ) : (
+      takenBackLabel
+    );
+  }
+  if (item.waiting) return t("web.catchUp.inbox.waitingOnYou");
+  return base || undefined;
+}
+
+function AllRequestRow({
+  item,
+  actors,
+  org,
+  spaces,
+  readTime,
+  selected,
+  unread,
+  error,
+  takenBack,
+  undo,
+  choose,
+  href,
+  onNavigate,
+  phone,
+  display,
+}: {
+  item: Activity;
+  actors: Readonly<Record<string, KindActor>>;
+  org?: KindActor;
+  spaces: Readonly<Record<string, { name: string; href: string }>>;
+  readTime: ReadActivityTime;
+  selected?: boolean;
+  unread: boolean;
+  error?: string;
+  takenBack: boolean;
+  undo?: () => void;
+  choose?: (item: Activity, keyboard: boolean) => void;
+  href?: string;
+  onNavigate?: RouteNavigation["onNavigate"];
+  phone?: boolean;
+  display: InboxDisplayChoice;
+}) {
+  const t = useTranslations();
+  const fmt = useFormats();
+  const request = item.request;
+  if (!request) return null;
+  const time = readTime(item.minutes);
+  const spaceName = (item.space && spaces[item.space]?.name) || item.spaceName;
+  const otherSpace =
+    display.space &&
+    !item.spaceInText &&
+    spaceName !== item.object &&
+    spaceName;
+  const actor = item.actorIsYou
+    ? t("web.catchUp.inbox.you")
+    : (item.actor ?? "");
+  const heading = stripQuotes(request.question);
+  const held = Boolean(phone && choose && !href && !takenBack && undo);
+  const status =
+    error || held ? undefined : requestCompactStatus(t, item, actor, takenBack);
+  const requestDetail =
+    error ??
+    (held
+      ? t("web.catchUp.inbox.openToUndo")
+      : phone && takenBack
+        ? t("web.catchUp.inbox.takenBack")
+        : actor || request.askerLabel || request.asker);
+  const requestWhen =
+    item.minutes >= 1440 ? fmt.age(item.minutes, "words") : time.label;
+  return (
+    <QueueRow
+      render={<li className={css.allRequestRow} />}
+      id={item.id}
+      allRow
+      kind={request.kind}
+      variant="compact"
+      phone={phone}
+      actor={rowActor(item, actors, org)}
+      when={requestWhen}
+      minutes={item.minutes}
+      space={spaceName}
+      showSpace={Boolean(otherSpace)}
+      showKind={display.kind}
+      showAge={display.age}
+      words={heading}
+      detail={requestDetail}
+      detailSuffix={status}
+      accessibleSuffix={status}
+      detailError={Boolean(error)}
+      waiting={!error && !held && !takenBack && Boolean(item.waiting)}
+      waitingLabel={t("web.catchUp.inbox.waitingOnYou")}
+      unread={unread}
+      unreadLabel={t("web.catchUp.inbox.unreadSuffix")}
+      read={!unread}
+      reserveDot
+      pressed={Boolean(selected)}
+      href={href}
+      onLinkClick={
+        href
+          ? (event) => {
+              followRouteLink(event, href, onNavigate);
+            }
+          : undefined
+      }
+      choose={(keyboard) => {
+        if (!href) choose?.(item, keyboard);
+      }}
+      outcomeCue={held || takenBack}
+      onUndo={undo && !(phone && choose && !href) ? undo : undefined}
+    />
+  );
+}
+
 export function ActivityRow({
   item,
   actors,
@@ -383,12 +487,30 @@ export function ActivityRow({
 }) {
   const t = useTranslations();
   const fmt = useFormats();
+  if (item.request) {
+    return (
+      <AllRequestRow
+        item={item}
+        actors={actors}
+        org={org}
+        spaces={spaces}
+        readTime={readTime}
+        selected={selected}
+        unread={unread}
+        error={error}
+        takenBack={Boolean(takenBack)}
+        undo={undo}
+        choose={choose}
+        href={href}
+        onNavigate={onNavigate}
+        phone={phone}
+        display={display}
+      />
+    );
+  }
   const time = readTime(item.minutes);
   const spaceName = (item.space && spaces[item.space]?.name) || item.spaceName;
-  const taskRequest = titleTask && item.taskRequest;
-  const taskTitle = taskRequest
-    ? taskRequest.title
-    : titleTask && item.taskActivity && item.title;
+  const taskTitle = titleTask && item.taskActivity && item.title;
   const taskActivity = taskTitle && item.taskActivity;
   const otherSpace =
     display.space &&
@@ -402,41 +524,23 @@ export function ActivityRow({
   const verdict =
     item.outcomeState &&
     taskVerdict(t, {
-      version: item.request?.submittedVersion,
+      version: undefined,
       verb: item.outcomeState.verb,
       actor,
       text: item.outcomeState.answer,
     });
-  const note =
-    item.request && actor && !item.receipt && item.noteKind === "request"
-      ? t("web.catchUp.inbox.requestNote", {
-          kind: kindSelectKey(item.request.kind),
-          actor: `\u2068${actor}\u2069`,
-        })
-      : item.request &&
-          actor &&
-          item.outcomeVerb &&
-          item.noteKind === "resolved"
-        ? t("web.catchUp.inbox.requestResolvedNote", {
-            actor: `\u2068${actor}\u2069`,
-            verb: verbSelectKey(item.outcomeVerb),
-          })
-        : taskActivity || item.note;
+  const note = taskActivity || item.note;
   const subline = [
-    ...(taskRequest
-      ? taskRequestParts(t, item, actor, phone)
-      : verdict
-        ? [
-            verdict.decision,
-            verdict.reason,
-            item.after,
-            ...(!item.noteKind &&
-            item.note !== actor &&
-            item.note !== item.actor
-              ? item.note.split(" · ")
-              : []),
-          ]
-        : note.split(" · ")),
+    ...(verdict
+      ? [
+          verdict.decision,
+          verdict.reason,
+          item.after,
+          ...(!item.noteKind && item.note !== actor && item.note !== item.actor
+            ? item.note.split(" · ")
+            : []),
+        ]
+      : note.split(" · ")),
     otherSpace,
   ].filter(Boolean);
   const shownState = item.waiting
@@ -454,14 +558,11 @@ export function ActivityRow({
   const context = held ? [t("web.catchUp.inbox.openToUndo")] : subline;
   const rowState = takenBack
     ? t("web.catchUp.inbox.takenBack")
-    : held || (taskRequest && item.receipt) || verdict
+    : held || verdict
       ? undefined
       : shownState;
   const heading = stripQuotes(
-    item.request?.question
-      ? item.request.question
-      : taskTitle ||
-          (item.title ?? item.text ?? capital(requestObject(t, item))),
+    taskTitle || (item.title ?? item.text ?? capital(requestObject(t, item))),
   );
   const phoneExtra = [
     display.space && spaceName ? spaceName : undefined,
@@ -475,16 +576,12 @@ export function ActivityRow({
   const phoneContext = held
     ? [t("web.catchUp.inbox.openToUndo")]
     : [...phoneExtra, ...(takenBack && rowState ? [rowState] : [])];
-  const undoName = item.request?.question.trim() || heading.trim();
+  const undoName = heading.trim();
   const hasContext = Boolean(context.length || rowState);
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
-      {phone && item.request?.question ? (
-        <>
-          <bdi>{isolateValues(item.request.question)}</bdi> ·{" "}
-        </>
-      ) : taskTitle ? (
+      {taskTitle ? (
         <>
           <bdi>{taskTitle}</bdi> ·{" "}
         </>
@@ -495,7 +592,7 @@ export function ActivityRow({
       ) : (
         item.title && item.text && `${item.title} · `
       )}
-      {held || taskRequest || verdict ? (
+      {held || verdict ? (
         <DotValues values={context} leads />
       ) : (
         <>
@@ -507,80 +604,12 @@ export function ActivityRow({
       {unread && ` · ${t("web.catchUp.inbox.unreadSuffix")}`} · {time.label}
     </VisuallyHidden>
   );
-  if (item.request) {
-    const requestDetail =
-      error ??
-      (held
-        ? t("web.catchUp.inbox.openToUndo")
-        : actor || item.request.askerLabel || item.request.asker);
-    const requestState =
-      !error && !held && !item.waiting && (takenBack || item.outcomeState)
-        ? rowState
-        : undefined;
-    const requestWhen =
-      item.minutes >= 1440 ? fmt.age(item.minutes, "words") : time.label;
-    return (
-      <QueueRow
-        render={<li className={css.allRequestRow} />}
-        id={item.id}
-        allRow
-        kind={item.request.kind}
-        variant="compact"
-        phone={phone}
-        actor={rowActor(item, actors, org)}
-        when={requestWhen}
-        minutes={item.minutes}
-        space={spaceName}
-        showSpace={Boolean(otherSpace)}
-        showKind={display.kind}
-        showAge={display.age}
-        words={heading}
-        detail={requestDetail}
-        detailSuffix={requestState}
-        detailError={Boolean(error)}
-        unread={unread}
-        read={!unread}
-        reserveDot
-        pressed={Boolean(selected)}
-        href={href}
-        onLinkClick={
-          href
-            ? (event) => {
-                followRouteLink(event, href, onNavigate);
-              }
-            : undefined
-        }
-        choose={(keyboard) => {
-          if (!href) choose?.(item, keyboard);
-        }}
-        outcomeCue={Boolean(held)}
-        onUndo={undo && !(phone && choose && !href) ? undo : undefined}
-        trailing={
-          !phone && mark && item.updateId && !isOpenRequest(item) && !undo ? (
-            <IconButton
-              icon={unread ? MailOpen : BellRing}
-              label={
-                unread
-                  ? t("web.catchUp.inbox.markAsRead")
-                  : t("web.catchUp.inbox.markAsUnread")
-              }
-              disabled={readPending.has(`read:${item.updateId}`)}
-              onClick={() => {
-                mark(item, unread);
-              }}
-            />
-          ) : undefined
-        }
-      />
-    );
-  }
   return (
     <li
       className={css.activityRow}
       data-unread={unread || undefined}
       data-selected={selected || undefined}
       data-task-title={taskTitle ? "" : undefined}
-      data-task-request={taskRequest ? "" : undefined}
       data-phone={phone || undefined}
       data-layout-columns
     >
