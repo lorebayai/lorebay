@@ -788,10 +788,16 @@ export function ActivityDetail({
   const href = allowedRouteHref(base, navigation, item.href, undefined, {
     spaceId: item.space,
   });
+  const opensFile = Boolean(
+    item.kind === "Task" &&
+    allowedRouteHref(base, navigation, item.href, ["file", "file_link"], {
+      spaceId: item.space,
+    }),
+  );
   const destination =
     item.kind === "Space" && item.removedFromSpace
       ? t("web.catchUp.inbox.seeYourSpaces")
-      : item.kind && item.kind in openWordKeys
+      : !opensFile && item.kind && item.kind in openWordKeys
         ? t(openWordKeys[item.kind as keyof typeof openWordKeys])
         : t("web.catchUp.inbox.open");
   const open = href && (

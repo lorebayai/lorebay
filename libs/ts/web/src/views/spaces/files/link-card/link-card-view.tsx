@@ -79,6 +79,7 @@ import css from "./link-card-view.module.css";
 export interface LinkReporter {
   id: string;
   name: string;
+  former?: boolean;
 }
 
 export interface LinkCardRecord {
@@ -341,12 +342,14 @@ function LinkCard({
       variant="ghost"
       aria-pressed={reported}
       disabled={submission.pending}
+      focusableWhenDisabled
       onClick={() => {
         submission.submit(async () => {
           const result = await onReport(!reported, {
             namespace,
             namespaceId,
             spaceId,
+            viewerId,
             recordId: record.id,
             version: record.version,
           });
@@ -691,17 +694,28 @@ function LinkCard({
                       ))}
                     </div>
                     <p>
-                      {t.rich("web.files.linkCard.cantOpenNotice", {
-                        reporters: () =>
-                          format.list(
-                            record.reporters.map(({ id, name }) => (
-                              <bdi key={id}>{name.split(" ")[0] ?? name}</bdi>
-                            )),
-                            "and",
-                          ),
-                        when:
-                          record.reportedOn ?? t("web.files.linkCard.today"),
-                      })}
+                      {t.rich(
+                        record.reporters.length > 1
+                          ? "web.files.linkCard.cantOpenNoticeMultiple"
+                          : "web.files.linkCard.cantOpenNotice",
+                        {
+                          reporters: () =>
+                            format.list(
+                              record.reporters.map(({ id, name, former }) => (
+                                <bdi key={id}>
+                                  {former
+                                    ? personLabel(t, { name, former })
+                                    : name === "a former member"
+                                      ? name
+                                      : (name.split(" ")[0] ?? name)}
+                                </bdi>
+                              )),
+                              "and",
+                            ),
+                          when:
+                            record.reportedOn ?? t("web.files.linkCard.today"),
+                        },
+                      )}
                     </p>
                     {record.sponsor && !record.sponsorFormer && (
                       <p className={css.askLine}>

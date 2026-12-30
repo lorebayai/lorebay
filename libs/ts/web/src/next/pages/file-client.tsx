@@ -24,6 +24,7 @@ import {
   type FileComparison,
   type FileDetail,
   type FileVersion,
+  type LinkReport,
   type SpaceFileSummary,
 } from "../../api/files";
 import type { RecordPinState } from "../../server/record-pin-read";
@@ -61,7 +62,11 @@ import {
 import { useSpacePanelKept } from "../layouts/space-panel";
 import FileLoading from "./file-loading";
 import FilePanelLoading from "./file-panel-loading";
-import { restoreFileVersionAction } from "../actions/file";
+import {
+  reportLinkAction,
+  restoreFileVersionAction,
+  withdrawLinkReportAction,
+} from "../actions/file";
 import {
   connectionMissingKey,
   isBrowserOffline,
@@ -530,6 +535,10 @@ function FileDetailView({
     !file.link && file.kind === "image" && previewsAsImage(file.name);
 
   const [dialog, setDialog] = useState<FileDialog>();
+  const [sentReports, setSentReports] = useState<{
+    file: FileDetail;
+    reports: readonly LinkReport[];
+  }>();
   const dialogId = useRef<string | undefined>(undefined);
   function changeDialog(next?: FileDialog, invalidate?: boolean) {
     dialogId.current = next?.offerId;
@@ -658,6 +667,15 @@ function FileDetailView({
     ? Math.floor((readAt - Date.parse(file.link.status_at)) / 86_400_000)
     : 0;
 
+  const linkReports =
+    sentReports?.file === file
+      ? sentReports.reports
+      : (file.link?.reports ?? []);
+  const reportDates: string[] = [];
+  for (const entry of linkReports) {
+    const day = formats(locale, timeZone).date(entry.reported_at, readAt);
+    if (day && !reportDates.includes(day)) reportDates.push(day);
+  }
   const linkCard: LinkCardRecord | undefined = file.link
     ? {
         id: file.id,
@@ -702,7 +720,15 @@ function FileDetailView({
             ? { title: file.task.title, key: file.task.key, href: taskHref }
             : { title: "", key: "", href: "" },
         sampleCopy: [],
-        reporters: [],
+        reporters: linkReports.map(({ person_id, name, former }) => ({
+          id: person_id,
+          name,
+          former,
+        })),
+        reportedOn:
+          reportDates.length > 0
+            ? format.list(reportDates, "comma")
+            : undefined,
       }
     : undefined;
 
@@ -764,7 +790,7 @@ function FileDetailView({
         files={fileRecords}
         permissions={{ restore: mayRestore, review: canReview }}
         link={linkCard}
-        mayReportLink={false}
+        mayReportLink={Boolean(file.link) && !space.closed}
         showVersions={!file.link}
         canCompare={isComparableText(file.kind)}
         namespaceId={namespaceId}
@@ -934,7 +960,47 @@ function FileDetailView({
                 : undefined,
           };
         }}
-        onReportLink={() => refusedAction(t)}
+        onReportLink={async (reported, subject) => {
+          if (
+            !file.link ||
+            space.closed ||
+            offline ||
+            isBrowserOffline() ||
+            subject.recordId !== file.id ||
+            subject.namespaceId !== namespaceId ||
+            subject.spaceId !== scene.spaceId ||
+            subject.viewerId !== reader ||
+            subject.version !== 1
+          )
+            return refusedAction(t);
+          const send = reported ? reportLinkAction : withdrawLinkReportAction;
+          const result = await send({
+            namespace: namespaceId,
+            space: scene.spaceId,
+            file: file.id,
+            viewer: reader,
+            idempotencyKey: newIdempotencyKey(),
+          }).catch(() => undefined);
+          if (result?.ok) {
+            setSentReports({ file, reports: result.value.link.reports ?? [] });
+            return;
+          }
+          if (
+            !result ||
+            result.code === "unavailable" ||
+            result.code === "idempotency.in_progress"
+          )
+            return {
+              kind: "refused",
+              message: t("web.files.fileView.restoreUnanswered"),
+            };
+          return {
+            kind: "refused",
+            message:
+              refusalText(t, result) ??
+              t("web.files.fileClient.unavailableAction"),
+          };
+        }}
       />
       {recordPin.toaster}
     </>

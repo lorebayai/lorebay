@@ -366,7 +366,13 @@ async function updateDestination(
   update: z.output<typeof getInboxUpdate.answer>,
   namespaceSlug: string,
 ) {
-  if (!["comment", "knowledge"].includes(update.kind) || !update.space) return;
+  const reportedLink =
+    update.kind === "task" && update.records[0]?.kind === "file";
+  if (
+    (!["comment", "knowledge"].includes(update.kind) && !reportedLink) ||
+    !update.space
+  )
+    return;
   const pageScope = { namespace: namespaceSlug, space: update.space.slug };
   const record =
     update.records.find(({ kind }) => kind === "request") ?? update.records[0];
