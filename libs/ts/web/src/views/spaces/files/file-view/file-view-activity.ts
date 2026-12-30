@@ -48,7 +48,7 @@ function canSubmitOperation(receipt?: OperationReceipt, offerId?: string) {
   );
 }
 
-type ReportReceipt = { target: boolean } & (
+type ReportReceipt = { target: boolean; afterRead?: number } & (
   | { phase: "sending" | "complete" }
   | { phase: "answered"; outcome: NonNullable<FileActionResult> }
 );
@@ -68,6 +68,7 @@ export function useFileOperations() {
     ReadonlyMap<string, ReadonlyMap<string | undefined, WriteOutcome>>
   >(new Map());
   const reportProjections = useRef(new Map<string, boolean>());
+  const reportReads = useRef(new Map<string, number>());
   const reportClaims = useRef(new Map<string, ReportReceipt>());
   const [reportReceipts, setReportReceipts] = useState<
     ReadonlyMap<string, ReportReceipt>
@@ -83,18 +84,20 @@ export function useFileOperations() {
   );
 
   const observeReport = useCallback(
-    (key: string, value: boolean) => {
+    (key: string, value: boolean, readVersion?: number) => {
       reportProjections.current.set(key, value);
+      if (readVersion !== undefined) reportReads.current.set(key, readVersion);
       const receipt = reportClaims.current.get(key);
-      if (receipt?.phase === "complete" && receipt.target === value)
+      if (!receipt) return;
+      if (receipt.phase === "complete" && receipt.target === value)
         recordReport(key, undefined);
-    },
-    [recordReport],
-  );
-  const clearUnknownReport = useCallback(
-    (key: string) => {
-      const receipt = reportClaims.current.get(key);
-      if (receipt?.phase === "answered" && receipt.outcome.kind === "unknown")
+      else if (
+        receipt.phase === "answered" &&
+        receipt.outcome.kind === "unknown" &&
+        receipt.afterRead !== undefined &&
+        readVersion !== undefined &&
+        readVersion > receipt.afterRead
+      )
         recordReport(key, undefined);
     },
     [recordReport],
@@ -190,7 +193,12 @@ export function useFileOperations() {
             outcome = { kind: "unknown" };
           }
           if (outcome)
-            recordReport(key, { target, phase: "answered", outcome });
+            recordReport(key, {
+              target,
+              phase: "answered",
+              outcome,
+              afterRead: reportReads.current.get(key),
+            });
           else if (reportProjections.current.get(key) === target)
             recordReport(key, undefined);
           else recordReport(key, { target, phase: "complete" });
@@ -258,7 +266,6 @@ export function useFileOperations() {
     operation,
     admitRepeatOffer,
     observeReport,
-    clearUnknownReport,
     reportOperation,
     sendComment,
     commentOutcomes,

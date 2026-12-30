@@ -136,7 +136,8 @@ export interface LinkCardViewProps extends SceneNavigation {
     reported: boolean,
     subject: FileActionSubject,
   ) => FileActionResult | Promise<FileActionResult>;
-  onCheckReport?: () => boolean | Promise<boolean>;
+  reportRead?: number;
+  onCheckReport?: () => void;
   onNavigate?: (href: string) => void;
   onRetry: () => void;
 }
@@ -148,8 +149,7 @@ export function LinkCardView(props: LinkCardViewProps) {
   const reported = record.reporters.some(({ id }) => id === viewerId);
   const inheritedOperations = useContext(FileOperations);
   const operations = useFileOperations();
-  const { observeReport, clearUnknownReport, reportOperation } =
-    inheritedOperations ?? operations;
+  const { observeReport, reportOperation } = inheritedOperations ?? operations;
   const reportKey = viewStateKey(
     "report-link",
     namespaceId,
@@ -163,8 +163,16 @@ export function LinkCardView(props: LinkCardViewProps) {
     Boolean(fileSource(scope, record.recordHref));
   const admitted = routeAdmitted && !!record.id;
   useLayoutEffect(() => {
-    if (admitted && !props.offline) observeReport(reportKey, reported);
-  }, [admitted, observeReport, props.offline, reportKey, reported]);
+    if (admitted && !props.offline)
+      observeReport(reportKey, reported, props.reportRead);
+  }, [
+    admitted,
+    observeReport,
+    props.offline,
+    props.reportRead,
+    reportKey,
+    reported,
+  ]);
   if (!admitted)
     return routeAdmitted && props.offline ? (
       <AddressStateView
@@ -185,15 +193,7 @@ export function LinkCardView(props: LinkCardViewProps) {
       key={sceneScopeKey(scope, record.id) + ":" + String(record.version)}
       {...scope}
       submission={reportOperation(reportKey, reported)}
-      onRefreshReport={
-        props.onCheckReport
-          ? () => {
-              void Promise.resolve(props.onCheckReport?.()).then((checked) => {
-                if (checked) clearUnknownReport(reportKey);
-              });
-            }
-          : undefined
-      }
+      onRefreshReport={props.onCheckReport}
     />
   );
 }

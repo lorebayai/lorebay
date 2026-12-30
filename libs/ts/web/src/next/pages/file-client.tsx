@@ -316,6 +316,16 @@ export function FileClient({
   }).toString();
   const [missing, setMissing] = useState<{ value: string; pair: boolean }>();
   const readSeq = useRef(0);
+  const attemptSeq = useRef(0);
+  const markReportAttempt = () => {
+    attemptSeq.current += 1;
+  };
+  const lastGoodRead = useRef<{
+    href: string;
+    data: Awaited<ReturnType<typeof readFileDetail>>;
+    seq: number;
+    reportRead: number;
+  }>(undefined);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const refreshInPlace = () => {
     setRefreshRevision((revision) => revision + 1);
@@ -323,13 +333,30 @@ export function FileClient({
   const readResult = useFreshRead(
     active ? JSON.stringify([url.href, readRevision]) : undefined,
     JSON.stringify([readAt, refreshRevision]),
-    async (signal) => ({
-      data: await readFileDetail(url, signal),
-      seq: ++readSeq.current,
-    }),
+    async (signal) => {
+      const startedForAttempt = attemptSeq.current;
+      try {
+        const result = {
+          data: await readFileDetail(url, signal),
+          seq: ++readSeq.current,
+          reportRead: startedForAttempt,
+        };
+        lastGoodRead.current = { href: url.href, ...result };
+        return result;
+      } catch (error) {
+        if (lastGoodRead.current?.href === url.href)
+          return {
+            data: lastGoodRead.current.data,
+            seq: lastGoodRead.current.seq,
+            reportRead: lastGoodRead.current.reportRead,
+          };
+        throw error;
+      }
+    },
   );
   const detail = readResult ? readResult.data : readResult;
   const detailSeq = readResult?.seq ?? 0;
+  const reportRead = readResult?.reportRead ?? 0;
   const missingPair =
     detail && "missingPair" in detail ? detail.missingPair : undefined;
   const ignoredPair =
@@ -426,6 +453,8 @@ export function FileClient({
       reread={retry}
       refreshInPlace={refreshInPlace}
       detailSeq={detailSeq}
+      reportRead={reportRead}
+      markReportAttempt={markReportAttempt}
       missing={
         missing ?? (asked ? { value: asked, pair: !!missingPair } : undefined)
       }
@@ -459,6 +488,8 @@ function FileDetailView({
   reread,
   refreshInPlace,
   detailSeq,
+  reportRead,
+  markReportAttempt,
 }: {
   scene: FileScene;
   webBase: string;
@@ -483,6 +514,8 @@ function FileDetailView({
   reread: () => void;
   refreshInPlace: () => void;
   detailSeq: number;
+  reportRead: number;
+  markReportAttempt: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -1014,11 +1047,13 @@ function FileDetailView({
             !result ||
             result.code === "unavailable" ||
             result.code === "idempotency.in_progress"
-          )
+          ) {
+            markReportAttempt();
             return {
               kind: "unknown",
               message: t("web.files.fileView.restoreUnanswered"),
             };
+          }
           return {
             kind: "refused",
             message:
@@ -1026,26 +1061,8 @@ function FileDetailView({
               t("web.files.fileClient.unavailableAction"),
           };
         }}
-        onCheckReportLink={async () => {
-          const url = new URL(
-            `${webBase.replace(/\/+$/u, "")}/web/file-detail`,
-          );
-          url.search = new URLSearchParams({
-            namespace: namespaceId,
-            space: scene.spaceId,
-            file: file.id,
-          }).toString();
-          const fresh = await readFileDetail(url).catch(() => undefined);
-          if (!fresh) return false;
-          if (fresh.kind === "open") {
-            setSentReports({
-              afterSeq: detailSeqRef.current,
-              reports: fresh.file.link?.reports ?? [],
-            });
-          }
-          refreshInPlace();
-          return true;
-        }}
+        reportRead={reportRead}
+        onCheckReportLink={refreshInPlace}
       />
       {recordPin.toaster}
     </>

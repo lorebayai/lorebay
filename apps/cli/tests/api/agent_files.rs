@@ -1174,15 +1174,25 @@ async fn assert_report_views(
     (file_key, task_key): (&str, &str),
     expected: &str,
 ) {
+    let show = server
+        .run(&["file", "show", file_key, "--space", space])
+        .await;
+    assert_success(&show);
+    let show_text = String::from_utf8_lossy(&show.stdout);
+    let line = format!("Reports: {expected}");
+    assert!(
+        show_text.lines().any(|row| row == line),
+        "missing {line} in:\n{show_text}"
+    );
+    let cell = format!("({expected})");
     for args in [
-        vec!["file", "show", file_key, "--space", space],
         vec!["file", "list", "--space", space],
         vec!["task", "show", task_key, "--space", space],
     ] {
         let out = server.run(&args).await;
         assert_success(&out);
         let text = String::from_utf8_lossy(&out.stdout);
-        assert!(text.contains(expected), "missing {expected} in:\n{text}");
+        assert!(text.contains(&cell), "missing {cell} in:\n{text}");
     }
 }
 
