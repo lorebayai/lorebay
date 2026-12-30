@@ -496,7 +496,7 @@ async function approvedGoalTerms(
         kind: "goal-changes" as const,
         lines: proposal.difference,
       };
-    // A proposed goal can't be changed, so approving it approves version 1.
+    // Not me keeps an edit made while active, so a later approval may be of a newer version.
     const goal = await call(getGoal, {
       namespace: scope.namespaceId,
       space: space.id,
@@ -507,6 +507,7 @@ async function approvedGoalTerms(
       goal.id === subject.id &&
       goal.space.id === space.id &&
       goal.terms?.version === 1 &&
+      goal.terms.made.at === resolution.resolved_at &&
       goal.owner
     )
       return {
