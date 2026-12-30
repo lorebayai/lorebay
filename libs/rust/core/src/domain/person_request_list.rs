@@ -40,6 +40,7 @@ use super::people::names_and_former;
 use super::person_requests::{
     is_approved_archive, is_asking_agent, is_party, withhold_change_words,
 };
+use super::request_arrivals_format::passed_reason_message;
 use super::request_decide::{
     decision_outcome, live_database_now, option_label, own_words, relay_outcome,
 };
@@ -454,6 +455,10 @@ pub struct RequestHandOff {
     pub to: Option<PersonRequestPerson>,
     pub by: Option<PersonRequestPerson>,
     pub reason: String,
+    #[builder(default = None)]
+    pub reason_code: Option<String>,
+    #[builder(default = None)]
+    pub reason_values: Option<Value>,
     pub at: i64,
     pub not_me: Option<Value>,
 }
@@ -1167,7 +1172,7 @@ fn project_parent_row(
     let mut read = row.clone();
     let as_reader = projection.mode.reader(projection.caller);
     withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
-    let mut item = projection.parent(&read)?;
+    let mut item = projection.parent(&read, readable_goals)?;
     projection.word_change(&mut item, row)?;
     let title = projection.source_task_title(row, readable);
     if let (Some(task), Some(target)) = (&item.task, &mut item.target)
@@ -1183,7 +1188,10 @@ fn project_parent_row(
         && let Some(key) = &target.key
     {
         target.title.clone_from(key);
-        item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
+        item.achievement_title = (row.kind == "achievement")
+            .then_some(row.prompt.as_ref())
+            .flatten()
+            .map(|label| format!("{key}: {label}"));
     }
     if browser_title {
         item.source_task_title = title;
@@ -2074,6 +2082,56 @@ struct RequestProjection<'a> {
     viewer_joins: &'a HashSet<Uuid>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct OwnershipAsk<'a> {
+    pub offerer: &'a str,
+    pub goal_key: &'a str,
+    #[builder(default = None)]
+    pub title: Option<&'a str>,
+    #[builder(default = None)]
+    pub owner: Option<&'a str>,
+    #[builder(default = None)]
+    pub recipient: Option<&'a str>,
+    #[builder(default = false)]
+    pub withdrawn: bool,
+}
+
+pub(super) fn compose_ownership_ask(ask: OwnershipAsk<'_>) -> Message {
+    let withdrawn = ask.withdrawn || ask.recipient.is_none();
+    match (ask.title, ask.owner) {
+        (Some(title), Some(owner)) if !withdrawn => message!(
+            messages,
+            "goal-offer-words",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned()),
+            title = MessageValue::Text(title.to_owned()),
+            owner = MessageValue::Text(owner.to_owned()),
+            recipient = MessageValue::Text(ask.recipient.unwrap_or_default().to_owned())
+        ),
+        (Some(title), Some(owner)) => message!(
+            messages,
+            "goal-offer-withdrawn-words",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned()),
+            title = MessageValue::Text(title.to_owned()),
+            owner = MessageValue::Text(owner.to_owned())
+        ),
+        _ if !withdrawn => message!(
+            messages,
+            "goal-offer-words-hidden",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned())
+        ),
+        _ => message!(
+            messages,
+            "goal-offer-withdrawn-words-hidden",
+            offerer = MessageValue::Text(ask.offerer.to_owned()),
+            goal = MessageValue::Text(ask.goal_key.to_owned())
+        ),
+    }
+}
+
 impl RequestProjection<'_> {
     fn effective_reason(
         &self,
@@ -2110,6 +2168,7 @@ impl RequestProjection<'_> {
     fn parent(
         &self,
         row: &space_person_request::Model,
+        readable_goals: &HashSet<Uuid>,
     ) -> Result<PersonRequestListItem, PersonRequestError> {
         let proposals = self.proposals(row)?;
         let history = self.history(row)?;
@@ -2125,7 +2184,7 @@ impl RequestProjection<'_> {
             agent_join: self.join_admission(row),
             decisions: self.parent_decisions(row, may_decide, &proposals, deciders.as_deref()),
             deciders,
-            words: self.request_words(row)?,
+            words: self.request_words(row, readable_goals)?,
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
             receipts: Some(request_receipts(row)),
@@ -2156,7 +2215,7 @@ impl RequestProjection<'_> {
             requester_agent_name: row
                 .requester_agent_id
                 .and_then(|id| self.agents.get(row.space_id, id).cloned()),
-            waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
+            waits_on: row.waits_on.map(|id| self.marked_person(id)).transpose()?,
             target: self.target(row, &proposals),
             proposals,
             assignments: history,
@@ -2880,7 +2939,7 @@ impl RequestProjection<'_> {
             return Ok(Some(verdict_from_row(
                 verdict,
                 row.target_version,
-                self.names,
+                (self.names, self.former),
                 self.decline_tasks,
                 relay,
             )?));
@@ -3261,15 +3320,15 @@ impl RequestProjection<'_> {
                 Ok(RequestAssignment {
                     from: assignment
                         .from_person_id
-                        .map(|id| person(self.names, id))
+                        .map(|id| self.marked_person(id))
                         .transpose()?,
                     to: assignment
                         .to_person_id
-                        .map(|id| person(self.names, id))
+                        .map(|id| self.marked_person(id))
                         .transpose()?,
                     by: assignment
                         .by_person_id
-                        .map(|id| person(self.names, id))
+                        .map(|id| self.marked_person(id))
                         .transpose()?,
                     cause: assignment.cause.clone(),
                     reason: assignment.reason.clone(),
@@ -3602,42 +3661,45 @@ impl RequestProjection<'_> {
     fn ownership_words(
         &self,
         row: &space_person_request::Model,
+        readable_goals: &HashSet<Uuid>,
     ) -> Result<RequestWords, PersonRequestError> {
         let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
         let offerer = person_name(self.names, row.requested_by)?;
         let key = format_key(KeyKind::Goal, goal.number);
-        let previous = row
-            .values
-            .as_ref()
-            .and_then(|v| v["previous_owner"].as_str());
-        let owner = if row.status == "resolved"
-            && row.resolution_decision.as_deref() == Some("accept_goal")
-        {
-            previous.and_then(stored_id).unwrap_or(goal.owner_person_id)
-        } else {
-            goal.owner_person_id
-        };
-        let owner = person_name(self.names, owner)?;
-        let ask = if let Some(recipient) = row.waits_on.or(row.decided_by) {
-            message!(
-                messages,
-                "goal-offer-words",
-                offerer = MessageValue::Text(offerer),
-                goal = MessageValue::Text(key.clone()),
-                title = MessageValue::Text(goal.title.clone()),
-                owner = MessageValue::Text(owner),
-                recipient = MessageValue::Text(person_name(self.names, recipient)?)
+        let recipient = row
+            .waits_on
+            .or(row.decided_by)
+            .map(|id| person_name(self.names, id))
+            .transpose()?;
+        let (title, owner) = if readable_goals.contains(&goal.id) {
+            let previous = row
+                .values
+                .as_ref()
+                .and_then(|v| v["previous_owner"].as_str());
+            let owner_id = if row.status == "resolved"
+                && row.resolution_decision.as_deref() == Some("accept_goal")
+            {
+                previous.and_then(stored_id).unwrap_or(goal.owner_person_id)
+            } else {
+                goal.owner_person_id
+            };
+            (
+                Some(goal.title.as_str()),
+                Some(person_name(self.names, owner_id)?),
             )
         } else {
-            message!(
-                messages,
-                "goal-offer-withdrawn-words",
-                offerer = MessageValue::Text(offerer),
-                goal = MessageValue::Text(key.clone()),
-                title = MessageValue::Text(goal.title.clone()),
-                owner = MessageValue::Text(owner)
-            )
+            (None, None)
         };
+        let ask = compose_ownership_ask(
+            OwnershipAsk::builder()
+                .offerer(offerer.as_str())
+                .goal_key(key.as_str())
+                .title(title)
+                .owner(owner.as_deref())
+                .recipient(recipient.as_deref())
+                .withdrawn(row.status == "withdrawn")
+                .build(),
+        );
         Ok(RequestWords::Ownership {
             goal: super::goals::GoalRequest { id: goal.id, key },
             ask: ask.english(),
@@ -3647,10 +3709,11 @@ impl RequestProjection<'_> {
     fn request_words(
         &self,
         row: &space_person_request::Model,
+        readable_goals: &HashSet<Uuid>,
     ) -> Result<Option<RequestWords>, PersonRequestError> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
-            "ownership" => self.ownership_words(row)?,
+            "ownership" => self.ownership_words(row, readable_goals)?,
             "goal_proposal" | "goal_change" => {
                 let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
                 RequestWords::Proposal(ProposalWords {
@@ -3911,15 +3974,30 @@ fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
             } else {
                 RequestHandOffKind::PassedOn
             };
-            let reason = assignment.reason.clone().unwrap_or_else(|| {
-                super::request_arrivals_format::cause_sentence(&assignment.cause).to_owned()
-            });
+            let (reason, reason_code, reason_values) =
+                match passed_reason_message(&assignment.cause) {
+                    Some((code, msg)) => (
+                        assignment.reason.clone().unwrap_or_else(|| msg.english()),
+                        Some(code.to_owned()),
+                        Some(Value::Object(msg.values().unwrap_or_default())),
+                    ),
+                    None => (
+                        assignment
+                            .reason
+                            .clone()
+                            .unwrap_or_else(|| assignment.cause.clone()),
+                        None,
+                        None,
+                    ),
+                };
             RequestHandOff {
                 kind,
                 from: assignment.from.clone(),
                 to: assignment.to.clone(),
                 by: assignment.by.clone(),
                 reason,
+                reason_code,
+                reason_values,
                 at: assignment.at,
                 not_me: None,
             }

@@ -1426,6 +1426,7 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     assert_eq!(handed.details.waits_on.as_ref().unwrap().id, dave.person_id);
     assert_eq!(handed.details.assignments.len(), 3);
+    assert_last_hand_off(&handed.details, &carol.person_id, &dave.person_id);
     let events = committed_request_events(fixture, "member.added", 4).await?;
     let added: Vec<_> = events
         .iter()
@@ -1438,6 +1439,20 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
         .collect();
     assert_eq!(ids, [bob.person_id, carol.person_id, dave.person_id].into());
     Ok(())
+}
+
+fn assert_last_hand_off(details: &lorebay_core::PersonRequestListItem, from: &str, to: &str) {
+    assert_eq!(details.hand_offs.len(), 3);
+    let last_move = details.hand_offs.last().unwrap();
+    assert_eq!(last_move.from.as_ref().unwrap().id, from);
+    assert!(last_move.from.as_ref().unwrap().former);
+    assert_eq!(last_move.to.as_ref().unwrap().id, to);
+    assert_eq!(last_move.reason, "they were removed from the org");
+    assert_eq!(
+        last_move.reason_code.as_deref(),
+        Some("request_passed.person_removed")
+    );
+    assert_eq!(last_move.reason_values, Some(serde_json::json!({})));
 }
 
 async fn succession_boundary(fixture: &Fixture) -> anyhow::Result<LibraryState> {
