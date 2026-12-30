@@ -36,7 +36,8 @@
     "itemDetail": "{label}: {detail}",
     "itemWithState": "{label}<sr>, {state}</sr>",
     "fromTo": "From {start} to {due}",
-    "dueOn": "Due {due}"
+    "dueOn": "Due {due}",
+    "blocked": "Blocked"
   },
   "lineChart": {
     "today": "Today",

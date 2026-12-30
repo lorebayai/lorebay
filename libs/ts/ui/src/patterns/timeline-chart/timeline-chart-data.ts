@@ -29,6 +29,12 @@ interface TimelineChartItemBase {
   context?: string;
   href?: string;
   onOpen?: () => void;
+  /** True when the item is already completed; suppresses overdue styling and copy. */
+  finished?: boolean;
+  /** Optional facts toggled on via Display, shrinking/ellipsizing before required info. */
+  facts?: readonly string[];
+  /** Distinct indicator shown when a blocked state cannot occupy the primary word slot. */
+  blocked?: boolean;
   /** Compact visual rendered beside the label (or beneath it in `dates`). */
   beside?: ReactNode;
   /** Short status words rendered beside the date or title in `rows`/`dates`. */
@@ -126,6 +132,7 @@ export interface TimelineChartLabels {
   todayBy: (time: string) => string;
   fromTo: (start: string, due: string) => string;
   dueOn: (due: string) => string;
+  blocked: string;
   empty: (name: string) => string;
   /** How a recurring item's period turned out, by its dot. */
   outcomes: Record<DotStripAppearance, (period: string) => string>;
@@ -174,6 +181,7 @@ export function timelineChartLabels(t: Translate): TimelineChartLabels {
     todayBy: (time) => t("ui.charts.timelineChart.todayBy", { time }),
     fromTo: (start, due) => t("ui.charts.timelineChart.fromTo", { start, due }),
     dueOn: (due) => t("ui.charts.timelineChart.dueOn", { due }),
+    blocked: t("ui.charts.timelineChart.blocked"),
     empty: (name) => t("ui.charts.timelineChart.empty", { name }),
     outcomes: {
       check: (period) => t("ui.charts.timelineChart.held", { period }),
@@ -248,7 +256,7 @@ export function resolveItem(
     relative,
     ends,
     periodDescriptions,
-    overdue: item.kind === "span" && due < today,
+    overdue: item.kind === "span" && !item.finished && due < today,
     owner: item.owner?.label ?? labels.noOwner,
   };
 }

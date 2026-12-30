@@ -581,21 +581,33 @@
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
 }
 
 .rowsHeader {
   display: grid;
   grid-template-columns: var(--timeline-chart-rows-label-width) minmax(0, 1fr);
-  align-items: center;
-  block-size: var(--space-control-md);
+  align-items: end;
+  min-block-size: 44px;
+  padding-block: var(--space-2xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
 
+.rowsAxis {
+  display: grid;
+  gap: 2px;
+  margin-inline-end: var(--space-md);
+}
+
+.rowsTodayBand {
+  position: relative;
+  block-size: 1.2em;
+}
+
 .rowsMonths {
   position: relative;
-  block-size: 100%;
-  margin-inline-end: var(--space-md);
+  block-size: 1.3em;
 }
 
 .rowsMonth,
@@ -611,13 +623,13 @@
   z-index: 2;
   color: var(--color-on-surface);
   font-weight: 600;
-  padding-inline-start: 6px;
+  translate: -50% -50%;
 }
 
 .rowsTodayLabel[data-before] {
-  right: calc(100% - var(--timeline-x) + 6px);
+  right: calc(100% - var(--timeline-x));
   left: auto;
-  padding-inline-start: 0;
+  translate: 0 -50%;
 }
 
 .rowsBody {
@@ -674,16 +686,30 @@
   padding-inline-end: var(--space-lg);
 }
 
-.rowsName {
+.rowsNameGroup {
+  display: grid;
   flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.rowsName {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-on-surface);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   font-weight: 500;
   unicode-bidi: plaintext;
+}
+
+.rowsFacts {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
 }
 
 .rowsBeside {
@@ -700,6 +726,10 @@
   margin-inline-end: var(--space-md);
 }
 
+.rowsTrack[data-meta-placement="above"] {
+  block-size: 72px;
+}
+
 .rowsBar,
 .rowsOverrun {
   position: absolute;
@@ -709,6 +739,12 @@
   block-size: var(--timeline-chart-bar-height);
   translate: 0 -50%;
   border-radius: var(--radius-md);
+}
+
+.rowsTrack[data-meta-placement="above"] .rowsBar,
+.rowsTrack[data-meta-placement="above"] .rowsOverrun,
+.rowsTrack[data-meta-placement="above"] .rowsMarker {
+  inset-block-start: calc(50% + 10px);
 }
 
 .rowsBar {
@@ -751,7 +787,7 @@
   align-items: center;
   gap: var(--space-sm);
   translate: 0 -50%;
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   white-space: nowrap;
 }
 
@@ -759,13 +795,22 @@
   left: calc(var(--timeline-x) + var(--space-sm));
 }
 
-.rowsMeta[data-before] {
+.rowsMeta[data-placement="before"] {
   right: calc(100% - var(--timeline-x) + var(--space-xs));
   left: auto;
 }
 
-.rowsMeta[data-before][data-point] {
+.rowsMeta[data-placement="before"][data-point] {
   right: calc(100% - var(--timeline-x) + var(--space-sm));
+}
+
+.rowsMeta[data-placement="above"] {
+  inset-block-start: 8px;
+  left: clamp(0%, var(--timeline-x), 100%);
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  translate: 0 0;
 }
 
 .rowsDate,
@@ -780,13 +825,16 @@
 
 .rowsPeriods {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-sm);
   block-size: 100%;
   padding-inline-start: var(--space-3xs);
+  overflow: hidden;
 }
 
 .rowsPeriodSquares {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
@@ -820,7 +868,7 @@
   align-items: center;
   gap: 6px;
   color: var(--color-on-surface);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   white-space: nowrap;
 }
 
@@ -864,7 +912,7 @@
 .datesRow {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-sm);
   inline-size: 100%;
   min-block-size: 64px;
   padding-block: var(--space-sm);
@@ -883,16 +931,22 @@
 .datesTime {
   display: grid;
   justify-items: center;
-  line-height: 1.1;
+  line-height: 1.05;
   font: var(--type-body-xs);
   color: var(--color-on-surface-muted);
 }
 
 .datesTime strong {
   color: var(--color-on-surface);
-  font: var(--type-headline-sm);
-  font-size: 16px;
+  font: var(--type-headline-md);
+  font-size: 1.25rem;
   font-weight: 600;
+  line-height: 1.05;
+}
+
+.datesTime[data-overdue],
+.datesTime[data-overdue] strong {
+  color: var(--color-danger);
 }
 
 .datesRepeat {
@@ -916,15 +970,40 @@
 }
 
 .datesTitle {
-  flex: 1 1 10rem;
-  min-inline-size: 0;
+  flex: 1 1 0;
+  min-inline-size: 5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-on-surface);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   font-weight: 500;
   unicode-bidi: plaintext;
+}
+
+.datesFact {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.datesWordGroup {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.datesBlockedIcon {
+  flex: none;
+  inline-size: var(--space-icon-xs);
+  block-size: var(--space-icon-xs);
+  color: var(--color-on-surface-muted);
 }
 
 .datesBeside {

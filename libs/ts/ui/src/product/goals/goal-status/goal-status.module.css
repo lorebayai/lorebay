@@ -17,9 +17,8 @@
 
 .rowHeading {
   min-inline-size: 0;
-  overflow-x: auto;
-  overflow-wrap: normal;
-  scrollbar-width: thin;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rowName {
@@ -86,8 +85,14 @@
 
 .progress {
   display: flex;
+  grid-column: 1 / -1;
   align-items: center;
   gap: 10px;
+  min-inline-size: 0;
+}
+
+.rowStatus .progress {
+  grid-column: auto;
   min-inline-size: var(--check-pips-compact-width);
 }
 
@@ -364,17 +369,6 @@
     grid-template-columns:
       minmax(2.6em, max-content) minmax(0, 1fr)
       minmax(3.4em, max-content);
-  }
-}
-
-@container goal-row (inline-size < 34rem) {
-  .rowLayout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .rowStatus {
-    flex-wrap: wrap;
-    justify-self: start;
   }
 }
 

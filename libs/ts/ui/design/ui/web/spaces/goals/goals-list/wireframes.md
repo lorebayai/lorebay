@@ -8,7 +8,7 @@ Crew launch’s Goals list sits inside one centered 1120px raised sheet with no
 state groups, no side panel and no goal keys. The title row holds Goals,
 Display and New goal. Rows run by urgency: waiting on the reader, late, off
 track or blocked, at risk, then by deadline (undated and repeating last).
-Finished goals stay hidden until Achieved and dropped is switched on in
+Finished goals stay hidden until Achieved and stopped is switched on in
 Display.
 
 Each 56px row shows the title, optional switched-on facts (Owner, Last change),
@@ -21,14 +21,14 @@ its goal page. Search and filters appear once a space has more than 20 goals,
 or while a query or filter is already active.
 
 Display holds View (List, Timeline), Sort (Most urgent, Nearest deadline), Show
-(Owner, Last change, Achieved and dropped) and Reset when changed.
+(Owner, Last change, Achieved and stopped) and Reset when changed.
 
 Stories in Storybook
 
 - Goals list
 - Display open
 - Owner and Last change
-- Achieved and dropped
+- Achieved and stopped
 - Only finished
 - Read-only space
 - Loading
@@ -44,14 +44,14 @@ shows the title and one word ("Waiting on you" wins over "Off track" while the
 bar's red part still shows the failure). The bottom line shows the full-width
 check bar and the date (or red days late, or cadence). New goal, Timeline or
 List, and Display sit in the header ⋯ menu. Display holds Sort, Also show
-(Nothing, Owner, Last change) and the Achieved and dropped switch.
+(Nothing, Owner, Last change) and the Achieved and stopped switch.
 
 Stories in Storybook
 
 - Goals list on a phone
 - Display open on a phone
 - Owner and Last change on a phone
-- Achieved and dropped on a phone
+- Achieved and stopped on a phone
 - Only finished on a phone
 - Read-only space on a phone
 - Loading on a phone

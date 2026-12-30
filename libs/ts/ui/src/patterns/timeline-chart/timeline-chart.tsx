@@ -854,7 +854,7 @@ export function TimelineChart({
             <TimelineChartDraft />
           </div>
         ) : variant === "dates" ? (
-          <TimelineDates items={entries} name={name} />
+          <TimelineDates items={entries} name={name} text={text} />
         ) : variant === "rows" ? (
           <TimelineRows
             name={name}

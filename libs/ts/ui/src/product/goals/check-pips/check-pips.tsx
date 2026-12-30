@@ -415,6 +415,12 @@ export function CheckPipsBar({
         className: partClassName(styles.segments, className),
         "data-still": "",
         "data-size": "bar",
+        "data-dense":
+          visible.length > 24
+            ? "tight"
+            : visible.length > 16
+              ? "compact"
+              : undefined,
         "data-empty": empty || undefined,
         role: empty ? undefined : "img",
         "aria-label": label,
