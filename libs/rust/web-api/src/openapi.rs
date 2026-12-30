@@ -43,6 +43,7 @@ use crate::{
     goals::writes::drop,
     goals::writes::reopen,
     goals::writes::confirm,
+    goals::writes::ack,
     goals::writes::answer,
     goals::writes::offer,
     goals::writes::accept,

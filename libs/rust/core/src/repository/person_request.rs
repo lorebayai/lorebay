@@ -70,6 +70,15 @@ pub(crate) struct PersonRequestAfter {
     pub number: i64,
 }
 
+/// An open block and the cadence that bounds its pause in update reminders.
+#[derive(sea_orm::FromQueryResult)]
+pub(crate) struct OpenGoalBlock {
+    pub goal_id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub cadence: String,
+    pub acknowledged_for: Option<DateTimeWithTimeZone>,
+}
+
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     async fn picks(
         &self,
@@ -191,7 +200,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         goals: &[Uuid],
         now: DateTime<Utc>,
-    ) -> Result<Vec<(Uuid, DateTime<chrono::FixedOffset>, String)>, DbErr> {
+    ) -> Result<Vec<OpenGoalBlock>, DbErr> {
         use crate::entity::{space_goal as goal, space_goal_terms as terms};
         if goals.is_empty() {
             return Ok(Vec::new());
@@ -224,8 +233,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .select_only()
             .column(Column::GoalId)
             .column(Column::CreatedAt)
+            .column(Column::AcknowledgedFor)
             .column_as(terms::Column::Cadence, "cadence")
-            .into_tuple()
+            .into_model::<OpenGoalBlock>()
             .all(self.connection)
             .await
     }
@@ -1223,6 +1233,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         Entity::update_many()
             .col_expr(
+                Column::AcknowledgedFor,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(
+                Column::AcknowledgedDecisionId,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .col_expr(
                 Column::WaitsOn,
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
@@ -1445,19 +1463,25 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn reminder_candidates(
         &self,
         after: Option<Uuid>,
-        cutoff: DateTime<Utc>,
+        (cutoff, now): (DateTime<Utc>, DateTime<Utc>),
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::Status.eq("pending"))
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
-            // Opened by the person it waits on, so it owes them no reminder.
             .filter(
-                Column::OpenedBy
-                    .is_null()
-                    .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                Condition::any().add(Column::AcknowledgedFor.lte(now)).add(
+                    Condition::all()
+                        .add(Column::AcknowledgedFor.is_null())
+                        .add(Column::CreatedAt.lte(cutoff))
+                        // Opened by the person it waits on, so it owes them no reminder.
+                        .add(
+                            Column::OpenedBy
+                                .is_null()
+                                .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                        ),
+                ),
             )
-            .filter(Column::CreatedAt.lte(cutoff))
             .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(
                 Column::SpaceId

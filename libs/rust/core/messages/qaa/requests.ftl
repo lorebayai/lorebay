@@ -83,6 +83,7 @@ request-decision-noun = [qaa] { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer
     [accept_task] acceptance
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -97,3 +98,4 @@ request-decision-noun = [qaa] { $operation ->
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
+request-relayed-acknowledgment = [qaa] Acknowledged

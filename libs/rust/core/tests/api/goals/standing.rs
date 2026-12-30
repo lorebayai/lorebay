@@ -2,14 +2,16 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
-    GoalHealthValue, GoalHistoryInput, GoalOutlineInput, GoalStandingInput, LibraryState,
-    NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument, PersonRequestTarget,
-    SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings,
-    TaskTarget, add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task,
-    confirm_goal, finish_task, get_goal_history, get_goal_outline, make_goal_standing, revise_plan,
-    set_goal, withdraw_person_request,
+    Caller, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm,
+    GoalError, GoalHealthValue, GoalHistoryInput, GoalOutlineInput, GoalStandingInput,
+    LibraryState, NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument,
+    PersonRequestTarget, SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
+    TaskSettings, TaskTarget, ack_goal, add_finding, add_spend_report, answer_goal, block_goal,
+    change_goal, claim_task, confirm_goal, finish_task, get_goal_history, get_goal_outline,
+    make_goal_standing, revise_plan, set_goal, withdraw_person_request,
 };
+
+use lorebay_http::ApiTime;
 
 use super::findings::{fail, pass};
 use super::health::tick;
@@ -701,6 +703,49 @@ async fn standing_health_history_uses_the_due_time_for_blocks() {
         );
     })
     .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_acknowledged_blocks_at_the_due_time() {
+    for acknowledge_before_due in [true, false] {
+        databases(async |f| {
+            let (state, clock) = setup(f).await;
+            pursue(&state, &f.agent, "G-1").await.unwrap();
+            let block = GoalBlock {
+                on: f.person.person_id().into(),
+                needs: "Vendor login".into(),
+            };
+            state
+                .run_write(async |w| block_goal(w, &f.agent, at("G-1"), block).await)
+                .await
+                .unwrap();
+            if !acknowledge_before_due {
+                clock.advance(FIRST_DUE);
+            }
+            let ack = GoalAcknowledgement {
+                request: None,
+                by: ApiTime::parse_utc("2026-12-04T12:00:00Z").unwrap(),
+                quote: None,
+            };
+            state
+                .run_write(async |w| ack_goal(w, &f.person, at("G-1"), ack).await)
+                .await
+                .unwrap();
+            if acknowledge_before_due {
+                clock.advance(FIRST_DUE);
+            }
+            send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+                .await
+                .unwrap();
+            let goal = read(&state, &f.person, "G-1").await;
+            assert_eq!(
+                goal.health.history[0].health,
+                Some(GoalHealthValue::BlockedGoal)
+            );
+            assert!(goal.health.history[0].reason.contains("Vendor login"));
+        })
+        .await;
+    }
 }
 
 #[tokio::test]
