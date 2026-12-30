@@ -233,6 +233,11 @@ span.button {
     white-space: normal;
   }
 
+  :where(.group[data-inset]) .mark :global([data-slot="avatar"]) > span {
+    font-size: min(1em, calc(var(--avatar-size) / 2 - var(--space-border)));
+    white-space: nowrap;
+  }
+
   .work {
     flex-basis: 100%;
     padding-inline-start: calc(var(--space-lg) + var(--space-sm));
