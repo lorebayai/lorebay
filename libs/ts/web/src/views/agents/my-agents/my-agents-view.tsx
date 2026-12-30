@@ -9,6 +9,7 @@ import {
 import { namespaceName } from "../../../shell/namespace-name";
 import { OverlayPresence } from "../../../shell/overlay-presence";
 import { AgentFace, AgentRow, AgentStatus } from "@lorebay/ui/at-work-now";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
 import {
   ConnectedTools,
@@ -48,7 +49,7 @@ import {
 } from "@lorebay/ui/toast";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
-import { Bot, Check, Ellipsis, Search } from "lucide-react";
+import { Bot, Check, Ellipsis, Plus, Search } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -495,22 +496,25 @@ function AgentRequest({
   return (
     <div className={styles.request}>
       <p className={styles.requestByline}>
-        {t.rich("web.agents.myAgents.agentAsksAge", {
-          name: record.name,
-          age: request.age,
-          v: (chunks) => (
-            <>
-              <strong dir="auto">{chunks}</strong>
-              {record.harness && (
-                <HarnessLogo
-                  harness={record.harness}
-                  namedBy={record.name}
-                  presentation="nested"
-                />
-              )}
-            </>
-          ),
-        })}
+        {record.harness ? (
+          <>
+            <AgentMark
+              name={record.name}
+              bareName={record.name}
+              harness={record.harness}
+              tone={record.tone}
+              badge="corner"
+              size="sm"
+            />
+            {` · ${request.age}`}
+          </>
+        ) : (
+          t.rich("web.agents.myAgents.agentAsksAge", {
+            name: record.name,
+            age: request.age,
+            v: (chunks) => <strong dir="auto">{chunks}</strong>,
+          })
+        )}
       </p>
       {(space || shown) && (
         <p className={styles.requestTarget}>
@@ -1428,19 +1432,6 @@ export function MyAgentsView({
           )}
         </div>
         <div className={styles.headerActions}>
-          {!phone && !noAgents && joinCard && (
-            <Button
-              ref={addAgentTrigger}
-              variant={waiting ? "secondary" : "primary"}
-              size="md"
-              disabled={offline}
-              onClick={() => {
-                openJoin(() => addAgentTrigger.current);
-              }}
-            >
-              {t("web.agents.myAgents.addAgent")}
-            </Button>
-          )}
           {showRosterControls && phone && (
             <IconButton
               data-section-search=""
@@ -1462,6 +1453,20 @@ export function MyAgentsView({
                 setMore(!more);
               }}
             />
+          )}
+          {!phone && !noAgents && joinCard && (
+            <Button
+              ref={addAgentTrigger}
+              leadingIcon={Plus}
+              variant={answer?.request ? "secondary" : "primary"}
+              size="md"
+              disabled={offline}
+              onClick={() => {
+                openJoin(() => addAgentTrigger.current);
+              }}
+            >
+              {t("web.agents.myAgents.addAgent")}
+            </Button>
           )}
         </div>
       </header>
