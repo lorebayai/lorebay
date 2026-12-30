@@ -381,6 +381,10 @@ async fn goal_check_records_findings_from_the_terminal() {
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(text.starts_with(&start), "{text}");
     }
+    assert_findings_refused(&server, &space).await;
+}
+
+async fn assert_findings_refused(server: &Server, space: &str) {
     for (check, flags, exit, code) in [
         ("C-1", vec!["--reading", "2 s"], 1, "goal.unit_mismatch"),
         (
@@ -392,11 +396,7 @@ async fn goal_check_records_findings_from_the_terminal() {
         ("C-1", vec!["--pass"], 2, "validation.failed"),
     ] {
         let flags = [flags, vec!["--json"]].concat();
-        assert_json_error(
-            &check_goal(&server, &space, check, &flags).await,
-            exit,
-            code,
-        );
+        assert_json_error(&check_goal(server, space, check, &flags).await, exit, code);
     }
 }
 
