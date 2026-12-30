@@ -1696,9 +1696,12 @@ pub(super) fn suggestion_line(suggestion: &Value) -> String {
                         .as_str()
                         .map(|reason| format!(" ({reason})"))
                 })
-                .or_else(|| receipt["note"].as_str().map(|note| format!(" ({note})")))
         })
         .unwrap_or_default();
+    let note = receipt
+        .and_then(|receipt| receipt["note"].as_str())
+        .map_or_else(String::new, |note| format!(" · {note}"));
+    let detail = format!("{detail}{note}");
     let relay = suggestion["relayed_by"]["name"]
         .as_str()
         .map_or_else(String::new, |name| format!(" (relayed by {name})"));

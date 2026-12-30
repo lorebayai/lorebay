@@ -1653,7 +1653,7 @@ async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_fr
     assert_success(&withdrawn);
     assert!(String::from_utf8_lossy(&withdrawn.stdout).contains("withdrawn"));
 
-    for words in ["Check readiness", "Include docs"] {
+    for words in ["Check readiness", "Include docs", "Keep plan"] {
         assert_success(
             &server
                 .run(&[
@@ -1759,6 +1759,14 @@ async fn assert_cli_goal_suggestion_responses(
     .await;
     assert_success(&declined);
 
+    let not_restated = run_shell(server, env, &["goal", "address", "S-4", "--by", "D-1"]).await;
+    assert_success(&not_restated);
+    let addressed_text = String::from_utf8_lossy(&not_restated.stdout);
+    assert!(
+        addressed_text.contains("didn't restate it first"),
+        "{addressed_text}"
+    );
+
     let shown = server.run(&["goal", "show", "G-1", "--space", space]).await;
     assert_success(&shown);
     let text = String::from_utf8_lossy(&shown.stdout);
@@ -1767,4 +1775,5 @@ async fn assert_cli_goal_suggestion_responses(
         "{text}"
     );
     assert!(text.contains("corrects S-2"), "{text}");
+    assert!(text.contains("didn't restate it first"), "{text}");
 }
