@@ -2497,7 +2497,13 @@ pub(super) async fn edit_body(
 ) -> Result<Option<Value>> {
     let mut body = change_body(options)?;
     let mut checks = changed_checks(matches)?;
-    bind_people(space, &mut People::builder().build(), &mut checks).await?;
+    bind_people(
+        space,
+        &mut People::builder().build(),
+        &mut checks,
+        "decider",
+    )
+    .await?;
     if !checks.is_empty() {
         body["checks"] = json!(checks);
     }
