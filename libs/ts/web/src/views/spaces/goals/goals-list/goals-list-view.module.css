@@ -177,57 +177,17 @@
   gap: var(--space-md);
 }
 
-a.row {
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--easing-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  a.row:hover {
-    background: var(--color-surface-hover);
-  }
-}
-
-a.row:active {
-  background: var(--color-surface-sunken);
-}
-
-a.row:focus-visible {
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: calc(-1 * var(--space-focus-offset));
-}
-
-.rowMain {
-  display: flex;
-  flex: 1 1 0;
-  align-items: center;
-  gap: var(--space-2xs) var(--space-md);
-  min-inline-size: 0;
-}
-
 .rowTitle {
-  flex: 1 1 10rem;
-  min-inline-size: 8rem;
+  display: block;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
-  unicode-bidi: plaintext;
-}
-
-.rowFacts {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-md);
-  min-inline-size: 0;
-  overflow: hidden;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
 }
 
 .rowFact {
-  flex: 0 1 auto;
+  display: block;
   min-inline-size: 0;
   max-inline-size: 14rem;
   overflow: hidden;
@@ -246,9 +206,12 @@ a.row:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   color: var(--color-on-surface);
   font: var(--type-body-md);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .rowWord[data-tone="danger"] {
@@ -305,15 +268,6 @@ a.row:focus-visible {
 }
 
 @container goals-sheet (inline-size < 46rem) {
-  .row {
-    flex-wrap: wrap;
-  }
-
-  .rowMain {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-  }
-
   .rowBar {
     flex: 1 1 8rem;
   }
@@ -338,22 +292,9 @@ a.row:focus-visible {
   min-inline-size: 0;
 }
 
-a.phoneRow {
-  cursor: pointer;
-}
-
-a.phoneRow:active {
-  background: var(--color-surface-hover);
-}
-
-a.phoneRow:focus-visible {
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: calc(-1 * var(--space-focus-offset));
-}
-
 .phoneTop {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3xs) var(--space-sm);
   min-inline-size: 0;
@@ -372,15 +313,17 @@ a.phoneRow:focus-visible {
 .phoneTrailing {
   display: inline-flex;
   flex: 0 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-3xs) var(--space-xs);
   min-inline-size: 0;
-  max-inline-size: 65%;
+  max-inline-size: 100%;
 }
 
 .phoneExtra {
   flex: 0 1 auto;
   min-inline-size: 0;
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
