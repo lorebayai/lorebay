@@ -107,6 +107,7 @@ pub(super) enum SpaceAgentFileReport {
 pub(super) enum SpaceAgentFileVersion {
     AgentId,
     AttachCall,
+    ChosenName,
     CompletedAt,
     ContentHash,
     CreatedAt,

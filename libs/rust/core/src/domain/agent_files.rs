@@ -609,9 +609,9 @@ pub(super) async fn insert_registration(
     let mut sanitizer = TextSanitizer::new();
     let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
-        open_store_admission((transaction, core.short_link_tries), &task, name).await?
+        open_store_admission((transaction, core.short_link_tries), &task, name.clone()).await?
     } else {
-        open_person_store((transaction, core.short_link_tries), &task, name).await?
+        open_person_store((transaction, core.short_link_tries), &task, name.clone()).await?
     };
     let key = format_key(KeyKind::File, file.number);
     let summary = input
@@ -620,11 +620,7 @@ pub(super) async fn insert_registration(
         .transpose()?;
     let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
-    let role = if agent.is_some() {
-        input.role
-    } else {
-        AgentFileRole::Supporting
-    };
+    let role = agent.map_or(AgentFileRole::Supporting, |_| input.role);
     let version = AgentFileVersionRepository::builder()
         .connection(transaction)
         .build()
@@ -634,6 +630,9 @@ pub(super) async fn insert_registration(
             task_id: Set(Some(task.id)),
             goal_id: Set(None),
             file_id: Set(file.id),
+            chosen_name: Set(
+                (agent.is_none() && file.file_name.as_deref() != Some(&name)).then_some(name),
+            ),
             agent_id: Set(agent),
             person_id: Set(Some(require_stored_id(caller.person_id())?)),
             summary: Set(summary),

@@ -917,6 +917,7 @@ fn erased_values(
     row.tombstone_code = sea_orm::Set(Some(tombstone_code));
     row.removed_by = sea_orm::Set(removed_by);
     row.attach_call = sea_orm::Set(None);
+    row.chosen_name = sea_orm::Set(None);
     row.agent_id = sea_orm::Set(None);
     row.person_id = sea_orm::Set(None);
     row.person_sign_in_id = sea_orm::Set(None);

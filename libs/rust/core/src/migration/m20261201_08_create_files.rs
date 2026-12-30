@@ -712,6 +712,7 @@ fn erased_version_check() -> Condition {
     ];
     let optional = [
         AgentId,
+        ChosenName,
         PersonSignInId,
         Summary,
         Text,
@@ -796,6 +797,7 @@ fn store_columns(table: &mut TableCreateStatement) {
     let mut text_storage_key = text_null(Version::TextStorageKey);
     text_storage_key.unique_key();
     table
+        .col(text_null(Version::ChosenName))
         .col(boolean_null(Version::Scanned))
         .col(text_storage_key)
         .col(timestamp_with_time_zone_null(Version::TextIndexedAt))
@@ -855,6 +857,12 @@ fn store_columns(table: &mut TableCreateStatement) {
 
 fn text_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_agent_file_version_chosen_name_check",
+            Expr::col(Version::ChosenName)
+                .is_null()
+                .or(length(Version::ChosenName).between(1, 255)),
+        ))
         .check((
             "space_agent_file_version_text_columns_check",
             Expr::col(Version::TextStorageKey)

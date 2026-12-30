@@ -68,9 +68,15 @@ file-scan-unfinished =
     }
     .title = Scan unfinished
 file-secret-found =
-    { $place ->
-        [page] { $file } holds a secret on page { $number }; remove it and store again.
-       *[line] { $file } holds a secret on line { $number }; remove it and store again.
+    { $reader ->
+        [person] { $place ->
+            [page] { $file } holds a secret on page { $number }; remove it and attach again.
+           *[line] { $file } holds a secret on line { $number }; remove it and attach again.
+        }
+       *[agent] { $place ->
+            [page] { $file } holds a secret on page { $number }; remove it and store again.
+           *[line] { $file } holds a secret on line { $number }; remove it and store again.
+        }
     }
     .title = Secret found
 file-store-ended = The store has ended

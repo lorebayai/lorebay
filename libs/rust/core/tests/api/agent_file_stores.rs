@@ -1715,12 +1715,52 @@ async fn open_person_notes(
 }
 
 #[tokio::test]
+async fn person_secret_refusal_names_chosen_file_on_repeated_upload() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Person file refusal").await;
+        let person = signed_in_person(fixture);
+        let bytes = b"Deployment notes\nCheck release\nBefore deploy\npassword=secret12";
+        let size = bytes.len() as u64;
+        for attempt in 0..2 {
+            let file = start_named_as(
+                store,
+                (&fixture.state, &person),
+                &task,
+                "deploy-notes.txt",
+                size,
+            )
+            .await
+            .unwrap();
+            put_as(store, (&person, SPACE), &file, 0, bytes.to_vec())
+                .await
+                .unwrap();
+            for _ in 0..=attempt {
+                let error = report_as(store, &fixture.state, (&person, SPACE), &file, size)
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.code(), "file.secret_found");
+                assert_eq!(
+                    error.to_string(),
+                    "deploy-notes.txt holds a secret on line 4; remove it and attach again."
+                );
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn version_purge_scrubs_person_uploaded_file() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
         let task = fixture.task("Person file cleanup").await;
         let person = signed_in_person(fixture);
+        let _ = start_named_as(store, (&fixture.state, &person), &task, "notes.txt", 4)
+            .await
+            .unwrap();
         let file = open_person_notes(store, &person, &task, "notes.txt").await;
         report_as(store, &fixture.state, (&person, SPACE), &file, 4)
             .await
