@@ -161,6 +161,9 @@ export function Frame({
   back,
   who,
   closing,
+  inFrame = false,
+  hideHeader = false,
+  className,
   children,
 }: {
   title: string;
@@ -172,14 +175,21 @@ export function Frame({
   /** Who asks, above the title. */
   who?: ReactNode;
   closing?: ReactNode;
+  /** Draws the card inside the app frame, centered in the free height. */
+  inFrame?: boolean;
+  /** Omits the back link and wordmark bar above the card. */
+  hideHeader?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <FocusedPage
-      fullScreen
+      className={className}
+      fullScreen={!inFrame}
+      align={inFrame ? "center" : undefined}
       appearance="sheet"
-      brand={<Logo size="lg" />}
-      back={back}
+      brand={hideHeader ? undefined : <Logo size="lg" />}
+      back={hideHeader ? undefined : back}
       trust={who}
       title={
         <h1
@@ -963,6 +973,7 @@ function RelayScreen({
                       bareName={relay.agent.bareName}
                       harness={relay.agent.harness}
                       tone={relay.agent.tone}
+                      badge="corner"
                     />
                   ),
                 })}

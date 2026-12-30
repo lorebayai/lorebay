@@ -8,10 +8,13 @@ import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { FactList } from "@lorebay/ui/fact-list";
 import { useFormats } from "@lorebay/ui/format";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { Ellipsis } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { SheetDetails as SharedSheetDetails } from "../../../../shell/sheet-details";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
@@ -88,6 +91,7 @@ export function Provenance({
   showRequestKey = true,
   showTargetKey = true,
   compactRule = false,
+  inboxHref,
   navigation,
 }: {
   request: Pick<
@@ -98,6 +102,7 @@ export function Provenance({
   showTargetKey?: boolean;
   /** Draws the compact Rule approval asker header, moving key, link and age into Details. */
   compactRule?: boolean;
+  inboxHref?: string;
   navigation: RouteNavigation;
 }) {
   const t = useTranslations();
@@ -110,6 +115,7 @@ export function Provenance({
           bareName={asker.bareName}
           harness={asker.harness}
           tone={asker.tone}
+          badge="corner"
         />
       ) : (
         <>
@@ -121,17 +127,71 @@ export function Provenance({
   );
 
   if (compactRule) {
+    const hasMenu = Boolean(inboxHref || target.href);
     return (
       <div className={css.whoCompact}>
-        <p className={css.contextCompact}>
-          {t.rich("web.requestReview.shared.asksForApproval", {
-            who: () => identity,
-          })}
-        </p>
-        {target.space && (
-          <span className={css.spaceLine}>
-            <bdi>{target.space}</bdi>
-          </span>
+        {asker.kind === "agent" ? (
+          <AgentMark
+            name={asker.name}
+            bareName={asker.bareName}
+            harness={asker.harness}
+            tone={asker.tone}
+            badge="corner"
+            size="lg"
+            hideName
+          />
+        ) : (
+          <PersonMark person={asker} />
+        )}
+        <div className={css.whoCompactText}>
+          <p className={css.contextCompact}>
+            {t.rich("web.requestReview.shared.asksForApproval", {
+              who: () => <strong dir="auto">{asker.name}</strong>,
+            })}
+          </p>
+          {target.space && (
+            <span className={css.spaceLine}>
+              <bdi>{target.space}</bdi>
+            </span>
+          )}
+        </div>
+        {hasMenu && (
+          <Menu>
+            <MenuTrigger
+              render={
+                <IconButton
+                  className={css.whoCompactMore}
+                  icon={Ellipsis}
+                  label={t("web.requestReview.shared.more")}
+                  size="sm"
+                />
+              }
+            />
+            <MenuContent align="end">
+              {target.href && (
+                <MenuItem
+                  onSelect={() => {
+                    const href = target.href;
+                    if (!href) return;
+                    if (navigation.onNavigate) navigation.onNavigate(href);
+                    else window.location.assign(href);
+                  }}
+                >
+                  {t("web.requestReview.shared.openRequest")}
+                </MenuItem>
+              )}
+              {inboxHref && (
+                <MenuItem
+                  onSelect={() => {
+                    if (navigation.onNavigate) navigation.onNavigate(inboxHref);
+                    else window.location.assign(inboxHref);
+                  }}
+                >
+                  {t("web.requestReview.shared.openInInbox")}
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
         )}
       </div>
     );

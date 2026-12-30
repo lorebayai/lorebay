@@ -930,7 +930,12 @@ export function KnowledgeProposal({
     notice?: ReactNode;
   };
   /** Approval-sheet metadata for streamlined Rule approval sheets (`listed` keeps title and full text visible even when ineligible). */
-  ruleSheet?: { eligible: boolean; listed?: boolean; heading?: ReactNode };
+  ruleSheet?: {
+    eligible: boolean;
+    listed?: boolean;
+    hideMeta?: boolean;
+    heading?: ReactNode;
+  };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1100,9 +1105,9 @@ export function KnowledgeProposal({
     topLevel: topLevelText(t),
     newRuleShown: Boolean(kindLine && isNewRule) || listedRuleSheet,
   });
-  const movedFolder = eligibleRuleSheet
-    ? (rawFacts.movesTo ?? rawFacts.goesIn)
-    : undefined;
+  const folderDetail =
+    proposal.placement ||
+    (eligibleRuleSheet ? (rawFacts.movesTo ?? rawFacts.goesIn) : undefined);
   const movedEffects = eligibleRuleSheet ? (rawFacts.effects ?? []) : [];
   const facts: ChangeFacts = eligibleRuleSheet
     ? {
@@ -1113,8 +1118,12 @@ export function KnowledgeProposal({
         title: !before ? undefined : rawFacts.title,
         rule: rawFacts.rule === "changes" ? undefined : rawFacts.rule,
       }
-    : listedRuleSheet && !before
-      ? { ...rawFacts, title: undefined }
+    : listedRuleSheet
+      ? {
+          ...rawFacts,
+          movesTo: folderDetail ? undefined : rawFacts.movesTo,
+          title: !before ? undefined : rawFacts.title,
+        }
       : rawFacts;
   const stackedRuleDiff = Boolean(listedRuleSheet && before && entry && body);
   const isRename = Boolean(before && entry && before.name !== entry.name);
@@ -1139,10 +1148,9 @@ export function KnowledgeProposal({
   const summaryInPreview = !wholeTextOnCard && Boolean(entry);
   const movedSummary =
     listedRuleSheet && !summaryOnCard && !summaryInPreview
-      ? entry?.summary
+      ? (entry?.summary ?? before?.summary)
       : undefined;
-  const folderDetail =
-    proposal.placement || (eligibleRuleSheet ? movedFolder : undefined);
+  const isMoved = Boolean(before && entry && before.path !== entry.path);
   const detailAddress = before
     ? proposal.entry.path
     : (entry?.path ?? proposal.entry.path);
@@ -1166,7 +1174,7 @@ export function KnowledgeProposal({
               },
             ]
           : []),
-        ...(detailAddress
+        ...(detailAddress && !isMoved
           ? [
               {
                 id: "address",
@@ -1236,6 +1244,7 @@ export function KnowledgeProposal({
                 quiet: listedRuleSheet,
                 hideSummary: eligibleRuleSheet && !before,
                 phone: listedRuleSheet ? phone : undefined,
+                hideMeta: ruleSheet?.hideMeta,
                 disclosureLabel: sheetLabels?.seeDetails,
                 phoneLabel: sheetLabels?.whyAndDetails,
                 details: listedRuleSheet ? (
@@ -1307,7 +1316,19 @@ export function KnowledgeProposal({
             ? undefined
             : (proposal.rationale ?? undefined)
         }
-        facts={sheet ? withReplaced(proposal, facts) : facts}
+        facts={
+          sheet
+            ? withReplaced(
+                proposal,
+                facts,
+                isMoved ? (
+                  <ReviewLink {...context} url={proposal.entry.short_link}>
+                    <LtrValue>{proposal.before?.path ?? ""}</LtrValue>
+                  </ReviewLink>
+                ) : undefined,
+              )
+            : facts
+        }
         details={
           listedRuleSheet && wholeTextOnCard ? undefined : (
             <>
@@ -1584,6 +1605,7 @@ export function KnowledgeProposal({
 function withReplaced(
   { before, change: { entry } }: Proposal,
   facts: ChangeFacts,
+  addressHref?: ReactNode,
 ): ChangeFacts {
   if (!before || !entry) return facts;
   const moved = before.path !== entry.path;
@@ -1593,6 +1615,7 @@ function withReplaced(
     was: {
       title: before.name === entry.name ? undefined : before.name,
       address: moved ? before.path : undefined,
+      addressHref: moved ? addressHref : undefined,
     },
   };
 }

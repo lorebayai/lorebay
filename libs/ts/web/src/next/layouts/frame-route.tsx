@@ -237,6 +237,7 @@ function pageArea(
     return "settings";
   if (id && !isRouteId(id)) return entry?.nav === "spaces" ? "spaces" : "host";
   if (id === "home" || id === "feed" || id === "inbox") return id;
+  if (id === "request_link") return "inbox";
   if (id === "my_agents" || id === "agent") return "agents";
   if (
     id?.startsWith("settings") ||

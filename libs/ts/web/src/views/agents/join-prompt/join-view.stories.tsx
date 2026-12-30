@@ -62,20 +62,20 @@ export const CopyTheJoinPromptNoConnectionPhone: Story = {
 };
 
 export const PluginSuggested: Story = {
-  ...story("plugin-join"),
+  ...story("plugin-connected"),
   name: "Plugin suggested",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
-    const copy = await dialog.findByRole("button", {
-      name: "Copy plugin request",
+    const copy = await dialog.findAllByRole("button", {
+      name: "Copy message",
     });
-    await waitFor(() => expect(copy).toBeVisible());
+    await waitFor(() => expect(copy.at(-1)).toBeVisible());
   },
 };
 
 export const PluginSuggestedPhone: Story = {
-  ...story("plugin-join", true),
+  ...story("plugin-connected", true),
   name: "Plugin suggested on a phone",
   play: PluginSuggested.play,
 };
@@ -86,20 +86,20 @@ export const PluginSuggestedAfterConnecting: Story = {
 };
 
 export const CodexPluginSuggested: Story = {
-  ...story("plugin-codex-join"),
+  ...story("plugin-connected"),
   name: "Codex plugin suggested",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
-    const copy = await dialog.findByRole("button", {
-      name: "Copy plugin request",
+    const copy = await dialog.findAllByRole("button", {
+      name: "Copy message",
     });
-    await waitFor(() => expect(copy).toBeVisible());
+    await waitFor(() => expect(copy.at(-1)).toBeVisible());
   },
 };
 
 export const CodexPluginSuggestedPhone: Story = {
-  ...story("plugin-codex-join", true),
+  ...story("plugin-connected", true),
   name: "Codex plugin suggested on a phone",
   play: CodexPluginSuggested.play,
 };
@@ -111,9 +111,10 @@ export const PluginRequestCopyRefused: Story = {
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
-    await userEvent.click(
-      await dialog.findByRole("button", { name: "Copy plugin request" }),
-    );
+    const buttons = await dialog.findAllByRole("button", {
+      name: "Copy message",
+    });
+    await userEvent.click(buttons.at(-1) as HTMLElement);
     await expect(
       await dialog.findByLabelText("Text to copy by hand"),
     ).toHaveTextContent(pluginRequest);
@@ -148,7 +149,7 @@ export const ConnectCodex: Story = {
     const copy = await page.findByRole("button", { name: "Copy message" });
     await waitFor(() => expect(copy).toBeVisible());
     await expect(
-      page.getByRole("button", { name: "Do it by hand" }),
+      page.getByRole("button", { name: "Other ways to connect" }),
     ).toHaveAttribute("aria-expanded", "false");
   },
 };
@@ -167,7 +168,7 @@ export const ConnectAntigravity: Story = {
     const copy = await page.findByRole("button", { name: "Copy message" });
     await waitFor(() => expect(copy).toBeVisible());
     await expect(
-      page.getByRole("button", { name: "Do it by hand" }),
+      page.getByRole("button", { name: "Other ways to connect" }),
     ).toHaveAttribute("aria-expanded", "false");
   },
 };
@@ -212,6 +213,9 @@ export const DoItByHand: Story = {
   name: "Do it by hand",
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Other ways to connect" }),
+    );
     await userEvent.click(
       await page.findByRole("button", { name: "Do it by hand" }),
     );
@@ -353,6 +357,9 @@ export const WholeMessageShown: Story = {
   name: "Whole message shown",
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Other ways to connect" }),
+    );
     const toggle = await page.findByRole("button", {
       name: "Read the message",
     });

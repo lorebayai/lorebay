@@ -61,4 +61,11 @@
   padding: var(--space-md) var(--space-lg);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
+  overflow-wrap: anywhere;
+}
+
+.quietBand a,
+.stackedChange a {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

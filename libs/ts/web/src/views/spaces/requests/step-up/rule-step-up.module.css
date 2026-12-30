@@ -1,3 +1,9 @@
+.rulePage h1 {
+  font: var(--type-task-phone-question);
+  font-variation-settings: var(--type-task-phone-question-variation);
+  letter-spacing: var(--type-task-phone-question-tracking);
+}
+
 .change {
   display: flex;
   flex-direction: column;

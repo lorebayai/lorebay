@@ -12,7 +12,6 @@ import {
   type CopyButtonProps,
 } from "@lorebay/ui/copy-button";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
-import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
 import { Spinner } from "@lorebay/ui/spinner";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -40,7 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { Check, Copy, ChevronRight, Link2, Plug, X } from "lucide-react";
+import { Check, Copy, Link2, Plug, X } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -151,6 +150,8 @@ function ConnectedLine({
 export interface JoinCardProps {
   targets: readonly JoinTarget[];
   target: JoinTarget;
+  /** False when the prompt joins the organization before any space exists. */
+  inSpace?: boolean;
   onTargetChange: (id: string) => void;
   onConnect: () => void;
   connectButton?: Ref<HTMLButtonElement>;
@@ -386,7 +387,7 @@ function PluginSuggestion({
   tool?: PluginTool;
   phone: boolean;
   offline: boolean;
-  notNow: ReactNode;
+  notNow?: ReactNode;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -488,11 +489,13 @@ export function OfferedPlugin({
   plugin,
   phone,
   offline,
+  showClose = true,
   returnFocus,
 }: {
   plugin: PluginOffer;
   phone: boolean;
   offline: boolean;
+  showClose?: boolean;
   returnFocus: RefObject<HTMLElement | null>;
 }) {
   const t = useTranslations();
@@ -503,15 +506,17 @@ export function OfferedPlugin({
       phone={phone}
       offline={offline}
       notNow={
-        <IconButton
-          size="sm"
-          icon={X}
-          label={t("web.connectAi.join.notNow")}
-          onClick={() => {
-            returnFocus.current?.focus();
-            plugin.onDismiss();
-          }}
-        />
+        showClose ? (
+          <IconButton
+            size="sm"
+            icon={X}
+            label={t("web.connectAi.join.notNow")}
+            onClick={() => {
+              returnFocus.current?.focus();
+              plugin.onDismiss();
+            }}
+          />
+        ) : undefined
       }
     />
   );
@@ -739,7 +744,6 @@ function ConnectAnother({
       onClick={onClick}
     >
       {t("web.connectAi.join.connectAnotherTool")}
-      <Icon icon={ChevronRight} className={styles.quietChevron} />
     </Button>
   );
 }
@@ -748,6 +752,7 @@ export function JoinCard(props: JoinCardProps) {
   const t = useTranslations();
   const {
     target,
+    inSpace = true,
     connected,
     connectedTool,
     connectedToolCode,
@@ -768,7 +773,7 @@ export function JoinCard(props: JoinCardProps) {
         <Link2 size={18} aria-hidden="true" />{" "}
         {t("web.connectAi.join.joinFromChat")}
       </h2>
-      <SpacePicker {...props} />
+      {inSpace && <SpacePicker {...props} />}
       <Steps
         className={styles.joinSteps}
         steps={[
@@ -1090,6 +1095,49 @@ function JoinSkillLink({
   );
 }
 
+function CopyFieldBox({
+  label,
+  value,
+  copyLabel,
+  phone,
+  offline,
+  onCopied,
+}: {
+  label: string;
+  value: string;
+  copyLabel: string;
+  phone: boolean;
+  offline: boolean;
+  onCopied: () => void;
+}) {
+  const t = useTranslations();
+  const textRef = useRef<HTMLSpanElement>(null);
+  return (
+    <div className={styles.copyBox}>
+      <span className={styles.copyBoxText}>
+        <small>{label}</small>
+        <span ref={textRef} dir="ltr">
+          {value}
+        </span>
+      </span>
+      <CopyButton
+        className={styles.copyBoxButton}
+        text={value}
+        label={t("web.connectAi.join.copyShort")}
+        aria-label={copyLabel}
+        variant="secondary"
+        size={phone ? "touch" : "sm"}
+        selectionRef={textRef}
+        persistFailure
+        disabled={offline}
+        onResult={(result) => {
+          if (result === "copied") onCopied();
+        }}
+      />
+    </div>
+  );
+}
+
 function ClaudeSteps({
   tool,
   prompt,
@@ -1119,10 +1167,11 @@ function ClaudeSteps({
   const size = phone ? "touch" : "lg";
   const promptLabel = useId();
   const promptText = useRef<HTMLQuoteElement>(null);
-  const copy = (value: string, label: string) => (
-    <CopyValue
+  const box = (fieldLabel: string, value: string, copyLabel: string) => (
+    <CopyFieldBox
+      label={fieldLabel}
       value={value}
-      label={label}
+      copyLabel={copyLabel}
       phone={phone}
       offline={offline}
       onCopied={onConnectStart}
@@ -1135,62 +1184,75 @@ function ClaudeSteps({
         {managed ? (
           <>
             <li>
-              {t("web.connectAi.join.claudeManagedStep1")}
-              {copy(tool.address, t("web.connectAi.join.copyAddress"))}
+              <p>{t("web.connectAi.join.claudeManagedStep1")}</p>
+              {box(
+                t("web.connectAi.join.address"),
+                tool.address,
+                t("web.connectAi.join.copyAddress"),
+              )}
             </li>
             <li>
-              {t.rich("web.connectAi.join.claudeManagedStep2", {
-                brand,
-                link: (chunks) => (
-                  <VendorLink href="https://claude.ai/customize/connectors/yours">
-                    {chunks}
-                  </VendorLink>
-                ),
-              })}
+              <p>
+                {t.rich("web.connectAi.join.claudeManagedStep2", {
+                  brand,
+                  link: (chunks) => (
+                    <VendorLink href="https://claude.ai/customize/connectors/yours">
+                      {chunks}
+                    </VendorLink>
+                  ),
+                })}
+              </p>
             </li>
           </>
         ) : (
           <>
             <li>
-              {t.rich("web.connectAi.join.claudeSelfStep1", {
-                link: (chunks) => (
-                  <VendorLink href="https://claude.ai/customize/connectors">
-                    {chunks}
-                  </VendorLink>
-                ),
-              })}
+              <p>
+                {t.rich("web.connectAi.join.claudeSelfStep1", {
+                  link: (chunks) => (
+                    <VendorLink href="https://claude.ai/customize/connectors">
+                      {chunks}
+                    </VendorLink>
+                  ),
+                })}
+              </p>
+              {box(
+                t("web.connectAi.join.name"),
+                tool.name,
+                t("web.connectAi.join.copyName"),
+              )}
+              {box(
+                t("web.connectAi.join.address"),
+                tool.address,
+                t("web.connectAi.join.copyAddress"),
+              )}
             </li>
             <li>
-              {t("web.connectAi.join.claudeSelfStep2")}
-              {copy(tool.name, t("web.connectAi.join.copyName"))}
-              {copy(tool.address, t("web.connectAi.join.copyAddress"))}
+              <p>{t("web.connectAi.join.claudeSelfStep2")}</p>
             </li>
           </>
         )}
         <li>
-          <span id={promptLabel}>
+          <p id={promptLabel}>
             {t("web.connectAi.join.claudeStep3", { brand })}
-          </span>
-          <JoinPromptPreview previewRef={promptText} labelledBy={promptLabel}>
-            {prompt}
-          </JoinPromptPreview>
-          <CopyButton
-            className={styles.wide}
-            text={prompt}
-            selectionRef={promptText}
-            persistFailure
-            label={t("web.connectAi.join.copyPrompt")}
-            variant="primary"
-            size={size}
-            disabled={offline || !prompt}
-            onResult={(result) => {
-              if (result === "copied") onConnectStart();
-            }}
-          />
+          </p>
         </li>
       </ol>
+      <CopyButton
+        className={styles.wide}
+        text={prompt}
+        selectionRef={promptText}
+        persistFailure
+        label={t("web.connectAi.join.copyPrompt")}
+        variant="primary"
+        size={size}
+        disabled={offline || !prompt}
+        onResult={(result) => {
+          if (result === "copied") onConnectStart();
+        }}
+      />
       <Button
-        className={styles.leftAction}
+        className={styles.quiet}
         size={size}
         variant="ghost"
         onClick={() => {
@@ -1289,19 +1351,21 @@ export function WaitingStatus({
   connection,
   phone,
   offline,
+  showWhenReady = true,
   onCheck,
 }: {
   label: string;
   connection: ToolConnection;
   phone: boolean;
   offline: boolean;
+  showWhenReady?: boolean;
   onCheck: () => void;
 }) {
   const t = useTranslations();
-  if (connection === "waiting")
+  if ((showWhenReady && connection === "ready") || connection === "waiting")
     return (
       <p className={styles.waiting} role="status">
-        <Spinner size="md" />
+        <span className={styles.waitDot} aria-hidden="true" />
         {t("web.connectAi.status.waitingFor", { label })}
       </p>
     );
@@ -1344,7 +1408,6 @@ function ConnectedBlock({
         phone={phone}
         primary
         offline={offline}
-        plugin={props.plugin}
         sheet
       />
       {messageTool && (
@@ -1360,7 +1423,6 @@ function ConnectedBlock({
           {toolLabel
             ? t("web.connectAi.join.notConnectedHere", { tool: toolLabel })
             : showMessageLabel(t, messageTool)}
-          <Icon icon={ChevronRight} className={styles.quietChevron} />
         </Button>
       )}
     </div>
@@ -1371,6 +1433,7 @@ function MessagePanel({
   tool,
   ...props
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "message" }> }) {
+  const t = useTranslations();
   const { target, connection, phone, offline, onCheck, onConnectStart } = props;
   const connectedLine = useRef<HTMLParagraphElement>(null);
   const plugin =
@@ -1382,13 +1445,64 @@ function MessagePanel({
     return (
       <ConnectedBlock
         {...props}
-        plugin={plugin}
+        plugin={undefined}
         label={tool.label}
         code={tool.id}
         messageTool={tool.id}
       />
     );
   const connected = connection === "connected";
+  const useAnotherServer = (
+    <Disclosure>
+      <DisclosureTrigger variant="detail">
+        {t("web.connectAi.join.useAnotherServer")}
+      </DisclosureTrigger>
+      <DisclosurePanel>
+        <label className={styles.field}>
+          {t("web.connectAi.join.serverAddress")}
+          <Input
+            value={props.server}
+            onChange={(event) => {
+              props.onServerChange(event.currentTarget.value);
+            }}
+            disabled={offline}
+          />
+        </label>
+      </DisclosurePanel>
+    </Disclosure>
+  );
+  if (connected && plugin)
+    return (
+      <div className={styles.stack}>
+        <p
+          className={styles.connected}
+          role="status"
+          ref={connectedLine}
+          tabIndex={-1}
+        >
+          <Check size={18} aria-hidden="true" />
+          {t("web.connectAi.join.joinedSpaceFallback", {
+            tool: tool.label,
+            space: target.name,
+          })}
+        </p>
+        <OfferedPlugin
+          plugin={plugin}
+          phone={phone}
+          offline={offline}
+          showClose={false}
+          returnFocus={connectedLine}
+        />
+        <Button
+          className={styles.wide}
+          variant="secondary"
+          size={phone ? "touch" : "lg"}
+          onClick={props.onClose}
+        >
+          {t("web.connectAi.join.done")}
+        </Button>
+      </div>
+    );
   return (
     <div className={styles.stack}>
       <ConnectMessage
@@ -1397,6 +1511,7 @@ function MessagePanel({
         space={target.name}
         message={tool.message}
         byHand={tool.byHand}
+        useAnotherServer={useAnotherServer}
         connected={connected}
         shown={connection === "shown"}
         phone={phone}
@@ -1527,6 +1642,7 @@ export function ClaudeConnect({
         connection={connection}
         phone={phone}
         offline={offline}
+        showWhenReady={false}
         onCheck={onCheck}
       />
     </>
@@ -1695,12 +1811,10 @@ export function JoinFlow(props: JoinFlowProps) {
   const t = useTranslations();
   const {
     view,
-    namespace,
     phone,
     offline,
     tool,
     tools,
-    onViewChange,
     onToolChange,
     onClose,
     lifecycle,
@@ -1718,14 +1832,7 @@ export function JoinFlow(props: JoinFlowProps) {
   const inSpace = props.inSpace ?? true;
   return (
     <AgentPane
-      title={
-        props.title ??
-        (connectView
-          ? t("web.connectAi.join.connectTitle", {
-              namespace: `\u2068${namespace}\u2069`,
-            })
-          : t("web.connectAi.join.addAgent"))
-      }
+      title={props.title ?? t("web.connectAi.join.addAgent")}
       variant={connectView ? "connect" : "join"}
       phone={phone}
       overlay={props.overlay}
@@ -1765,18 +1872,6 @@ export function JoinFlow(props: JoinFlowProps) {
                 messageTool={linked?.kind === "message" ? linked.id : undefined}
               />
             )}
-            <ConnectAnother
-              phone={phone}
-              offline={offline}
-              onClick={() => {
-                if (props.onOpenConnect) {
-                  props.onOpenConnect();
-                } else {
-                  onToolChange();
-                  onViewChange("connect");
-                }
-              }}
-            />
           </>
         ) : (
           <>
@@ -1806,20 +1901,24 @@ export function JoinFlow(props: JoinFlowProps) {
             )}
           </>
         )}
-        {connectView && (
-          <details className={styles.advanced}>
-            <summary>{t("web.connectAi.join.useAnotherServer")}</summary>
-            <label className={styles.field}>
-              {t("web.connectAi.join.serverAddress")}
-              <Input
-                value={props.server}
-                onChange={(event) => {
-                  props.onServerChange(event.currentTarget.value);
-                }}
-                disabled={offline}
-              />
-            </label>
-          </details>
+        {connectView && tool?.kind !== "message" && (
+          <Disclosure>
+            <DisclosureTrigger variant="detail">
+              {t("web.connectAi.join.useAnotherServer")}
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              <label className={styles.field}>
+                {t("web.connectAi.join.serverAddress")}
+                <Input
+                  value={props.server}
+                  onChange={(event) => {
+                    props.onServerChange(event.currentTarget.value);
+                  }}
+                  disabled={offline}
+                />
+              </label>
+            </DisclosurePanel>
+          </Disclosure>
         )}
       </div>
     </AgentPane>

@@ -708,6 +708,7 @@ export function MyAgentsView({
     };
   }, [receipt, toaster]);
   const controls = useRef<HTMLDivElement>(null);
+  const addAgentTrigger = useRef<HTMLButtonElement>(null);
   const connectTrigger = useRef<HTMLButtonElement>(null);
   const joinDock = useRef<HTMLDivElement>(null);
   const restoreJoinFocus = useRef<
@@ -1369,7 +1370,7 @@ export function MyAgentsView({
       </div>
     );
 
-  const hasAside = !phone && Boolean(pane || (!noAgents && join));
+  const hasAside = !phone && Boolean(pane);
   const viewerOnly =
     Boolean(viewerNote) ||
     (spaces.length > 0 &&
@@ -1405,7 +1406,7 @@ export function MyAgentsView({
     join.target.prompt &&
     !join.loading &&
     !join.error &&
-    (setupShowsJoinCard || (!noAgents && !phone && !pane))
+    setupShowsJoinCard
       ? join.connectedTool
       : undefined;
 
@@ -1427,6 +1428,19 @@ export function MyAgentsView({
           )}
         </div>
         <div className={styles.headerActions}>
+          {!phone && !noAgents && joinCard && (
+            <Button
+              ref={addAgentTrigger}
+              variant={waiting ? "secondary" : "primary"}
+              size="md"
+              disabled={offline}
+              onClick={() => {
+                openJoin(() => addAgentTrigger.current);
+              }}
+            >
+              {t("web.agents.myAgents.addAgent")}
+            </Button>
+          )}
           {showRosterControls && phone && (
             <IconButton
               data-section-search=""
@@ -1768,18 +1782,16 @@ export function MyAgentsView({
           />
         )}
       </div>
-      {!phone && (pane || (!noAgents && joinCard)) && (
+      {!phone && pane && (
         <aside
           className={styles.aside}
           aria-label={
             shown
               ? t("web.agents.myAgents.agentDetails")
-              : pane && answer
-                ? t("web.agents.myAgents.agentRequest")
-                : t("web.agents.myAgents.joinFromChat")
+              : t("web.agents.myAgents.agentRequest")
           }
         >
-          {pane ?? (joinCard && <JoinCard {...joinCard} primary={!waiting} />)}
+          {pane}
         </aside>
       )}
       {(filled(myAgentsBand) ||

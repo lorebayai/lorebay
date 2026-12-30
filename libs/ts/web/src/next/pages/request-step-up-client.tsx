@@ -117,11 +117,16 @@ export function RequestStepUpClient({
     const connected = () => {
       setOffline(false);
     };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
     window.addEventListener("offline", disconnected);
     window.addEventListener("online", connected);
+    window.addEventListener("pageshow", restored);
     return () => {
       window.removeEventListener("offline", disconnected);
       window.removeEventListener("online", connected);
+      window.removeEventListener("pageshow", restored);
     };
   }, []);
 

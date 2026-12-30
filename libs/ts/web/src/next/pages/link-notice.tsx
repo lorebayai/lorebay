@@ -909,33 +909,38 @@ export default async function LinkNoticePage() {
     );
   }
   if (page.value.kind === "rule_step_up") {
-    return (
+    const stepUp = (
+      <Messages
+        areas={[
+          "ui.diffView",
+          "ui.goals",
+          "web.requests",
+          "web.requestReview",
+          "web.knowledge",
+          "web.requestStepUp",
+          "web.stepUp",
+          "web.goalStepUp",
+        ]}
+      >
+        <RequestStepUpClient
+          initial={page.value.model}
+          webBase={page.value.webBase}
+          viewerId={page.value.viewerId}
+          normalHref={page.value.normalHref}
+        />
+      </Messages>
+    );
+    return frame === "standalone" ? (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
         reader={page.value.viewerId}
         returnPath={address}
         reloadOnRestore
       >
-        <Messages
-          areas={[
-            "ui.diffView",
-            "ui.goals",
-            "web.requests",
-            "web.requestReview",
-            "web.knowledge",
-            "web.requestStepUp",
-            "web.stepUp",
-            "web.goalStepUp",
-          ]}
-        >
-          <RequestStepUpClient
-            initial={page.value.model}
-            webBase={page.value.webBase}
-            viewerId={page.value.viewerId}
-            normalHref={page.value.normalHref}
-          />
-        </Messages>
+        {stepUp}
       </StandaloneNoticeClient>
+    ) : (
+      stepUp
     );
   }
   if (page.value.kind === "switch_namespace") {

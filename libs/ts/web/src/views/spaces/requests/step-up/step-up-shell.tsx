@@ -124,8 +124,13 @@ export function StepUpShell({
       title={title}
       headingId={headingId}
       subtitle={subtitle}
+      inFrame={kind === "rule"}
+      hideHeader={kind === "rule"}
+      className={kind === "rule" ? ruleCss.rulePage : undefined}
       back={
-        <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
+        kind === "rule" ? undefined : (
+          <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
+        )
       }
       who={
         <Provenance
@@ -136,6 +141,7 @@ export function StepUpShell({
             target: model.target,
           }}
           compactRule={kind === "rule"}
+          inboxHref={kind === "rule" ? model.inboxHref : undefined}
           showTargetKey={kind === "goal"}
           navigation={navigation}
         />
@@ -284,15 +290,17 @@ export function StepUpRefusal({
 
 export function StepUpPassword({
   value,
+  label,
   onChange,
 }: {
   value: string;
+  label?: string;
   onChange: (value: string) => void;
 }) {
   const t = useTranslations();
   return (
     <AccountPasswordField
-      label={t("web.stepUp.passwordLabel")}
+      label={label ?? t("web.stepUp.passwordLabel")}
       required
       autoComplete="current-password"
       value={value}

@@ -525,6 +525,7 @@ export function useJoinControl({
     join: cardTarget && {
       targets: targetsFor(memberSpaces, cardReq.answer),
       target: cardTarget,
+      inSpace: !initialJoin?.account,
       connected: cardConnectedTool !== null,
       connectedToolCode: cardConnectedTool ?? undefined,
       connectedTool: labelFor(cardConnectedTool),

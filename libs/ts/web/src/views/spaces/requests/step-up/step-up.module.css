@@ -66,24 +66,39 @@
 }
 
 .whoCompact {
-  display: grid;
-  gap: var(--space-3xs);
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
   min-inline-size: 0;
 }
 
+.whoCompactText {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  gap: 2px;
+}
+
 .contextCompact {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2xs);
   margin: 0;
   color: var(--color-on-surface);
-  font: var(--type-body-sm);
+  font: var(--type-label-button-touch);
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .spaceLine {
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.whoCompactMore {
+  align-self: start;
+  margin-block-start: calc(-1 * var(--space-3xs));
+  margin-inline-end: calc(-1 * var(--space-2xs));
+  color: var(--color-on-surface-muted);
 }
 
 .details {
@@ -117,7 +132,9 @@
 .claim {
   margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
+  line-height: 1.5;
 }
 
 .claim blockquote {
