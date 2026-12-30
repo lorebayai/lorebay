@@ -468,6 +468,7 @@ async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     let rolled = roll_back(&server, &owner, &by_key(&knowledge_key(1)), 1).await;
     assert_eq!(rolled["version"], 4);
+    assert_eq!(rolled["provenance"]["put_back"]["from_version"], 1);
     assert_eq!(rolled["rule"], true);
     assert_eq!(rolled["kind"], "content");
     assert_eq!(rolled["path"], "K-99.txt");

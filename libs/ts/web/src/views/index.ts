@@ -308,7 +308,6 @@ export type {
   HomeMode,
   HomePanel,
   HomeQueue,
-  HomeReceipt,
   HomeSpace,
   HomeState,
   HomeWidgetStatus,

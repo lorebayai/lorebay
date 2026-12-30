@@ -25,7 +25,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
-import { MessageSquare, Search } from "lucide-react";
+import { Link2, MessageSquare, Search } from "lucide-react";
 import { Link } from "@lorebay/ui/link";
 import { useTrailMotion, type TrailItem } from "@lorebay/ui/column";
 import { Cover } from "@lorebay/ui/cover";
@@ -1149,17 +1149,34 @@ function KnowledgeLibrary(
                       />
                     </div>
                   )}
-                  {hasPhoneSearch && (entry.removed || props.entryHistory) && (
-                    <IconButton
-                      data-cover-search=""
-                      className={styles.coverIcon}
-                      size="touch"
-                      icon={Search}
-                      label={t("web.library.header.searchLabel")}
-                      onClick={() => {
-                        setPhoneSearch(pathKey);
-                      }}
-                    />
+                  {(entry.removed ||
+                    (hasPhoneSearch && props.entryHistory)) && (
+                    <div className={styles.coverTools}>
+                      {entry.removed && (
+                        <IconButton
+                          className={styles.coverIcon}
+                          size={phone ? "touch" : "md"}
+                          icon={Link2}
+                          label={t("web.library.header.copyLink")}
+                          onClick={() => {
+                            handleEntryAction("/copy-link");
+                          }}
+                        />
+                      )}
+                      {hasPhoneSearch &&
+                        (entry.removed || props.entryHistory) && (
+                          <IconButton
+                            data-cover-search=""
+                            className={styles.coverIcon}
+                            size="touch"
+                            icon={Search}
+                            label={t("web.library.header.searchLabel")}
+                            onClick={() => {
+                              setPhoneSearch(pathKey);
+                            }}
+                          />
+                        )}
+                    </div>
                   )}
                 </Cover>
                 {reading}

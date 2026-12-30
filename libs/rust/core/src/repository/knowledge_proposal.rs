@@ -61,6 +61,7 @@ pub(crate) struct ProposalRequester {
     pub edited: bool,
     pub decided_channel: Option<String>,
     pub decided_tool: Option<String>,
+    pub erased_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -274,6 +275,7 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
                         proposal::Column::Edited,
                         proposal::Column::DecidedChannel,
                         proposal::Column::DecidedTool,
+                        proposal::Column::ErasedAt,
                     ])
                     .filter(proposal::Column::RequestId.is_in(chunk.iter().copied()))
                     .into_model()

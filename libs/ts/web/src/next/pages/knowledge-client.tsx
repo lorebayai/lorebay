@@ -7,6 +7,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { ForgetRecentVisit, RecentVisit } from "../../shell/recent-visits";
 import {
   cloneElement,
   startTransition,
@@ -55,6 +56,7 @@ import {
   useBackStep,
 } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { isReleased } from "../../capabilities";
@@ -82,6 +84,7 @@ import {
   draftChanges,
   hasDraftChanges,
   rebaseDraft,
+  removeInterruption,
   removeTargetMatches,
   resolveKeptKnowledge,
   ruleImpact,
@@ -96,6 +99,7 @@ import {
   EntryEditorPage,
   EntryHistory,
   EntryHistoryActions,
+  EntryRemovalNotice,
   historyActionsFor,
   type EntryDialog,
   type EntryHistoryDialog,
@@ -248,6 +252,7 @@ type BannerReceipt = {
   seeHref?: string;
   /** Holds the page while its address is empty. */
   keeps?: boolean;
+  removal?: true;
   /** Goes when the editor closes or the next publish is answered. */
   refusal?: boolean;
 };
@@ -569,6 +574,7 @@ function KnowledgeWorkspace({
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | undefined>(
     undefined,
   );
+  const [removeWrite, setRemoveWrite] = useState<"sending" | "unknown">();
   const conflict = editor?.pendingConflict?.conflict;
   const savedConflict = editor?.beforeUsingLatest?.pendingConflict;
   const removedEntry = editor?.pendingRemoved;
@@ -736,15 +742,43 @@ function KnowledgeWorkspace({
     pin,
   });
   const canEditHere = canWrite && !olderVersion && !gone;
+  const canRemoveHere =
+    canEditHere &&
+    !contributor &&
+    resolved.mode === "entry" &&
+    !resolved.entry.removed &&
+    !resolved.entry.proposed;
+  const sendingRemove = removeWrite === "sending";
   const removeStillMatches = removeTargetMatches(
     removeTarget,
     resolved,
     gone,
-    canEditHere,
+    canRemoveHere,
   );
-  if (dialog === "remove" && !removeStillMatches) {
+  const removeInterrupted =
+    dialog === "remove" && !removeStillMatches && !sendingRemove;
+  const removalNotice =
+    removeInterrupted && removeTarget
+      ? removeInterruption(
+          t,
+          removeTarget,
+          resolved,
+          gone,
+          canRemoveHere,
+          removeWrite === "unknown",
+        )
+      : undefined;
+  if (removeInterrupted) {
     setDialog(undefined);
     setRemoveTarget(undefined);
+    setRemoveWrite(undefined);
+    if (removalNotice)
+      setReceipt({
+        tone: "warning",
+        title: removalNotice,
+        removal: true,
+        keeps: gone,
+      });
   }
   if (dialog === "publish" && blocked && !sendingPublish) {
     setDialog(undefined);
@@ -931,17 +965,13 @@ function KnowledgeWorkspace({
       openEditEditor();
       return;
     }
-    if (
-      action === "/remove" &&
-      canEditHere &&
-      !contributor &&
-      currentEntry &&
-      !currentEntry.removed
-    ) {
+    if (action === "/remove" && canRemoveHere) {
       setRemoveTarget({
-        entryId: currentEntry.id,
-        version: resolved.mode === "entry" ? (resolved.version ?? 1) : 1,
+        entryId: resolved.entry.id,
+        name: resolved.entry.name,
+        version: resolved.version ?? 1,
       });
+      setRemoveWrite(undefined);
       setDialog("remove");
       return;
     }
@@ -1516,10 +1546,11 @@ function KnowledgeWorkspace({
         }
         ruleLimit={{ used: 0, max: 0 }}
         onClose={() => {
-          if (publishingRef.current) return;
+          if (publishingRef.current || sendingRemove) return;
           if (dialog === "discard") clearBackTarget();
           setDialog(undefined);
           setRemoveTarget(undefined);
+          setRemoveWrite(undefined);
           setPendingLeave(undefined);
           if (dialog === "publish") {
             setPublishOutcome(undefined);
@@ -1555,47 +1586,74 @@ function KnowledgeWorkspace({
           }
 
           if (dialog === "remove") {
-            if (!removeTarget) return undefined;
+            if (!removeTarget || !removeStillMatches || sendingRemove)
+              return undefined;
             const key = idempotencyKeyFor(
               `remove|${removeTarget.entryId}|${String(removeTarget.version)}`,
             );
-            const result = await removeEntryAction({
-              namespace: scene.namespaceId,
-              space: scene.spaceId,
-              entry: removeTarget.entryId,
-              version: removeTarget.version,
-              idempotencyKey: key,
-            });
-            if (!result.ok) {
-              return finishWriteFailure(
-                result,
-                t("web.library.client.removeFailed", { brand: t("brand") }),
-                true,
-              );
-            }
-            attemptRef.current = undefined;
-            setDialog(undefined);
-            setRemoveTarget(undefined);
-            if (result.value.kind === "proposed") {
-              applyProposedReceipt(result.value, { backHref: entryHref });
+            const unconfirmed = removeWrite === "unknown";
+            const attempt = attemptRef.current;
+            setRemoveWrite("sending");
+            try {
+              const result = await removeEntryAction({
+                namespace: scene.namespaceId,
+                space: scene.spaceId,
+                entry: removeTarget.entryId,
+                version: removeTarget.version,
+                idempotencyKey: key,
+              });
+              if (!result.ok) {
+                const failure = finishWriteFailure(
+                  result,
+                  t("web.library.client.removeFailed", { brand: t("brand") }),
+                  true,
+                );
+                if (unconfirmed) attemptRef.current = attempt;
+                setRemoveWrite(
+                  unconfirmed || failure?.kind === "unknown"
+                    ? "unknown"
+                    : undefined,
+                );
+                return failure;
+              }
+              attemptRef.current = undefined;
+              setRemoveWrite(undefined);
+              setDialog(undefined);
+              setRemoveTarget(undefined);
+              if (result.value.kind === "proposed") {
+                applyProposedReceipt(result.value, { backHref: entryHref });
+                return undefined;
+              }
+              if ("path" in result.value && entryHref) {
+                const title =
+                  result.value.removed.length > 0
+                    ? result.value.removed.join(" ")
+                    : t("web.library.client.entryRemoved");
+                showReceipt(
+                  entryHref,
+                  {
+                    tone:
+                      result.value.removed.length > 0 ? "warning" : "success",
+                    title,
+                    removal: true,
+                    keeps: true,
+                  },
+                  removeTarget.entryId,
+                );
+                router.refresh();
+              }
               return undefined;
-            }
-            if ("path" in result.value && entryHref) {
-              const title =
-                result.value.removed.length > 0
-                  ? result.value.removed.join(" ")
-                  : t("web.library.client.entryRemoved");
-              showReceipt(
-                entryHref,
-                {
-                  tone: result.value.removed.length > 0 ? "warning" : "success",
-                  title,
-                },
-                removeTarget.entryId,
+            } catch (error) {
+              const failure = thrownWrite(error);
+              setRemoveWrite(
+                unconfirmed || failure.kind === "unknown"
+                  ? "unknown"
+                  : undefined,
               );
-              router.refresh();
+              if (!unconfirmed && failure.kind === "refused")
+                attemptRef.current = undefined;
+              throw error;
             }
-            return undefined;
           }
 
           if (dialog === "restore") {
@@ -2079,50 +2137,54 @@ function KnowledgeWorkspace({
           </UiLink>
         </Notice>
       )}
-      {receipt && (
-        <Notice role="status" tone={receipt.tone}>
-          {receipt.title}
-          {receipt.detail ? ` · ${receipt.detail}` : ""}
-          {receipt.backHref &&
-            receiptPathKey(receipt.backHref) !==
-              receiptPathKey(currentUrlPath) &&
-            receipt.backLabel && (
+      {receipt?.removal ? (
+        <EntryRemovalNotice message={receipt.title} tone={receipt.tone} />
+      ) : (
+        receipt && (
+          <Notice role="status" tone={receipt.tone}>
+            {receipt.title}
+            {receipt.detail ? ` · ${receipt.detail}` : ""}
+            {receipt.backHref &&
+              receiptPathKey(receipt.backHref) !==
+                receiptPathKey(currentUrlPath) &&
+              receipt.backLabel && (
+                <>
+                  {" "}
+                  <UiLink
+                    variant="prose"
+                    render={<Link href={receipt.backHref} />}
+                    onClick={(event) => {
+                      if (receipt.backHref) {
+                        followRouteLink(
+                          event,
+                          receipt.backHref,
+                          leaveWithConfirm,
+                        );
+                      }
+                    }}
+                  >
+                    {receipt.backLabel}
+                  </UiLink>
+                </>
+              )}
+            {receipt.seeHref && !reviewMode && (
               <>
                 {" "}
                 <UiLink
                   variant="prose"
-                  render={<Link href={receipt.backHref} />}
+                  render={<Link href={receipt.seeHref} />}
                   onClick={(event) => {
-                    if (receipt.backHref) {
-                      followRouteLink(
-                        event,
-                        receipt.backHref,
-                        leaveWithConfirm,
-                      );
+                    if (receipt.seeHref) {
+                      followRouteLink(event, receipt.seeHref, leaveWithConfirm);
                     }
                   }}
                 >
-                  {receipt.backLabel}
+                  {t("web.library.client.seeYourChange")}
                 </UiLink>
               </>
             )}
-          {receipt.seeHref && !reviewMode && (
-            <>
-              {" "}
-              <UiLink
-                variant="prose"
-                render={<Link href={receipt.seeHref} />}
-                onClick={(event) => {
-                  if (receipt.seeHref) {
-                    followRouteLink(event, receipt.seeHref, leaveWithConfirm);
-                  }
-                }}
-              >
-                {t("web.library.client.seeYourChange")}
-              </UiLink>
-            </>
-          )}
-        </Notice>
+          </Notice>
+        )
       )}
       {copiedMessage && (
         <Notice role="status" tone="success">
@@ -2154,7 +2216,7 @@ function KnowledgeWorkspace({
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
     ].map((p) => {
       const changes = p.changes.map((change) =>
-        localDecisions[change.id]
+        !p.withdrawal && localDecisions[change.id]
           ? { ...change, takenBackBy: undefined }
           : change,
       );
@@ -2175,7 +2237,12 @@ function KnowledgeWorkspace({
   if (kept && !editor) setKept(false);
   if (receipt?.refusal && !editor) setReceipt(undefined);
   if (leaving === "back" && !gone) setLeaving(undefined);
-  const keep = leaving !== undefined || Boolean(receipt?.keeps) || keepDraft;
+  const keep =
+    leaving !== undefined ||
+    Boolean(receipt?.keeps) ||
+    keepDraft ||
+    sendingRemove ||
+    Boolean(removalNotice);
   if (gone && !keep) notFound();
 
   const reviewNavigation = closed
@@ -2402,6 +2469,13 @@ function KnowledgeWorkspace({
     );
     return (
       <>
+        {review.focusedRequestId && (
+          <RecentVisit
+            kind="request"
+            id={review.focusedRequestId}
+            spaceId={scene.spaceId}
+          />
+        )}
         {reviewView}
         {notMeDialog}
       </>
@@ -2477,6 +2551,25 @@ function KnowledgeWorkspace({
     />
   );
 
+  if (gone && (sendingRemove || removalNotice || receipt?.removal)) {
+    const message =
+      removalNotice ?? (receipt?.removal ? receipt.title : undefined);
+    return (
+      <>
+        {message && (
+          <EntryRemovalNotice message={message} tone={receipt?.tone} />
+        )}
+        <AddressStateView
+          state="unknown"
+          phone={phone}
+          backHref={knowledgeBase}
+          onNavigate={navigate}
+        />
+        {confirmationPresence}
+      </>
+    );
+  }
+
   return (
     <>
       {currentEntry && (
@@ -2486,6 +2579,24 @@ function KnowledgeWorkspace({
           object={{ kind: "knowledge", id: currentEntry.id }}
           request={review?.focusedRequestId}
         />
+      )}
+      {currentEntry?.removed && <ForgetRecentVisit id={currentEntry.id} />}
+      {review?.focusedRequestId ? (
+        <RecentVisit
+          kind="request"
+          id={review.focusedRequestId}
+          spaceId={scene.spaceId}
+        />
+      ) : (
+        currentEntry &&
+        !currentEntry.removed && (
+          <RecentVisit
+            kind="knowledge"
+            id={currentEntry.id}
+            spaceId={scene.spaceId}
+            folder={(currentEntry.canonicalPath ?? resolved.path).join("/")}
+          />
+        )
       )}
       {focusedWaiting && (
         <OpenedSignal namespace={scene.namespaceId} request={focusedWaiting} />
@@ -2522,11 +2633,7 @@ function KnowledgeWorkspace({
           resolved.mode === "entry" && Boolean(resolved.entry.proposed)
         }
         entryActions={
-          canEditHere &&
-          !contributor &&
-          currentEntry &&
-          !currentEntry.removed &&
-          !currentEntry.proposed
+          canRemoveHere
             ? [{ id: "/remove", label: t("web.library.client.removeEntry") }]
             : undefined
         }
@@ -2720,6 +2827,7 @@ function KnowledgeWorkspace({
                 webBase={webBase}
                 entry={resolved.entry}
                 versions={resolved.versions}
+                currentVersion={resolved.currentVersion}
                 selected={resolved.selected}
                 phone={phone}
                 canRestore={canWrite}

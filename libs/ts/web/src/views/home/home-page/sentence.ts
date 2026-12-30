@@ -25,7 +25,11 @@ export type SentenceClause =
     };
 
 export type HomeSentence = {
-  greeting: { kind: "noSpace" } | { kind: "hello"; name: string };
+  greeting:
+    | { kind: "noSpace" }
+    | { kind: "none" }
+    | { kind: "waitingEmpty"; name: string }
+    | { kind: "hello"; name: string };
   clauses: SentenceClause[];
 };
 
@@ -33,6 +37,7 @@ type HomeReading = {
   name: string;
   loading?: boolean;
   noSpace?: boolean;
+  firstVisit?: boolean;
   attention:
     | { kind: "waiting"; count: Reading<number> }
     | { kind: "changes"; count: Reading<number> };
@@ -53,19 +58,27 @@ function shortName(t: Translate, name: string) {
 
 export function homeSentence(
   t: Translate,
-  { name, loading, noSpace, attention, goals, links }: HomeReading,
+  { name, loading, noSpace, firstVisit, attention, goals, links }: HomeReading,
 ): HomeSentence {
   if (noSpace) return { greeting: { kind: "noSpace" }, clauses: [] };
-  const greeting = { kind: "hello" as const, name };
+  let greeting: HomeSentence["greeting"] = { kind: "hello", name };
   const clauses: SentenceClause[] = [];
   if (loading) return { greeting, clauses };
 
   if (attention.count.state === "ready") {
     const count = attention.count.value;
     if (attention.kind === "changes" && count > 0) {
+      greeting = firstVisit ? { kind: "hello", name } : { kind: "none" };
       clauses.push({ kind: "changes", href: links.changes, count });
     } else if (attention.kind === "waiting") {
-      clauses.push({ kind: "waiting", href: links.waiting, count });
+      if (count > 0) {
+        greeting = firstVisit ? { kind: "hello", name } : { kind: "none" };
+        clauses.push({ kind: "waiting", href: links.waiting, count });
+      } else {
+        greeting = firstVisit
+          ? { kind: "hello", name }
+          : { kind: "waitingEmpty", name };
+      }
     }
   }
 

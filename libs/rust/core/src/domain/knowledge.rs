@@ -1,3 +1,4 @@
+use futures_util::FutureExt;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
@@ -200,10 +201,12 @@ pub async fn create_knowledge_entry(
                 rationale: None,
             },
         )
+        .boxed()
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
     create_direct_entry(write, caller, &space_id, input)
+        .boxed()
         .await
         .map(KnowledgeWriteOutcome::Direct)
 }
@@ -223,10 +226,12 @@ pub async fn change_knowledge_entry(
         )
         .await??;
     let (space_id, role, entry) =
-        lock_changed_entry(write, caller, space, &target.target, &changes).await?;
+        lock_changed_entry(write, caller, space, &target.target, &changes)
+            .boxed()
+            .await?;
     prepare_entry_changes(write.transaction(), &entry, target.version, &mut changes).await?;
     if role == SpaceRole::Contributor {
-        return Box::pin(submit_in_space(
+        return submit_in_space(
             write,
             caller,
             WriteOperation::ChangeKnowledgeEntry,
@@ -236,11 +241,26 @@ pub async fn change_knowledge_entry(
                 changes,
                 rationale: None,
             },
-        ))
+        )
+        .boxed()
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
-    check_edit_version(write, &entry, target.version, &changes).await?;
+    change_direct_entry(write, caller, entry, target.version, changes)
+        .boxed()
+        .await
+}
+
+async fn change_direct_entry(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+    version: i64,
+    changes: KnowledgeChanges,
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntryWrite>, KnowledgeError> {
+    check_edit_version(write, &entry, version, &changes)
+        .boxed()
+        .await?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(
@@ -259,6 +279,7 @@ pub async fn change_knowledge_entry(
             .copy(None)
             .build(),
     )
+    .boxed()
     .await?;
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
         entry: result,
@@ -323,11 +344,13 @@ pub async fn delete_knowledge_entry(
                 rationale: None,
             },
         )
+        .boxed()
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
     check_version(&entry, target.version)?;
     delete_direct_entry(write, caller, entry)
+        .boxed()
         .await
         .map(KnowledgeWriteOutcome::Direct)
 }
@@ -487,7 +510,7 @@ async fn rollback_changes(
         .build()
         .find_by_number(&entry_id.to_string(), version)
         .await?
-        .filter(|source| source.kind == "content")
+        .filter(|source| source.kind == "content" && source.erased_at.is_none())
         .ok_or(KnowledgeInputError::RollbackVersion)?;
     Ok(KnowledgeChanges::new(
         None,
@@ -758,7 +781,7 @@ fn assemble_named_entry(
         .and_then(removal_from_provenance);
     Ok(KnowledgeEntry {
         space: Some(space.clone()),
-        rule: version.rule,
+        rule: effective_rule(&entry, &version),
         rule_notice,
         not_kept_notice: None,
         moved_notice: None,
@@ -1031,13 +1054,13 @@ pub(super) async fn insert_entry(
 #[derive(Clone, Copy, Debug)]
 pub(super) enum VersionCopy {
     RestoredFrom(i64),
-    TakesBack(i64),
+    TakesBack(i64, Option<i64>),
 }
 
 impl VersionCopy {
     fn columns(self) -> (Option<i64>, Option<i64>) {
         match self {
-            Self::TakesBack(version) => (Some(version), None),
+            Self::TakesBack(version, previous) => (Some(version), previous),
             Self::RestoredFrom(version) => (None, Some(version)),
         }
     }
@@ -1070,23 +1093,13 @@ pub(super) async fn apply_changes(
     let next_derived =
         next_derived_display_name(&entry, &changes, content.as_ref(), before_content);
     let mut model = entry.into_active_model();
-    if let Some(rule) = changes.rule {
-        model.rule = Set(rule);
-    }
-    if let Some(path) = changes.path {
-        model.path_key = Set(Some(path.to_lowercase()));
-        model.path = Set(path);
-    }
-    match changes.display_name {
-        super::DisplayNameChange::Keep => {}
-        super::DisplayNameChange::Clear => model.display_name = Set(None),
-        super::DisplayNameChange::Set(name) => model.display_name = Set(Some(name)),
-    }
-    if let Some(derived) = next_derived {
-        model.derived_display_name = Set(derived);
-    }
+    set_change_fields(&mut model, changes, next_derived);
     if content.is_some() {
-        model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
+        model.latest_version = Set(Some(
+            next_version(transaction, *model.id.as_ref())
+                .boxed()
+                .await?,
+        ));
         model.deleted_at = Set(None);
     }
     model.updated_at = Set(stored_time(now_millis()?)?);
@@ -1110,9 +1123,32 @@ pub(super) async fn apply_changes(
             Some(content),
             (person_request_id, copy),
         )
+        .boxed()
         .await?;
     }
     Ok(entry)
+}
+
+fn set_change_fields(
+    model: &mut entry::ActiveModel,
+    changes: KnowledgeChanges,
+    next_derived: Option<Option<String>>,
+) {
+    if let Some(rule) = changes.rule {
+        model.rule = Set(rule);
+    }
+    if let Some(path) = changes.path {
+        model.path_key = Set(Some(path.to_lowercase()));
+        model.path = Set(path);
+    }
+    match changes.display_name {
+        super::DisplayNameChange::Keep => {}
+        super::DisplayNameChange::Clear => model.display_name = Set(None),
+        super::DisplayNameChange::Set(name) => model.display_name = Set(Some(name)),
+    }
+    if let Some(derived) = next_derived {
+        model.derived_display_name = Set(derived);
+    }
 }
 
 pub(super) async fn append_version(
@@ -1167,6 +1203,8 @@ pub(super) async fn append_version(
                 .map(require_stored_id)
                 .transpose()?),
             created_at: Set(entry.updated_at),
+            erased_by: Set(None),
+            erased_at: Set(None),
         })
         .await?)
 }
@@ -1180,8 +1218,15 @@ pub(super) fn check_version(entry: &entry::Model, version: i64) -> Result<(), Kn
     Ok(())
 }
 
-pub(super) fn next_version(version: Option<i64>) -> Result<i64, KnowledgeError> {
-    version
+pub(super) async fn next_version(
+    transaction: &DatabaseTransaction,
+    entry: Uuid,
+) -> Result<i64, KnowledgeError> {
+    KnowledgeVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .highest_number(entry)
+        .await?
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| anyhow::anyhow!("Knowledge version exhausted").into())
@@ -1252,7 +1297,9 @@ async fn delete_direct_entry(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let now = now_millis()?;
     let mut model = entry.into_active_model();
-    model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
+    model.latest_version = Set(Some(
+        next_version(write.transaction(), *model.id.as_ref()).await?,
+    ));
     model.deleted_at = Set(Some(stored_time(now)?));
     model.updated_at = Set(stored_time(now)?);
     let entry = KnowledgeRepository::builder()
@@ -1353,13 +1400,18 @@ pub(super) async fn apply_direct_change(
             write.state().settings().core.texts.rules as u64,
         ),
     )
+    .boxed()
     .await?;
-    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
+    rebase_open_proposals(write, caller, operation, (&entry, &before), None)
+        .boxed()
+        .await?;
     let version = latest(write.transaction(), &entry).await?;
     let kind = (operation == WriteOperation::ChangeKnowledgeEntry && before.path != entry.path)
         .then_some(KNOWLEDGE_MOVED);
     record_entry_version(write, caller, operation, (&entry, &version), kind);
-    named_entry((write.state(), caller), write.handle(), entry, version).await
+    named_entry((write.state(), caller), write.handle(), entry, version)
+        .boxed()
+        .await
 }
 
 pub(super) fn record_entry_version(
@@ -1390,6 +1442,7 @@ pub(super) enum BatchTasks {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum SpaceWriteLock {
     Exclusive,
+    ExclusivePins,
     Share,
     SharePins,
 }
@@ -1500,7 +1553,10 @@ pub(super) async fn lock_knowledge_space(
         .await
         .map_err(SpaceAccessError::from)?;
     let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
-    if matches!(lock, SpaceWriteLock::SharePins) {
+    if matches!(
+        lock,
+        SpaceWriteLock::ExclusivePins | SpaceWriteLock::SharePins
+    ) {
         PinLockRepository(transaction)
             .lock(space.tenant_id, space.id)
             .await?;
@@ -1508,7 +1564,9 @@ pub(super) async fn lock_knowledge_space(
     let id = space.id.to_string();
     let members = MemberRepository::builder().connection(transaction).build();
     match lock {
-        SpaceWriteLock::Exclusive => members.lock_space(&id).await?,
+        SpaceWriteLock::Exclusive | SpaceWriteLock::ExclusivePins => {
+            members.lock_space(&id).await?
+        }
         SpaceWriteLock::Share | SpaceWriteLock::SharePins => members.share_space(&id).await?,
     }
     let role = super::space_access::role_in_space(write.handle(), caller, &id)
@@ -1581,7 +1639,7 @@ pub(super) async fn lock_swept_entry(
     let holds = RequestHoldRepository::builder()
         .connection(transaction)
         .build();
-    let mut batches = holds.held_void_parent_ids_for_entry(found.id).await?;
+    let mut batches = holds.held_void_parent_ids_for_entry(found.id, None).await?;
     let pending = KnowledgeProposalRepository::builder()
         .connection(transaction)
         .build()
@@ -2173,9 +2231,9 @@ pub(super) async fn restore_version(
     caller: &Caller,
     entry: entry::Model,
     changes: Option<KnowledgeChanges>,
-    (takes_back, before_content): (i64, Option<&str>),
+    (takes_back, previous, before_content): (i64, Option<i64>, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
-    let copy = Some(VersionCopy::TakesBack(takes_back));
+    let copy = Some(VersionCopy::TakesBack(takes_back, previous));
     if let Some(changes) = changes {
         return apply_changes(
             write.transaction(),
@@ -2200,7 +2258,7 @@ pub(super) async fn append_removal(
     entry: entry::Model,
     source: (Option<&str>, Option<VersionCopy>),
 ) -> Result<entry::Model, KnowledgeError> {
-    let number = next_version(entry.latest_version)?;
+    let number = next_version(transaction, entry.id).await?;
     let at = stored_time(now_millis()?)?;
     let mut model = entry.into_active_model();
     model.latest_version = Set(Some(number));
@@ -2213,4 +2271,12 @@ pub(super) async fn append_removal(
         .await?;
     append_version(transaction, caller, &entry, None, source).await?;
     Ok(entry)
+}
+
+fn effective_rule(entry: &entry::Model, version: &version::Model) -> bool {
+    if entry.latest_version == Some(version.version) {
+        entry.rule
+    } else {
+        version.rule
+    }
 }

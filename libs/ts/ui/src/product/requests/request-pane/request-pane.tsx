@@ -35,6 +35,7 @@ export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   flow?: boolean;
   /** Renders question card body and answers in one undivided 520px column. */
   unified?: boolean;
+  compact?: boolean;
 };
 
 export function RequestPane({
@@ -48,6 +49,7 @@ export function RequestPane({
   outcome,
   flow,
   unified,
+  compact,
   render,
   ...props
 }: RequestPaneProps) {
@@ -61,6 +63,7 @@ export function RequestPane({
         "data-request-pane": "",
         "aria-label": t("ui.requests.requestPane.selectedRecord"),
         "data-flow": flow || undefined,
+        "data-compact": compact || undefined,
         "data-unified": unified || undefined,
         "data-has-top-bar": topBar ? "" : undefined,
         children: (

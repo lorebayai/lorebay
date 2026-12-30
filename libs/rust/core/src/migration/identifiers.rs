@@ -315,6 +315,8 @@ pub(super) enum SpaceKnowledgeVersion {
     Content,
     CreatedAt,
     DisplayName,
+    ErasedAt,
+    ErasedBy,
     FileIds,
     Id,
     Kind,

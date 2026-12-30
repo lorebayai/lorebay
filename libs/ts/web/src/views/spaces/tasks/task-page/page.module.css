@@ -104,11 +104,23 @@
   display: none;
 }
 
-.foldBody {
+.foldBody,
+.detailsBody {
   display: grid;
   gap: var(--space-md);
   min-inline-size: 0;
   padding-block: var(--space-xs) var(--space-sm);
+}
+
+.detailsBody {
+  --fact-list-padding-inline: 0px;
+  --fact-list-row-padding-inline: 0px;
+  --task-row-bleed: 0px;
+  --task-row-padding-inline: 0px;
+}
+
+.detailsBody > p {
+  margin: 0;
 }
 
 .foldTrigger {

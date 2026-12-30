@@ -156,6 +156,7 @@ async fn erase(
                 caller,
                 SPACE,
                 EraseKnowledgeInput {
+                    version: None,
                     target: Some(target().unwrap()),
                     proposal: None,
                     confirm,
@@ -163,6 +164,7 @@ async fn erase(
                 },
             )
             .await
+            .map(|result| result.entry_id)
         })
         .await
 }

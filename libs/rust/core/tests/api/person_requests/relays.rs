@@ -28,7 +28,7 @@ use super::super::helpers::{
     target as task_target, wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
-use crate::knowledge::{create as create_knowledge, files::attach_using_streams};
+use crate::knowledge::{create, files::attach_using_streams};
 use crate::pins::pin_targets;
 
 const WORDS: &str = "Please decline this change.";
@@ -475,6 +475,9 @@ fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (Librar
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(&id, relay_sign_in(posts));
     gates.caller = Some(resolver);
+    gates
+        .personal_context_erasure
+        .get_or_insert_with(|| fixture.personal_context_erasure.clone());
     let state = fixture.state_with(gates);
     let agent = Caller {
         agent_sign_in_id: Some(id),
@@ -1392,7 +1395,7 @@ async fn assert_reopened_attachment_unpins(fixture: &Fixture) {
     let (state, agent) = setup(fixture).await;
     fixture.join_agent(&agent, SPACE).await;
     let owner = &fixture.person;
-    let entry = create_knowledge(&state, owner, "Guide", "Summary", "Details")
+    let entry = create(&state, owner, "Guide", "Summary", "Details")
         .await
         .unwrap();
     let (file, pending) = propose_attachment(fixture, &entry.id).await;
@@ -1439,7 +1442,7 @@ async fn waiting_attachment_survives_removal(fixture: &Fixture) {
     let (state, agent) = setup_attachment_relay(fixture).await;
     fixture.join_agent(&agent, SPACE).await;
     let owner = &browser(&fixture.person);
-    let entry = create_knowledge(&state, owner, "Guide", "Summary", "Details")
+    let entry = create(&state, owner, "Guide", "Summary", "Details")
         .await
         .unwrap();
     let (file, attachment) = propose_attachment(fixture, &entry.id).await;
@@ -1704,7 +1707,7 @@ async fn reversing_approval(
     agent: &Caller,
 ) -> lorebay_core::KnowledgeTakenBack {
     fixture.join_agent(agent, SPACE).await;
-    let entry = create_knowledge(
+    let entry = create(
         state,
         &fixture.person,
         "Reversing attachment",
@@ -1840,6 +1843,45 @@ async fn assert_waiting_batch_take_back(
 async fn not_me_knowledge_removes_relayed_restore_of_deleted_entry() {
     with_sqlite(async |fixture, _| take_back_restored_entry(fixture).await).await;
     with_postgres(take_back_restored_entry).await;
+}
+
+#[tokio::test]
+async fn not_me_knowledge_offers_take_back_with_only_removal_predecessor() {
+    with_sqlite(async |fixture, _| removal_predecessor_keeps_not_me(fixture).await).await;
+    with_postgres(removal_predecessor_keeps_not_me).await;
+}
+
+async fn removal_predecessor_keeps_not_me(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let restored = relayed_restore(fixture, &state, &agent).await;
+    let entry = &restored.details.proposals[0].target.id;
+    let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::erase_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target: Some(target.clone()),
+                    proposal: None,
+                    version: Some(1),
+                    confirm: true,
+                    name: Some("Restored guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let history =
+        lorebay_core::list_knowledge_versions(&state, &fixture.person, SPACE, target, page())
+            .await
+            .unwrap();
+    let restored_version = history.items.iter().find(|row| row.version == 3).unwrap();
+    assert!(restored_version.not_me.is_some(), "{restored_version:?}");
+    let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
+    assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
 }
 
 #[tokio::test]
@@ -2238,6 +2280,157 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
+}
+
+#[tokio::test]
+async fn not_me_knowledge_skips_erased_previous_version() {
+    with_sqlite(async |f, _| takes_back_around_erasure(f).await).await;
+    with_postgres(takes_back_around_erasure).await;
+}
+
+async fn takes_back_around_erasure(f: &Fixture) {
+    let (state, agent) = setup(f).await;
+    let entry = relayed_versions(f, &state, &agent).await;
+    state
+        .run_write(async |w| {
+            lorebay_core::erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target: Some(KnowledgeTarget::from_reference(entry.clone()).unwrap()),
+                    proposal: None,
+                    version: Some(2),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let target = DecisionTarget::Knowledge {
+        entry_id: Uuid::parse_str(&entry).unwrap(),
+        version: 2,
+    };
+    let states = read_not_me_states(
+        &f.database,
+        Uuid::parse_str(&f.person.tenant_id).unwrap(),
+        Uuid::parse_str(f.person.person_id()).unwrap(),
+        &[target],
+        state.settings(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(states[&target], NotMeRead::NotFound));
+    let result = take_back_approval(&state, &f.person, &entry, 3).await;
+    assert_eq!(result.entry.content.as_deref(), Some("Original"));
+    let history = lorebay_core::list_knowledge_versions(
+        &state,
+        &f.person,
+        SPACE,
+        KnowledgeTarget::from_reference(entry).unwrap(),
+        page(),
+    )
+    .await
+    .unwrap();
+    for provenance in [
+        result.entry.provenance.as_ref().unwrap(),
+        &history.items[0].provenance,
+    ] {
+        assert_eq!(
+            provenance.written_by.as_ref().unwrap().person.id,
+            f.person.person_id
+        );
+        assert!(provenance.approved_by.is_none());
+        assert_eq!(provenance.put_back.as_ref().unwrap().version, 3);
+        assert_eq!(provenance.put_back.as_ref().unwrap().from_version, 1);
+    }
+}
+
+async fn relayed_versions(f: &Fixture, state: &LibraryState, agent: &Caller) -> String {
+    let entry = create(state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    for number in 1..=2 {
+        let changes = KnowledgeChanges::new(
+            None,
+            lorebay_core::DisplayNameChange::Keep,
+            None,
+            Some(format!("Revision {number}")),
+            None,
+        )
+        .unwrap();
+        let pending = state
+            .run_write(async |w| {
+                submit_person_request(
+                    w,
+                    &f.person,
+                    PersonRequestSource::Space(SPACE),
+                    PersonRequestContent::Change {
+                        target: VersionedKnowledgeTarget::new(
+                            KnowledgeTarget::from_reference(entry.id.clone()).unwrap(),
+                            number,
+                        )
+                        .unwrap(),
+                        changes,
+                        rationale: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        relay_approval(state, agent, &pending.person_request, 0).await;
+    }
+    entry.id
+}
+
+#[tokio::test]
+async fn not_me_knowledge_hides_approval_without_retained_previous_version() {
+    with_sqlite(async |f, _| hides_unreversible_approval(f).await).await;
+    with_postgres(hides_unreversible_approval).await;
+}
+
+async fn hides_unreversible_approval(f: &Fixture) {
+    let (state, agent) = setup(f).await;
+    let entry = relayed_versions(f, &state, &agent).await;
+    let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
+    for version in 1..=2 {
+        state
+            .run_write(async |w| {
+                lorebay_core::erase_knowledge(
+                    w,
+                    &f.person,
+                    SPACE,
+                    lorebay_core::EraseKnowledgeInput {
+                        target: Some(target.clone()),
+                        proposal: None,
+                        version: Some(version),
+                        confirm: true,
+                        name: Some("Guide".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+    let history = lorebay_core::list_knowledge_versions(&state, &f.person, SPACE, target, page())
+        .await
+        .unwrap();
+    let latest = &history.items[0];
+    assert_eq!(latest.version, 3);
+    assert!(latest.not_me.is_none(), "{latest:?}");
+    let request = read_person_request(
+        &state,
+        &f.person,
+        SPACE,
+        latest.request_key.as_deref().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(request.details.resolution.unwrap().not_me.is_none());
 }
 
 #[tokio::test]

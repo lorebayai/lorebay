@@ -66,7 +66,9 @@ pub(super) async fn lock_request_space_with_lock(
         .connection(write.transaction())
         .build();
     match lock {
-        SpaceWriteLock::Exclusive => members.lock_space(&observed.id.to_string()).await?,
+        SpaceWriteLock::Exclusive | SpaceWriteLock::ExclusivePins => {
+            members.lock_space(&observed.id.to_string()).await?
+        }
         SpaceWriteLock::Share | SpaceWriteLock::SharePins => {
             members.share_space(&observed.id.to_string()).await?;
         }

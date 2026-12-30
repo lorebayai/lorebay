@@ -1715,15 +1715,16 @@ function MembersScenario({
               agent.join !== undefined,
           )
           .slice(0, 3)
-          .map((agent, index) => ({
+          .map((agent) => ({
             id: `wait-${agent.id}`,
             askerKind: "agent" as const,
             askerId: agent.id,
             name: agent.name,
             harness: agent.harness,
             tint: agent.tint,
+            question: agent.waiting?.question ?? agent.join?.title,
+            blocking: agent.waiting?.blocking,
             href: `${routePath("inbox")}?request=wait-${agent.id}`,
-            ...(index === 0 ? { since: "2 days" } : {}),
           }))
       : [];
   const selectedAgent = storyRows
@@ -1866,6 +1867,7 @@ function MembersScenario({
             }
             rows={storyRows}
             waiting={storyWaiting}
+            waitingInbox={routePath("inbox")}
             onAddAgent={
               !personal && !readOnly && availability === "ready"
                 ? () => {}

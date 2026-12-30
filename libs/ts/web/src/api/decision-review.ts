@@ -225,11 +225,11 @@ export const goalTerms = z.object({
 });
 
 const termValue = z.union([goalText, z.string(), z.null()]);
-export const selectedGoalChange = z.object({
+const selectedGoalChange = z.object({
   id,
   title: z.string(),
   proposed_by: z.object({
-    agent: named.extend({ vendor }),
+    agent: named.extend({ vendor: vendor.optional() }),
     for: named,
     at: time,
   }),
@@ -258,12 +258,45 @@ export const selectedGoalChange = z.object({
     reason: z.string(),
     checks: z.array(
       z.object({
+        id: id.optional(),
         key: z.string(),
         state: z.enum(["passed", "failed", "claimed_pass", "not_checked"]),
       }),
     ),
   }),
 });
+
+export const requestGoalChange = z.object({
+  id,
+  target: z.object({ kind: z.literal("goal"), id, key: z.string() }),
+  base_version: positive,
+  rationale: z.string(),
+  difference: lines,
+  effects: lines,
+  preview: selectedGoalChange.shape.preview.omit({ checks: true }).nullable(),
+  goal: z
+    .object({
+      id,
+      terms: z.object({
+        checks: z.array(
+          selectedGoalChange.shape.preview.shape.checks.element.extend({ id }),
+        ),
+      }),
+    })
+    .optional(),
+});
+
+type SelectedGoalChange = z.output<typeof selectedGoalChange>;
+type InboxGoalChange = Omit<
+  SelectedGoalChange,
+  "fields" | "proposed_by" | "preview"
+> & {
+  termsVersion: number;
+  difference: string[];
+  proposed_by?: SelectedGoalChange["proposed_by"];
+  preview: SelectedGoalChange["preview"] | null;
+  freshSignIn: boolean;
+};
 
 export type DecisionReview =
   | { kind: "result"; task: z.output<typeof taskReview> }
@@ -280,7 +313,10 @@ export type DecisionReview =
         Record<string, { readonly href: string; readonly title: string }>
       >;
     }
-  | { kind: "goal"; change: z.output<typeof selectedGoalChange> }
+  | {
+      kind: "goal";
+      change: SelectedGoalChange | InboxGoalChange;
+    }
   | {
       kind: "goal-terms";
       owner: z.output<typeof named>;

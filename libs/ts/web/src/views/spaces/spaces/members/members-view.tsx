@@ -23,6 +23,9 @@ import { usePhonePreference } from "@lorebay/ui/popover";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { Icon } from "@lorebay/ui/icon";
+import { RequestPane } from "@lorebay/ui/request-pane";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Link } from "@lorebay/ui/link";
 import {
   Menu,
@@ -60,7 +63,7 @@ import {
   OfflineNotice,
 } from "../../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
-import { Ellipsis, Plus } from "lucide-react";
+import { ChevronRight, Ellipsis, Plus, UserPlus } from "lucide-react";
 import {
   useContext,
   useLayoutEffect,
@@ -97,7 +100,11 @@ import {
 } from "./members-model";
 import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneHeaderEnd,
+  useAppFrameCompact,
+} from "../../../../shell/app-frame";
 import { copyText } from "../../../../shell/copy-text";
 import {
   allowedRouteHref,
@@ -154,6 +161,7 @@ export interface MembersViewProps {
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
   waiting?: readonly WaitingMemberItem[];
+  waitingInbox?: string;
   waitingIncomplete?: boolean;
   address: MembersAddress;
   dialog?: MemberDialog;
@@ -395,17 +403,19 @@ function toolScreenReaderNote(
 
 function MembersPrimaryButton({
   phone,
+  agent,
   label,
   onClick,
 }: {
   phone: boolean;
+  agent?: boolean;
   label: string;
   onClick: () => void;
 }) {
   return (
     <Button
       size={phone ? "page-action" : "md"}
-      leadingIcon={Plus}
+      leadingIcon={agent ? Plus : UserPlus}
       variant="primary"
       onClick={onClick}
     >
@@ -415,9 +425,11 @@ function MembersPrimaryButton({
 }
 
 export function MembersAddDock({
+  agent,
   label,
   onAdd,
 }: {
+  agent?: boolean;
   label?: string;
   onAdd: () => void;
 }) {
@@ -427,6 +439,7 @@ export function MembersAddDock({
       <Dock>
         <MembersPrimaryButton
           phone
+          agent={agent}
           label={label ?? t("web.spaceManage.members.addPeople")}
           onClick={onAdd}
         />
@@ -435,9 +448,19 @@ export function MembersAddDock({
   );
 }
 
+function MembersHeading() {
+  const t = useTranslations();
+  return (
+    <VisuallyHidden render={<h1 />}>
+      {t("web.spaceManage.members.title")}
+    </VisuallyHidden>
+  );
+}
+
 export function MembersView(props: MembersViewProps) {
   const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
+  const compact = useAppFrameCompact();
   const base = props.webBase ?? inheritedBase;
   const { navigation, namespace, spaceId, spaceSlug, state, phone } = props;
   if (
@@ -477,13 +500,22 @@ export function MembersView(props: MembersViewProps) {
   if (state === "loading")
     return (
       <section className={css.page} data-space-phone={phone || undefined}>
-        <SpacePageLoading page="members" release={1} phone={phone} />
+        <SpacePageLoading
+          page="members"
+          release={1}
+          phone={phone}
+          hideTitleVisually={compact}
+        />
       </section>
     );
   if (state === "error")
     return (
       <section className={css.page} data-space-phone={phone || undefined}>
-        <Header title={t("web.spaceManage.members.title")} />
+        {compact ? (
+          <MembersHeading />
+        ) : (
+          <Header title={t("web.spaceManage.members.title")} />
+        )}
         <PageListState
           title={t("web.spaceManage.members.loadErrorTitle")}
           line={t("web.spaceManage.members.loadErrorLine")}
@@ -531,6 +563,7 @@ function Roster({
   workspaceDock,
   rows: suppliedRows,
   waiting: waitingList = [],
+  waitingInbox,
   waitingIncomplete = false,
   address,
   dialog,
@@ -563,6 +596,7 @@ function Roster({
   onRetry,
 }: MembersViewProps) {
   const t = useTranslations();
+  const compact = useAppFrameCompact();
   const questionPhone = usePhonePreference() === true;
   const format = useFormats();
   const webSettings = useWebSettings();
@@ -839,7 +873,7 @@ function Roster({
   }
 
   const displayFacts = [
-    ...(!phone && activeTab === "agents"
+    ...(!phone
       ? [
           {
             id: "work",
@@ -1156,6 +1190,7 @@ function Roster({
         (phone || (!dialog && !emptyAgentsTab)) && (
           <MembersPrimaryButton
             phone={phone}
+            agent
             label={t("web.spaceManage.members.addAgent")}
             onClick={() => {
               onAddAgent?.();
@@ -1199,14 +1234,85 @@ function Roster({
     (page + 1) * pageSize,
   );
 
-  const waitingGroup = (waitingIncomplete || waitingList.length > 0) && (
-    <section className={css.waitingSection}>
-      <h2 className={css.waitingHeading}>
-        {t("web.spaceManage.members.waitingOnYou")}
-        {waitingList.length > 0 && (
-          <span className={css.waitingCount}>{waitingList.length}</span>
-        )}
-      </h2>
+  const firstWait = waitingList[0];
+  const waitHref =
+    firstWait && allowedRouteHref(webBase, navigation, firstWait.href, "inbox");
+  const moreWaitHref =
+    waitingInbox &&
+    allowedRouteHref(webBase, navigation, waitingInbox, "inbox");
+  const waitingGroup = (waitingIncomplete || firstWait) && (
+    <div className={css.waitingSection}>
+      {firstWait && (
+        <RequestPane
+          compact
+          aria-label={t("web.spaceManage.members.waitingOnYou")}
+        >
+          <div className={css.waitingCard}>
+            {firstWait.askerKind === "agent" ? (
+              <Agent
+                name={firstWait.name}
+                tileSize={phone ? "lg" : "md"}
+                harness={firstWait.harness}
+                tint={firstWait.tint}
+              />
+            ) : (
+              <Face name={firstWait.name} />
+            )}
+            <div>
+              <div className={css.waitingByline}>
+                {t.rich(
+                  firstWait.blocking
+                    ? "web.spaceManage.members.asksHoldsUp"
+                    : "web.spaceManage.members.asks",
+                  {
+                    name: firstWait.name,
+                    phone: phone ? "yes" : "no",
+                    hold: (chunks) => <div>{chunks}</div>,
+                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                  },
+                )}
+              </div>
+              {firstWait.question && <p dir="auto">{firstWait.question}</p>}
+            </div>
+            {waitHref && (
+              <Button
+                variant="primary"
+                size={phone ? "page-action" : "lg"}
+                aria-label={t("web.spaceManage.members.answerAsker", {
+                  name: firstWait.name,
+                })}
+                render={
+                  <a
+                    href={waitHref}
+                    onClick={(event) => {
+                      followRouteLink(event, waitHref, navigation.onNavigate);
+                    }}
+                  />
+                }
+              >
+                {t("web.spaceManage.members.answer")}
+              </Button>
+            )}
+          </div>
+        </RequestPane>
+      )}
+      {moreWaitHref && (waitingIncomplete || waitingList.length > 1) && (
+        <Link
+          variant="quiet"
+          className={css.moreWaiting}
+          href={moreWaitHref}
+          onClick={(event) => {
+            followRouteLink(event, moreWaitHref, navigation.onNavigate);
+          }}
+        >
+          {waitingIncomplete
+            ? t("web.spaceManage.members.openWaiting")
+            : t("web.spaceManage.members.moreWaiting", {
+                count: waitingList.length - 1,
+              })}
+          <Icon icon={ChevronRight} />
+        </Link>
+      )}
       {waitingIncomplete && (
         <Notice role="alert" tone="warning" className={css.waitingNotice}>
           <span>{t("web.spaceManage.members.waitingLoadError")}</span>
@@ -1215,55 +1321,14 @@ function Roster({
           </Button>
         </Notice>
       )}
-      {waitingList.length > 0 && (
-        <SpaceMemberRowGroup phone={phone}>
-          {waitingList.map((item) => (
-            <SpaceMemberRow
-              key={item.id}
-              phone={phone}
-              mark={
-                item.askerKind === "agent" ? (
-                  <Agent
-                    name={item.name}
-                    harness={item.harness}
-                    tint={item.tint}
-                  />
-                ) : (
-                  <span aria-hidden="true">
-                    <Face name={item.name} />
-                  </span>
-                )
-              }
-              name={item.name}
-              screenReaderNote={
-                item.askerKind === "agent"
-                  ? toolScreenReaderNote(item.name, item.harness)
-                  : undefined
-              }
-              since={item.since}
-              onOpen={() => {
-                const ok = allowedRouteHref(
-                  webBase,
-                  navigation,
-                  item.href,
-                  "inbox",
-                );
-                if (!ok) return;
-                if (navigation.onNavigate) navigation.onNavigate(ok);
-                else window.location.assign(ok);
-              }}
-            />
-          ))}
-        </SpaceMemberRowGroup>
-      )}
-    </section>
+    </div>
   );
 
   const list = (
     <div className={css.roster}>
       {activeTab === "people" ? (
         pagePeople.length > 0 ? (
-          <SpaceMemberRowGroup phone={phone}>
+          <SpaceMemberRowGroup phone={phone} inset>
             {pagePeople.map((person) => (
               <SpaceMemberRow
                 key={person.left ? `${person.id}:${person.left}` : person.id}
@@ -1277,6 +1342,9 @@ function Roster({
                 name={person.name}
                 you={readerId !== undefined && person.id === readerId}
                 former={Boolean(person.left)}
+                work={
+                  effectiveWork && !person.left ? person.workSummary : undefined
+                }
                 end={
                   person.left
                     ? formatLeftMonth(
@@ -1320,7 +1388,7 @@ function Roster({
           />
         )
       ) : pageAgents.length > 0 ? (
-        <SpaceMemberRowGroup phone={phone}>
+        <SpaceMemberRowGroup phone={phone} inset>
           {pageAgents.map(({ agent }) => {
             const visibleState =
               agent.spaceState &&
@@ -1519,16 +1587,23 @@ function Roster({
             {unavailableReason}
           </p>
         )}
-        <Header
-          title={t("web.spaceManage.members.title")}
-          actions={
-            <>
-              {!phone && !showToolbar && displayControl}
-              {!phone && (personalLine ?? primaryButton)}
-              {menu}
-            </>
-          }
-        />
+        {compact ? (
+          <>
+            <MembersHeading />
+            <PhoneHeaderEnd>{menu}</PhoneHeaderEnd>
+          </>
+        ) : (
+          <Header
+            title={t("web.spaceManage.members.title")}
+            actions={
+              <>
+                {!phone && !showToolbar && displayControl}
+                {!phone && (personalLine ?? primaryButton)}
+                {menu}
+              </>
+            }
+          />
+        )}
         {phone && displayControl}
         {spaceBanner}
         {copyState.scope === promptScope && copyState.fallback && (
