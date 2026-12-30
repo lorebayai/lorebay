@@ -37,6 +37,7 @@ use arguments::Arguments;
 use error::{ToolError, agent_only, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 use request_card::ReadMode;
+use request_forms::Shows;
 
 pub use address::verify_call;
 pub use capacity::*;
@@ -143,10 +144,6 @@ impl ServerHandler for McpServer {
         }
         mark_private_response(tool.definition.name.as_ref(), &context);
         let read_mode = ReadMode::for_call(&request.name, &context.meta);
-        let skip_arrivals = matches!(
-            tool.definition.name.as_ref(),
-            "join_space" | "join_org" | "list_arrivals"
-        );
         let skip_part5 = matches!(
             tool.definition.name.as_ref(),
             "join_space" | "join_org" | "get_session_start" | "create_space"
@@ -164,12 +161,15 @@ impl ServerHandler for McpServer {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let call_context = (&context, &mut target, read_mode);
-        let mut result = match self
+        let response = match self
             .run_with_timeout(tool, &mut caller, request, call_context)
             .await
         {
             Ok(result) => result,
             Err(result) => return Ok(result.into()),
+        };
+        let CallToolResponse::Complete(mut result) = response else {
+            return Ok(response);
         };
         if tool_origin(tool) != ToolOrigin::HostExtension {
             times::convert_result(&mut result);
@@ -180,7 +180,7 @@ impl ServerHandler for McpServer {
         let result = self
             .attach_tool_extras(
                 (tool, &caller, &context),
-                (target.as_ref(), explicit_agent.as_deref(), skip_arrivals),
+                (target.as_ref(), explicit_agent.as_deref()),
                 result,
             )
             .await?;
@@ -235,13 +235,13 @@ impl McpServer {
     async fn attach_tool_extras(
         &self,
         (tool, caller, context): (&RegisteredTool, &Caller, &RequestContext<RoleServer>),
-        (target, explicit_agent, skip_arrivals): (
-            Option<&catalog::OwnedCallTarget>,
-            Option<&str>,
-            bool,
-        ),
+        (target, explicit_agent): (Option<&catalog::OwnedCallTarget>, Option<&str>),
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
+        let skip_arrivals = matches!(
+            tool.definition.name.as_ref(),
+            "join_space" | "join_org" | "list_arrivals"
+        );
         let is_private_replay = matches!(
             tool.definition.name.as_ref(),
             "set_personal_context" | "propose_personal_context"
@@ -303,7 +303,7 @@ impl McpServer {
             &mut Option<catalog::OwnedCallTarget>,
             ReadMode,
         ),
-    ) -> Result<CallToolResult, CallToolResult> {
+    ) -> Result<CallToolResponse, CallToolResult> {
         let offer_hint = context
             .extensions
             .get::<Parts>()
@@ -316,7 +316,17 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::to_owned);
         match self
-            .run(tool, caller, request, (target, offer_hint, read_mode))
+            .run(
+                tool,
+                caller,
+                request,
+                (
+                    target,
+                    offer_hint,
+                    read_mode,
+                    Shows::for_call(&context.meta),
+                ),
+            )
             .await
         {
             Ok(result) => Ok(result),
@@ -338,7 +348,7 @@ impl McpServer {
                 if timed_out {
                     Err(error.into_result())
                 } else {
-                    Ok(error.into_result())
+                    Ok(error.into_result().into())
                 }
             }
         }
@@ -481,12 +491,13 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
-        (target, offer_hint, read_mode): (
+        (target, offer_hint, read_mode, shows): (
             &mut Option<catalog::OwnedCallTarget>,
             Option<&TaskPluginOfferHint>,
             ReadMode,
+            Shows,
         ),
-    ) -> Result<CallToolResult, ToolError> {
+    ) -> Result<CallToolResponse, ToolError> {
         let named = self.tools.unknown_fields_named();
         let (agent, session) = selectors(tool, (caller, named), request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
@@ -501,6 +512,11 @@ impl McpServer {
             *caller = self
                 .selected_caller(caller, &request, (agent, session))
                 .await?;
+        }
+        if request.request_state.is_some() || request.input_responses.is_some() {
+            return self
+                .retry_selected(caller, &request, (target, session))
+                .await;
         }
         if read_mode == ReadMode::Ordinary
             && !matches!(
@@ -528,7 +544,7 @@ impl McpServer {
             }
             say_ids(result, &name, session.as_deref(), caller);
         }
-        match result {
+        let result = match result {
             Ok(result) => match notice {
                 Some(notice) => Ok(with_departure_notice(result, notice)),
                 None => Ok(result),
@@ -539,7 +555,34 @@ impl McpServer {
                 Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
                 None => Err(error),
             },
+        }?;
+        request_forms::offer(&self.state, caller, &name, result, shows).await
+    }
+
+    async fn retry_selected(
+        &self,
+        caller: &Caller,
+        request: &CallToolRequestParams,
+        (target, session): (&mut Option<catalog::OwnedCallTarget>, Option<&str>),
+    ) -> Result<CallToolResponse, ToolError> {
+        let mut response = request_forms::retry(&self.state, caller, request).await?;
+        if let CallToolResponse::Complete(result) = &mut response {
+            if target.is_none()
+                && let Some(space) = result
+                    .structured_content
+                    .as_ref()
+                    .and_then(|body| body.get("space"))
+                    .and_then(|space| space.get("id"))
+                    .and_then(Value::as_str)
+            {
+                *target = Some(catalog::OwnedCallTarget::Space(space.to_owned()));
+            }
+            if session.is_none() {
+                omit_answer_session(result);
+            }
+            say_ids(result, request.name.as_ref(), session, caller);
         }
+        Ok(response)
     }
 
     async fn resolve_tool_space(
@@ -1095,6 +1138,7 @@ mod messages;
 mod registry;
 mod request_body;
 mod request_card;
+mod request_forms;
 mod routes;
 mod state;
 mod times;

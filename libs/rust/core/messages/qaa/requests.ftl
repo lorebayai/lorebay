@@ -1,4 +1,5 @@
 # The refusals lorebay-core words for requests.
+request-channel-form = [qaa] in a form in { $tool }
 
 core-feed-approval-decided = [qaa] { $verdict } “{ $prompt }”
 core-feed-approval-decided-words = [qaa] { $verdict } “{ $prompt }” · { $words }

@@ -45,7 +45,9 @@ pub use control_operations::{
 };
 mod control_agents;
 mod decision_channel;
+mod request_forms;
 pub use decision_notifications::*;
+pub use request_forms::*;
 mod decision_notifications;
 pub use comments::*;
 mod agent_spend;
