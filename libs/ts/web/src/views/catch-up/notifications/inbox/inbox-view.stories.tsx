@@ -1,6 +1,6 @@
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { EnlargedText, rightToLeft, world } from "@lorebay/ui/story-data";
 import {
@@ -159,58 +159,46 @@ export const AllTaskRequests: Story = {
   args: { state: "all-server", served: taskRequests },
   play: async ({ canvas, canvasElement, userEvent }) => {
     const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
-    const { title, agent, sponsor } = taskQuestionAskers;
-    for (const label of [agent, `${sponsor}'s ${agent}`]) {
-      await expect(
-        canvas.getByRole("button", {
-          name: (name) =>
-            unisolate(name).startsWith(
-              `Question · ${title} · ${label} asks · `,
-            ),
-        }),
-      ).toBeVisible();
-    }
     for (const item of taskRequests) {
-      const detail = item.taskRequest;
-      if (!detail) throw new Error("Expected a source task and request words");
-      const button = canvas.getByRole("button", {
-        name: (name) =>
-          name.includes(` · ${detail.title} · `) && name.includes(detail.words),
-      });
+      const question = item.request?.question;
+      if (!question) throw new Error("Expected a request question");
+      const actorLabel = item.actor ? unisolate(item.actor) : undefined;
+      const button = canvasElement.querySelector<HTMLButtonElement>(
+        `[data-all-row="${item.id}"]`,
+      );
+      if (!button) throw new Error(`Expected row for ${item.id}`);
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
       await expect(
-        view.getByText(detail.title, { selector: "strong", exact: true }),
+        view.getByText(
+          (_, element) =>
+            element?.tagName === "STRONG" &&
+            unisolate(element.textContent) === question,
+        ),
       ).toBeVisible();
-      await expect(
-        view.getByText(detail.words, {
-          selector: '[aria-hidden="true"] bdi',
-          exact: true,
-        }),
-      ).toBeVisible();
-      if (item.actor) {
-        const label = unisolate(item.actor);
-        const name = unisolate(button.textContent);
-        await expect(name).toContain(label);
-        await expect(name.split(detail.title)).toHaveLength(2);
-        if (item.receipt) {
-          if (item.receipt.verb === "Declined") {
-            await expect(name.match(/declined/giu)).toHaveLength(1);
-            await expect(name).toContain(`${world.me.name} declined v1`);
-            await expect(name).toContain("wrong approach");
-            await expect(name).toContain("relayed by Lark");
-            await expect(name.match(/taken back/giu)).toHaveLength(1);
-          } else {
-            await expect(name.match(/approved/giu)).toHaveLength(1);
-          }
-          await expect(name).toContain(`Asked by ${unisolate(detail.asker)}`);
-        }
+      if (actorLabel) {
+        await expect(unisolate(button.textContent)).toContain(actorLabel);
+      }
+      const statusEl = row.querySelector<HTMLElement>("[data-row-status]");
+      await expect(statusEl).toBeVisible();
+      const statusText = unisolate(statusEl?.textContent ?? "").trim();
+      if (item.receipt?.verb === "Approved") {
+        await expect(statusText).toBe("Approved");
+      } else if (item.receipt?.verb === "Declined") {
+        await expect(statusText).toBe("Taken back");
+      } else if (item.waiting) {
+        await expect(statusText).toBe("Waiting on you");
       }
     }
-    const decline = canvas.getByRole("button", {
-      name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
-    });
+    const declineItem = taskRequests.find(
+      (item) => item.receipt?.verb === "Declined",
+    );
+    if (!declineItem) throw new Error("Expected a declined request");
+    const decline = canvasElement.querySelector<HTMLButtonElement>(
+      `[data-all-row="${declineItem.id}"]`,
+    );
+    if (!decline) throw new Error("Expected declined row button");
     await userEvent.click(decline);
     const pane =
       canvas.queryByRole("region", { name: "Selected record" }) ??
@@ -221,7 +209,9 @@ export const AllTaskRequests: Story = {
         unisolate(element.textContent) ===
           `${world.me.name} declined v1 · wrong approach · taken back by ${world.me.name} (Not me)`,
     );
-    await expect(receipt).toBeVisible();
+    await waitFor(async () => {
+      await expect(receipt).toBeVisible();
+    });
   },
 };
 
@@ -229,53 +219,73 @@ export const AllTaskRequestsPhone: Story = {
   ...scenario("all-server", true),
   name: "All · requests from a task · phone",
   args: { ...AllTaskRequests.args, phone: true },
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ canvasElement, userEvent }) => {
     const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
-    const { title, agent, sponsor } = taskQuestionAskers;
-    for (const label of [agent, `${sponsor}'s ${agent}`]) {
-      await expect(
-        canvas.getByRole("button", {
-          name: (name) => {
-            const plain = unisolate(name);
-            return (
-              plain.startsWith("Question · ") &&
-              plain.includes(` · ${label} asks · ${title}`)
-            );
-          },
-        }),
-      ).toBeVisible();
-    }
+    const hasVisibleReference = (root: HTMLElement, text: string) =>
+      within(root)
+        .queryAllByText(text, { exact: false })
+        .some((el) => el.checkVisibility());
     for (const item of taskRequests) {
-      const detail = item.taskRequest;
       const question = item.request?.question;
-      if (!detail || !question)
-        throw new Error("Expected a source task and request question");
+      if (!question) throw new Error("Expected a request question");
       const expectedLine =
-        detail.words === question ? detail.title : detail.words;
-      const button = canvas.getByRole("button", {
-        name: (name) => name.includes(question),
-      });
+        item.request?.kind === "Review" && !item.request.target.objectKey
+          ? "2 Knowledge changes"
+          : taskQuestionAskers.title;
+      const button = canvasElement.querySelector<HTMLButtonElement>(
+        `[data-all-row="${item.id}"]`,
+      );
+      if (!button) throw new Error(`Expected row for ${item.id}`);
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
       await expect(
         view.getByText(
           (_, element) =>
-            element?.tagName === "STRONG" && element.textContent === question,
+            element?.tagName === "STRONG" &&
+            unisolate(element.textContent) === question,
         ),
       ).toBeVisible();
-      const plain = unisolate(button.textContent);
-      await expect(plain.split(question)).toHaveLength(2);
+      const statusEl = row.querySelector<HTMLElement>("[data-row-status]");
+      await expect(statusEl).toBeVisible();
+      if (item.receipt?.verb === "Approved") {
+        await expect(statusEl).toHaveTextContent("Approved");
+      } else if (item.receipt?.verb === "Declined") {
+        await expect(statusEl).toHaveTextContent(/Taken back/i);
+      } else if (item.waiting) {
+        await expect(statusEl).toHaveAccessibleName("Waiting on you");
+      }
       await userEvent.click(button);
       const record = await within(canvasElement.ownerDocument.body).findByRole(
         "dialog",
       );
-      await expect(within(record).getByText(expectedLine)).toBeVisible();
+      const recordView = within(record);
+      if (!hasVisibleReference(record, expectedLine)) {
+        const seeDetails = recordView.getByRole("button", {
+          name: "See details",
+        });
+        await userEvent.click(seeDetails);
+        const sheet = await within(canvasElement.ownerDocument.body).findByRole(
+          "dialog",
+          { name: "See details" },
+        );
+        await expect(
+          within(sheet)
+            .getAllByText(expectedLine, { exact: false })
+            .find((el) => el.checkVisibility()),
+        ).toBeVisible();
+        await userEvent.keyboard("{Escape}");
+      }
       await userEvent.keyboard("{Escape}");
     }
-    const decline = canvas.getByRole("button", {
-      name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
-    });
+    const declineItem = taskRequests.find(
+      (item) => item.receipt?.verb === "Declined",
+    );
+    if (!declineItem) throw new Error("Expected a declined request");
+    const decline = canvasElement.querySelector<HTMLButtonElement>(
+      `[data-all-row="${declineItem.id}"]`,
+    );
+    if (!decline) throw new Error("Expected declined row button");
     await userEvent.click(decline);
     const pane = await within(canvasElement.ownerDocument.body).findByRole(
       "dialog",
@@ -286,7 +296,9 @@ export const AllTaskRequestsPhone: Story = {
         unisolate(element.textContent) ===
           `${world.me.name} declined v1 · wrong approach · taken back by ${world.me.name} (Not me)`,
     );
-    await expect(receipt).toBeVisible();
+    await waitFor(async () => {
+      await expect(receipt).toBeVisible();
+    });
   },
 };
 

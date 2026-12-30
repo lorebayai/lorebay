@@ -40,6 +40,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "figures",
     "files_page",
     "focused_view",
+    "goal_page",
     "home",
     "inbox",
     "knowledge_search",

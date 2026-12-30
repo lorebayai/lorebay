@@ -12,6 +12,7 @@ export interface ReasonDecisionProps {
   label: string;
   submit: string;
   hint?: string;
+  initialReason?: string;
   optional?: boolean;
   disabled?: boolean;
   phone: boolean;
@@ -28,6 +29,7 @@ export function ReasonDecision({
   label,
   submit,
   hint,
+  initialReason,
   optional,
   disabled,
   phone,
@@ -47,7 +49,7 @@ export function ReasonDecision({
   const cancel = onCancel ?? onClose;
   const [value, setValue] = useState({
     selectedId: null as string | null,
-    text: "",
+    text: initialReason ?? "",
   });
   const reason = value.text.trim();
   return (

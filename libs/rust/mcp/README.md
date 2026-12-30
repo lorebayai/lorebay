@@ -96,7 +96,8 @@ checks a Verified item; `review_task` asks for review on Done (no `reviewer`
 rotates outside leads). Open-note `passage` takes `file` and `quote`, resolving
 omitted `version`/`lines`. `accept_task`, `return_task` and `decline_task`
 relay verdicts (exact `quote`), `list_tasks` exposes `returned`, and
-`claim_task` reclaims a returned task for its sponsor or takes over a lapsed
+`claim_task` reclaims a returned task for its sponsor (or for any sponsor who
+can write in the space once the original sponsor can't) or takes over a lapsed
 Working task (`take_over: true`). `offer_task` takes `task_id`, `to` (active
 Contributor+) and optional single-line `note`; puts down the task and opens a
 Question. `moon run libs/rust/mcp:{format,lint,build}`; `root:request-card` checks HTML.

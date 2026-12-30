@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { ArrowDown } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -77,6 +78,11 @@ export function useTextRead(textKey?: string): boolean | undefined {
 export function useShowRestLabel(): string {
   const t = useTranslations();
   return t("ui.shared.readFirst.showRest");
+}
+
+export function useReadRestLabel(): string {
+  const t = useTranslations();
+  return t("ui.shared.readFirst.readRest");
 }
 
 function isScrollableY(el: HTMLElement): boolean {
@@ -307,18 +313,23 @@ export function TextEnd({
 export type ReadFirstButtonProps = ButtonProps & {
   textKey?: string;
   needsRest?: boolean;
+  restLabel?: string;
+  showRestCue?: boolean;
   onShowRest?: () => void;
 };
 
 export function ReadFirstButton({
   textKey,
   needsRest = false,
+  restLabel,
+  showRestCue = false,
   onShowRest,
   onClick,
   onKeyDown,
   disabled,
   type,
   className,
+  leadingIcon,
   children,
   "aria-label": ariaLabel,
   ...props
@@ -386,10 +397,11 @@ export function ReadFirstButton({
       type={unread ? "button" : type}
       disabled={unread ? false : disabled}
       aria-label={unread ? undefined : ariaLabel}
+      leadingIcon={unread && showRestCue ? ArrowDown : leadingIcon}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >
-      {unread ? showRestLabel : children}
+      {unread ? (restLabel ?? showRestLabel) : children}
     </Button>
   );
 }

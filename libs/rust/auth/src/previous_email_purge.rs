@@ -7,6 +7,7 @@ use lorebay_storage::{
     StorageError,
 };
 use sea_orm::{DatabaseTransaction, DbErr};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -26,8 +27,23 @@ const PREVIOUS_EMAIL: &str = "auth.previous_email";
 // A distinct part makes older readers reject new account deletions transactionally.
 const DELETION_START: &str = "auth.account_deletion";
 
-pub(crate) fn erasure_parts(account: Uuid, change: Uuid) -> ErasureParts {
-    ErasureParts::from([(DELETION_START.into(), json!((account, change)))])
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DeletionStartPart {
+    WithAct(Uuid, Uuid, Option<Uuid>),
+    WithoutAct(Uuid, Uuid),
+}
+
+pub(crate) fn erasure_parts(
+    account: Uuid,
+    change: Uuid,
+    operator_act_id: Option<Uuid>,
+) -> ErasureParts {
+    let payload = match operator_act_id {
+        Some(act_id) => json!((account, change, act_id)),
+        None => json!((account, change)),
+    };
+    ErasureParts::from([(DELETION_START.into(), payload)])
 }
 
 enum AccountReplay {
@@ -98,19 +114,24 @@ impl PurgeFunction for AccountReplay {
         part: &'a Value,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         Box::pin(async move {
-            let (events, account, change) = match self {
+            let (events, account, change, operator_act_id) = match self {
                 Self::DeletionStart(events) => {
-                    let (account, change) =
-                        serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
-                    (events, account, change)
+                    match serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)? {
+                        DeletionStartPart::WithAct(account, change, act_id) => {
+                            (events, account, change, act_id)
+                        }
+                        DeletionStartPart::WithoutAct(account, change) => {
+                            (events, account, change, None)
+                        }
+                    }
                 }
                 Self::PreviousEmail(events) => {
                     let account =
                         serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
-                    (events, account, primary_key())
+                    (events, account, primary_key(), None)
                 }
             };
-            replay_deletion_start(tx, events, account, change)
+            replay_deletion_start(tx, events, account, (change, operator_act_id))
                 .await
                 .map_err(StorageError::Other)?;
             AccountPreviousEmailRepository::builder()

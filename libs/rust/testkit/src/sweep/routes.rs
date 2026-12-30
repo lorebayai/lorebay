@@ -37,6 +37,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
     ),
     (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}",
+    ),
+    (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
     ),
@@ -243,6 +247,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/requests/{request}/hand-off",
     ),
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
     (
@@ -1058,6 +1070,8 @@ fn namespace_payload(
         request.json(&json!({"version":1}))
     } else if template.ends_with("/not-me") {
         request.json(&json!({"decision":"01900000-0000-7000-8000-000000000001"}))
+    } else if template.ends_with("/hand-off") {
+        request.json(&json!({"to":target.person_id,"reason":"Someone else"}))
     } else if template.ends_with("/rule") {
         request.json(&json!({"version":1,"rule":true}))
     } else if template.ends_with("/review") {

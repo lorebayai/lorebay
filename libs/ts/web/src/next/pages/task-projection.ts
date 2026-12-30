@@ -1241,6 +1241,7 @@ export function projectTask(
     reviewRequest,
     offerFact,
     taskHref,
+    taskShortLink,
     requestHref,
     linkHrefs,
     downloadUrl,
@@ -1267,6 +1268,7 @@ export function projectTask(
     reviewRequest?: TaskRequestDetail;
     offerFact?: Fact;
     taskHref?: string;
+    taskShortLink?: string;
     requestHref?: (key: string) => string | undefined;
     linkHrefs?: TaskLinkHrefs;
     placedNotes?: ReadonlySet<number>;
@@ -1290,6 +1292,7 @@ export function projectTask(
   };
 
   if (completed) {
+    const agentGone = !selectedRow && task.agent_active === false;
     const review = projectCompletedReview(t, task, {
       selected: selectedRow,
       verdict: verdicts.versions.get(
@@ -1300,7 +1303,7 @@ export function projectTask(
       writable,
       isSponsor,
       clock,
-      taskHref,
+      taskShortLink,
     });
     const completedResult = result;
     const actors = agentMarks(
@@ -1356,6 +1359,8 @@ export function projectTask(
       sponsor: task.person,
       sponsorFormer: task.person_former,
       agent: review.maker,
+      agentGone,
+      nextAttemptPrompt: agentGone ? review.ask?.prompt?.text : undefined,
       personIsAgentSponsor:
         !selectedRow && taskAgent(task).sponsor?.id === task.person_id,
       harness: review.makerHarness,
@@ -1363,7 +1368,8 @@ export function projectTask(
       ...review.status,
       facts,
       headline: completedResult?.headline?.trim() || undefined,
-      ask: review.ask,
+      ask:
+        agentGone && review.sceneStatus === "returned" ? undefined : review.ask,
       comments: 0,
     };
     const resultFiles = completedResult

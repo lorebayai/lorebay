@@ -1,7 +1,9 @@
 {
   "reviewSheet": {
     "hearsNextChat": "⁨{agent}⁩ gets your words the next time you open a chat with it.",
-    "hearsNextCall": "⁨{agent}⁩ gets your words at its next call."
+    "hearsNextCall": "⁨{agent}⁩ gets your words at its next call.",
+    "agentGone": "⁨{agent}⁩ is disconnected. Another agent takes the next attempt.",
+    "closes": "Closes this review."
   },
   "cancelTask": {
     "confirm": "Cancel task",
@@ -513,6 +515,8 @@
     "returnTag": "{tag, select, has_errors {Has errors} incomplete {Incomplete} other {Needs evidence}}",
     "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} other {Wrong approach}}",
     "returnedPrompt": "{hasTag, select, yes {{hasReason, select, yes {Take the next attempt on {target}. Tag: {tag}. Reason: {reason}.} other {Take the next attempt on {target}. Tag: {tag}.}}} other {{hasReason, select, yes {Take the next attempt on {target}. Reason: {reason}.} other {Take the next attempt on {target}.}}}}",
+    "returnedPromptTarget": "task {task} in space {space}",
+    "returnedPromptForSponsor": "While {sponsor} can write in this space, only their agents can claim the next attempt. Continue only if they sponsor you. {prompt}",
     "returnedVerb": "returned",
     "continueAct": "Continue",
     "continueWithAgent": "Continue with ⁨{agent}⁩",
@@ -593,7 +597,6 @@
     "reviewLatestVersion": "Review latest version",
     "reviewVersion": "Review version {version, number}",
     "saveCheckRetry": "Couldn’t save check. Try again.",
-    "sendChanges": "Send to {agent}",
     "sheetTitle": "Review result",
     "showEarlierVerdicts": "Show earlier verdicts",
     "spaceAcceptanceAuthority": "An owner or admin of this space may accept it.",

@@ -231,10 +231,14 @@ fn message_form(email: &RenderedEmail) -> Result<Form, reqwest::Error> {
             .mime_str("image/png")?;
         Ok::<_, reqwest::Error>(form.part("inline", part))
     })?;
-    Ok(match &email.unsubscribe {
+    let form = match &email.unsubscribe {
         Some(url) => form
             .text("h:List-Unsubscribe", format!("<{url}>"))
             .text("h:List-Unsubscribe-Post", "List-Unsubscribe=One-Click"),
+        None => form,
+    };
+    Ok(match &email.reply_to {
+        Some(reply_to) => form.text("h:Reply-To", reply_to.clone()),
         None => form,
     })
 }

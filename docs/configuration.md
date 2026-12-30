@@ -141,6 +141,7 @@ alone changes nothing:
 | `sign_in.advanced.authorization_code` | `5m` | `30s` to `10m` | How long an OAuth authorization code works. |
 | `sign_in.advanced.step` | `10m` | `1m` to `1h`, whole seconds | How long a fresh sign-in challenge, consent hand-off or step-up hand-off works. |
 | `sign_in.advanced.first_sign_in` | `24h` | `1h` to `30d`, at most `history.advanced.ended_sessions` | Oldest hosted sign-in accepted at its first use. |
+| `sign_in.advanced.operator_wait` | `7d` | `7d` to `90d` | How long an operator account close waits after its notice is accepted. |
 | `sign_in.advanced.password_tries.per_address` | `5` | `1` to `100` | Failed password attempts per client address before waiting. |
 | `sign_in.advanced.password_tries.per_name` | `10` | `1` to `100` | Failed password attempts per username before waiting. |
 | `sign_in.advanced.password_tries.within` | `15m` | `1m` to `24h` | Window over which failed password attempts are counted. |
