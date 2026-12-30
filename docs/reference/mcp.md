@@ -4,7 +4,7 @@ Generated from the server's registered MCP tool definitions via
 `dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
 to regenerate.
 
-Total default tools: **75**.
+Total default tools: **81**.
 
 Every tool accepts two optional registry selectors (omitted from the
 per-tool tables below):
@@ -23,12 +23,14 @@ links, see [Rules](../rules.md).
 
 | Tool | Kind | Required | Summary |
 | --- | --- | --- | --- |
+| [`accept_goal`](#accept_goal) | Write | `goal_id` | Relay your person's acceptance of an ownership offer with quote. |
 | [`accept_task`](#accept_task) | Write | `task_id`, `version` | Relay your person's acceptance on a Done task's result version in their name, with their exact words in quote. |
 | [`add_checkpoint`](#add_checkpoint) | Write | `task_id`, `headline` | Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. |
 | [`add_finding`](#add_finding) | Write | `goal_id`, `check_id` | Record what you found on a check of a goal you pursue or verify, by goal_id and check_id. |
 | [`add_goal_update`](#add_goal_update) | Write | `goal_id`, `headline`, `health` | Post a goal update as its pursuing agent. |
 | [`add_round`](#add_round) | Write | `goal_id`, `headline` | Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). |
 | [`add_spend_report`](#add_spend_report) | Write | `goal_id` | Record your cumulative spend on a goal you pursue or hold work under. |
+| [`address_suggestion`](#address_suggestion) | Write | `suggestion_id`, `by` | Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). |
 | [`answer_goal`](#answer_goal) | Write | `goal_id`, `answer` | Relay your person's answer to a blocked goal with quote. |
 | [`answer_request`](#answer_request) | Write | `request_id` | Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. |
 | [`approve_goal`](#approve_goal) | Write | `goal_id`, `version` | Relay your person's approval of the exact goal proposal version by goal_id, version and their exact words in quote. |
@@ -43,9 +45,10 @@ links, see [Rules](../rules.md).
 | [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal achieved on your person's word, by goal_id. |
 | [`create_space`](#create_space) | Write | `name` | Create a new space for your person and start working in it. |
 | [`create_task`](#create_task) | Write | `title`, `parent` | Plan a child task under parent, the ID of a Working task you hold. |
-| [`decline_goal`](#decline_goal) | Write | `goal_id`, `version`, `reason` | Relay your person's decline of the exact goal proposal version by goal_id, version, one-line reason and their exact words in quote. |
+| [`decline_goal`](#decline_goal) | Write | `goal_id`, `reason` | Relay your person's decline of a goal proposal or ownership offer by goal_id, reason and quote. |
 | [`decline_knowledge`](#decline_knowledge) | Write | `proposal_id`, `hash` | Record your person's own decline of a Knowledge proposal in their name, with their exact words in quote. |
 | [`decline_request`](#decline_request) | Write | `request_id` | Record your person's own no to an Approval that asks them, or dismiss a Question whose source task finished Done, in their name, with their exact words in quote. |
+| [`decline_suggestion`](#decline_suggestion) | Write | `suggestion_id`, `reason` | Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. |
 | [`decline_task`](#decline_task) | Write | `task_id`, `version`, `reason` | Relay your person's decline on a Done task's result version in their name, with reason duplicate, not_needed, or wrong_approach and their exact words in quote. |
 | [`finish_task`](#finish_task) | Write (destructive) | `task_id`, `state` | End a held Working or Waiting task as done or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). |
 | [`get_file`](#get_file) | Read | `file_id` | Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). |
@@ -81,6 +84,7 @@ links, see [Rules](../rules.md).
 | [`not_me_request`](#not_me_request) | Write | `request_id` | Take back a decision recorded in your person's name, on their word. |
 | [`not_me_task`](#not_me_task) | Write | `task_id`, `decision` | Take back a verdict relayed for your person that resolved no Result request. |
 | [`not_yet_goal`](#not_yet_goal) | Write | `goal_id`, `reason` | Record your person's Not yet answer on an Achievement request by goal_id, with a one-line reason and their exact words in quote. |
+| [`offer_goal`](#offer_goal) | Write | `goal_id`, `to` | Offer a goal to a non-Viewer person by to, relaying your person's own words in quote. |
 | [`offer_task`](#offer_task) | Write | `task_id`, `to` | Offer a task to a person in this space when your person asks to give it to them. |
 | [`propose_goal`](#propose_goal) | Write | `title`, `outcome`, `checks`, `due` | Propose a goal only when your person asks. |
 | [`propose_goal_change`](#propose_goal_change) | Write | `goal_id`, `version`, `rationale` | Propose changes to a goal you pursue or whose owner is your person, including a drop with its reason. |
@@ -94,10 +98,25 @@ links, see [Rules](../rules.md).
 | [`revise_request`](#revise_request) | Write | `request_id`, `proposal_id` | Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. |
 | [`set_personal_context`](#set_personal_context) | Write | `text`, `revision` | Directly save your sponsoring person's private Personal context in a space (leave out space_id if you have only one space, active or waiting), full replacement text, and current revision from get_personal_context. |
 | [`start_task`](#start_task) | Write | `title` | Record a job before you do it: one with a result someone may want later, not a quick question. |
+| [`suggest_task`](#suggest_task) | Write | `task_id`, `words` | Relay your person's suggestion to the agent holding a Working or Waiting task. |
 | [`up_to_date_knowledge`](#up_to_date_knowledge) | Write | `entry_id`, `version` | Record your person's mark up to date on one or several Knowledge entries in their name, with their exact words in quote. |
 | [`upload_file`](#upload_file) | Write | — | Save a file on a task you hold. |
 | [`verify_task`](#verify_task) | Write | `task_id`, `item`, `pass` | Record a pass or failure on one Verified item (key such as V-1, or ID) of a finished task's latest result using task_id. |
 | [`withdraw_request`](#withdraw_request) | Write | `request_id` | Withdraw your own request by request_id, or only its open proposal by proposal_id. |
+| [`withdraw_suggestion`](#withdraw_suggestion) | Write | `suggestion_id` | Withdraw an unpicked-up suggestion sent by you or your person, by suggestion_id. |
+
+## `accept_goal`
+
+**Annotations:** Write
+
+Relay your person's acceptance of an ownership offer with quote. Only the person the offer waits on may accept. Returns the goal with its new owner. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `goal_id` | `string` | Yes |  |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `quote` | `string` | No | max len 20000. |
+| `request` | `string` | No |  |
 
 ## `accept_task`
 
@@ -117,7 +136,7 @@ Relay your person's acceptance on a Done task's result version in their name, wi
 
 **Annotations:** Write
 
-Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -258,6 +277,18 @@ Record your cumulative spend on a goal you pursue or hold work under. Give amoun
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `unit` | `string` | No | max len 32. |
+
+## `address_suggestion`
+
+**Annotations:** Write
+
+Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `by` | `string (uuid)` | Yes |  |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `suggestion_id` | `string (uuid)` | Yes |  |
 
 ## `answer_goal`
 
@@ -526,7 +557,7 @@ Plan a child task under parent, the ID of a Working task you hold. Takes a nonem
 
 **Annotations:** Write
 
-Relay your person's decline of the exact goal proposal version by goal_id, version, one-line reason and their exact words in quote. Never decide on your own. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Relay your person's decline of a goal proposal or ownership offer by goal_id, reason and quote. A proposal needs version; an ownership offer takes no version. Never decide on your own. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -535,7 +566,7 @@ Relay your person's decline of the exact goal proposal version by goal_id, versi
 | `quote` | `string` | No | max len 20000. |
 | `reason` | `string` | Yes | min len 1, max len 2000. |
 | `request` | `string` | No |  |
-| `version` | `integer` | Yes | min 1. |
+| `version` | `integer` | No | min 1. |
 
 ## `decline_knowledge`
 
@@ -567,6 +598,18 @@ Record your person's own no to an Approval that asks them, or dismiss a Question
 | `reason` | `string` | No | max len 2000. |
 | `request_id` | `string` | Yes | Request ID from list_requests. |
 | `version` | `integer` | No | min 1. |
+
+## `decline_suggestion`
+
+**Annotations:** Write
+
+Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `reason` | `string` | Yes | min len 1, max len 2000. |
+| `suggestion_id` | `string (uuid)` | Yes |  |
 
 ## `decline_task`
 
@@ -919,7 +962,7 @@ List a space's goals with their health, checks, budget and owner. Omit space_id 
 
 **Annotations:** Read
 
-List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold at least one of its words in their names, summaries or content across the space, best matches first (entries matching every typed word exactly first, then more distinct matched words, then matches in a name or summary, then exact over shared-start matches), each with a matching text snippet when a word appears only in the body; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.
+List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold at least one of its words in their names, summaries or content across the space; a word also finds its other forms, such as card and cards or cleared and clearing. A word that most entries hold finds nothing by itself while another typed word is rarer. Best matches first (entries matching every typed word exactly, then more and rarer matched words, then matches in a name or summary, then exact words), each with a matching text snippet when a word appears only in the body; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -974,7 +1017,7 @@ List a space's requests, newest first, with action, status, revision, outdated m
 | `agent` | `string (uuid)` | No | Relaying agent filter for view relayed. |
 | `cursor` | `string` | No | Opaque next_cursor from the preceding page. |
 | `keyword` | `string` | No | min len 1, max len 200. |
-| `kind` | `string` | No | Values: `achievement`, `blocked_goal`, `proposal`, `question`, `approval`, `result`. |
+| `kind` | `string` | No | Values: `achievement`, `blocked_goal`, `ownership`, `proposal`, `question`, `approval`, `result`. |
 | `limit` | `integer` | No | Default: `25`. min 1, max 100. |
 | `space_id` | `string` | No | Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting). |
 | `status` | `string` | No | Values: `pending`, `resolved`. |
@@ -1075,6 +1118,19 @@ Record your person's Not yet answer on an Achievement request by goal_id, with a
 | `quote` | `string` | No | max len 20000. |
 | `reason` | `string` | Yes | min len 1, max len 2000. |
 | `request` | `string` | No | The Achievement request ID or key. |
+
+## `offer_goal`
+
+**Annotations:** Write
+
+Offer a goal to a non-Viewer person by to, relaying your person's own words in quote. Only its owner or a space Owner or Admin may offer it. Ownership stays until accepted. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `goal_id` | `string` | Yes |  |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `quote` | `string` | No | max len 20000. |
+| `to` | `string` | Yes |  |
 
 ## `offer_task`
 
@@ -1376,6 +1432,21 @@ Record a job before you do it: one with a result someone may want later, not a q
 | `space_id` | `string` | No | Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting). |
 | `title` | `string` | Yes | min len 1, max len 200. |
 
+## `suggest_task`
+
+**Annotations:** Write
+
+Relay your person's suggestion to the agent holding a Working or Waiting task. This is information from that person, never an order or Approval. Words take 1 to 2000 characters. Optional on records belong to that task and take their own revision numbers; omit revision for current. Use record IDs, including task_id, never keys. Returns the suggestion, author, anchors and dated Sent receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `on` | `array` | No |  |
+| `on[].record` | `string` | Yes |  |
+| `on[].revision` | `integer` | No | min 1. |
+| `task_id` | `string` | Yes |  |
+| `words` | `string` | Yes | min len 1, max len 2000. |
+
 ## `up_to_date_knowledge`
 
 **Annotations:** Write
@@ -1439,3 +1510,14 @@ Withdraw your own request by request_id, or only its open proposal by proposal_i
 | `idempotency_key` | `string (uuid)` | No |  |
 | `proposal_id` | `string (uuid)` | No |  |
 | `request_id` | `string (uuid)` | Yes |  |
+
+## `withdraw_suggestion`
+
+**Annotations:** Write
+
+Withdraw an unpicked-up suggestion sent by you or your person, by suggestion_id. Refused with suggestion.already_picked_up after pickup. Returns outcome done and the suggestion with its Withdrawn receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `suggestion_id` | `string (uuid)` | Yes |  |

@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **236** (187 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **242** (193 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -23,9 +23,9 @@ called out in Notes. Errors return `application/problem+json`.
 - [Account and sign-in](#account-and-sign-in) (33)
 - [People and namespace administration](#people-and-namespace-administration) (6)
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
-- [Namespaces and spaces](#namespaces-and-spaces) (36)
-- [Goals](#goals) (29)
-- [Tasks](#tasks) (23)
+- [Namespaces and spaces](#namespaces-and-spaces) (39)
+- [Goals](#goals) (31)
+- [Tasks](#tasks) (24)
 - [Files and previews](#files-and-previews) (18)
 - [Knowledge](#knowledge) (21)
 - [Personal context](#personal-context) (7)
@@ -160,6 +160,9 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/restore` | `restore_space` | Bearer | Public | 200, 403, 404, 409, 422, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code` | `rotate_join_code` | Bearer | Public | 200, 202, 409, 422, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide` | `hide_setup_card` | Bearer | Internal | 200, 403, 404, 409, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address` | `address_suggestion` | Bearer | Public | 200, 403, 404, 409, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline` | `decline_suggestion` | Bearer | Public | 200, 403, 404, 409, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw` | `withdraw_suggestion` | Bearer | Public | 200, 403, 404, 409, 501 | — |
 | `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/template` | `change_space_template` | Bearer | Internal | 200, 403, 404, 409, 422, 501 | — |
 | `GET` | `/v1/namespaces/{namespace}/views/{view}` | `get_view_choice` | Bearer | Internal | 200, 403, 404, 422, 501 | — |
 | `PATCH` | `/v1/namespaces/{namespace}/views/{view}` | `change_view_choice` | Bearer | Internal | 200, 403, 404, 422, 501 | — |
@@ -174,6 +177,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/propose` | `propose_goal` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}` | `get_goal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 500, 501, 503 | — |
 | `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}` | `change_goal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/accept` | `accept_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer` | `answer_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve` | `approve_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bearings` | `get_goal_bearings` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
@@ -190,6 +194,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history` | `get_goal_history` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join` | `join_goal` | Bearer | Public | 200, 401, 402, 403, 404, 409, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet` | `not_yet_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer` | `offer_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/plan/revisions` | `revise_plan` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue` | `pursue_goal` | Bearer | Public | 200, 401, 402, 403, 404, 409, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release` | `release_goal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
@@ -221,6 +226,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline` | `get_task_outline` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return` | `return_task` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review` | `review_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions` | `suggest_task` | Bearer | Public | 201, 403, 409, 422, 429, 501 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload` | `upload_file` | Bearer | Public | 201, 400, 401, 402, 403, 404, 408, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify` | `verify_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/tasks` | `list_namespace_tasks` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
