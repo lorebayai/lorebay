@@ -9,6 +9,7 @@ export const SettingsHeading = createContext<string | undefined>(undefined);
 export const FrameContext = createContext<
   | {
       frame: Omit<AppFrameProps, "children">;
+      reader?: string;
       pageBanner?: ReactNode;
       path: string;
       navigate?: (href: string) => void | Promise<void>;

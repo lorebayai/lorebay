@@ -17,11 +17,41 @@ export type AddressStateViewProps =
       phone?: boolean;
       headingLevel?: 1 | 2;
       backLabel?: string;
+      /** Set only when `backHref` points to a known, available Home destination. */
+      backIsHome?: boolean;
       onBack?: () => void;
       backHref?: string;
       onNavigate?: (href: string) => void;
       /** What happened, under the title of a page outside the app frame. */
       note?: string;
+    }
+  | {
+      state: "removed";
+      phone?: boolean;
+      headingLevel?: 1 | 2;
+      title: string;
+      actor: string;
+      date: string;
+      primaryLabel: string;
+      primaryHref?: string;
+      onPrimary?: () => void;
+      detailsLabel?: string;
+      onDetails?: () => void;
+      onNavigate?: (href: string) => void;
+    }
+  | {
+      state: "other-account";
+      outside?: boolean | "decision" | "standalone";
+      phone?: boolean;
+      headingLevel?: 1 | 2;
+      email: string;
+      note?: string;
+      changeAccountFailed?: boolean;
+      changeAccountHref?: string;
+      onChangeAccount?: () => void;
+      homeHref?: string;
+      onHome?: () => void;
+      onNavigate?: (href: string) => void;
     }
   | ({
       state: "error" | "offline";
@@ -67,7 +97,135 @@ function AddressLoading() {
 export function AddressStateView(props: AddressStateViewProps) {
   const t = useTranslations();
   if (props.state === "loading") return <AddressLoading />;
+  if (props.state === "removed") {
+    const primary = (
+      <Button
+        variant="primary"
+        size="lg"
+        render={props.primaryHref ? <a href={props.primaryHref} /> : undefined}
+        onClick={(event) => {
+          if (props.primaryHref)
+            followRouteLink(event, props.primaryHref, props.onNavigate);
+          else props.onPrimary?.();
+        }}
+      >
+        {props.primaryLabel}
+      </Button>
+    );
+    const details = props.onDetails && (
+      <Button variant="secondary" size="lg" onClick={props.onDetails}>
+        {props.detailsLabel ?? t("web.shell.addressState.seeDetails")}
+      </Button>
+    );
+    return (
+      <div className={styles.moment}>
+        <ErrorState
+          variant="generic"
+          headingLevel={props.headingLevel}
+          title={props.title}
+          detail={[
+            t.rich("web.shell.addressState.removedBy", {
+              actor: props.actor,
+              date: props.date,
+              v: (value) => <bdi>{value}</bdi>,
+            }),
+          ]}
+          back={details}
+          home={primary}
+        />
+      </div>
+    );
+  }
+  if (props.state === "other-account") {
+    const title = t("web.shell.addressState.otherAccountTitle");
+    const emailLine = t.rich("web.shell.addressState.otherAccountDetail", {
+      email: props.email,
+      v: (value) => <bdi>{value}</bdi>,
+    });
+    const detailLines = [
+      emailLine,
+      ...(props.note ? [props.note] : []),
+      ...(props.changeAccountFailed
+        ? [t("web.shell.stateView.signOutFailed")]
+        : []),
+    ];
+    const changeAccount = (props.changeAccountHref ||
+      props.onChangeAccount) && (
+      <Button
+        variant="primary"
+        size="lg"
+        render={
+          props.changeAccountHref ? (
+            <a href={props.changeAccountHref} />
+          ) : undefined
+        }
+        onClick={(event) => {
+          if (props.changeAccountHref)
+            followRouteLink(event, props.changeAccountHref, props.onNavigate);
+          else props.onChangeAccount?.();
+        }}
+      >
+        {t("web.shell.addressState.changeAccount")}
+      </Button>
+    );
+    const goHome = (props.homeHref || props.onHome) && (
+      <Button
+        variant="secondary"
+        size="lg"
+        render={props.homeHref ? <a href={props.homeHref} /> : undefined}
+        onClick={(event) => {
+          if (props.homeHref)
+            followRouteLink(event, props.homeHref, props.onNavigate);
+          else props.onHome?.();
+        }}
+      >
+        {t("web.shell.addressState.goToHome")}
+      </Button>
+    );
+    if (props.outside) {
+      return (
+        <FocusedPage
+          fullScreen
+          align="center"
+          appearance={props.outside === "decision" ? "decision" : undefined}
+          title={<h1>{title}</h1>}
+          brand={<Logo size="lg" />}
+          trust={<Seal pose="not-found" size="moment" />}
+          description={
+            <>
+              {detailLines.map((line, index) => (
+                <FocusedPageLead key={index}>{line}</FocusedPageLead>
+              ))}
+            </>
+          }
+          primaryAction={changeAccount}
+          secondaryAction={goHome}
+          actionLayout="stack"
+        />
+      );
+    }
+    return (
+      <div className={styles.moment}>
+        <ErrorState
+          variant="generic"
+          headingLevel={props.headingLevel}
+          title={title}
+          detail={detailLines}
+          back={goHome}
+          home={changeAccount}
+        />
+      </div>
+    );
+  }
   const unavailable = !("onRetry" in props || "retryHref" in props);
+  const unavailableDetail = t("web.shell.addressState.unavailableDetail");
+  const backLabel = (
+    p: Extract<AddressStateViewProps, { state: "unknown" | "no-access" }>,
+  ) =>
+    p.backLabel ??
+    (p.backIsHome && p.backHref
+      ? t("web.shell.addressState.goToHome")
+      : t("web.shell.addressState.goBack"));
   const back = (size: "lg" | "page-action") => {
     if (!unavailable || !(props.backHref || props.onBack)) return;
     const { backHref, onBack, onNavigate } = props;
@@ -81,7 +239,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           else onBack?.();
         }}
       >
-        {props.backLabel ?? t("web.shell.addressState.goBack")}
+        {backLabel(props)}
       </Button>
     );
   };
@@ -126,7 +284,9 @@ export function AddressStateView(props: AddressStateViewProps) {
           </h1>
         }
         description={
-          !unavailable && props.detail ? (
+          unavailable ? (
+            <FocusedPageLead>{unavailableDetail}</FocusedPageLead>
+          ) : props.detail ? (
             <FocusedPageLead>{props.detail}</FocusedPageLead>
           ) : undefined
         }
@@ -147,7 +307,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           brand={<Logo size="lg" />}
           trust={<Seal pose="not-found" size="moment" />}
           description={
-            props.note && <FocusedPageLead>{props.note}</FocusedPageLead>
+            <FocusedPageLead>{props.note ?? unavailableDetail}</FocusedPageLead>
           }
           primaryAction={back("lg")}
           actionLayout="stack"
@@ -160,7 +320,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           variant="generic"
           headingLevel={props.headingLevel}
           title={unavailableTitle}
-          detail={[]}
+          detail={[unavailableDetail]}
           home={back("lg")}
         />
       </div>

@@ -281,22 +281,26 @@ const crew = { ...arrangeFrame, children: crewHeader };
 export const SpaceActions: Story = {
   name: "Space actions",
   args: crew,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Space actions" }),
-    );
+  play: async (context) => {
+    await openSwitcher(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("menuitem", { name: "Copy prompt" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("menuitem", { name: "Leave" }),
+    ).toBeVisible();
   },
 };
 
 export const CopyJoinPrompt: Story = {
-  name: "Copy the join prompt",
+  name: "Copy prompt",
   args: crew,
   play: async (context) => {
     await openSwitcher(context);
-    await context.userEvent.keyboard("{Escape}");
     const page = within(context.canvasElement.ownerDocument.body);
-    const copy = await page.findByRole("button", {
-      name: "Copy the join prompt",
+    const copy = await page.findByRole("menuitem", {
+      name: "Copy prompt",
     });
     await waitFor(async () => {
       await expect(copy).toBeVisible();
@@ -346,7 +350,7 @@ export const SpaceMenuRowOnAPhone: Story = {
     await openSwitcher(context);
     const page = within(context.canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("menuitem", { name: "Copy the join prompt" }),
+      await page.findByRole("menuitem", { name: "Copy prompt" }),
     ).toBeVisible();
     await expect(
       page.getByRole("menuitem", { name: /\d+ people/u }),

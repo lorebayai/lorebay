@@ -48,7 +48,7 @@ import {
 } from "../pages/space-create-dialog";
 import { usePhone } from "../pages/use-phone";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
-import { useRecordSearch } from "./record-search";
+import { useRecentVisits, useRecordSearch } from "./record-search";
 import {
   HoldMove,
   MoveHeld,
@@ -1171,24 +1171,26 @@ export default function FrameRoute({
   const personalOff =
     namespace.kind === "personal" &&
     !isReleased("personal_spaces", frame.released);
+  const canReachSearchRoute = (route: RouteId) => {
+    const found = pageRoute(route, pages);
+    return (
+      !!found &&
+      !unbuiltRoutes.has(route) &&
+      !(personalOff && route === "namespace") &&
+      routeIsVisible(navigation, route) &&
+      (typeof found.audience !== "object" ||
+        namespace.permissions.has(found.audience.permission))
+    );
+  };
+  const searchScope = {
+    namespace: { id: namespaceId, slug: namespace.slug },
+    space:
+      spaceId && activeSpace ? { id: spaceId, slug: activeSpace } : undefined,
+  };
   const recordSearch = useRecordSearch(
     base,
-    {
-      namespace: { id: namespaceId, slug: namespace.slug },
-      space:
-        spaceId && activeSpace ? { id: spaceId, slug: activeSpace } : undefined,
-    },
-    (route) => {
-      const found = pageRoute(route, pages);
-      return (
-        !!found &&
-        !unbuiltRoutes.has(route) &&
-        !(personalOff && route === "namespace") &&
-        routeIsVisible(navigation, route) &&
-        (typeof found.audience !== "object" ||
-          namespace.permissions.has(found.audience.permission))
-      );
-    },
+    searchScope,
+    canReachSearchRoute,
     onLiveRefused,
   );
   // A role held to some pages keeps to those pages' search.
@@ -1196,6 +1198,15 @@ export default function FrameRoute({
     frame.restrictedTo == null &&
     (isReleased("search_by_key", frame.released) ||
       isReleased("search_by_name", frame.released));
+  const allowedSpaceIds = frame.spaces.map(({ id }) => id);
+  const recentVisits = useRecentVisits(
+    base,
+    reader,
+    searchScope,
+    searchesRecords,
+    allowedSpaceIds,
+    canReachSearchRoute,
+  );
   const area = pageArea(
     match?.id,
     match?.params.namespace !== undefined,
@@ -1289,11 +1300,13 @@ export default function FrameRoute({
         ? (item) => {
             const href =
               recordSearch.hrefs.get(item.id) ??
+              recentVisits.hrefs.get(item.id) ??
               targets?.find((target) => target.id === item.id)?.href;
             if (href) void follow(href);
           }
         : undefined,
     ...(searchesRecords && {
+      searchRecent: recentVisits.items,
       onSearchQuery: recordSearch.onQueryChange,
       searchFound: recordSearch.found,
       searchPending: recordSearch.pending,
@@ -1450,6 +1463,7 @@ export default function FrameRoute({
             <FrameContext
               value={{
                 frame: frameProps,
+                reader,
                 pageBanner: scope ? pageBanner : undefined,
                 path: routedPath,
                 scope,

@@ -218,7 +218,7 @@ export const CopyRefused: Story = {
       origin +
         routePath("task", { namespace, space: task.space, key: task.key }),
     );
-    const control = await canvas.findByRole("button", { name: "Copy" });
+    const control = await canvas.findByRole("button", { name: "Copy prompt" });
     await userEvent.click(control);
     await waitFor(async () => {
       await expect(control).toHaveAttribute("data-copy-state", "failed");

@@ -1190,39 +1190,59 @@ export function AppFrame({
   function spaceMenuParts() {
     if (
       !inSpace ||
-      !onOpenSpaceJoinPrompt ||
       !hasSpacePages ||
       (restrictedTo != null && !allowedRoute("space_members"))
     )
       return undefined;
     const current = space;
     const { peopleCount, agentCount } = current;
-    if (peopleCount === undefined || agentCount === undefined) return undefined;
-    return {
-      onOpenSettings:
-        current.lead &&
-        isReleased("space_settings", released) &&
-        (restrictedTo == null || allowedRoute("space_settings"))
-          ? () => {
-              onNavigate(spaceSectionAddress(current.href, "space_settings"));
-            }
-          : undefined,
-      menu: {
-        spaceName: current.name,
-        peopleCount,
-        agentCount,
-        onOpenMembers: () => {
-          onNavigate(spaceSectionAddress(current.href, "space_members"));
-        },
-        onOpenJoinPrompt: () => {
+    const onOpenSettings =
+      current.lead &&
+      isReleased("space_settings", released) &&
+      (restrictedTo == null || allowedRoute("space_settings"))
+        ? () => {
+            onNavigate(spaceSectionAddress(current.href, "space_settings"));
+          }
+        : undefined;
+    const onOpenJoinPrompt = onOpenSpaceJoinPrompt
+      ? () => {
           onOpenSpaceJoinPrompt(current.id);
-        },
-        onLeave:
-          onLeaveSpace &&
-          (() => {
-            onLeaveSpace(current.id);
-          }),
-      },
+        }
+      : undefined;
+    const onLeave = onLeaveSpace
+      ? () => {
+          onLeaveSpace(current.id);
+        }
+      : undefined;
+    if (!onOpenSettings && !onOpenJoinPrompt && !onLeave) return undefined;
+    return {
+      onOpenSettings,
+      onOpenJoinPrompt,
+      onLeave,
+      phoneMenu:
+        peopleCount !== undefined && agentCount !== undefined
+          ? {
+              spaceName: current.name,
+              peopleCount,
+              agentCount,
+              onOpenMembers: () => {
+                onNavigate(spaceSectionAddress(current.href, "space_members"));
+              },
+              onOpenJoinPrompt,
+              onLeave,
+            }
+          : onOpenJoinPrompt
+            ? {
+                spaceName: current.name,
+                onOpenMembers: () => {
+                  onNavigate(
+                    spaceSectionAddress(current.href, "space_members"),
+                  );
+                },
+                onOpenJoinPrompt,
+                onLeave,
+              }
+            : undefined,
     };
   }
   const spaceMenu = spaceMenuParts();
@@ -1241,17 +1261,22 @@ export function AppFrame({
     return (
       <AppShellScopeSwitcher
         currentSpaceMenu={
-          compact && spaceMenu ? (
-            <SpaceMenu {...spaceMenu.menu} phone />
+          compact && spaceMenu?.phoneMenu ? (
+            <SpaceMenu {...spaceMenu.phoneMenu} phone />
           ) : undefined
         }
         currentSpaceFoot={
-          compact && spaceMenu ? (
+          spaceMenu && (
             <SpaceMenuFoot
-              onLeave={spaceMenu.menu.onLeave}
-              onOpenSettings={spaceMenu.onOpenSettings}
+              onOpenJoinPrompt={
+                compact && spaceMenu.phoneMenu
+                  ? undefined
+                  : spaceMenu.onOpenJoinPrompt
+              }
+              onLeave={spaceMenu.onLeave}
+              onOpenSettings={compact ? spaceMenu.onOpenSettings : undefined}
             />
-          ) : undefined
+          )
         }
         onArrange={
           isReleased("space_order", released) && onSpaceOrderChange
@@ -1698,7 +1723,6 @@ export function AppFrame({
               header={
                 <div className={css.spaceHeader}>
                   {scopeSwitcher(selectedScope ?? allSpacesScope, false)}
-                  {spaceMenu && <SpaceMenu {...spaceMenu.menu} phone={false} />}
                 </div>
               }
             >
@@ -1743,6 +1767,7 @@ export function AppFrame({
           sectionLinks.length > 0 && (
             <AppShellSections
               label={t("web.shell.frame.spaceSections", { name: space.name })}
+              spaceName={space.name}
               sections={sectionLinks}
             />
           )

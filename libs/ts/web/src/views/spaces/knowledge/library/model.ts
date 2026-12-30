@@ -144,7 +144,7 @@ export function deriveFolderName(segment: string): string {
 
 export function entryPlace(space: string, path: string): string {
   const folders = path.split("/").slice(0, -1);
-  return [space, ...folders.map(deriveFolderName)].join(" / ");
+  return [space, ...folders.map(deriveFolderName)].filter(Boolean).join(" / ");
 }
 
 export function folderPathLabel(

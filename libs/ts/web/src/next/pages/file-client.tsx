@@ -1,6 +1,7 @@
 "use client";
 
 import { agentName } from "../../agent-name";
+import { RecentVisit } from "../../shell/recent-visits";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
@@ -881,6 +882,7 @@ function FileDetailView({
         }}
         onReportLink={() => refusedAction(t)}
       />
+      <RecentVisit kind="file" id={file.id} spaceId={scene.spaceId} />
       {recordPin.toaster}
     </>
   );

@@ -1,6 +1,6 @@
 import { useLocale, useTranslations } from "#translator";
-import { Button } from "@lorebay/ui/button";
 import { useFormats } from "@lorebay/ui/format";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import { Reading } from "@lorebay/ui/reading";
 import {
@@ -15,7 +15,6 @@ import {
   type Folder,
   type Waiting,
 } from "./model";
-import styles from "./knowledge-view.module.css";
 
 export interface ChangeLink {
   label: string;
@@ -67,24 +66,19 @@ export function KnowledgeReading({
   const format = useFormats();
   if (entry.removed) {
     return (
-      <section className={styles.removed}>
-        <p>
-          {t.rich("web.library.reading.removedBy", {
-            name: entry.removed.name,
-            date: displayDate(locale, entry.removed.date),
-            person: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
-        <Button
-          variant="secondary"
-          size={phone ? "touch" : "lg"}
-          onClick={() => {
-            onAction("/history");
-          }}
-        >
-          {t("web.library.reading.history")}
-        </Button>
-      </section>
+      <AddressStateView
+        state="removed"
+        phone={phone}
+        headingLevel={2}
+        title={entry.name}
+        actor={entry.removed.name}
+        date={displayDate(locale, entry.removed.date)}
+        primaryLabel={t("web.library.reading.openKnowledge")}
+        primaryHref={baseHref}
+        onDetails={() => {
+          onAction("/history");
+        }}
+      />
     );
   }
   const entries = all.filter(({ proposed, removed }) => !removed && !proposed);

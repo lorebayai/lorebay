@@ -382,7 +382,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
         );
         if (
           scope.queryByRole("heading", {
-            name: "This doesn’t exist or you don’t have access",
+            name: "We can't open this page",
           })
         )
           throw new Error("The prior entry's link hid the current entry");

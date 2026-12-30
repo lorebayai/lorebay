@@ -13,6 +13,7 @@ import {
 } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { announceSignOut, signOutTarget } from "../../shell/sign-out-signal";
 import {
   dropResume,
   freshSignInUrl,
@@ -950,13 +951,22 @@ export function RequestStepUpClient({
 export function RequestStepUpLost({
   token,
   viewerId,
+  viewerEmail,
+  changeAccountHref,
+  homeHref,
+  webBase,
 }: {
   token: string;
   viewerId: string;
+  viewerEmail?: string;
+  changeAccountHref?: string;
+  homeHref?: string;
+  webBase?: string;
 }) {
   const t = useTranslations();
   const [kind, setKind] = useState<"rule" | "goal">("rule");
   const [note, setNote] = useState<"other_account" | "other_account_sent">();
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const readHeld = useEffectEvent(() => {
     const key = new URL(window.location.href).searchParams.get("resume");
     if (key === null) return;
@@ -980,22 +990,56 @@ export function RequestStepUpLost({
     };
   }, []);
 
-  return (
-    <AddressStateView
-      state="unknown"
-      outside="decision"
-      note={
-        note === "other_account"
-          ? t("web.stepUp.signInOtherAccount")
-          : note === "other_account_sent"
-            ? t(
-                kind === "goal"
-                  ? "web.goalStepUp.signInOtherAccountSent"
-                  : "web.requestStepUp.dialog.signInOtherAccountSent",
-                { kind },
-              )
+  const noteText =
+    note === "other_account"
+      ? t("web.stepUp.signInOtherAccount")
+      : note === "other_account_sent"
+        ? t(
+            kind === "goal"
+              ? "web.goalStepUp.signInOtherAccountSent"
+              : "web.requestStepUp.dialog.signInOtherAccountSent",
+            { kind },
+          )
+        : undefined;
+
+  if (note && viewerEmail) {
+    return (
+      <AddressStateView
+        state="other-account"
+        outside="decision"
+        email={viewerEmail}
+        note={note === "other_account_sent" ? noteText : undefined}
+        changeAccountFailed={signOutFailed}
+        onChangeAccount={
+          webBase && changeAccountHref
+            ? () => {
+                setSignOutFailed(false);
+                const { base, basePath } = signOutTarget(webBase);
+                void fetch(base + "/web/sign-out", {
+                  method: "POST",
+                  headers: { "X-Lorebay-Request": "1" },
+                })
+                  .then((response) => {
+                    if (response.status !== 204) {
+                      setSignOutFailed(true);
+                      return;
+                    }
+                    announceSignOut(basePath);
+                    window.location.replace(changeAccountHref);
+                  })
+                  .catch(() => {
+                    setSignOutFailed(true);
+                  });
+              }
             : undefined
-      }
-    />
+        }
+        changeAccountHref={!webBase ? changeAccountHref : undefined}
+        homeHref={homeHref}
+      />
+    );
+  }
+
+  return (
+    <AddressStateView state="unknown" outside="decision" note={noteText} />
   );
 }

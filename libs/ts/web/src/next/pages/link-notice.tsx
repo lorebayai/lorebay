@@ -786,10 +786,20 @@ export default async function LinkNoticePage() {
             error instanceof WebApiError &&
             (error.status === 404 || error.status === 403)
           ) {
+            const profile = isReleased("profile", released)
+              ? await readProfile().catch(() => undefined)
+              : undefined;
             return {
               kind: "rule_step_up_lost" as const,
               viewerId: viewer.userId,
+              viewerEmail: profile?.email ?? undefined,
               token: match.params.token,
+              webBase: host.bases.web,
+              changeAccountHref: webAddress(host.bases, routePath("sign_in"))
+                .href,
+              homeHref: routeIsVisible({ released }, "home")
+                ? webAddress(host.bases, routePath("home")).href
+                : undefined,
             };
           }
           throw error;
@@ -903,6 +913,10 @@ export default async function LinkNoticePage() {
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
+            viewerEmail={page.value.viewerEmail}
+            changeAccountHref={page.value.changeAccountHref}
+            homeHref={page.value.homeHref}
+            webBase={page.value.webBase}
           />
         </Messages>
       </StandaloneNoticeClient>

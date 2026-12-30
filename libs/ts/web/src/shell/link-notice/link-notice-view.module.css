@@ -39,7 +39,42 @@
 .ask {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.sentence {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.promptText {
+  margin: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-mono-md);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xs);
+}
+
+.details {
+  justify-self: start;
+}
+
+.detailRow {
+  display: flex;
+  gap: var(--space-sm);
+  margin: var(--space-2xs) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .notice .action {
@@ -47,6 +82,11 @@
 }
 
 @media (width <= 640px) {
+  .actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .notice .action {
     justify-self: stretch;
   }

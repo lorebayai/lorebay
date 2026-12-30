@@ -16,6 +16,7 @@ import { useForgetKeptDraft } from "../../shell/kept-draft";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { RecentVisit } from "../../shell/recent-visits";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import { notMeRequestAction } from "../actions/request";
@@ -905,11 +906,18 @@ export function FocusedRequestClient({
   return (
     <>
       {variant === "page" && currentModel.writeTarget.space && (
-        <Opening
-          namespace={currentModel.writeTarget.namespace}
-          space={currentModel.writeTarget.space}
-          object={{ kind: "request", id: currentModel.writeTarget.request }}
-        />
+        <>
+          <Opening
+            namespace={currentModel.writeTarget.namespace}
+            space={currentModel.writeTarget.space}
+            object={{ kind: "request", id: currentModel.writeTarget.request }}
+          />
+          <RecentVisit
+            kind="request"
+            id={currentModel.writeTarget.request}
+            spaceId={currentModel.writeTarget.space}
+          />
+        </>
       )}
       {currentModel.waitsOnReader && (
         <OpenedSignal

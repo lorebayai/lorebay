@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { world } from "@lorebay/ui/story-data";
 import { expect, within } from "storybook/test";
 import { trackClipboardRefusal } from "../../sample/story-clipboard";
 import { sampleBases, waysInAddresses } from "../../sample/ways-in";
@@ -174,9 +175,11 @@ export const DecisionOtherAccount: Story = {
   name: "Decision link as another account",
   render: () => (
     <AddressStateView
-      state="unknown"
+      state="other-account"
       outside="decision"
-      note="You signed in as someone else, so nothing was recorded."
+      email={world.me.email}
+      changeAccountHref={sampleBases.web}
+      homeHref={sampleBases.web}
     />
   ),
 };
@@ -191,9 +194,12 @@ export const DecisionOtherAccountSent: Story = {
   name: "Decision link as another account after send",
   render: () => (
     <AddressStateView
-      state="unknown"
+      state="other-account"
       outside="decision"
+      email={world.me.email}
       note="You signed in as someone else. Check this request for your approval."
+      changeAccountHref={sampleBases.web}
+      homeHref={sampleBases.web}
     />
   ),
 };
