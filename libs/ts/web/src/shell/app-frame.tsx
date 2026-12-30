@@ -161,6 +161,17 @@ export function useAppFrameCompact(): boolean {
   return useContext(FrameCompact);
 }
 
+type PhoneHeaderEndSlot = {
+  host: HTMLSpanElement | null;
+};
+const FramePhoneHeaderEnd = createContext<PhoneHeaderEndSlot | null>(null);
+
+export function PhoneHeaderEnd({ children }: { children: ReactNode }) {
+  const slot = useContext(FramePhoneHeaderEnd);
+  if (!slot?.host) return null;
+  return createPortal(children, slot.host);
+}
+
 type PhoneFooterSlot = {
   host: HTMLDivElement | null;
   mount: () => () => void;
@@ -251,6 +262,7 @@ export interface AppFrameProps {
     current: string;
   };
   title?: ReactNode;
+  phoneHeaderEnd?: ReactNode;
   onInboxKey?: (key: string) => boolean;
   initialPanel?: "spaces" | "search" | "shortcuts" | "namespace";
   initialSearch?: string;
@@ -521,6 +533,7 @@ export function AppFrame({
   section,
   breadcrumb,
   title,
+  phoneHeaderEnd,
   onInboxKey,
   initialPanel,
   initialSearch,
@@ -589,6 +602,13 @@ export function AppFrame({
   };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const [headerEndHost, setHeaderEndHost] = useState<HTMLSpanElement | null>(
+    null,
+  );
+  const phoneHeaderEndSlot = useMemo<PhoneHeaderEndSlot>(
+    () => ({ host: headerEndHost }),
+    [headerEndHost],
+  );
   const mountPortalFooter = useCallback(() => {
     setPortalCount((count) => count + 1);
     return () => {
@@ -1708,6 +1728,8 @@ export function AppFrame({
                   }}
                 />
               )}
+              {phoneHeaderEnd}
+              <span ref={setHeaderEndHost} />
               {compactAccount && accountMenu(true)}
             </>
           )
@@ -1769,28 +1791,30 @@ export function AppFrame({
               <FrameCompact.Provider value={compact}>
                 <FrameSingleKeys.Provider value={singleKeyShortcuts}>
                   <FrameInboxKey.Provider value={registerInboxKey}>
-                    {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
-                    <div
-                      className={css.pageHost}
-                      hidden={
-                        compact && showMe && !settingsNavigation && meOpen
-                      }
-                    >
-                      {spacePageLayout ? (
-                        <div
-                          className={css.spacePage}
-                          data-compact={compact || undefined}
-                        >
+                    <FramePhoneHeaderEnd.Provider value={phoneHeaderEndSlot}>
+                      {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
+                      <div
+                        className={css.pageHost}
+                        hidden={
+                          compact && showMe && !settingsNavigation && meOpen
+                        }
+                      >
+                        {spacePageLayout ? (
+                          <div
+                            className={css.spacePage}
+                            data-compact={compact || undefined}
+                          >
+                            <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                              {page}
+                            </FramePhoneFooter.Provider>
+                          </div>
+                        ) : (
                           <FramePhoneFooter.Provider value={phoneFooterSlot}>
                             {page}
                           </FramePhoneFooter.Provider>
-                        </div>
-                      ) : (
-                        <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                          {page}
-                        </FramePhoneFooter.Provider>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    </FramePhoneHeaderEnd.Provider>
                   </FrameInboxKey.Provider>
                 </FrameSingleKeys.Provider>
               </FrameCompact.Provider>

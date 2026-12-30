@@ -81,8 +81,8 @@
     "agentSaysPass": "{count, plural, one {<v>{agent}</v> says # check passes. Review it to confirm.} other {<v>{agent}</v> says # checks pass. Review them to confirm.}}",
     "confirmingCloses": "Confirming closes the goal.",
     "reviewChecksAndConfirm": "Review checks & confirm",
-    "confirmAchieved": "Confirm achieved",
-    "notYet": "Not yet…"
+    "confirmAchieved": "Confirm",
+    "notYet": "Not yet"
   },
   "actions": {
     "offerTitle": "Offer to a new owner",

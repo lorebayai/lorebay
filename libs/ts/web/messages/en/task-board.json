@@ -14,7 +14,7 @@
     "cardTitle": "{key} · {title}",
     "reviewActions": "Review actions",
     "reviewActionsFor": "Review actions for {title}",
-    "acceptVersion": "Accept version {version}",
+    "acceptVersion": "Looks good",
     "requestChanges": "Ask for changes",
     "expandColumn": "Expand {name}",
     "foldColumn": "Fold {name}",

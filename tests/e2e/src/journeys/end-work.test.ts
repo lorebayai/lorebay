@@ -140,7 +140,7 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
     );
     await view.open(org.slug, renamed, asking.key);
     const card = view.waitingCard();
-    await card.getByRole("button", { name: /Write my own answer/u }).click();
+    await card.getByRole("button", { name: /Write another answer/u }).click();
     await card.getByRole("textbox").fill("After the launch");
     const drawer = new FocusedRequestPage(
       session.page,
