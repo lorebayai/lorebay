@@ -51,6 +51,7 @@ use zip::ZipArchive;
 
 use super::helpers::RefuseRead;
 use crate::agent_file_stores::uploaded_as;
+use crate::goals::input as goal_input;
 use crate::helpers::delete;
 
 use super::agent_file_stores::run_jobs;
@@ -2094,7 +2095,7 @@ async fn seed_erased_goal_offer(
     owner: &Caller,
     to: &Caller,
 ) -> String {
-    let mut terms = crate::goals::input();
+    let mut terms = goal_input();
     terms.title = "Erased Goal Title".into();
     terms.offer_to = Some(to.person_id().into());
     let goal = state
