@@ -137,11 +137,7 @@ export const Sheet: Story = {
         collapsible: false,
         badgeCount: "5+",
         rows: sampleSheetTitles.map((title) => (
-          <GroupedListRow
-            key={title}
-            title={title}
-            reason="Asks a question"
-          />
+          <GroupedListRow key={title} title={title} reason="Asks a question" />
         )),
         footer: <button type="button">Show more</button>,
       },
@@ -152,9 +148,7 @@ export const Sheet: Story = {
         defaultOpen: false,
         collapsible: true,
         count: 1,
-        rows: [
-          <GroupedListRow key="planned-1" title="Supplier list" />,
-        ],
+        rows: [<GroupedListRow key="planned-1" title="Supplier list" />],
       },
     ],
   },
