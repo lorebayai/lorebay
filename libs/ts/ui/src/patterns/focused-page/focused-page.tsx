@@ -13,7 +13,7 @@ import { FocusedPageActions } from "./focused-page-actions";
 import styles from "./focused-page.module.css";
 
 export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
-  brand: ReactNode;
+  brand?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   fullScreen?: boolean;
@@ -112,16 +112,18 @@ export function FocusedPage({
         "data-bare": bare || undefined,
         children: (
           <div className={styles.layout}>
-            {sheet ? (
-              <div className={styles.head}>
-                {back}
-                <div className={styles.headBrand}>{brand}</div>
-              </div>
-            ) : carded ? (
-              <div className={styles.brand}>{brand}</div>
-            ) : (
-              brand != null && <div className={styles.brand}>{brand}</div>
-            )}
+            {sheet
+              ? (back != null || brand != null) && (
+                  <div className={styles.head}>
+                    {back}
+                    {brand != null && (
+                      <div className={styles.headBrand}>{brand}</div>
+                    )}
+                  </div>
+                )
+              : carded
+                ? brand != null && <div className={styles.brand}>{brand}</div>
+                : brand != null && <div className={styles.brand}>{brand}</div>}
             <div className={styles.center}>
               {carded ? (
                 <Tray className={styles.tray}>
