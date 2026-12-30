@@ -546,7 +546,7 @@ measured; lowering a limit leaves already stored text whole.
 | `identity.issuers[].claims.fresh_methods` | `[]` | Array of qualifying method names (`1` to `64` bytes) | First-factor authentication methods accepted for fresh sign-in proof. |
 | `identity.issuers[].claims.fresh_auth_time` | `false` | `true` or `false` | Attests that `auth_time` reflects fresh sign-in time for string methods. |
 | `identity.issuers[].claims.fresh_provider_round_trip` | `false` | `true` or `false` | Attests acceptance of provider round trips that may reuse an open session (while off, list only methods that require fresh credential entry). |
-| `identity.issuers[].claims.fresh_without_auth_time` | `false` | `true` or `false` | Uses timed `amr` entries alone without `auth_time` (requires `fresh_methods`, forbids `fresh_auth_time`). |
+| `identity.issuers[].claims.fresh_without_auth_time` | `false` | `true` or `false` | Uses timed `amr` entries alone without `auth_time` (the timestamp must reflect the sign-in and stay fixed on refresh; requires `fresh_methods`, forbids `fresh_auth_time`). |
 | `identity.issuers[].claims.name` | `["name"]` | Nonempty JSON path segments | Claim path used to suggest a new account's display name. |
 | `identity.issuers[].claims.username` | `["preferred_username"]` | Nonempty JSON path segments | Claim path used to suggest a new account's username. |
 | `bot_check.provider` | `none` | `none`, `turnstile`, `hcaptcha` | Challenge provider enforced on password sign-in, sign-up and recovery-link requests (invalid settings log an error and disable bot checks). |
