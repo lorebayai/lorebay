@@ -362,18 +362,14 @@ async fn requests(
         None
     };
 
+    let namespace = namespace.as_ref().map(|n| n.slug.as_str());
     let task_refs = task_refs(tasks);
     for (row, details) in items {
         let mut request = projected_request(&row, details, &task_refs);
         if concealed {
             request.details.key = request.details.key.map(|_| row.id.to_string());
         }
-        shared_notice(
-            read,
-            namespace.as_ref().map(|n| n.slug.as_str()),
-            &row,
-            &mut request,
-        );
+        shared_notice(read, namespace, &row, &mut request);
         if row.status == "pending"
             && let Some(h) = header.as_deref_mut()
         {

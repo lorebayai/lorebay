@@ -11,14 +11,15 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::super::{
-    GoalError, PursuitTarget, bearings, confirmation, history, update_reads, words,
+    GoalError, PursuitTarget, bearings, confirmation, health_inputs::RuleInputs, health_reads,
+    history, update_reads, words,
 };
 use super::{
     GoalOutlineChapter, GoalOutlineHeader, Objects, Read, Records, from_task, records, work,
 };
 use crate::domain::agent_names::stored_agent_names;
 use crate::domain::outline_text::marked::Marked;
-use crate::domain::outline_text::render::AgentForms;
+use crate::domain::outline_text::render::{AgentForms, BOUNDED_TITLE_CHARS};
 use crate::domain::task_outline::cursor::{CursorRead, Subject, invalid, number, text};
 use crate::entity::space_task;
 use crate::{Caller, LibraryState, PageArgument};
@@ -183,7 +184,7 @@ fn serve(read: &Read<'_>, loaded: &Loaded, query: &Query) -> Result<GoalOutlineT
     let neutral = AgentForms {
         names: &loaded.agents,
         viewer: None,
-        cut_title: crate::domain::outline_text::render::BOUNDED_TITLE_CHARS,
+        cut_title: BOUNDED_TITLE_CHARS,
         zone: &TimeZone::UTC,
         time_style: TimeStyle::DateOffset,
     };
@@ -272,9 +273,8 @@ async fn canonical_header(
             .filter(|_| read.goal.state == "achieved")
             .map(|f| f.words.clone()),
     };
-    let inputs =
-        super::super::health_inputs::RuleInputs::load((tx, c.state), from_ref(read.goal)).await?;
-    let health_reads = super::super::health_reads::load_for_text(
+    let inputs = RuleInputs::load((tx, c.state), from_ref(read.goal)).await?;
+    let health_reads = health_reads::load_for_text(
         (tx, c.state, c.caller),
         from_ref(read.goal),
         &inputs,

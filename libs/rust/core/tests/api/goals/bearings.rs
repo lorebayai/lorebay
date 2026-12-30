@@ -163,36 +163,44 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         assert!(text.contains("1 requests on G-1 wait on people"));
         assert!(!text.contains(&waiting));
         assert!(!text.contains("waits on"));
-        let page = GoalOutlineInput::builder().build();
-        let page = get_goal_outline(&shared, &owners_agent, at("G-1"), page)
-            .await
-            .unwrap();
-        let header = page.header.unwrap();
-        assert!(header.requests.is_empty());
-        assert!(header.goal.goal.waiting.is_empty());
-        assert_eq!(header.request_links, vec![request_id.clone()]);
-        let links = page
-            .objects
-            .iter()
-            .filter_map(|o| match &o.content {
-                lorebay_core::GoalOutlineContent::RequestLink(key) => Some(key),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(links, vec![&request_id]);
-        let text = lorebay_core::read_goal_outline_text(
-            &shared,
-            &owners_agent,
-            at("G-1"),
-            lorebay_core::GoalOutlineTextInput::default(),
-        )
-        .await
-        .unwrap()
-        .text;
-        assert!(text.contains("A request is waiting · open in Lorebay:"));
-        assert!(!text.contains("  Confirm achievement:") && !text.contains("R-"));
+        shared_outline_hides_request_details(&shared, &owners_agent, &request_id).await;
     })
     .await;
+}
+
+async fn shared_outline_hides_request_details(
+    shared: &LibraryState,
+    owners_agent: &Caller,
+    request_id: &str,
+) {
+    let page = GoalOutlineInput::builder().build();
+    let page = get_goal_outline(shared, owners_agent, at("G-1"), page)
+        .await
+        .unwrap();
+    let header = page.header.unwrap();
+    assert!(header.requests.is_empty());
+    assert!(header.goal.goal.waiting.is_empty());
+    assert_eq!(header.request_links, vec![request_id]);
+    let links = page
+        .objects
+        .iter()
+        .filter_map(|o| match &o.content {
+            lorebay_core::GoalOutlineContent::RequestLink(key) => Some(key),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(links, vec![request_id]);
+    let text = lorebay_core::read_goal_outline_text(
+        shared,
+        owners_agent,
+        at("G-1"),
+        lorebay_core::GoalOutlineTextInput::default(),
+    )
+    .await
+    .unwrap()
+    .text;
+    assert!(text.contains("A request is waiting · open in Lorebay:"));
+    assert!(!text.contains("  Confirm achievement:") && !text.contains("R-"));
 }
 
 #[tokio::test]

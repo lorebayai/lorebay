@@ -3724,6 +3724,7 @@ impl RequestProjection<'_> {
         row: &space_person_request::Model,
         readable_goals: &HashSet<Uuid>,
     ) -> Result<Option<RequestWords>, PersonRequestError> {
+        let rationale = row.values.as_ref().and_then(|v| v["rationale"].as_str());
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
             "ownership" => self.ownership_words(row, readable_goals)?,
@@ -3737,12 +3738,7 @@ impl RequestProjection<'_> {
                         goal: None,
                         effects: None,
                         preview: None,
-                        rationale: row
-                            .values
-                            .as_ref()
-                            .and_then(|v| v.get("rationale"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_owned),
+                        rationale: rationale.map(str::to_owned),
                         base_version: (row.kind == "goal_change")
                             .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
                             .flatten(),

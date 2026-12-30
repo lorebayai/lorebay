@@ -7,6 +7,7 @@ use lorebay_types::{target_sentence, tool_beside};
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in, valid_username};
@@ -80,11 +81,6 @@ pub(super) async fn run(
             limit,
             cursor,
         } => history(store, &target, (chapter, limit, cursor)).await,
-        GoalCommand::Outline {
-            target,
-            round,
-            options,
-        } => outline(store, &target, round, options).await,
         GoalCommand::Bearings(target) => context_read(store, &target, "bearings", None).await,
         GoalCommand::DoneCondition(target) => {
             context_read(store, &target, "done-condition", None).await
@@ -383,6 +379,11 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::Outline {
+            target,
+            round,
+            options,
+        } => outline(store, &target, round, options).await,
         GoalCommand::Block { .. }
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }
@@ -391,7 +392,6 @@ async fn run_existing(
         | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
-        | GoalCommand::Outline { .. }
         | GoalCommand::History { .. }
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
@@ -2706,7 +2706,7 @@ async fn outline(
     options: OutlineOptions,
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    let mut query = Serializer::new(String::new());
     query.append_pair("text", "true");
     for (name, value) in [
         ("chapter", options.chapter.map(|n| n.to_string())),
