@@ -1,10 +1,4 @@
 import { sampleNavigation } from "./frame";
-import {
-  overviewQuestionSubject,
-  type OverviewQuestionReceipt,
-  type OverviewUndo,
-} from "../views/spaces/spaces/space-overview/overview-widgets";
-import { matchedQuestion } from "../views/spaces/tasks/task-page/model";
 import type { SceneNavigation } from "../shell/route-navigation";
 import { matchRoute, routePath } from "../routes";
 import { projectStoryPinRecords } from "./story-pin-projection";
@@ -35,7 +29,6 @@ import {
   type SpaceOverviewViewProps,
 } from "../views/spaces/spaces/space-overview/space-overview-view";
 import { type OverviewBody } from "../views/spaces/spaces/space-overview/overview-widgets";
-import type { Request } from "../views/spaces/requests/request";
 import { countPeopleRequestVerbs } from "../views/spaces/requests/waiting-on-people/waiting-on-people-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
@@ -73,7 +66,6 @@ import {
   currentSpaceFrame,
   heldSpaceRequest,
   savedSpaceRequest,
-  writeSpaceAnswer,
   spaceWaitingRequests,
   spaceRequestAuthority,
   spaceRequestConnections,
@@ -454,7 +446,6 @@ function OverviewStory({
   const [chosen, openRecord] = useState(
     state === "live-tasks-panel" ? "live-tasks" : "",
   );
-  const [, setDecision] = useState(false);
   const [streamGroup, setStreamGroup] = useState<"Kind" | "Person" | "Goal">(
     "Kind",
   );
@@ -466,11 +457,6 @@ function OverviewStory({
   const [failed, setFailed] = useState(state === "failed");
   const [suggestion, setSuggestion] = useState(state === "widget-suggestion");
   const [receipt, setReceipt] = useState("");
-  const [submitted, setSubmitted] = useState<{
-    request: Request;
-    reader: string;
-    words: string;
-  }>();
   const [shortcuts, setShortcuts] = useState(true);
   const [phoneFooter, setPhoneFooter] = useState<HTMLDivElement | null>(null);
   const readOnly =
@@ -562,26 +548,6 @@ function OverviewStory({
     request &&
     assignment &&
     heldSpaceRequest(linkSession, request, assignment.access);
-  const answerSubject =
-    request && overviewQuestionSubject(world.org.slug, spaceId, request);
-  const undo: OverviewUndo | undefined =
-    mayAct && held
-      ? ({ subject, optionId }) => {
-          if (
-            matchedQuestion(answerSubject, subject, optionId) &&
-            optionId === held.optionId
-          )
-            writeSpaceAnswer(linkSession, request, state, requestReader);
-        }
-      : undefined;
-  const heldReceipt: OverviewQuestionReceipt | undefined =
-    held?.optionId && answerSubject
-      ? {
-          subject: answerSubject,
-          optionId: held.optionId,
-          outcome: held.outcome,
-        }
-      : undefined;
   const spaceMembers = membersOf(linkSession, spaceId);
   const baseGoals = listGoalFixtures("default", mayAct, spaceId, profile.name);
   const savedGoals = spaceMembers.findings.collection(spaceId)?.goals;
@@ -775,37 +741,6 @@ function OverviewStory({
   ).map(({ verb, count }) => ({ label: "to " + verb, count }));
   const blockingCount = pending.filter(({ record }) => record.blocking).length;
   const oldestWait = pending[0]?.record.age;
-  const decide: NonNullable<
-    Extract<OverviewWidget["content"], { type: "waiting" }>["decide"]
-  > = (subject, answer, optionId) => {
-    if (
-      !request ||
-      !matchedQuestion(answerSubject, subject, optionId) ||
-      !mayAct ||
-      !assignment?.canAct ||
-      held ||
-      savedSpaceRequest(linkSession, request)
-    )
-      return;
-    writeSpaceAnswer(
-      linkSession,
-      request,
-      state,
-      requestReader,
-      { verb: "Answered", answer },
-      { pickedOptionId: optionId },
-    );
-    setDecision(false);
-    setSubmitted(
-      optionId ? undefined : { request, reader: profile.name, words: answer },
-    );
-  };
-  const submittedAnswer =
-    submitted &&
-    submitted.reader === profile.name &&
-    submitted.request.target.spaceId === spaceId
-      ? savedSpaceRequest(linkSession, submitted.request)
-      : undefined;
   const activeCards = cards.flatMap((card) => {
     if (card.space !== (worldSpace?.id ?? "crew") || card.pending) return [];
     const shown = visibleCard(
@@ -1269,13 +1204,6 @@ function OverviewStory({
         ].flatMap((name) => (name ? [[name, spaceActor(name)]] : [])),
       ),
       shortcuts,
-      decide: mayAct && assignment?.canAct ? decide : undefined,
-      held: heldReceipt,
-      undo,
-      openQuestion: () => {
-        setDecision(true);
-      },
-      hasReceipt: Boolean(answer && answer.verb !== "Withdrawn"),
     },
     agents: {
       type: "agents",
@@ -1849,13 +1777,7 @@ function OverviewStory({
     onCloseRecord: () => {
       openRecord("");
     },
-    receipt:
-      submitted &&
-      submittedAnswer?.verb === "Answered" &&
-      submittedAnswer.actor === submitted.reader &&
-      submittedAnswer.answer === submitted.words
-        ? `Answer sent to ${submitted.request.asker}.`
-        : receipt,
+    receipt,
   };
   if (spaceMenu.route) return spaceMenu.route;
   if (destination)

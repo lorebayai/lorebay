@@ -9,7 +9,6 @@ import { sampleNavigation, sharedFrame } from "../../../sample/frame";
 import { contributors, sampleHomeData } from "../../../sample/home";
 import { requiredFixture } from "../../../sample/required-fixture";
 import { refuseClipboard } from "../../../sample/story-clipboard";
-import { readToEnd } from "../../../sample/story-read-first";
 import { SpaceOverviewStory } from "../../../sample/space-overview-story";
 import {
   SpaceStorySession,
@@ -329,14 +328,6 @@ export const AnsweredFirstPhone: Story = {
   ...story("answered-first", true),
   name: "Question · Answered elsewhere on a phone",
 };
-export const AnswerReceipts: Story = {
-  ...story("answer-receipts"),
-  name: "Question · Answered, picked up and addressed",
-};
-export const AnswerReceiptsPhone: Story = {
-  ...story("answer-receipts", true),
-  name: "Question · Answered, picked up and addressed on a phone",
-};
 export const UnknownAddress: Story = {
   ...story("unknown-address"),
   name: "Address · Unknown",
@@ -487,70 +478,6 @@ async function selectDeclineReason(
   return review;
 }
 
-async function expectHomeReviewReceipt(
-  body: HTMLElement,
-  result: "accepted" | "declined",
-  receipt: string,
-) {
-  const page = within(body);
-  await expect(await page.findByText(receipt, { exact: true })).toBeVisible();
-  await expect(
-    page.queryByRole("dialog", { name: "Review result" }),
-  ).not.toBeInTheDocument();
-  await waitFor(async () => {
-    const stored = new URLSearchParams(
-      sessionStorage.getItem(homeReviewStorage) ?? "",
-    );
-    await expect(stored.getAll("resolved")).toEqual(["R-35"]);
-    await expect(stored.get("result")).toBe(result);
-    await expect(stored.get("receipt")).toBe(receipt);
-  });
-}
-
-export const ResultReviewDeclinedNotNeeded: Story = {
-  ...story("request-review"),
-  name: "Decline the Crew result as not needed",
-  beforeEach: isolateHomeReview,
-  async play({ canvasElement, userEvent }) {
-    const body = canvasElement.ownerDocument.body;
-    const review = await selectDeclineReason(
-      body,
-      "Not needed",
-      userEvent.click,
-    );
-    await userEvent.click(review.getByRole("button", { name: "Decline" }));
-    await expectHomeReviewReceipt(
-      body,
-      "declined",
-      "Declined Crew FAQ and emails · version 2 · Not needed",
-    );
-  },
-};
-
-export const ResultReviewDeclinedDuplicate: Story = {
-  ...story("request-review"),
-  name: "Decline the Crew result as a duplicate of another Crew task",
-  beforeEach: isolateHomeReview,
-  async play({ canvasElement, userEvent }) {
-    const body = canvasElement.ownerDocument.body;
-    const review = await selectDeclineReason(
-      body,
-      "Duplicate of T-n",
-      userEvent.click,
-    );
-    await userEvent.type(
-      await review.findByRole("textbox", { name: "Duplicate task key" }),
-      "T-22",
-    );
-    await userEvent.click(review.getByRole("button", { name: "Decline" }));
-    await expectHomeReviewReceipt(
-      body,
-      "declined",
-      "Declined Crew FAQ and emails · version 2 · Duplicate of T-22",
-    );
-  },
-};
-
 export const ResultReviewDuplicateRefused: Story = {
   ...story("request-review"),
   name: "Home review refuses self and other-space duplicates",
@@ -579,32 +506,6 @@ export const ResultReviewDuplicateRefused: Story = {
   },
 };
 
-export const ResultReviewAccepted: Story = {
-  ...story("request-review"),
-  name: "Accept the current Crew result from Home",
-  beforeEach: isolateHomeReview,
-  async play({ canvasElement, userEvent }) {
-    const body = canvasElement.ownerDocument.body;
-    const page = within(body);
-    const review = within(
-      await page.findByRole("dialog", { name: "Review result" }),
-    );
-    const decision = within(
-      await review.findByRole("region", { name: "Waiting on you" }),
-    );
-    const accept = await waitFor(async () => {
-      await readToEnd(decision);
-      return decision.getByRole("button", { name: "Looks good" });
-    });
-    await userEvent.click(accept);
-    await expectHomeReviewReceipt(
-      body,
-      "accepted",
-      "Accepted Crew FAQ and emails · version 2",
-    );
-  },
-};
-
 export const KnowledgeReview: Story = {
   ...story("knowledge-review"),
   name: "Focused · Knowledge review",
@@ -628,14 +529,6 @@ export const KnowledgeBatchesResolved: Story = {
 export const KnowledgeBatchesResolvedPhone: Story = {
   ...story("knowledge-batches-resolved", true),
   name: "Knowledge to review · One batch resolved on a phone",
-};
-export const AgentAnswer: Story = {
-  ...story("agent-answer"),
-  name: "My agents · answer",
-};
-export const AgentAnswerPhone: Story = {
-  ...story("agent-answer", true),
-  name: "My agents · answer on a phone",
 };
 export const Phone: Story = {
   ...story("default", true, "Phone, Home"),

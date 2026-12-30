@@ -161,7 +161,6 @@ function waitingBody(
       ),
     ),
     shortcuts: false,
-    hasReceipt: false,
   };
 }
 

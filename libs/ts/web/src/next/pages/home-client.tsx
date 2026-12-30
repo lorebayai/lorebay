@@ -306,16 +306,35 @@ export function HomeClient({
     return address.href;
   }
 
+  const [waitingBump, setWaitingBump] = useState(0);
+  const [refreshingRequest, setRefreshingRequest] = useState<{
+    id: string;
+    after: number;
+  }>();
+  const effectiveRevision = data.asOf + waitingBump;
+  const revisionRef = useRef(effectiveRevision);
+  useEffect(() => {
+    revisionRef.current = effectiveRevision;
+  }, [effectiveRevision]);
   const {
     answers,
     unanswered,
+    revisions,
     refresh: retry,
   } = useSources<HomeAnswers>(
     new Map(
       [...wantedSources()].map((source) => [source, sourceAddress(source)]),
     ),
-    data.asOf,
+    effectiveRevision,
   );
+  const waitingRevision = revisions.waiting;
+  if (
+    refreshingRequest &&
+    waitingRevision !== undefined &&
+    waitingRevision > refreshingRequest.after
+  ) {
+    setRefreshingRequest(undefined);
+  }
   const reads = joinHome(data, answers);
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);
@@ -908,6 +927,9 @@ export function HomeClient({
       queue={{
         requests: reads.queue,
         total: reads.waitingTotal,
+        refreshing: refreshingRequest
+          ? new Set([refreshingRequest.id])
+          : undefined,
         onAnswer: async (request, _label, _held, optionId) => {
           const version = request.answerVersion;
           if (version === undefined || optionId === undefined) {
@@ -915,20 +937,31 @@ export function HomeClient({
               request.heldSpaceDetail ?? t("web.shell.home.saveError"),
             );
           }
-          const result = await answerRequestAction({
-            namespace: namespace.id,
-            space: request.target.spaceId,
-            request: request.id,
-            version,
-            option: optionId,
-            idempotencyKey: newIdempotencyKey(),
-          });
+          let result: Awaited<ReturnType<typeof answerRequestAction>>;
+          try {
+            result = await answerRequestAction({
+              namespace: namespace.id,
+              space: request.target.spaceId,
+              request: request.id,
+              version,
+              option: optionId,
+              idempotencyKey: newIdempotencyKey(),
+            });
+          } catch {
+            retry();
+            throw new SaveRefused(t("web.shell.home.saveError"));
+          }
           if (!result.ok) {
             retry();
             throw new SaveRefused(
               result.detail ?? t("web.shell.home.saveError"),
             );
           }
+          setRefreshingRequest({
+            id: request.id,
+            after: revisionRef.current,
+          });
+          setWaitingBump((count) => count + 1);
           retry();
           return true;
         },

@@ -3,7 +3,6 @@
 import { useTranslations } from "#translator";
 import { needsStepUp, type Request } from "../../requests/request";
 import type { SpaceMemberRole } from "../../../../api/space-members";
-import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { requestTargetHref } from "../../requests/request-target";
 import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
@@ -18,9 +17,9 @@ import {
 } from "../../../../shell/route-navigation";
 import { PeoplePanel } from "../../requests/waiting-on-people/waiting-on-people-view";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
-import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { requestAddress, Rows } from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
@@ -264,7 +263,6 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
 
 function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const t = useTranslations();
-  const questionActions = useQuestionAcceptance();
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
   const lead = props.spaceRole
@@ -283,7 +281,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     base,
     canWrite: Boolean(canWrite),
     lead: Boolean(lead),
-    questionActions,
   };
   const widgets = Object.fromEntries(
     Object.entries(props.widgets).map(([kind, widget]) => [
@@ -383,30 +380,31 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         : t("web.spaceOverview.overview.asksHoldsUpWork", {
             name: waiting.actor.name,
           })
-      : waiting.actor.name
+      : props.phone || !waiting.request.blocking
+        ? waiting.actor.name
+        : t("web.spaceOverview.overview.actorHoldsUpWork", {
+            name: waiting.actor.name,
+          })
     : "";
   const renderWaitingTile = (actor: OverviewWaitingActor) => {
     const bareName = actor.bareName ?? actor.name;
     const letter = Array.from(bareName.trim())[0] ?? "";
+    if (actor.isAgent === false) {
+      return (
+        <Avatar size="md" aria-hidden="true">
+          <AvatarFallback>{letter}</AvatarFallback>
+        </Avatar>
+      );
+    }
     return (
-      <span className={css.waitingFace}>
-        {actor.isAgent === false ? (
-          <Avatar size="md" aria-hidden="true">
-            <AvatarFallback>{letter}</AvatarFallback>
-          </Avatar>
-        ) : (
-          <Tile size="md" tone={actor.tone ?? "tint-1"} letter={letter} />
-        )}
-        {actor.harness && (
-          <span className={css.waitingHarness}>
-            <HarnessLogo
-              harness={actor.harness}
-              namedBy={bareName}
-              presentation="nested"
-            />
-          </span>
-        )}
-      </span>
+      <AgentFace
+        agent={{
+          name: bareName,
+          harness: actor.harness,
+          tone: actor.tone ?? "tint-1",
+        }}
+        size="home"
+      />
     );
   };
   const editing = Boolean(layout.edit);

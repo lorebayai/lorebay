@@ -2,6 +2,7 @@ import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { followRouteLink } from "../../../shell/route-navigation";
 import { needsStepUp, type Request } from "../../spaces/requests/request";
+import { AgentFace as SharedAgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Figure } from "@lorebay/ui/figure";
@@ -27,7 +28,7 @@ import { ChevronRight, Ellipsis, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { catalog, widgetIcons, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
-import type { HomeContributor, HomeSpace } from "./model";
+import { SaveRefused, type HomeContributor, type HomeSpace } from "./model";
 
 import {
   defaultPreferences,
@@ -407,30 +408,21 @@ function DecisionAsker({
   const bareName = request.who ?? request.asker;
   const name = request.who ?? request.askerLabel ?? request.asker;
   const harness = request.who ? undefined : request.askerHarness;
-  const subtitle = [
-    spaceName,
-    request.blocking ? t("web.home.widgets.blocking").toLowerCase() : undefined,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const subtitle = request.blocking
+    ? spaceName
+      ? t("web.home.widgets.spaceBlocking", { space: spaceName })
+      : t("web.home.widgets.blocking")
+    : spaceName;
   return (
     <div className={css.decisionAsker}>
-      <span className={css.decisionFace}>
-        <Tile
-          size="md"
-          tone={widgetTint[actor?.tint ?? 1]}
-          letter={Array.from(bareName)[0] ?? ""}
-        />
-        {harness && (
-          <span className={css.decisionHarness}>
-            <HarnessLogo
-              harness={harness}
-              namedBy={bareName}
-              presentation="nested"
-            />
-          </span>
-        )}
-      </span>
+      <SharedAgentFace
+        agent={{
+          name: bareName,
+          harness,
+          tone: widgetTint[actor?.tint ?? 1],
+        }}
+        size="home"
+      />
       <div className={css.decisionByline}>
         <strong>
           {request.kind === "Question" ? (
@@ -451,6 +443,7 @@ export function WaitingContents({
   requests,
   actor,
   first,
+  refreshing,
   onAnswer,
   requestInboxHref,
   inboxHref,
@@ -458,6 +451,7 @@ export function WaitingContents({
   phone,
   hideTotal,
   hideMore,
+  headingLevel = 3,
   total,
   spaceName,
   preview,
@@ -467,6 +461,7 @@ export function WaitingContents({
   requests: readonly Request[];
   actor?: HomeContributor;
   first?: Request;
+  refreshing?: ReadonlySet<string>;
   onAnswer?: (
     request: Request,
     label: string,
@@ -479,6 +474,7 @@ export function WaitingContents({
   phone: boolean;
   hideTotal?: boolean;
   hideMore?: boolean;
+  headingLevel?: 2 | 3;
   total?: number;
   spaceName?: string;
   preview?: boolean;
@@ -487,7 +483,7 @@ export function WaitingContents({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const [sending, setSending] = useState(false);
+  const [sendingId, setSendingId] = useState<string>();
   const [error, setError] = useState<{ id: string; text: string }>();
   if (!requests.length)
     return (
@@ -516,24 +512,28 @@ export function WaitingContents({
     : [];
   const primaryOption = options[0];
   const secondaryOptions = phone ? [] : options.slice(1);
+  const busy = Boolean(
+    first && (sendingId === first.id || refreshing?.has(first.id)),
+  );
   const showError = first && error?.id === first.id ? error.text : undefined;
   const pickOption = (option: NonNullable<Request["options"]>[number]) => {
-    if (!first || !onAnswer || sending) return;
-    setSending(true);
+    if (!first || !onAnswer || busy) return;
+    const targetId = first.id;
+    setSendingId(targetId);
     setError(undefined);
     void Promise.resolve()
       .then(() => onAnswer(first, option.label, true, option.id))
       .catch((reason: unknown) => {
         setError({
-          id: first.id,
+          id: targetId,
           text:
-            reason instanceof Error && reason.message
+            reason instanceof SaveRefused
               ? reason.message
               : t("web.home.view.saveError"),
         });
       })
       .finally(() => {
-        setSending(false);
+        setSendingId((current) => (current === targetId ? undefined : current));
       });
   };
   const openLabel = first?.options
@@ -569,9 +569,15 @@ export function WaitingContents({
               actor={actor}
               spaceName={spaceName}
             />
-            <h3 tabIndex={-1} data-home-question dir="auto">
-              {first.question}
-            </h3>
+            {headingLevel === 2 ? (
+              <h2 tabIndex={-1} data-home-question dir="auto">
+                {first.question}
+              </h2>
+            ) : (
+              <h3 tabIndex={-1} data-home-question dir="auto">
+                {first.question}
+              </h3>
+            )}
           </div>
           {first.hold ? (
             <div className={css.heldAnswer} role="status">
@@ -604,7 +610,7 @@ export function WaitingContents({
                 type="button"
                 variant={quiet ? "secondary" : "primary"}
                 size={phone ? "touch" : "md"}
-                disabled={sending}
+                disabled={busy}
                 onClick={() => {
                   pickOption(primaryOption);
                 }}
@@ -617,7 +623,7 @@ export function WaitingContents({
                   type="button"
                   variant="secondary"
                   size="md"
-                  disabled={sending}
+                  disabled={busy}
                   onClick={() => {
                     pickOption(option);
                   }}

@@ -158,11 +158,14 @@
 
 .activeDecision {
   gap: var(--space-sm);
+}
+
+.waitNumber + .activeDecision {
   padding-block-start: var(--space-sm);
   border-block-start: 1px solid var(--color-outline-subtle);
 }
 
-.activeDecision h3 {
+.activeDecision :is(h2, h3) {
   font: var(--type-headline-md);
   font-variation-settings: var(--type-headline-md-variation);
   text-wrap: pretty;
@@ -378,11 +381,6 @@ button.requestLine:hover {
   text-decoration: underline;
 }
 
-.sheetQuestion {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-
 .page[data-phone] {
   --lost-access-parent-gap: var(--space-sm);
 
@@ -591,7 +589,7 @@ button.requestLine:hover {
   gap: var(--space-xs);
 }
 
-.activeDecision h3 {
+.activeDecision :is(h2, h3) {
   font: var(--type-headline-md);
   font-variation-settings: var(--type-headline-md-variation);
 }
@@ -630,7 +628,7 @@ button.requestLine:hover {
   padding-inline: var(--space-sm);
 }
 
-.page[data-phone] .activeDecision h3 {
+.page[data-phone] .activeDecision :is(h2, h3) {
   font: var(--type-headline-md);
   font-variation-settings: var(--type-headline-md-variation);
 }
@@ -651,26 +649,6 @@ button.requestLine:hover {
   align-items: center;
   gap: var(--space-sm);
   min-inline-size: 0;
-}
-
-.decisionFace {
-  position: relative;
-  display: inline-grid;
-  flex: none;
-  --tile-edge: var(--space-2xl);
-}
-
-.decisionHarness {
-  position: absolute;
-  inset-block-end: -4px;
-  inset-inline-end: -4px;
-  display: grid;
-  place-items: center;
-  inline-size: 18px;
-  block-size: 18px;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-raised);
-  box-shadow: 0 0 0 var(--space-border) var(--color-outline-subtle);
 }
 
 .decisionByline {
@@ -799,22 +777,6 @@ button.requestLine:hover {
   font: var(--type-body-sm);
 }
 
-.questionContext {
-  display: grid;
-  gap: var(--space-xs);
-  overflow-wrap: anywhere;
-}
-
-.questionContext p,
-.questionQuote {
-  margin: 0;
-}
-
-.questionQuote {
-  font: var(--type-headline-md);
-  font-variation-settings: var(--type-headline-md-variation);
-}
-
 .page[data-phone] :is(.sentenceGreeting, .sentenceClause) {
   display: inline-block;
   max-inline-size: 100%;
@@ -891,10 +853,6 @@ button.requestLine:hover {
   .panelFoot {
     padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
   }
-}
-
-.sheetQuestion:focus {
-  outline: none;
 }
 
 .knowledgePanel {

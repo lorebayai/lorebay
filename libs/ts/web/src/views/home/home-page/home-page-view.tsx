@@ -98,6 +98,7 @@ import {
   agentEntry,
   homeWidgetLimit,
   linkedRequests,
+  SaveRefused,
   type HomeActionScope,
   type HomeState,
   requestHref,
@@ -616,8 +617,7 @@ function useEditFocus(editing: boolean) {
   }, [editing]);
 }
 
-/** A save the server refuses for a reason the reader can act on; its message is shown. */
-export class SaveRefused extends Error {}
+export { SaveRefused };
 
 export function HomePageView(props: HomePageViewProps) {
   const t = useTranslations();
@@ -1051,7 +1051,6 @@ function HomePageContent({
     if (!loading) retrying.current = false;
   }, [failed, loading, mode]);
   const receiptFocus = useRef<HTMLDivElement>(null);
-  const restoreFocus = useRef<HTMLElement | null>(null);
   const [waitingAboveView, setWaitingAboveView] = useState(false);
   const open = queue.requests
     .filter(
@@ -1249,12 +1248,9 @@ function HomePageContent({
   function closeReview() {
     setReview(undefined);
     requestAnimationFrame(() => {
-      const target = restoreFocus.current;
-      if (target?.isConnected) target.focus({ preventScroll: true });
-      else
-        receiptFocus.current
-          ?.querySelector<HTMLElement>("[data-home-question]")
-          ?.focus({ preventScroll: true });
+      receiptFocus.current
+        ?.querySelector<HTMLElement>("[data-home-question]")
+        ?.focus({ preventScroll: true });
     });
   }
 
@@ -1356,11 +1352,41 @@ function HomePageContent({
   const widgetActionsUnavailable = (kind: WidgetKind) =>
     (!ready || reading(kind, null).state !== "ready") &&
     memberWidgetKinds.includes(kind);
+  const failedAgents = roster.filter((agent) => agent.state === "Failed");
+  const waitingTotal =
+    queue.total !== undefined
+      ? Math.max(queue.total, open.length)
+      : open.length;
   const renderItems = activeEdit
     ? items
     : items.filter(
         (item) =>
           (!widgetKind(item.kind) || widgetAllowed(item.kind, item)) &&
+          !(
+            phone &&
+            item.kind === "agents" &&
+            !leftItems?.has(item.id) &&
+            !loading &&
+            reading("agents", null).state === "ready" &&
+            failedAgents.length > 0 &&
+            (() => {
+              const cardScopes = item.subjectSpaceId
+                ? [item.subjectSpaceId]
+                : (item.scope ?? (item.space ? [item.space] : []));
+              const inCardScope = (space: string) =>
+                !cardScopes.length || cardScopes.includes(space);
+              const cardPrefs = prefs[item.id] ?? defaultPreferences;
+              const cardAgents = roster.filter(
+                (entry) =>
+                  agentInSpace(entry, inCardScope, !cardScopes.length) &&
+                  matchesAgent(entry, cardPrefs),
+              );
+              return (
+                cardAgents.length > 0 &&
+                cardAgents.every((entry) => entry.state === "Failed")
+              );
+            })()
+          ) &&
           !(
             item.kind === "done" &&
             !leftItems?.has(item.id) &&
@@ -1613,14 +1639,16 @@ function HomePageContent({
         spaceName={
           waitingLead ? spaceName(waitingLead.target.spaceId) : undefined
         }
-        hideMore={phone && open.length > 1 && Boolean(inboxHref)}
+        hideMore={phone && waitingTotal > 1 && Boolean(inboxHref)}
         actor={agentEntry(contributors, waitingLead?.askerId)}
         first={waitingLead}
+        refreshing={queue.refreshing}
         requestInboxHref={
           waitingLead ? requestInboxHref(waitingLead) : undefined
         }
         onAnswer={queue.onAnswer ? answer : undefined}
         hideTotal={availability === "ready" && !offline && !preview}
+        headingLevel={!!open.length && !preview ? 2 : 3}
         quiet={
           activeEdit ||
           !!read ||
@@ -1875,9 +1903,6 @@ function HomePageContent({
   }
 
   function renderView(view: View) {
-    if ("request" in view) {
-      return null;
-    }
     if ("title" in view) {
       const href = permitted(view.href);
       return (
@@ -2111,7 +2136,6 @@ function HomePageContent({
   function currentView(view: View | undefined): View | undefined {
     if (!view || unavailable || failed || loading || mode === "personal")
       return;
-    if ("request" in view) return;
     if ("title" in view)
       return !view.href || permitted(view.href) ? view : undefined;
     const { allowed, subject } = detailAccess(view);
@@ -2128,15 +2152,13 @@ function HomePageContent({
       ? currentGoalSpace(read.subjectSpaceId, read.scopes ?? [])
       : undefined;
   const readTitle = read
-    ? "request" in read
-      ? read.request.question
-      : "title" in read
-        ? read.title
-        : readGoalSpace
-          ? t("web.home.view.currentGoalsIn", {
-              space: `\u2068${spaceName(readGoalSpace)}\u2069`,
-            })
-          : widgetCatalog[read.kind].title
+    ? "title" in read
+      ? read.title
+      : readGoalSpace
+        ? t("web.home.view.currentGoalsIn", {
+            space: `\u2068${spaceName(readGoalSpace)}\u2069`,
+          })
+        : widgetCatalog[read.kind].title
     : "";
 
   const modal = Boolean(review || read);
@@ -2350,7 +2372,6 @@ function HomePageContent({
       />
     );
   };
-  const failedAgents = roster.filter((agent) => agent.state === "Failed");
   const agentsCards = renderItems.filter(({ kind }) => kind === "agents");
   const hiddenFailedAgents = phone
     ? failedAgents
@@ -2384,7 +2405,7 @@ function HomePageContent({
       </Notice>
     ) : undefined;
   const phoneMoreInbox =
-    phone && open.length > 1 && inboxHref ? (
+    phone && waitingTotal > 1 && inboxHref ? (
       <p className={css.phoneMore}>
         <Link
           href={inboxHref}
@@ -2393,10 +2414,7 @@ function HomePageContent({
           }}
         >
           {t("web.home.sentence.phoneMoreInInbox", {
-            count:
-              (queue.total !== undefined
-                ? Math.max(queue.total, open.length)
-                : open.length) - 1,
+            count: waitingTotal - 1,
           })}
         </Link>
       </p>
@@ -2409,7 +2427,7 @@ function HomePageContent({
           spaces={spaces}
           requests={widgetRequests}
           onOpen={onOpen}
-          onAsk={openRequest}
+          onAsk={!canAnswer || offline ? undefined : openRequest}
           phone={phone}
           shownRequest={first?.id}
         />

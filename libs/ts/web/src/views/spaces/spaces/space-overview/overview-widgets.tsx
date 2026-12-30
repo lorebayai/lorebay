@@ -45,18 +45,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { peopleRequestHref } from "../../requests/waiting-on-people/waiting-on-people-view";
 import { requestTargetHref } from "../../requests/request-target";
-import {
-  needsStepUp,
-  type Outcome,
-  type Request,
-} from "../../requests/request";
-import {
-  matchedQuestion,
-  questionBinding,
-  type QuestionBinding,
-  type QuestionPick,
-} from "../../tasks/task-page/model";
-import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
+import { type Request } from "../../requests/request";
 import css from "../space-content.module.css";
 type SeeAllTarget =
   { href: string; onClick?: never } | { onClick: () => void; href?: never };
@@ -70,33 +59,6 @@ type SummaryRow = {
   open?: () => void;
   href?: string;
 };
-export type OverviewQuestionReceipt = {
-  subject: QuestionBinding;
-  outcome: Outcome;
-} & (
-  { state?: "held"; optionId: string } | { state: "settled"; optionId?: string }
-);
-export type OverviewAnswer = (
-  subject: QuestionBinding,
-  text: string,
-  optionId?: string,
-) => void | Promise<void>;
-export type OverviewUndo = (pick: QuestionPick) => void | Promise<void>;
-
-export function overviewQuestionSubject(
-  namespace: string,
-  spaceId: string,
-  request: Request,
-) {
-  return request.kind === "Question"
-    ? questionBinding(namespace, spaceId, spaceId, {
-        id: request.id,
-        version: request.answerVersion ?? request.submittedVersion,
-        wording: request.question,
-        options: request.options,
-      })
-    : undefined;
-}
 
 type Waiting = {
   type: "waiting";
@@ -131,12 +93,6 @@ type Waiting = {
   }[];
   actors: Readonly<Record<string, ChapterActor | undefined>>;
   shortcuts: boolean;
-  subject?: QuestionBinding;
-  decide?: OverviewAnswer;
-  held?: OverviewQuestionReceipt;
-  undo?: OverviewUndo;
-  openQuestion?: () => void;
-  hasReceipt: boolean;
 };
 export type OverviewBody =
   | {
@@ -267,7 +223,6 @@ type OverviewScope = {
   spaceId: string;
   canWrite: boolean;
   lead: boolean;
-  questionActions: ReturnType<typeof useQuestionAcceptance>;
 };
 
 function navigate(navigation: RouteNavigation, href: string) {
@@ -376,19 +331,6 @@ export function scopeOverviewWidget(
           requestTargetHref(base, navigation, question.target)
             ? question
             : undefined;
-        const subject =
-          currentQuestion &&
-          overviewQuestionSubject(params.namespace, spaceId, currentQuestion);
-        const held =
-          body.held &&
-          matchedQuestion(subject, body.held.subject, body.held.optionId)
-            ? body.held
-            : undefined;
-        const canAnswer =
-          canWrite &&
-          currentQuestion &&
-          subject &&
-          !needsStepUp(currentQuestion);
         const reviewHref =
           canWrite && reviewRequest?.target.spaceId === spaceId
             ? peopleRequestHref(base, navigation, reviewRequest)
@@ -396,9 +338,6 @@ export function scopeOverviewWidget(
         return {
           ...body,
           question: currentQuestion,
-          subject,
-          held,
-          hasReceipt: !!held,
           others: body.others.map((other) => {
             const { request } = other;
             if (request?.target.spaceId !== spaceId)
@@ -416,34 +355,6 @@ export function scopeOverviewWidget(
           reviewRequest:
             reviewRequest?.target.spaceId === spaceId
               ? reviewRequest
-              : undefined,
-          decide:
-            canAnswer && body.decide
-              ? (given, text, optionId) => {
-                  if (
-                    held ||
-                    !text.trim() ||
-                    !matchedQuestion(subject, given, optionId)
-                  )
-                    return;
-                  return scope.questionActions.answer(given, () =>
-                    body.decide?.(given, text, optionId),
-                  );
-                }
-              : undefined,
-          openQuestion: canAnswer ? body.openQuestion : undefined,
-          undo:
-            canAnswer && held && held.state !== "settled" && body.undo
-              ? (pick) => {
-                  if (
-                    pick.optionId !== held.optionId ||
-                    !matchedQuestion(subject, pick.subject, pick.optionId)
-                  )
-                    return;
-                  return scope.questionActions.undo(pick.subject, () =>
-                    body.undo?.(pick),
-                  );
-                }
               : undefined,
         };
       }
@@ -761,7 +672,7 @@ function WaitingOnPeople({ data }: { data: Waiting }) {
         self: false,
       })),
   ].slice(0, 4);
-  return waitCount || data.hasReceipt ? (
+  return waitCount ? (
     <div className={css.question}>
       {waitCount > 0 && (
         <p className={css.actor}>

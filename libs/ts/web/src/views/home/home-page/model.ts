@@ -6,7 +6,6 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import type { WidgetRequest } from "@lorebay/ui/widget-content";
-import type { ReactNode } from "react";
 import type { WidgetKind } from "./catalog";
 import type { LayoutItem } from "./edit";
 import type { HomeContributor, HomeSpace } from "@lorebay/ui/widget-content";
@@ -109,14 +108,9 @@ export type HomeMode =
   | "personal"
   | "unknown"
   | "no-access";
-export type HomeReceipt = { text: string } & (
-  | { id?: string; onUndo?: undefined }
-  | {
-      /** Stable across projections of the same accepted action in this namespace. */
-      id: string;
-      onUndo: HomeAction<[scope: HomeActionScope]>;
-    }
-);
+
+/** A save the server refuses for a reason the reader can act on; its message is shown. */
+export class SaveRefused extends Error {}
 
 export function linkedRequests(requests: readonly Request[]) {
   return requests.flatMap((request) => {
@@ -130,9 +124,8 @@ export type HomeQueue = {
   /** Server-reported total across the selection (may exceed the first page length). */
   total?: number;
   pending?: ReadonlySet<string>;
-  receipts?: Readonly<Record<string, HomeReceipt>>;
-  latestReceipt?: HomeReceipt;
-  openReview?: (request: Request) => void;
+  /** Requests whose answer succeeded and whose waiting list read has not finished yet. */
+  refreshing?: ReadonlySet<string>;
   onAnswer?: HomeAction<
     [
       request: Request,
@@ -151,8 +144,7 @@ export type HomeFocus =
       scopes?: readonly string[];
       subjectSpaceId?: string;
     }
-  | { title: string; detail?: string; href?: string }
-  | { request: Request; trail?: ReactNode };
+  | { title: string; detail?: string; href?: string };
 
 export function homeSpaceHref(
   base: string,

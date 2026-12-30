@@ -15,6 +15,7 @@
     "seeAllGoalsCount": "{count, plural, one {See # goal} other {See all # goals}}",
     "answered": "Answered {answer}",
     "holdsUpWork": "Holds up work",
+    "actorHoldsUpWork": "{name}, holds up work",
     "asksHoldsUpWork": "{name} asks, holds up work",
     "asksLabel": "{name} asks",
     "undoInInbox": "Undo in the Inbox",

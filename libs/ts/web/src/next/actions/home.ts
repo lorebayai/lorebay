@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import {
   changeHomeTemplate,
+  createHomeLayout,
   getHomeLayout,
   hideHomeSuggestion,
   savedWidget,
@@ -53,7 +54,15 @@ export async function addSpaceWidgetToHomeAction(
     } catch {
       return { ok: false, code: "failed" };
     }
-    const existing = current.layout;
+    let existing = current.layout;
+    if (!existing) {
+      try {
+        current = await call(createHomeLayout, { namespace }, key());
+      } catch {
+        return { ok: false, code: "failed" };
+      }
+      existing = current.layout;
+    }
     if (!existing) return { ok: false, code: "failed" };
     if (
       existing.widgets.some(

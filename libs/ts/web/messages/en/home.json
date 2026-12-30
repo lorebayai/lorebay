@@ -320,6 +320,7 @@
     "open": "Open",
     "review": "Review",
     "blocking": "Blocking",
+    "spaceBlocking": "{space}, blocking",
     "answered": "Answered {answer}",
     "moreAnswers": "More answers",
     "recommends": "{name} recommends",
