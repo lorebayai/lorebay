@@ -87,13 +87,18 @@
   padding: 0 var(--space-md) var(--space-md);
 }
 
+.linePanel > button {
+  justify-self: start;
+}
+
 .lineButton {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-sm);
   inline-size: 100%;
   min-block-size: var(--space-2xl);
-  padding: 0 var(--space-md);
+  padding: var(--space-xs) var(--space-md);
   border: 0;
   background: transparent;
   color: var(--color-on-surface);
