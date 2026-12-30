@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::error::Error as _;
+use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -9,6 +10,7 @@ use lettre::transport::smtp::Error;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use thiserror::Error as ThisError;
+use tokio::time::timeout;
 use tracing::{error, warn};
 use url::{Host, Url};
 use uuid::Uuid;
@@ -22,6 +24,7 @@ use crate::{
 /// Sends each class from its configured identity through one SMTP account.
 pub struct SmtpNotifier {
     transport: Option<AsyncSmtpTransport<Tokio1Executor>>,
+    provider_timeout: Duration,
     senders: BTreeMap<EmailClass, String>,
     invalid_keys: Vec<&'static str>,
 }
@@ -96,6 +99,7 @@ impl SmtpNotifier {
         }
         Ok(Self {
             transport,
+            provider_timeout: emails.provider_timeout,
             senders,
             invalid_keys,
         })
@@ -112,7 +116,10 @@ impl SmtpNotifier {
         }
         let transport = self.transport.as_ref().ok_or(SmtpRefusal::Unreachable)?;
         let (message, id) = message(email)?;
-        transport.send(message).await.map_err(refusal)?;
+        timeout(self.provider_timeout, transport.send(message))
+            .await
+            .map_err(|_| SmtpRefusal::Unreachable)?
+            .map_err(refusal)?;
         Ok(Some(id))
     }
 }

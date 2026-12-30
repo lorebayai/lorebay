@@ -1,4 +1,6 @@
+use std::future::pending;
 use std::net::TcpListener;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_notifications::{
@@ -6,6 +8,8 @@ use lorebay_notifications::{
     NotifierConfig, RenderedEmail, SmtpNotifier, SmtpRefusal,
 };
 use lorebay_testkit::mailpit::{Mailpit, PASSWORD, USERNAME, mailpit};
+use tokio::net::TcpListener as AsyncTcpListener;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -101,6 +105,44 @@ async fn smtp_retries_unreachable_server() -> Result<()> {
             status: None
         }
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn smtp_retries_when_server_holds_banner() -> Result<()> {
+    let listener = AsyncTcpListener::bind("127.0.0.1:0").await?;
+    let cfg = NotifierConfig::builder()
+        .adapter(NotifierAdapter::Smtp)
+        .smtp_server(Some(listener.local_addr()?.to_string()))
+        .security_from(Some("security@example.test".into()))
+        .build();
+    let held = tokio::spawn(async move {
+        let first = listener.accept().await.unwrap();
+        let second = listener.accept().await.unwrap();
+        pending::<()>().await;
+        drop((first, second));
+    });
+    let settings = EmailSettings::builder()
+        .provider_timeout(Duration::from_millis(50))
+        .build();
+    let notifier = SmtpNotifier::new(&cfg, &settings)?;
+    let email = email(&notifier, EmailClass::Security)?;
+    assert_eq!(
+        timeout(Duration::from_secs(60), notifier.send(&email))
+            .await
+            .context("SMTP send did not time out while the banner was held")?,
+        Err(SmtpRefusal::Unreachable)
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(60), notifier.deliver(&email))
+            .await
+            .context("SMTP delivery did not time out while the banner was held")?,
+        Delivery::Retry {
+            wait: None,
+            status: None
+        }
+    );
+    held.abort();
     Ok(())
 }
 
