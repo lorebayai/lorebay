@@ -15,7 +15,7 @@ use lorebay_core::{
     RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
     WriteOperation, Written, approval_words, approve_person_request_with_edit,
     list_agent_waiting_requests, present_person_request, read_request_step_up,
-    record_step_up_opener, write_once, write_once_or_release,
+    record_step_up_opener, write_once, write_once_or_refuse, write_once_or_release_or_refuse,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -47,7 +47,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
-use crate::idempotency::{keep_refusal, keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
 use crate::knowledge::method_refusal;
 use crate::messages;
 use crate::pagination::{api_page, page_options};
@@ -1855,7 +1855,14 @@ pub(crate) async fn approve<S: WebApiState>(
     let input = (request.hash, request.quote, edit);
     let has_edit = input.2.is_some();
     let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
-    let written = write_once_or_release(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_release_or_refuse(state.library(), call, refusal, async |write| {
         let outcome =
             approve_person_request_with_edit(write, &caller, &space, &path.proposal, input)
                 .await
@@ -2215,7 +2222,14 @@ pub(crate) async fn decline<S: WebApiState>(
         operation: WriteOperation::RejectPersonRequest,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let request = reject_person_request(write, &caller, &space, &path.proposal, rejection)
             .await
             .map_err(ProposalApproveExit::from)?;
@@ -2300,7 +2314,14 @@ pub(crate) async fn dismiss<S: WebApiState>(
         operation: WriteOperation::DismissKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let request = lorebay_core::dismiss_person_request(write, &caller, &space, &path.proposal)
             .await
             .map_err(ProposalApproveExit::from)?;

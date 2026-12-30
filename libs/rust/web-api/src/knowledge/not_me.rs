@@ -1,11 +1,11 @@
 use lorebay_core::{
     KnowledgeTakenBack, NotMeKnowledgeInput, RequestRead, not_me_knowledge,
-    read_knowledge_mark_taken_back, read_knowledge_taken_back,
+    read_knowledge_mark_taken_back, read_knowledge_taken_back, write_once_or_refuse,
 };
 use lorebay_http::KeyedWrite;
 
 use super::*;
-use crate::idempotency::keep_refusal;
+use crate::idempotency::{keep_refusal, recorded_refusal_status};
 use crate::person_requests::PersonRequestResponse;
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -91,7 +91,13 @@ pub(crate) async fn not_me<S: WebApiState>(
         operation: WriteOperation::NotMeKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = match write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |problem: &ApiProblem| {
+        records_refusal
+            .then(|| recorded_refusal_status(problem))
+            .flatten()
+    };
+    let written = match write_once_or_refuse(state.library(), call, refusal, async |write| {
         let result = not_me_knowledge(write, &caller, &space, write_target, input).await?;
         let second_id = match &result.request {
             Some(RequestRead::Full(request)) => {

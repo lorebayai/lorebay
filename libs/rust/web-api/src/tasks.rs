@@ -45,6 +45,7 @@ use lorebay_core::{
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
+    write_once_or_refuse,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
@@ -67,7 +68,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
-use crate::idempotency::{keep_refusal, keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_items, api_page, page_argument, page_options};
 use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
@@ -4037,7 +4038,12 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &VerdictExit| match exit {
+        VerdictExit::Problem(problem) if records_refusal => recorded_refusal_status(problem),
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let outcome = match command {
             VerdictCommand::Accept(input) => accept_task(write, caller, target, input).await?,
             VerdictCommand::Return(input) => core_return_task(write, caller, target, input).await?,
@@ -4121,7 +4127,13 @@ pub(crate) async fn not_me_task<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    let written = match write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |problem: &ApiProblem| {
+        records_refusal
+            .then(|| recorded_refusal_status(problem))
+            .flatten()
+    };
+    let written = match write_once_or_refuse(state.library(), call, refusal, async |write| {
         let outcome = core_not_me_task(write, &caller, target, input).await?;
         let decision = Uuid::parse_str(&outcome.decision).map_err(anyhow::Error::from)?;
         let recorded = RecordedOutcome {

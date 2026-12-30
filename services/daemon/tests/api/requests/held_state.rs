@@ -3,7 +3,9 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{Server, done_result, namespace_space_path};
+use crate::helpers::{
+    DEVICE_A, Server, TEST_USERNAME, create_password_session_for, done_result, namespace_space_path,
+};
 use crate::requests::answers::{HeldEnv, held_env, post_hold};
 use crate::requests::request_emails::{authorized_agent, person_id};
 use crate::tasks::helpers::create as create_task;
@@ -81,8 +83,8 @@ async fn setup_dismissable_held_question(env: &HeldEnv) -> Result<(String, Strin
     let opt = asked["words"]["options"][0]["id"]
         .as_str()
         .context("option")?;
-    let finish = json!({"summary": "All set"});
-    let _ = post_with_key(
+    let finish = json!({"state": "done", "result": {"headline": "All set"}});
+    let finished = post_with_key(
         &env.server,
         &harbor,
         &format!("{space}/tasks/{task_id}/finish"),
@@ -90,6 +92,13 @@ async fn setup_dismissable_held_question(env: &HeldEnv) -> Result<(String, Strin
         Some(&finish),
     )
     .await?;
+    ensure!(
+        finished.status() == StatusCode::OK,
+        "finish: {}",
+        finished.text().await?
+    );
+    let finished_body: Value = finished.json().await?;
+    assert_eq!(finished_body["task"]["state"], "done");
     post_hold(
         &env.server,
         &env.slug,
@@ -304,5 +313,33 @@ async fn outcome_of_other_person_key_returns_not_received() -> Result<()> {
     let (owner_status, owner_outcome) = ask_outcome(&env.server, &env.bob_web, &key).await?;
     assert_eq!(owner_status, StatusCode::OK);
     assert_eq!(owner_outcome["state"], "accepted");
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_undo_by_other_person_leaves_held_pick() -> Result<()> {
+    let env = held_env("Hands off?").await?;
+    let dana_web = create_password_session_for(&env.server, TEST_USERNAME, DEVICE_A).await;
+    let before = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
+    let hold_id = before["hold"]["id"].as_str().context("hold id")?;
+    let path = format!(
+        "{}/requests/{}/answer",
+        namespace_space_path(&env.slug),
+        env.id
+    );
+    let res = post_with_key(
+        &env.server,
+        &dana_web,
+        &path,
+        None,
+        Some(&json!({"undo": true})),
+    )
+    .await?;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let problem: Value = res.json().await?;
+    assert_eq!(problem["code"], "request.not_decider");
+    let after = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
+    assert_eq!(after["hold"]["state"], "held");
+    assert_eq!(after["hold"]["id"], hold_id);
     Ok(())
 }

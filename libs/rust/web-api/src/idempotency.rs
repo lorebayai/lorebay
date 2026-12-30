@@ -33,9 +33,12 @@ const RECORDED_REFUSALS: &[&str] = &[
 /// Returns the HTTP status to record if a decision refusal is terminal, or `None` if retryable.
 pub(crate) fn recorded_refusal_status(problem: &ApiProblem) -> Option<u16> {
     let code = problem.problem().code;
-    RECORDED_REFUSALS
-        .contains(&code.code)
-        .then_some(code.status)
+    (problem.records_refusal() || RECORDED_REFUSALS.contains(&code.code)).then_some(code.status)
+}
+
+/// Returns the HTTP status to record for a refusal code when it is a terminal decision refusal.
+pub(crate) fn recorded_refusal_code_status(code: &str, status: u16) -> Option<u16> {
+    RECORDED_REFUSALS.contains(&code).then_some(status)
 }
 
 /// Records a decision refusal for a person's key so a later outcome ask reports `refused`.
