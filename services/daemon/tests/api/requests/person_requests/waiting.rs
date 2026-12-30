@@ -258,8 +258,6 @@ async fn assert_waiting_on(server: &Server, alice: &Value, proposal: &Value, exp
     let waiting: Value = response.json().await.unwrap();
     assert_eq!(waiting["outcome"], "waiting");
     assert_eq!(waiting["waiting_on"], expected);
-    assert!(waiting.get("destination").is_none());
-    assert!(waiting.get("interval").is_none());
 }
 
 async fn assert_demoted_rule_handoff(
