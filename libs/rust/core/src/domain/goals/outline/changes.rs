@@ -323,6 +323,14 @@ fn chapter_boundaries(
     boundaries: &mut BTreeSet<i64>,
 ) {
     match event.kind.as_str() {
+        "goal.reopened" => {
+            boundaries.extend(
+                chapters
+                    .iter()
+                    .filter(|c| c.end.is_none())
+                    .map(|c| c.number),
+            );
+        }
         "goal_update.added" => {
             if let Some(id) = metadata_id(event, "update_id") {
                 boundaries.extend(closing_update_chapter(id, chapters, objects));

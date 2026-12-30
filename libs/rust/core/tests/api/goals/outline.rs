@@ -15,7 +15,7 @@ use lorebay_core::{
     TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
     answer_request, ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal,
     finish_task, get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
-    read_person_request, report_agent_file, start_agent_file_store,
+    read_person_request, reopen_goal, report_agent_file, start_agent_file_store,
 };
 use serde_json::json;
 
@@ -315,6 +315,61 @@ async fn outline_freezes_closed_counts_and_checks_after_canceling_planned_tasks(
             .await
             .unwrap();
         assert_eq!(ended.chapters[0].tasks.open, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_changes_refresh_live_tasks_when_goal_is_reopened() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "Keep working").await;
+        drop_key(&t.state, &f.person, "G-1").await;
+        let before = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        t.state
+            .run_write(async |w| reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        let delta = wait_for_outline("reopening in goal outline", async || {
+            let page = outline(
+                &t.state,
+                &f.person,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(before.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            page.objects
+                .iter()
+                .any(|o| {
+                    matches!(&o.content,
+                Content::Event(e) if e.kind == "reopened")
+                })
+                .then_some(page)
+        })
+        .await;
+        let full = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let live = full.chapters.last().unwrap();
+        assert_eq!(live.tasks.open, 1);
+        let summary = full
+            .objects
+            .iter()
+            .find(|o| {
+                matches!(&o.content,
+            Content::Task(t) if t.task_id.expose() == task.task_id.expose())
+            })
+            .unwrap();
+        assert_eq!(summary.chapter, live.heading.number);
+        assert!(delta.objects.iter().any(|o| o.id == summary.id
+            && o.chapter == summary.chapter
+            && format!("{:?}", o.content) == format!("{:?}", summary.content)));
     })
     .await;
 }
