@@ -35,12 +35,13 @@ Empty on a phone.
 - Space pins as a Viewer on a phone
 - Live now · Tasks panel on a phone
 
-The same Overview on a phone: the counts, then Edit layout under the counts
-for leads, then the same widgets in the same order, each in its compact
-form. Goals leads
-with health counts for the whole space and shows the one goal with the
-worst health. Waiting on people gives its counts. Its See all list has
-the question waiting on Elena, and the row opens it full screen, where she
+The same Overview on a phone: the counts, the `⋯` space menu (holding Edit
+layout for leads and Dismiss for everyone when applicable), then the same
+widgets in the same order, each in its compact form. Goals leads with health
+counts for the whole space and shows the one goal with the worst health, then
+a counted link to Goals. Waiting on people shows one total and up to four
+single-line names with counts, You first then alphabetical. Its See all list
+has the question waiting on Elena, and the row opens it full screen, where she
 answers it.
 
 ## A new space's Overview
@@ -80,24 +81,16 @@ Save; Cancel discards the draft. Unpin sits under the rows for leads.
 
 ## Edit layout on a phone
 
-On a phone, Edit layout opens full screen titled “Edit layout”, with Back in
-the header. The tools row holds Templates, Reset to template, Versions when
-released and Add widget, followed by the lead’s Pinned list where pins can
-be unpinned. One row per widget follows in phone order: a grip, the widget’s
-name and Remove at the row’s end, then its size S, M or L, Move up and
-Move down. Move up is disabled on the first row and Move down on the last;
-with one widget, the grip and both moves are disabled. Remove has no
-confirmation, and Cancel restores everything. With no widgets, one line
-says “No widgets. Add one from the gallery.” Templates and the gallery open
-in phone sheets with Done at the foot. A layout conflict keeps the same
-choice in a full-screen dialog, actions stacked, Save mine first. Save and
-Cancel stack full width at the foot, Save first, and Save writes the same
-layout a computer shows.
+On a phone, Edit layout opens the same shared list in a phone sheet titled
+“Edit layout” from the `⋯` space menu. On cards show a grip, name and switch;
+off cards follow below behind a counted disclosure when more than two are off.
+Ready-made sets previews changes before applying and holds Reset to template
+and Versions when released. Saving updates the layout for everyone in the
+space; Save and Cancel sit at the foot. A layout conflict opens a full-screen
+dialog with See theirs and Save mine.
 
 Stories in Storybook
 
 - Editing on a phone
-- Widget gallery on a phone
-- Editing · a widget moved on a phone
 - Manage pins in Edit layout on a phone
 - Layout changed on a phone

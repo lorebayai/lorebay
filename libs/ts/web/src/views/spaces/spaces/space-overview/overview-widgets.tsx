@@ -9,7 +9,6 @@ import {
 } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
-import { CardTitle } from "@lorebay/ui/card";
 import { Deadlines, type DeadlineRecord } from "@lorebay/ui/deadlines";
 import { HomeGoals } from "@lorebay/ui/goals";
 import { KnowledgeOverviewSummary } from "@lorebay/ui/knowledge-health";
@@ -30,8 +29,7 @@ import {
 } from "@lorebay/ui/since-you-looked";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
-import { RequestAges } from "@lorebay/ui/waiting-on-people";
-import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
+import { Count, Rows } from "@lorebay/ui/widget-content";
 import { WidgetFrame, type WidgetFrameProps } from "@lorebay/ui/widget-frame";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import type { ChapterActor } from "@lorebay/ui/goal-history-list";
@@ -60,7 +58,6 @@ import {
   type QuestionPick,
 } from "../../tasks/task-page/model";
 import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
-import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import css from "../space-content.module.css";
 type SeeAllTarget =
   { href: string; onClick?: never } | { onClick: () => void; href?: never };
@@ -734,19 +731,6 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
 }
 const rowLimits = { S: 3, M: 3, L: 3, phone: 3 };
 
-function WaitingAges({ data }: { data: Waiting }) {
-  const format = useFormats();
-  const ageById = new Map(data.others.map(({ id, minutes }) => [id, minutes]));
-  for (const request of [data.question, data.reviewRequest]) {
-    if (request) ageById.set(request.id, request.minutes);
-  }
-  const ages = [...ageById.values()].filter(
-    (age): age is number => age !== undefined,
-  );
-  if (!data.waitCount || ages.length !== data.waitCount) return null;
-  return <RequestAges ages={ages} oldest={format.age(Math.max(...ages))} />;
-}
-
 function overviewAnswerKey({
   id,
   targetRequestId,
@@ -779,47 +763,14 @@ function overviewAnswerKey({
 
 export { overviewAnswerKey };
 
-function WaitingOnPeople({
-  data,
-  phone,
-  size,
-  navigation,
-}: {
-  data: Waiting;
-  phone: boolean;
-  size: WidgetFrameProps["size"];
-  navigation: RouteNavigation;
-}) {
+function WaitingOnPeople({ data }: { data: Waiting }) {
   const t = useTranslations();
   const format = useFormats();
-  const {
-    waitCount,
-    ownCount,
-    verbCounts,
-    blockingCount,
-    oldestWait,
-    reader,
-    readerId,
-    others,
-    question,
-    reviewRequest,
-    reviewHref,
-    actors,
-    shortcuts,
-    decide,
-    subject,
-    held,
-    undo,
-    openQuestion,
-  } = data;
+  const { waitCount, ownCount, reader, readerId, others } = data;
   const isReader = ({ who, whoId }: Waiting["others"][number]) =>
     readerId === undefined && whoId === undefined
       ? who === reader
       : readerId !== undefined && whoId === readerId;
-  const actorOf = (askerId: string | undefined, asker: string) => {
-    if (askerId !== undefined) return actors[askerId];
-    return readerId === undefined ? actors[asker] : undefined;
-  };
   const people = new Map<string, { who: string; count: number }>();
   for (const other of others) {
     if (isReader(other)) continue;
@@ -827,219 +778,49 @@ function WaitingOnPeople({
     const count = (people.get(key)?.count ?? 0) + 1;
     people.set(key, { who: other.who, count });
   }
-  const visible = [...others]
-    .sort(
-      (a, b) =>
-        Number(isReader(b)) - Number(isReader(a)) ||
-        (data.order === "person"
-          ? format.compare(a.who, b.who) ||
-            format.compare(a.whoId ?? "", b.whoId ?? "")
-          : 0) ||
-        (b.minutes ?? 0) - (a.minutes ?? 0) ||
-        Number(b.preview) - Number(a.preview),
-    )
-    .filter(({ id }) => id !== question?.id && id !== reviewRequest?.id)
-    .slice(
-      0,
-      Math.max(
-        0,
-        rowLimits[size ?? "M"] -
-          Number(Boolean(question)) -
-          Number(Boolean(reviewHref)),
-      ),
-    );
+  const peopleRows = [
+    ...(ownCount > 0
+      ? [{ key: "you", name: reader, count: ownCount, self: true }]
+      : []),
+    ...Array.from(people)
+      .sort(([, a], [, b]) => format.compare(a.who, b.who))
+      .map(([key, { who, count }]) => ({
+        key,
+        name: who,
+        count,
+        self: false,
+      })),
+  ].slice(0, 4);
   return waitCount || data.hasReceipt ? (
     <div className={css.question}>
-      {!phone && waitCount > 0 && <RequestCounts counts={verbCounts} />}
       {waitCount > 0 && (
         <p className={css.actor}>
-          {phone && (
-            <span>
-              {t("web.spaceOverview.overview.waitingCount", {
-                number: waitCount,
-                count: format.number(waitCount),
-              })}
-              {" · "}
-            </span>
-          )}
-          <span>
-            <bdi>
-              {t("web.spaceOverview.overview.blockingCount", {
-                number: blockingCount,
-                count: format.number(blockingCount),
-              })}
-            </bdi>
-            {oldestWait && (
-              <>
-                {" "}
-                ·{" "}
-                <bdi>
-                  {t("web.spaceOverview.overview.oldestWait", {
-                    age: oldestWait,
-                  })}
-                </bdi>
-              </>
-            )}
-          </span>
-          {!phone && size !== "S" && (
-            <>
-              {ownCount > 0 && (
-                <span className={css.actor}>
-                  <PersonFace name={reader} />{" "}
-                  {t("web.spaceOverview.overview.onYouCount", {
-                    number: ownCount,
-                    count: format.number(ownCount),
-                  })}
-                </span>
-              )}
-              {Array.from(people)
-                .sort(([, a], [, b]) => format.compare(a.who, b.who))
-                .slice(0, ownCount > 0 ? 4 : 5)
-                .map(([key, { who, count }]) => (
-                  <span key={key} className={css.actor}>
-                    <PersonFace name={who} />{" "}
-                    <span>
-                      {t.rich("web.spaceOverview.overview.onPersonCount", {
-                        number: count,
-                        count: format.number(count),
-                        who,
-                        bdi: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                    </span>
-                  </span>
-                ))}
-            </>
-          )}
+          <strong>
+            {t("web.spaceOverview.overview.waitingCount", {
+              number: waitCount,
+              count: format.number(waitCount),
+            })}
+          </strong>
         </p>
       )}
-      {question && (
-        <>
-          <p className={css.spread}>
-            <span>
-              {t.rich("web.spaceOverview.overview.asks", {
-                person: () => (
-                  <Identity
-                    actor={actorOf(question.askerId, question.asker)}
-                    name={question.asker}
-                  />
-                ),
-              })}
-            </span>
-            <span>
-              <bdi>{question.age}</bdi>
-            </span>
-          </p>
-          <CardTitle level={3} variant="question">
-            {question.question}
-          </CardTitle>
-          {(decide || held) &&
-            (phone && !held ? (
-              openQuestion && (
-                <Button
-                  variant="secondary"
-                  size="page-action"
-                  onClick={openQuestion}
-                >
-                  {t("web.spaceOverview.overview.answer")}
-                </Button>
-              )
-            ) : decide && subject ? (
-              <InlineDecision
-                key={overviewAnswerKey(question)}
-                navigation={navigation}
-                request={question}
-                phone={phone}
-                shortcuts={shortcuts}
-                onDecision={(_verb, text, _pointer, details) =>
-                  decide(subject, text, details?.pickedOptionId)
-                }
-                held={held?.outcome}
-                onUndo={
-                  held && held.state !== "settled" && undo
-                    ? () => {
-                        void undo(held);
-                      }
-                    : undefined
-                }
-                chatHint={data.chatHint}
-              />
-            ) : held ? (
-              <p role="status">
-                {held.outcome.message ??
-                  `${held.outcome.verb} ${held.outcome.answer}`}
-              </p>
-            ) : null)}
-        </>
-      )}
-      {!phone && reviewRequest && reviewHref && (
-        <Button
-          variant="ghost"
-          size="page-action"
-          trailingIcon={ChevronRight}
-          render={<a href={reviewHref} />}
-          onClick={(event) => {
-            followRouteLink(event, reviewHref, navigation.onNavigate);
-          }}
-        >
+      {peopleRows.map(({ key, name, count, self }) => (
+        <p key={key} className={css.actor}>
+          <PersonFace name={name} />{" "}
           <span>
-            {t.rich("web.spaceOverview.overview.reviewItem", {
-              person: () => (
-                <Identity
-                  actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
-                  name={reviewRequest.asker}
-                />
-              ),
-              title: reviewRequest.target.title,
-              age: reviewRequest.age,
-              bdi: (chunks) => <bdi>{chunks}</bdi>,
-            })}
+            {self
+              ? t("web.spaceOverview.overview.onYouCount", {
+                  number: count,
+                  count: format.number(count),
+                })
+              : t.rich("web.spaceOverview.overview.onPersonCount", {
+                  number: count,
+                  count: format.number(count),
+                  who: name,
+                  bdi: (chunks) => <bdi>{chunks}</bdi>,
+                })}
           </span>
-        </Button>
-      )}
-      {!phone &&
-        size !== "S" &&
-        visible.map((other) => {
-          const { id, agent, q, who, age, request, href } = other;
-          const row = (
-            <>
-              <span className={css.actor}>
-                <Identity
-                  actor={actorOf(request?.askerId, agent)}
-                  name={agent}
-                />
-                <span>
-                  <bdi>{q}</bdi> ·{" "}
-                  {isReader(other)
-                    ? t("web.spaceOverview.overview.forYou")
-                    : t.rich("web.spaceOverview.overview.forWho", {
-                        who,
-                        bdi: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                </span>
-              </span>
-              <span>
-                <bdi>{age}</bdi>
-              </span>
-            </>
-          );
-          return href ? (
-            <a
-              className={[css.spread, css.waitingRow].join(" ")}
-              key={id}
-              href={href}
-              onClick={(event) => {
-                followRouteLink(event, href, navigation.onNavigate);
-              }}
-            >
-              {row}
-            </a>
-          ) : (
-            <div className={css.spread} key={id}>
-              {row}
-            </div>
-          );
-        })}
-      {size === "L" && <WaitingAges data={data} />}
+        </p>
+      ))}
     </div>
   ) : (
     <p className={css.actor}>
@@ -1143,14 +924,7 @@ export function OverviewWidgetBody({
         </div>
       );
     case "waiting":
-      return (
-        <WaitingOnPeople
-          data={data}
-          phone={phone}
-          size={size}
-          navigation={navigation}
-        />
-      );
+      return <WaitingOnPeople data={data} />;
     case "agents":
       return (
         <AtWorkNow

@@ -4,8 +4,7 @@ The Home screen's states and their Storybook stories. [Catch-up screens](../over
 
 ## Home, a first visit
 
-Elena Ortiz starts on Balanced. The heading says what needs her and the
-setup line offers Change, which opens the templates in Edit layout.
+Elena Ortiz starts on Balanced. The heading says what needs her.
 With no unseen changes, Since you looked leads with the current goals
 of Crew launch, the space she joined last, worst health first.
 Its heading opens the space's Goals list. While the setup card is
@@ -71,15 +70,14 @@ Story: Home, editing the layout.
 
 On a phone, Edit layout opens the same list in a phone sheet with Done at the
 foot. On cards drag and reorder by grip or arrow keys; off cards sit below
-with switches only. Ready-made sets previews changes before applying.
+with switches only, collapsing surplus choices behind a counted disclosure.
+Ready-made sets previews changes before applying. Changes save immediately.
 
 Stories in Storybook
 
 - Editing on a phone
 - Editing · a widget moved on a phone
-- Gallery on a phone
 - Templates on a phone
-- Resize and filter on a phone
 
 ## Home changed on another device
 
@@ -169,11 +167,11 @@ Stories in Storybook
 
 The heading and compact widgets follow the single ordered layout under
 the phone header, which holds the namespace menu and Search. Waiting on
-you leads while a request waits. The question names its asker, presents
-the recommended option first and links the other requests in its foot. A
-goal's row is its title, what happened last and its health.
-
-For an owner, Edit layout sits under the heading.
+you leads while a request waits. The question names its asker, space, and
+blocking state when applicable, presents the recommended option and compact
+choices under More answers, and shows one Inbox link below. Any failed agents
+follow after that link. A goal's row is its title, what happened last and its
+health.
 
 Story: Phone, Home.
 

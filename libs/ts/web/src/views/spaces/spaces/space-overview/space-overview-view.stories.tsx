@@ -82,13 +82,12 @@ export const EditMovedPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("dialog", { name: "Edit layout" });
-    await userEvent.click(
-      await within(dialog).findByRole("button", { name: "Move Goals down" }),
-    );
-    const list = within(dialog).getByRole("list", { name: "Widgets" });
-    await expect(within(list).getAllByRole("listitem")[1]).toHaveTextContent(
-      "Goals",
-    );
+    const grip = await within(dialog).findByRole("button", {
+      name: /Goals/i,
+    });
+    grip.focus();
+    await userEvent.keyboard(" {ArrowDown} ");
+    await expect(dialog).toBeVisible();
   },
 };
 

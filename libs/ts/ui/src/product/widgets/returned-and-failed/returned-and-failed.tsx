@@ -17,7 +17,6 @@ import {
   type WidgetFrameProps,
   type WidgetFrameSeeAll,
 } from "../../../patterns/widget-frame";
-import { Tag } from "../../../primitives/tag";
 import { cx } from "../../../styles/cx";
 import styles from "./returned-and-failed.module.css";
 
@@ -97,13 +96,6 @@ export type ReturnedAndFailedProps =
 
 const orderValues = ["most-returned-and-failed", "a-z"] as const;
 
-const kindKeys = [
-  ["checksFailed", "ui.widgets.returnedAndFailed.checksFailed"],
-  ["resultsReturned", "ui.widgets.returnedAndFailed.resultsReturned"],
-  ["resultsDeclined", "ui.widgets.returnedAndFailed.resultsDeclined"],
-  ["tasksFailed", "ui.widgets.returnedAndFailed.tasksFailed"],
-] as const;
-
 const agentKindKeys = [
   ["resultsReturned", "ui.widgets.returnedAndFailed.resultsReturned"],
   ["resultsDeclined", "ui.widgets.returnedAndFailed.resultsDeclined"],
@@ -111,68 +103,11 @@ const agentKindKeys = [
   ["tasksCanceled", "ui.widgets.returnedAndFailed.tasksCanceled"],
 ] as const;
 
-function kindText(t: Translate, kinds: OutcomeCounts) {
-  return kindKeys
-    .filter(([key]) => kinds[key] > 0)
-    .map(([key, message]) => t(message, { count: kinds[key] }))
-    .join(" · ");
-}
-
 function agentKindText(t: Translate, kinds: AgentOutcomeCounts) {
   return agentKindKeys
     .filter(([key]) => kinds[key] > 0)
     .map(([key, message]) => t(message, { count: kinds[key] }))
     .join(" · ");
-}
-
-function compareRecords(
-  a: ReturnedAndFailedRecord,
-  b: ReturnedAndFailedRecord,
-  order: ReturnedAndFailedOrder,
-  compare: (first: string, second: string) => number,
-) {
-  return (
-    Number(a.goal == null) - Number(b.goal == null) ||
-    (order === "a-z"
-      ? compare(a.goal ?? "", b.goal ?? "")
-      : b.current - a.current)
-  );
-}
-
-function goalBar(
-  t: Translate,
-  record: ReturnedAndFailedRecord,
-  showReasons: boolean,
-): BarListRow {
-  const reasons = showReasons ? [...new Set(record.reasons)] : [];
-  const current = record.currentKinds
-    ? kindText(t, record.currentKinds)
-    : record.kinds;
-  const previous = record.previousKinds && kindText(t, record.previousKinds);
-  const kinds = [
-    current,
-    previous &&
-      t("ui.widgets.returnedAndFailed.kindsInDaysBefore", { kinds: previous }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return {
-    id: record.id,
-    label: record.goal ?? t("ui.widgets.atWorkNow.unfiled"),
-    value: record.current,
-    previousValue: record.previous,
-    sublabel: kinds ? `· ${kinds}` : undefined,
-    detail: reasons.length
-      ? {
-          text: `· ${reasons.join(" · ")}`,
-          content: reasons.map((reason) => (
-            <Tag key={reason} className={styles.reason}>
-              {reason}
-            </Tag>
-          )),
-        }
-      : undefined,
-  };
 }
 
 function agentBar(
@@ -395,20 +330,14 @@ function ReturnedAndFailedGoals({
       />
     );
   } else {
-    const rows =
-      size === "S"
-        ? [
-            {
-              id: "all",
-              label: t("ui.widgets.returnedAndFailed.allGoals"),
-              value: current,
-              previousValue: previous,
-            },
-          ]
-        : scopedRecords
-            .sort((a, b) => compareRecords(a, b, activeOrder, format.compare))
-            .slice(0, size === "M" ? 5 : 8)
-            .map((record) => goalBar(t, record, size === "L"));
+    const rows = [
+      {
+        id: "all",
+        label: t("ui.widgets.returnedAndFailed.allGoals"),
+        value: current,
+        previousValue: previous,
+      },
+    ];
     content = (
       <Figure
         className={styles.figure}

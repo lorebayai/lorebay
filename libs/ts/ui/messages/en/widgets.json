@@ -149,7 +149,6 @@
     "agentsNote": "Each agent beside its own 30 days before, A–Z",
     "orderMostFirst": "Most returned and failed first",
     "orderAZ": "A–Z",
-    "checksFailed": "{count, plural, one {# check failed} other {# checks failed}}",
     "resultsReturned": "{count, plural, one {# returned} other {# returned}}",
     "resultsDeclined": "{count, plural, one {# declined} other {# declined}}",
     "tasksFailed": "{count, plural, one {# task failed} other {# tasks failed}}",
