@@ -99,6 +99,7 @@ pub enum DecisionBound {
     GoalVersion { goal: String, version: i64 },
     Proposal { proposal: String, hash: String },
     ProposalId { proposal: String },
+    Reading { preview: String, version: i64 },
     Task { task: String, version: i64 },
     Version { version: i64 },
 }
@@ -1081,13 +1082,8 @@ async fn project_and_read_changes(
         let Some(item) = items.iter_mut().find(|item| item.id == row.id.to_string()) else {
             continue;
         };
-        if let Some(reader) = reader
-            && let Some(RequestWords::Approval(words)) = &mut item.words
-            && let Some(why) = boxed(|| read_change((handle, state), reader, row, words)).await?
-        {
-            item.already_holds = Some(why);
-            item.decisions
-                .retain(|decision| decision.operation != "approve_request");
+        if let Some(reader) = reader {
+            boxed(|| read_change((handle, state), reader, row, item)).await?;
         }
     }
     Ok(items)

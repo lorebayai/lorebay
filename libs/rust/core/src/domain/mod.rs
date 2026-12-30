@@ -34,9 +34,10 @@ pub use file_text_index::FILE_SEARCH_SURFACE;
 pub(crate) use file_text_index::IndexFileTextsJob;
 mod comment_notification_reads;
 mod control_files;
-pub use change_reading::{ChangeReading, change_holds};
+pub use change_reading::{ChangeReading, ReadingLine, change_holds};
 mod change_reading;
 mod control_members;
+pub use control_members::departing_agent_line;
 mod control_operations;
 pub use control_operations::{
     ControlOperation, ControlOperations, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,

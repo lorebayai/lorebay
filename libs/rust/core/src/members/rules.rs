@@ -1091,7 +1091,7 @@ pub(crate) async fn change_member_role(
             caller,
             &target,
             (account.name, space_name),
-            (AgentMembershipEffect::Keep, None),
+            (AgentMembershipEffect::Keep, None, None),
         )
         .await?;
         return Err(SpaceMemberError::ConfirmViewerPreview(Box::new(preview)));
@@ -1409,7 +1409,7 @@ pub(crate) async fn remove_member(
             caller,
             &target,
             (account.name, space_name),
-            (AgentMembershipEffect::Remove, removing_lead),
+            (AgentMembershipEffect::Remove, removing_lead, None),
         )
         .await?;
         return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
@@ -2383,6 +2383,7 @@ pub(super) struct RemovalPreviewPlan<'a> {
     pub(super) request_target: Option<Uuid>,
     pub(super) goal_default: Option<Uuid>,
     pub(super) goal_targets: &'a BTreeMap<Uuid, Uuid>,
+    pub(super) approval: Option<Uuid>,
 }
 
 pub(crate) async fn removal_preview(
@@ -2390,7 +2391,7 @@ pub(crate) async fn removal_preview(
     caller: &Caller,
     target: &member::Model,
     names: (String, String),
-    (membership, removing_lead): (AgentMembershipEffect, Option<Uuid>),
+    (membership, removing_lead, approval): (AgentMembershipEffect, Option<Uuid>, Option<Uuid>),
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
     let empty_goals = BTreeMap::new();
     removal_preview_with_targets(
@@ -2403,6 +2404,7 @@ pub(crate) async fn removal_preview(
             request_target: removing_lead,
             goal_default: removing_lead,
             goal_targets: &empty_goals,
+            approval,
         },
     )
     .await
@@ -2430,7 +2432,7 @@ pub(super) async fn removal_preview_with_targets(
         write,
         &caller.tenant_id,
         &target.account_id.to_string(),
-        (target.space_id, plan.membership),
+        (target.space_id, plan.membership, plan.approval),
         now,
     )
     .await

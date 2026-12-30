@@ -104,6 +104,7 @@ core-validation-failed-recipient-listed = Ask an active Owner, Admin, or Contrib
 core-validation-failed-recipient-more = Ask an active Owner, Admin, or Contributor in this space. Eligible people: { $people }, and { $count } more.
 core-validation-failed-recipient-namespace = Ask an active person in this workspace.
 core-validation-failed-recipient-required = Name who to ask.
+core-validation-failed-request-approve-preview = Send the preview of the change as you read it.
 core-validation-failed-request-decline-reason = Choose duplicate, not_true, wrong_place or not_needed.
 core-validation-failed-required-part = Provide { $part }.
 core-validation-failed-reversing-proposal = { $request } reverses a change taken back by Not me; approve it or dismiss it.
@@ -199,6 +200,8 @@ request-change-private = Only its members and anyone with reach into every space
 request-archive-prompt = Archive this space
 request-archive-label-effect = What happens
 request-archive-effect = Archiving makes this space read-only and removes it from the space switcher. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.
+request-archive-label-told = Notice
+request-archive-told = Members and the people who run its agents are told.
 request-archive-label-agents = Agents to disconnect
 request-archive-label-tasks = Tasks to cancel
 request-archive-label-planned = Planned tasks to return
@@ -222,6 +225,7 @@ request-leave-requests-withdrawn = { $count ->
    *[other] { $count } requests withdrawn.
 }
 request-leave-preview-changed = What leaving { $space } does changed, so nothing was recorded. Decline this request and ask your agent for a fresh one to review.
+request-change-grew = Nothing was applied. Changed since you read it: { $lines }
 request-relay-not-allowed =
     .title = Relay not allowed
 request-take-back-activates-goal = Makes { $goal } active again with its checks as they were

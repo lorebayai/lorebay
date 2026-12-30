@@ -177,7 +177,7 @@ const descriptor = z.object({
 });
 const operations = {
   answer_request: version,
-  approve_request: version,
+  approve_request: version.extend({ preview: z.string().optional() }),
   decline_request: version,
   accept_task: task,
   return_task: task,

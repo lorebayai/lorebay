@@ -39,12 +39,13 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
         &self,
         tenant: Uuid,
         version: Uuid,
-    ) -> Result<Vec<(i64, i64)>, DbErr> {
+    ) -> Result<Vec<(i64, i64, Uuid)>, DbErr> {
         use crate::entity::space_goal as goal;
         Entity::find()
             .select_only()
             .column(goal::Column::Number)
             .column(check::Column::Number)
+            .column(check::Column::Id)
             .join(JoinType::InnerJoin, Relation::SpaceGoalCheck.def())
             .join(JoinType::InnerJoin, Relation::SpaceGoal.def())
             .filter(Column::TenantId.eq(tenant))

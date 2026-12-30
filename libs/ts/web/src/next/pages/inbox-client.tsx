@@ -152,6 +152,7 @@ type ClientText =
       fieldErrors?: readonly { field: string; detail: string }[];
       fallback: WebMessageKey;
       brand?: boolean;
+      short?: WebMessageKey;
     }
   | {
       kind: "unavailable";
@@ -643,7 +644,10 @@ function replaces(next: InboxIntent, earlier: InboxIntent) {
     !earlier.undo &&
     next.operation === earlier.operation &&
     next.targetId === earlier.targetId &&
-    samePayload(next.bound, earlier.bound)
+    samePayload(
+      { ...next.bound, preview: undefined },
+      { ...earlier.bound, preview: undefined },
+    )
   );
 }
 
@@ -1851,6 +1855,10 @@ export function InboxClient({
             "fieldErrors" in response ? response.fieldErrors : undefined,
           fallback: "web.catchUp.inbox.saveFailed",
           brand: true,
+          short:
+            response.code === "request.preview_changed"
+              ? "web.catchUp.inbox.nothingApplied"
+              : undefined,
         };
         recordError(row, problem);
         setReceipt({ row, message: problem, refused: true });
@@ -3025,10 +3033,16 @@ export function InboxClient({
     focusedRow.state !== "open"
       ? focusedRow.id
       : undefined;
+  const liveErrors = Object.entries(errorRows).filter(
+    ([id, text]) => id !== closed || text.intent !== "decision",
+  );
   const shownErrors = Object.fromEntries(
-    Object.entries(errorRows)
-      .filter(([id, text]) => id !== closed || text.intent !== "decision")
-      .map(([id, text]) => [id, showText(t, text)]),
+    liveErrors.map(([id, text]) => [id, showText(t, text)]),
+  );
+  const shortErrors = Object.fromEntries(
+    liveErrors.flatMap(([id, text]) =>
+      text.kind === "refusal" && text.short ? [[id, t(text.short)]] : [],
+    ),
   );
   const shownReceipt =
     receipt && (receipt.row !== closed || receipt.message.intent !== "decision")
@@ -3345,6 +3359,7 @@ export function InboxClient({
       head={head}
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
+      shortErrors={shortErrors}
       heldNotes={Object.fromEntries(
         Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
       )}

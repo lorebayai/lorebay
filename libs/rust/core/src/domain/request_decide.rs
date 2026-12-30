@@ -97,6 +97,10 @@ pub struct RequestAnswer {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// An approval's `preview`, which only an approval's body carries.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub preview: Option<String>,
     /// The ID of the caller's held pick this call was made against; absent for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
@@ -109,6 +113,9 @@ pub struct RequestAnswer {
 pub struct RequestApproval {
     #[builder(default = None)]
     pub version: Option<i64>,
+    /// The confirmation value of the preview the person read; a change is approved only with one.
+    #[builder(default = None)]
+    pub preview: Option<String>,
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
@@ -281,6 +288,7 @@ pub async fn approve_request(
         RequestAnswer {
             version: input.version,
             quote: input.quote,
+            preview: input.preview,
             ..RequestAnswer::default()
         },
     )
@@ -306,6 +314,7 @@ pub async fn approve_request_in_namespace(
         RequestAnswer {
             version: input.version,
             quote: input.quote,
+            preview: input.preview,
             ..RequestAnswer::default()
         },
     )
@@ -2994,7 +3003,7 @@ async fn resolve_immediate(
 ) -> Result<(), PersonRequestError> {
     let change = if operation == WriteOperation::ApproveRequest {
         ask_policy_about_kind(write, caller, row).await?;
-        control_operations::prepare_change(write, caller, row).await?
+        control_operations::prepare_change(write, caller, row, input.preview.as_deref()).await?
     } else {
         Prepared::Nothing
     };

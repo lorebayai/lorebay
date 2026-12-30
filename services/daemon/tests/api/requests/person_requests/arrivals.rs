@@ -8,11 +8,11 @@ use uuid::Uuid;
 use super::helpers::{approve, body, creation, requests_path, submit, submit_path};
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
-    call_error, confirm_agent_join, create_password_session_for, create_password_session_ok,
-    create_space, create_space_with_slug, join_agent_in_space, list_page, login, named_agent_id,
-    namespace_path, namespace_space_path, read_request_card, request, two_people,
-    two_people_with_personal_spaces,
+    DEVICE_A, REDIRECT_URI, Server, approval, assert_problem, authorize_for,
+    authorize_for_client_with, call, call_error, confirm_agent_join, create_password_session_for,
+    create_password_session_ok, create_space, create_space_with_slug, join_agent_in_space,
+    list_page, login, named_agent_id, namespace_path, namespace_space_path, read_request_card,
+    request, two_people, two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
@@ -563,14 +563,16 @@ async fn ask_to_archive(server: &Server, agent: &Value, space: &str) -> Value {
 
 async fn approve_space_request(server: &Server, space: &str, request: &Value) {
     let path = format!(
-        "{}/requests/{}/approve",
+        "{}/requests/{}",
         namespace_space_path(space),
         request["id"].as_str().unwrap()
     );
     let owner = create_password_session_ok(server, DEVICE_A).await;
+    let read = approval(server, &owner, &path).await;
+    let path = format!("{path}/approve");
     let key = Uuid::now_v7().to_string();
     body(
-        send(server, &owner, (Method::POST, &path, &key), json!({})).await,
+        send(server, &owner, (Method::POST, &path, &key), read).await,
         StatusCode::OK,
     )
     .await;
