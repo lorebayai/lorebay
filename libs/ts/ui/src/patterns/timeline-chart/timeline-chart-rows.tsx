@@ -538,12 +538,12 @@ export function TimelineDates({
                       )}
                     </span>
                   )}
-                  {item.facts && item.facts.length > 0 && (
-                    <span className={styles.datesFact} dir="auto">
-                      {item.facts.join(" · ")}
-                    </span>
-                  )}
                 </div>
+                {item.facts && item.facts.length > 0 && (
+                  <span className={styles.datesFact} dir="auto">
+                    {item.facts.join(" · ")}
+                  </span>
+                )}
                 {item.beside && (
                   <div className={styles.datesBeside}>{item.beside}</div>
                 )}

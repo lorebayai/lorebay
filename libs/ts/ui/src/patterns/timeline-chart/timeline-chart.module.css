@@ -1035,7 +1035,7 @@
 }
 
 .datesFact {
-  flex: 0 1 auto;
+  display: block;
   min-inline-size: 0;
   max-inline-size: 100%;
   overflow: hidden;
@@ -1043,12 +1043,6 @@
   white-space: nowrap;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-}
-
-@media (width < 640px) {
-  .datesFact {
-    display: none;
-  }
 }
 
 .datesWordGroup {
