@@ -630,7 +630,7 @@ export const GiveRoleCappingSpaceRoles: Story = {
   args: { state: "host-role", addressedUsername: "priya" },
   play: async (context) => {
     const details = await openReaderPreview(context);
-    await expect(details.getByText("Quill")).toBeVisible();
+    await expect(details.getByText(/\bQuill\b/u)).toBeVisible();
     await expect(
       details.queryByText("They leave the Weekly digest list."),
     ).toBeNull();

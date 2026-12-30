@@ -904,8 +904,15 @@ function Record({
         return lines.filter((line) => line !== summary);
       })
     : [];
+  const hasRoleEffects =
+    showRolePasses ||
+    Boolean(
+      showRoleReturns && roleReview && roleReview.change.preview.length > 0,
+    );
   const allHostLines = roleReview
-    ? [...new Set([...roleReview.change.hostLines, ...effectLines])]
+    ? hasRoleEffects
+      ? [...new Set(roleReview.change.hostLines)]
+      : [...new Set([...roleReview.change.hostLines, ...effectLines])]
     : [];
   const roleHostLines =
     allHostLines.length > 0 ? (

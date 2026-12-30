@@ -888,45 +888,15 @@ export function SecurityOverlay({
             </>
           }
           consequences={
-            <>
-              <ConsequenceList
-                rows={[
-                  {
-                    id: "current",
-                    label: t("web.account.security.signOut.thisBrowser"),
-                    content: t("web.account.security.signOut.staysSignedIn"),
-                  },
-                  {
-                    id: "cli",
-                    label: t("web.account.security.signOut.cliSignIns"),
-                    content: t("web.account.security.signOut.endEveryDevice"),
-                  },
-                  ...(tokenCount
-                    ? [
-                        {
-                          id: "tokens",
-                          label: t(
-                            "web.account.security.signOut.personalTokens",
-                          ),
-                          content: t(
-                            "web.account.security.signOut.allTokensEnd",
-                            { count: tokenCount },
-                          ),
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-              {dialog.error && (
-                <Notice tone="danger" role="alert">
-                  {dialog.error}
-                </Notice>
-              )}
-            </>
+            dialog.error ? (
+              <Notice tone="danger" role="alert">
+                {dialog.error}
+              </Notice>
+            ) : undefined
           }
           confirmLoading={dialog.busy || undefined}
           confirmLoadingLabel={t("web.account.security.signOut.signingOut")}
-          cancelLabel={t("web.account.security.signOut.keepOthers")}
+          cancelLabel={t("web.account.security.signOut.cancel")}
           confirmLabel={t("web.account.security.signOut.confirm")}
           onConfirm={() => {
             onSubmit({ kind: "sign-out" });

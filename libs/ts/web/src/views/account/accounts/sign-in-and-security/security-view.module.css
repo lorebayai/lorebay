@@ -102,6 +102,7 @@
   font: var(--type-label-md);
   text-align: start;
   cursor: pointer;
+  touch-action: manipulation;
   transition: opacity var(--duration-fast) var(--easing-out);
 }
 

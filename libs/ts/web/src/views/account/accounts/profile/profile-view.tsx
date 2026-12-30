@@ -926,7 +926,7 @@ function ProfileDeleteSignIn(
 
 export function ProfileView(props: ProfileViewProps) {
   const t = useTranslations();
-  const { frame, state, compact } = props;
+  const { state, compact } = props;
   const profile = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();
@@ -969,14 +969,7 @@ export function ProfileView(props: ProfileViewProps) {
           onPhotoLayout={setPhotoLayout}
         />
       );
-    if (state === "loading")
-      return (
-        <ProfileLoading
-          rows={
-            compact ? 4 : isReleased("account_deletion", frame.released) ? 5 : 4
-          }
-        />
-      );
+    if (state === "loading") return <ProfileLoading rows={compact ? 4 : 5} />;
     if ("onBack" in props)
       return (
         <AddressStateView

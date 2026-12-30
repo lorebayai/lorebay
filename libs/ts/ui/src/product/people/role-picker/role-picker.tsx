@@ -518,8 +518,15 @@ export function RoleImpactDialog({
       ? impact.agents[0]
       : undefined;
 
+  const hasAgentStop = showStops && totalAgents > 0;
+  const agentInSentence = hasAgentStop && nowContent === undefined;
+  const self = person.self ? "yes" : "no";
+  const fullName = `\u2068${person.name}\u2069`;
+  const orgName = `\u2068${person.organization}\u2069`;
+  const namedAgent = singleAgent?.name.trim();
+
   const facts: ConfirmDialogRow[] = [];
-  if (showStops && totalAgents > 0) {
+  if (hasAgentStop && !agentInSentence) {
     facts.push(
       singleAgent
         ? [
@@ -606,13 +613,41 @@ export function RoleImpactDialog({
   }
 
   const isSheet = presentation === "sheet";
-  const baseDescription =
-    nowContent ?? (isSheet && showStops ? labels.nowPhone : labels.now);
+  const defaultSentence = agentInSentence
+    ? isSheet
+      ? namedAgent
+        ? t("ui.people.rolePicker.keepReadingWithAgentPhone", {
+            self,
+            name: fullName,
+            agent: `\u2068${namedAgent}\u2069`,
+          })
+        : t("ui.people.rolePicker.keepReadingWithAgentsPhone", {
+            self,
+            name: fullName,
+            count: totalAgents,
+          })
+      : namedAgent
+        ? t("ui.people.rolePicker.keepReadingWithAgent", {
+            self,
+            name: fullName,
+            agent: `\u2068${namedAgent}\u2069`,
+            organization: orgName,
+          })
+        : t("ui.people.rolePicker.keepReadingWithAgents", {
+            self,
+            name: fullName,
+            count: totalAgents,
+            organization: orgName,
+          })
+    : isSheet && showStops
+      ? labels.nowPhone
+      : labels.now;
+  const baseDescription = nowContent ?? defaultSentence;
   const phoneSummaryParts: ReactNode[] = [baseDescription];
   if (isSheet) {
-    const hasAgent = showStops && totalAgents > 0;
+    const repeatAgent = hasAgentStop && !agentInSentence;
     const named = singleAgent?.name.trim();
-    if (hasAgent && passSummary) {
+    if (repeatAgent && passSummary) {
       const agentClause = named
         ? t("ui.people.rolePicker.namedAgentReadsOnlyShort", {
             name: `\u2068${named}\u2069`,
@@ -623,7 +658,7 @@ export function RoleImpactDialog({
       phoneSummaryParts.push(
         `${agentClause}; ${passSummary.charAt(0).toLowerCase()}${passSummary.slice(1)}`,
       );
-    } else if (hasAgent) {
+    } else if (repeatAgent) {
       phoneSummaryParts.push(
         named
           ? t("ui.people.rolePicker.namedAgentReadsOnlyToo", {

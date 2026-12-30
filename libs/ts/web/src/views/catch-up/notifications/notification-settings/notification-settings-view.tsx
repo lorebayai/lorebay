@@ -240,7 +240,7 @@ function Preferences({
   const zoneId = useId();
   const locale = useLocale();
   const showMuted = mutes && mutedItems.length > 0;
-  const showAlwaysSent = email && Boolean(alwaysSentText);
+  const showAlwaysSent = email && (Boolean(alwaysSentText) || compact);
   const showSecondaryCard =
     showMuted || showAlwaysSent || Boolean(activePreferences);
   const frequencyLabel = digest
@@ -608,16 +608,14 @@ function Preferences({
               initiallyOpen={initialDisclosure === "always-sent"}
               summaryRef={alwaysSent}
             >
-              <p>{alwaysSentText}</p>
+              {alwaysSentText && <p>{alwaysSentText}</p>}
               {compact && (
                 <>
                   <p className={styles.foldNote}>
                     {t("web.catchUp.notificationSettings.description")}
                   </p>
                   <p className={styles.foldNote}>
-                    {t(
-                      "web.catchUp.notificationSettings.requestEmailsDescription",
-                    )}
+                    {t("web.catchUp.notificationSettings.requestEmailsNote")}
                   </p>
                 </>
               )}

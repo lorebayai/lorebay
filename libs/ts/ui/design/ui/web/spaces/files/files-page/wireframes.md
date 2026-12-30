@@ -36,9 +36,9 @@ the query visible.
 
 ## Nothing found
 
-No-match states keep the heading and search bar, hide `Display`, show the
-searching seal, and offer a white secondary `Clear search` button (or
-`Clear filters` for filter-only misses).
+Search-query misses keep the heading and search bar, hide `Display`, show the
+searching seal, and offer a white secondary `Clear search` button. Filter-only
+misses keep `Display`, the empty seal, and `Clear filters`.
 
 ## Failed
 
