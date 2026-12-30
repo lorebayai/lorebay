@@ -215,26 +215,21 @@ export function QueueRow({
                   <span data-row-status="">{detailSuffix}</span>
                 </span>
               )}
-              {showSpace && space && (
+              {!detailError && !outcomeCue && showSpace && space && (
                 <span className={css.quietSuffix}>
-                  {(!phone || detailError || outcomeCue || detailSuffix) &&
-                    " · "}
+                  {!phone && " · "}
                   <bdi>{space}</bdi>
                 </span>
               )}
-              {phone && showKind && (
+              {phone && !detailError && !outcomeCue && showKind && (
                 <span className={css.quietSuffix}>
-                  {(detailError || outcomeCue || (showSpace && space)) && " · "}
+                  {showSpace && space && " · "}
                   {t(activityKindKeys[kind])}
                 </span>
               )}
-              {phone && showAge && shownWhen && (
+              {phone && !detailError && !outcomeCue && showAge && shownWhen && (
                 <span className={css.quietSuffix}>
-                  {(detailError ||
-                    outcomeCue ||
-                    (showSpace && space) ||
-                    showKind) &&
-                    " · "}
+                  {((showSpace && space) || showKind) && " · "}
                   <bdi>{shownWhen}</bdi>
                 </span>
               )}

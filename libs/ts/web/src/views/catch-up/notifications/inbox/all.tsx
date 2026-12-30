@@ -290,8 +290,9 @@ function requestCompactStatus(
 ): ReactNode {
   if (takenBack) return t("web.catchUp.inbox.takenBack");
   if (item.waiting) return t("web.catchUp.inbox.waitingOnYou");
+  if (item.outcomeVerb) return verbLabel(t, item.outcomeVerb);
   if (item.outcomeState) return verbLabel(t, item.outcomeState.verb);
-  if (item.receipt) return verbLabel(t, item.outcomeVerb ?? item.receipt.verb);
+  if (item.receipt) return verbLabel(t, item.receipt.verb);
   return item.state || undefined;
 }
 

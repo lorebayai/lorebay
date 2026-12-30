@@ -279,10 +279,18 @@
 
 .indexAttribution[data-error] {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3xs);
   color: var(--color-danger);
   white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.indexAttribution[data-error] .detailText {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
   overflow-wrap: anywhere;
 }
 

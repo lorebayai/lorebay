@@ -52,7 +52,6 @@ export type Activity = {
   /** The second line of a two-line row: who did what. */
   note: string;
   title?: string;
-  taskRequest?: { title: string; words: string; asker: string };
   taskActivity?: string;
   /** One fact about the object, shown in the pane. */
   fact?: string;

@@ -226,12 +226,12 @@ export const AllTaskRequestsPhone: Story = {
         .queryAllByText(text, { exact: false })
         .some((el) => el.checkVisibility());
     for (const item of taskRequests) {
-      const detail = item.taskRequest;
       const question = item.request?.question;
-      if (!detail || !question)
-        throw new Error("Expected a source task and request question");
+      if (!question) throw new Error("Expected a request question");
       const expectedLine =
-        detail.words === question ? detail.title : detail.words;
+        item.request?.kind === "Review" && !item.request.target.objectKey
+          ? "2 Knowledge changes"
+          : taskQuestionAskers.title;
       const button = canvasElement.querySelector<HTMLButtonElement>(
         `[data-all-row="${item.id}"]`,
       );
