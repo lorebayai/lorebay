@@ -707,6 +707,7 @@ Usage: `lorebay goal drop [OPTIONS] --reason <REASON> <GOAL>`
 | `--space <SPACE>` | No | Space containing the goal |
 | `--reason <REASON>` | Yes | Why this goal is being dropped |
 | `--yes` | No | Confirm dropping without a prompt |
+| `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 
 ### `lorebay goal gate`
 
@@ -780,6 +781,7 @@ Usage: `lorebay goal not-yet [OPTIONS] --reason <REASON> <GOAL>`
 | `--space <SPACE>` | No | Space containing the goal |
 | `--reason <REASON>` | Yes | What is still missing |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+| `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 
 ### `lorebay goal offer`
 
@@ -1039,7 +1041,7 @@ Conflict: `--content` cannot be combined with `--content-file`.
 
 ### `lorebay knowledge erase`
 
-Erase an entry or a decided proposal's text for good, as the space's Owner
+Erase an entry, one version, or a decided proposal's text for good, as the space's Owner
 
 Usage: `lorebay knowledge erase [OPTIONS] [ENTRY]`
 
@@ -1049,6 +1051,7 @@ Requirements: requires exactly one of `<ENTRY>` or `--proposal`.
 | --- | --- | --- |
 | `[ENTRY]` | No | Entry path, key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the entry |
+| `--version <VERSION>` | No | Version to erase |
 | `--proposal <PROPOSAL>` | No | Decided proposal ID or request reference |
 | `--name <NAME>` | No | Entry's exact name |
 | `--yes` | No | Erase without prompting |
@@ -1583,6 +1586,7 @@ Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 | `--space <SPACE>` | No | Space containing the request |
 | `--reason <REASON>` | Yes | What is still missing |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+| `--revision <REVISION>` | No | Goal revision (top-level revision in goal show --json, not terms version) |
 
 ### `lorebay request revise`
 
