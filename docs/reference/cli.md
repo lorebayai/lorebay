@@ -1041,7 +1041,7 @@ Conflict: `--content` cannot be combined with `--content-file`.
 
 ### `lorebay knowledge erase`
 
-Erase an entry or a decided proposal's text for good, as the space's Owner
+Erase an entry, one version, or a decided proposal's text for good, as the space's Owner
 
 Usage: `lorebay knowledge erase [OPTIONS] [ENTRY]`
 
@@ -1051,6 +1051,7 @@ Requirements: requires exactly one of `<ENTRY>` or `--proposal`.
 | --- | --- | --- |
 | `[ENTRY]` | No | Entry path, key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the entry |
+| `--version <VERSION>` | No | Version to erase |
 | `--proposal <PROPOSAL>` | No | Decided proposal ID or request reference |
 | `--name <NAME>` | No | Entry's exact name |
 | `--yes` | No | Erase without prompting |
