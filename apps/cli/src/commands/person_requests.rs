@@ -321,7 +321,7 @@ async fn accept_asked(
 async fn decline(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    input: Value,
+    mut input: Value,
 ) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
     let store = &named.store;
@@ -347,6 +347,14 @@ async fn decline(
             json!({"request":current["id"],"reason":reason}),
         )
         .await;
+    }
+    if let (RequestPlace::Space(space), Some(duplicate_of)) =
+        (&place, input["duplicate_of"].as_str().map(str::to_owned))
+    {
+        let resolved =
+            records::same_space_item(space, &duplicate_of, RecordKind::Entry, "--duplicate-of")
+                .await?;
+        input["duplicate_of"] = json!(resolved);
     }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]

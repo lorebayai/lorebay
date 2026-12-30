@@ -3148,10 +3148,7 @@ export function InboxClient({
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
       initiallyOpen={Boolean(addressed && selection)}
-      initiallyResolved={
-        query.resolvedFilter === "relayed" ||
-        (waitingRows.length === 0 && resolved.length > 0)
-      }
+      initiallyResolved={query.resolvedFilter === "relayed"}
       older={older}
       onTabChange={(tab) => {
         changeFilters({
@@ -3174,6 +3171,14 @@ export function InboxClient({
       onOrderChange={(order) => {
         changeFilters({ ...query, order });
       }}
+      onReset={() => {
+        changeFilters({
+          tab: query.tab,
+          resolvedFilter: query.resolvedFilter,
+          order: "default",
+        });
+      }}
+      viewerId={scope.viewer}
       onSelect={(next) => {
         const source = rows.find((item) => itemId(item) === next.id);
         if (!source) return;

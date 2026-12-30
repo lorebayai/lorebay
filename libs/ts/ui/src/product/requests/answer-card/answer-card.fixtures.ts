@@ -59,7 +59,7 @@ if (!goalCheckKey || !goalCheckTitle.length) {
 const questionOptions = question.original.options.map((label, index) => ({
   id: String(index + 1),
   label,
-  ...(label === "Write my own answer" ? { own: true as const } : {}),
+  ...(label === "Write another answer" ? { own: true as const } : {}),
 }));
 
 const questionFrame: Frame = {
@@ -232,11 +232,11 @@ export const frames = {
         "Pay $1,240,000.00 in full",
         "Hold Überweisung an Müller GmbH",
         "請求書の確認",
-        "Write my own answer",
+        "Write another answer",
       ].map((label, index) => ({
         id: String(index + 1),
         label,
-        ...(label === "Write my own answer" ? { own: true as const } : {}),
+        ...(label === "Write another answer" ? { own: true as const } : {}),
       })),
     },
   },
