@@ -119,6 +119,56 @@ async fn personal_token_names_obey_the_configured_limit() -> Result<()> {
 }
 
 #[tokio::test]
+async fn reusing_expired_token_name_records_removal_before_replacement() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, secret) = setup_personal_token(db, "release-bot").await?;
+        let path = "/namespaces/org-a/tokens";
+        let listed = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(&secret),
+            StatusCode::OK,
+        )
+        .await?;
+        let expired_id = Uuid::parse_str(listed["items"][0]["id"].as_str().context("token ID")?)?;
+        harness
+            .clock
+            .set(harness.clock.now() + Duration::from_secs(31 * 86_400));
+        let browser = create_browser_session(&auth, "alice").await?;
+        harness.take_records();
+
+        let created = auth_json(
+            &auth,
+            (Method::POST, path),
+            json!({"name": "release-bot"}),
+            Some(token(&browser)?),
+            StatusCode::CREATED,
+        )
+        .await?;
+
+        let commits = harness.take_records();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].len(), 2);
+        let removed = &commits[0][0];
+        assert_eq!(removed.operation, WriteOperation::DeleteExpiredSignIns);
+        let row = removed.refs[0].record.as_ref().context("removed token")?;
+        assert_eq!(row.kind, "token");
+        assert_eq!(row.id, expired_id);
+        let replacement = &commits[0][1];
+        assert_eq!(replacement.operation, WriteOperation::CreateToken);
+        assert_eq!(replacement.scope, removed.scope);
+        assert_eq!(
+            replacement.refs[0].record.as_ref().context("new token")?.id,
+            Uuid::parse_str(created["id"].as_str().context("new token ID")?)?
+        );
+        assert_ne!(created["id"], listed["items"][0]["id"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn revoke_personal_token_commits_without_host_adapter() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, secret) = setup_personal_token(db, "release-bot").await?;

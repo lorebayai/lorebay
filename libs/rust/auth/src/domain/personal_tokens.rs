@@ -418,21 +418,21 @@ async fn create_new(
     let repo = PersonalTokenRepository::builder()
         .connection(write.transaction())
         .build();
-    repo.remove_expired_name(owner, &input.name, now).await?;
+    let removed = repo.remove_expired_name(owner, &input.name, now).await?;
     if repo.by_name(owner, &input.name).await?.is_some() {
         return Err(PersonalTokenError::NameTaken);
     }
     let secret = Secret::from(format!("lbt_{}.{}", owner.1, new_refresh_token()?.expose()));
-    let row = repo
-        .insert(token_model(
+    let model = token_model(caller, owner, input, (now, days, space), &secret)?;
+    let row = repo.insert(model).await.map_err(token_insert_error)?;
+    if let Some(removed) = removed {
+        record(
+            write,
             caller,
-            owner,
-            input,
-            (now, days, space),
-            &secret,
-        )?)
-        .await
-        .map_err(token_insert_error)?;
+            WriteOperation::DeleteExpiredSignIns,
+            &removed,
+        );
+    }
     Ok(CreatedToken {
         row,
         secret: Some(secret),

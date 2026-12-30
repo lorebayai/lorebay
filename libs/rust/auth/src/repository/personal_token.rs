@@ -100,15 +100,15 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
         owner: (Uuid, Uuid),
         name: &str,
         now: DateTimeWithTimeZone,
-    ) -> Result<(), DbErr> {
-        Entity::delete_many()
+    ) -> Result<Option<Model>, DbErr> {
+        let mut removed = Entity::delete_many()
             .filter(Column::AccountId.eq(owner.0))
             .filter(Column::TenantId.eq(owner.1))
             .filter(Column::Name.eq(name))
             .filter(Column::ExpiresAt.lte(now))
-            .exec(self.connection)
+            .exec_with_returning(self.connection)
             .await?;
-        Ok(())
+        Ok(removed.pop())
     }
 
     pub async fn touch(&self, id: Uuid, now: DateTimeWithTimeZone) -> Result<(), DbErr> {
