@@ -34,6 +34,7 @@ impl GoalExportBatch {
             "zone": row.zone,
             "due_day": row.due_day,
             "outcome": row.outcome,
+            "result": row.result,
             "ended_at": row.ended_at,
             "finish_state": row.finish_state,
             "finished_by_person_id": row.finished_by_person_id,
@@ -65,6 +66,7 @@ impl GoalExportBatch {
             );
             writeln!(md, "  - {window}")?;
             self.write_period_end(md, row)?;
+            self.write_period_result(md, row)?;
             self.write_period_health(md, row)?;
         }
         Ok(())
@@ -96,6 +98,18 @@ impl GoalExportBatch {
                     "export-goal-period-reason",
                     text = reason.replace('\n', "\n    ")
                 )
+            )?;
+        }
+        Ok(())
+    }
+
+    fn write_period_result(&self, md: &mut String, row: &period::Model) -> Result<()> {
+        if let Some(result) = &row.result {
+            let label = msg!("export-goal-period-result-label", result = result);
+            writeln!(
+                md,
+                "  - {}",
+                msg!("export-goal-period-result", result = label)
             )?;
         }
         Ok(())

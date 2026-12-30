@@ -32,6 +32,9 @@ impl GoalExportBatch {
             "agent_name": self.agent(row.agent_id),
             "sponsor_person_id": row.sponsor_person_id,
             "amount": row.amount,
+            "period_number": row.period_number,
+            "period_amount": row.period_amount,
+            "unsplit_amount": row.unsplit_amount,
             "unit": row.unit,
             "basis": row.basis,
             "as_of": row.as_of,
@@ -70,6 +73,7 @@ impl GoalExportBatch {
                     at = row.created_at.to_rfc3339()
                 )
             )?;
+            write_spend_period(md, row)?;
             if let Some(round_id) = row.round_id {
                 let text = rounds
                     .iter()
@@ -93,4 +97,37 @@ impl GoalExportBatch {
         }
         Ok(())
     }
+}
+
+fn write_spend_period(md: &mut String, row: &spend::Model) -> Result<()> {
+    if let Some(period) = row.period_number {
+        writeln!(
+            md,
+            "  - {}",
+            msg!("export-goal-spend-period", number = period.to_string())
+        )?;
+    }
+    if let Some(amount) = row.period_amount {
+        writeln!(
+            md,
+            "  - {}",
+            msg!(
+                "export-goal-spend-period-amount",
+                amount = amount.to_string(),
+                unit = &row.unit,
+            )
+        )?;
+    }
+    if let Some(amount) = row.unsplit_amount {
+        writeln!(
+            md,
+            "  - {}",
+            msg!(
+                "export-goal-spend-unsplit-amount",
+                amount = amount.to_string(),
+                unit = &row.unit,
+            )
+        )?;
+    }
+    Ok(())
 }

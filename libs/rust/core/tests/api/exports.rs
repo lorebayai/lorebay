@@ -10,24 +10,25 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
-    CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, Export,
-    ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk, Goal, GoalDrop,
-    GoalHealthValue, GoalUpdateVerification, GoalVerdict, KnowledgeProposal, KnowledgeTarget,
-    KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewFinding,
-    NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
-    NewRoundFinding, NewRoundFound, NewRoundUsed, NewTask, OrgRole, PersonDetails, PersonRequest,
+    CallerResolver, ConfirmGoalOutcome, CreatedTask, DecisionInput, DeclineReason,
+    DeclineTaskInput, Export, ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState,
+    FreshAsk, Goal, GoalDrop, GoalHealthValue, GoalNotYetAnswer, GoalUpdateVerification,
+    GoalVerdict, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    LinkAddress, LinkText, NewAgentFileLink, NewFinding, NewGoalBudget, NewGoalUpdate,
+    NewKnowledgeEntry, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding,
+    NewRoundFound, NewRoundUsed, NewTask, OrgRole, PersonDetails, PersonRequest,
     PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestTarget,
     PursuitTarget, RequestAnswer, RequestRead, RequestWords, SpaceRole, SpendInput,
     TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason,
     TaskResultDraft, TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome,
     VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update,
     add_person, add_round, add_space_member, add_spend_report, answer_request,
-    approve_person_request, ask_question, change_lapsed_claims, claim_task, create_export_in,
-    create_knowledge_entry, create_task, decline_task, decode_task_id, delete_knowledge_entry,
-    drop_goal, export_location_owners, export_purge_functions, finish_task, get_export,
-    link_agent_file, plan_task, pursue_goal, read_export_content, read_plan_revision, read_task,
-    reject_person_request, release_goal, remove_person, revise_plan, savable_exports_in, set_goal,
-    submit_person_requests, withdraw_person_request,
+    approve_person_request, ask_question, change_goal_health, change_lapsed_claims, claim_task,
+    create_export_in, create_knowledge_entry, create_task, decline_task, decode_task_id,
+    delete_knowledge_entry, drop_goal, export_location_owners, export_purge_functions, finish_task,
+    get_export, link_agent_file, not_yet_goal, plan_task, pursue_goal, read_export_content,
+    read_plan_revision, read_task, reject_person_request, release_goal, remove_person, revise_plan,
+    savable_exports_in, set_goal, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -65,6 +66,7 @@ use super::helpers::{
 };
 use super::isolation::other_tenant;
 use super::person_requests::backdate;
+use crate::task_claims::StepClock;
 
 struct FreshResolver;
 
@@ -115,8 +117,9 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
         .await
         .unwrap();
     let task = record_goal_evidence(&state, &owner, &store.fixture.agent, &active).await;
-    let released = create_released_goal(store, &state, &owner, &store.fixture.agent).await;
+    let released = create_released_goal(&state, &owner, &store.fixture.agent).await;
     let old = create_dropped_goal(&state, &owner, &store.fixture.agent).await;
+    let standing = create_standing_goal(store, &owner, &store.fixture.agent).await;
     let export = build_export(store, &state, &owner, scope).await;
     let content = read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
         .await
@@ -124,11 +127,12 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
     let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
     let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
     let items = manifest["spaces"][0]["goals"].as_array().unwrap();
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 4);
     for (goal, expected_state, work) in [
         (&active, "active", Some(&task)),
         (&released, "active", None),
         (&old, "dropped", None),
+        (&standing, "active", None),
     ] {
         let item = items
             .iter()
@@ -138,12 +142,7 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
     }
 }
 
-async fn create_released_goal(
-    store: &StoreFixture,
-    state: &LibraryState,
-    owner: &Caller,
-    agent: &Caller,
-) -> Goal {
+async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
     let mut input = goal_input();
     input.title = "Released launch plan".into();
     let released = state
@@ -154,37 +153,32 @@ async fn create_released_goal(
         path_space: Some(SPACE),
         goal_id: &released.key,
     };
-    let owner_id = Uuid::parse_str(&owner.person_id).unwrap();
-    store
-        .fixture
-        .database
-        .execute(
-            &Query::update()
-                .table(Alias::new("space_goal"))
-                .values([
-                    (
-                        Alias::new("confirmation_state"),
-                        SimpleExpr::from("not_yet"),
-                    ),
-                    (
-                        Alias::new("not_yet_reason"),
-                        SimpleExpr::from("Waiting on final sign-off"),
-                    ),
-                    (
-                        Alias::new("not_yet_at"),
-                        SimpleExpr::from(Utc::now().fixed_offset()),
-                    ),
-                    (Alias::new("not_yet_by"), SimpleExpr::from(owner_id)),
-                ])
-                .and_where(Expr::col(Alias::new("id")).eq(released.id))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
     state
         .run_write(async |write| pursue_goal(write, agent, target).await)
         .await
         .unwrap();
+    let passing = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/runs/released".into()),
+        wording_version: Some(released.terms.checks[0].wording_version),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |write| add_finding(write, agent, target, "C-1", passing).await)
+        .await
+        .unwrap();
+    let answer = GoalNotYetAnswer {
+        from_step_up_page: false,
+        request: None,
+        revision: None,
+        reason: "Waiting on final sign-off".into(),
+        quote: None,
+    };
+    let decided = state
+        .run_write(async |write| not_yet_goal(write, owner, target, answer).await)
+        .await
+        .unwrap();
+    assert!(matches!(decided, ConfirmGoalOutcome::Done(_)));
     state
         .run_write(async |write| {
             release_goal(write, agent, target, "Handing off to another agent").await
@@ -192,6 +186,104 @@ async fn create_released_goal(
         .await
         .unwrap();
     released
+}
+
+async fn create_standing_goal(store: &StoreFixture, owner: &Caller, agent: &Caller) -> Goal {
+    let clock = Arc::new(StepClock::at(SystemTime::from(
+        DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap(),
+    )));
+    let state = fresh_state(
+        store,
+        Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        },
+    );
+    let mut input = goal_input();
+    input.title = "Standing launch plan".into();
+    input.due.clear();
+    input.period = Some("day".into());
+    input.budget = Some(NewGoalBudget {
+        amount: 100.0,
+        unit: "usd".into(),
+        words: None,
+    });
+    let goal = state
+        .run_write(async |write| set_goal(write, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &goal.key,
+    };
+    state
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await
+        .unwrap();
+    let passing = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/runs/standing".into()),
+        wording_version: Some(goal.terms.checks[0].wording_version),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |write| add_finding(write, owner, target, "C-1", passing).await)
+        .await
+        .unwrap();
+    let update = NewGoalUpdate {
+        headline: Some("Steady progress".into()),
+        health: Some(GoalHealthValue::OnTrack),
+        ..NewGoalUpdate::default()
+    };
+    state
+        .run_write(async |write| add_goal_update(write, agent, target, update).await)
+        .await
+        .unwrap();
+    record_standing_spend(&state, agent, target, &clock).await;
+    goal
+}
+
+async fn record_standing_spend(
+    state: &LibraryState,
+    agent: &Caller,
+    target: PursuitTarget<'_>,
+    clock: &StepClock,
+) {
+    let split = SpendInput::builder()
+        .amount(Some(20.0))
+        .unit(Some("usd".into()))
+        .basis(Some("estimated".into()))
+        .as_of(Some("2026-12-01T12:00:00Z".into()))
+        .period(Some(1))
+        .period_amount(Some(20.0))
+        .build();
+    state
+        .run_write(async |write| add_spend_report(write, agent, target, split).await)
+        .await
+        .unwrap();
+    clock.advance(36 * 3600 + 1);
+    let mut after = None;
+    loop {
+        after = state
+            .run_write(async |write| change_goal_health(write, after).await)
+            .await
+            .unwrap();
+        if after.is_none() {
+            break;
+        }
+    }
+    let unsplit = SpendInput::builder()
+        .amount(Some(35.0))
+        .unit(Some("usd".into()))
+        .basis(Some("estimated".into()))
+        .as_of(Some("2026-12-03T00:00:01Z".into()))
+        .period(Some(2))
+        .unsplit(Some(35.0))
+        .build();
+    state
+        .run_write(async |write| add_spend_report(write, agent, target, unsplit).await)
+        .await
+        .unwrap();
 }
 
 async fn create_dropped_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
@@ -243,20 +335,18 @@ fn assert_goal_files(
         .read_to_string(&mut markdown)
         .unwrap();
     assert!(markdown.contains(&goal.title));
-    assert!(markdown.contains("The team can use the release\n\nDeadline: 2099-12-31"));
+    if goal.standing.is_none() {
+        assert!(markdown.contains("The team can use the release\n\nDeadline: 2099-12-31"));
+    }
     assert!(markdown.contains("The release is usable"));
     assert!(markdown.contains("Owner: alice"));
     assert_eq!(data["people"][0]["name"], "alice");
     if let Some(task) = work {
         assert_active_goal_details(&data, &markdown, task);
+    } else if goal.standing.is_some() {
+        assert_standing_goal_details(&data, &markdown);
     } else if expected_state == "active" {
         assert_goal_pursuits(&data, &markdown, PursuitExpect::Released);
-        assert_eq!(data["goal"]["confirmation_state"], "not_yet");
-        assert_eq!(data["goal"]["not_yet_reason"], "Waiting on final sign-off");
-        assert!(data["goal"]["not_yet_at"].is_string());
-        assert_eq!(data["goal"]["not_yet_by"], data["people"][0]["id"]);
-        assert!(markdown.contains("Not yet by alice at "));
-        assert!(markdown.contains("Reason: Waiting on final sign-off"));
         assert_eq!(data["rounds"], json!([]));
         assert_eq!(data["updates"], json!([]));
     } else {
@@ -270,6 +360,23 @@ fn assert_goal_files(
         assert!(!markdown.contains("## Spending reports"));
     }
     assert_eq!(data["verifiers"], json!([]));
+}
+
+fn assert_standing_goal_details(data: &Value, markdown: &str) {
+    assert_eq!(data["periods"][0]["result"], "held");
+    assert!(markdown.contains("Result: Held"));
+    let reports = data["spend_reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0]["period_number"], 1);
+    assert_eq!(reports[0]["period_amount"], 20.0);
+    assert_eq!(reports[0]["unsplit_amount"], Value::Null);
+    assert_eq!(reports[1]["period_number"], 2);
+    assert_eq!(reports[1]["period_amount"], Value::Null);
+    assert_eq!(reports[1]["unsplit_amount"], 35.0);
+    assert!(markdown.contains("Period 1"));
+    assert!(markdown.contains("Period amount: 20 usd"));
+    assert!(markdown.contains("Period 2"));
+    assert!(markdown.contains("Unsplit amount: 35 usd"));
 }
 
 fn assert_active_goal_details(data: &Value, markdown: &str, task: &CreatedTask) {

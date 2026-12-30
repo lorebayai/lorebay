@@ -556,6 +556,14 @@ export-goal-period-outcome =
        *[other] { $outcome }
     }
 export-goal-period-reason = Reason: { $text }
+export-goal-period-result = Result: { $result }
+export-goal-period-result-label =
+    { $result ->
+        [held] Held
+        [failed] Failed
+        [update_missing] Update missing
+       *[other] { $result }
+    }
 export-goal-period-window = Starts { $starts } · Due { $due } · Missing after { $missing } ({ $zone })
 export-goal-periods = ## Reporting periods
 export-goal-plan = Plan rev { $number }
@@ -599,8 +607,11 @@ export-goal-spend-basis =
     }
 export-goal-spend-checkpoint = Checkpoint: { $id }
 export-goal-spend-entry = { $amount } { $unit } ({ $basis }) · as of { $as_of } · { $author }
+export-goal-spend-period = Period { $number }
+export-goal-spend-period-amount = Period amount: { $amount } { $unit }
 export-goal-spend-recorded = Recorded: { $at }
 export-goal-spend-round-id = Round { $id }
+export-goal-spend-unsplit-amount = Unsplit amount: { $amount } { $unit }
 export-goal-target = { $name } must be { $direction } { $target } { $unit } (baseline { $baseline } { $unit })
 export-goal-terms-author = Set by { $person } at { $at }
 export-goal-update-done = The agent reported done.
