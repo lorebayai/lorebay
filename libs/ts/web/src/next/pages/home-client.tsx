@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
@@ -45,6 +45,8 @@ import {
   saveHomeAction,
   type HomeWriteResult,
 } from "../actions/home";
+import { answerRequestAction } from "../actions/request";
+import { newIdempotencyKey } from "../../shell/action-result";
 import { ConnectAi } from "./connect-ai-client";
 import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
@@ -235,6 +237,21 @@ export function HomeClient({
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
+  const [receipts, setReceipts] = useState<
+    Record<string, { id?: string; text: string; onUndo?: () => Promise<boolean> }>
+  >({});
+  // Remembers removed cards while the list stays open so re-enabling omits id (avoids 404).
+  const removedRef = useRef<
+    Map<string, { widget: HomeWidgetAnswer; index: number }>
+  >(new Map());
+  const inFlightSave = useRef(false);
+  const pendingSave = useRef<{
+    widgets: readonly HomeWidgetAnswer[];
+    pins?: readonly string[];
+    template?: string;
+  } | null>(null);
+  const latestRevision = useRef(layout.revision);
+  latestRevision.current = Math.max(latestRevision.current, saved.revision);
   const holdMove = useContext(HoldMove);
   const editingLayout = editing !== undefined;
   useEffect(
@@ -386,6 +403,7 @@ export function HomeClient({
     base: HomeLayoutAnswer,
     widgets: readonly HomeWidgetAnswer[],
     template?: string,
+    pins?: readonly string[],
   ): Promise<HomeWriteResult> {
     return saveHomeAction({
       namespace: namespace.id,
@@ -398,8 +416,38 @@ export function HomeClient({
         from_space,
         filters,
       })),
-      pins: base.pins.map(({ id }) => id),
+      pins: pins ? [...pins] : base.pins.map(({ id }) => id),
     });
+  }
+
+  async function flushSaveQueue(base: HomeLayoutAnswer) {
+    if (inFlightSave.current) return;
+    inFlightSave.current = true;
+    let current = base;
+    try {
+      while (pendingSave.current) {
+        const next = pendingSave.current;
+        pendingSave.current = null;
+        const result = await save(current, next.widgets, next.template, next.pins);
+        const answer = "home" in result ? result.home.layout : null;
+        if (result.ok && answer) {
+          current = answer;
+          latestRevision.current = answer.revision;
+          keep(answer);
+          setEditing((old) =>
+            old ? { ...old, base: answer, draft: answer.widgets, layoutChanged: false } : old,
+          );
+          continue;
+        }
+        if (!result.ok && result.code === "changed" && answer) {
+          adopt(answer);
+          setEditing((old) => old && { ...old, layoutChanged: true });
+        }
+        break;
+      }
+    } finally {
+      inFlightSave.current = false;
+    }
   }
 
   const edit: HomeEdit | undefined = editing && {
@@ -411,7 +459,15 @@ export function HomeClient({
     itemCount: editing.draft.length,
     layoutChanged: editing.layoutChanged,
     onItemsChange: (items) => {
-      setEditing((old) => old && { ...old, draft: merge(old.draft, items) });
+      if (!editing) return false;
+      const next = merge(editing.draft, items);
+      const nextIds = new Set(next.map(({ id }) => id));
+      editing.draft.forEach((widget, index) => {
+        if (!nextIds.has(widget.id)) removedRef.current.set(widget.kind, { widget, index });
+      });
+      setEditing((old) => old && { ...old, draft: next });
+      pendingSave.current = { widgets: next, template: editing.template };
+      void flushSaveQueue(editing.base);
       return true;
     },
     onSave: async (next) => {
@@ -419,9 +475,11 @@ export function HomeClient({
         editing.base,
         merge(editing.draft, next.items),
         editing.template,
+        next.pinIds,
       );
       const current = "home" in result ? result.home.layout : null;
       if (result.ok && current) {
+        removedRef.current.clear();
         keep(current);
         setEditing(undefined);
         retry();
@@ -439,6 +497,7 @@ export function HomeClient({
       throw new Error(saveFailed);
     },
     onCancel: () => {
+      removedRef.current.clear();
       setEditing(undefined);
     },
     onReset: () => {
@@ -452,13 +511,31 @@ export function HomeClient({
       if (!code || !widgetKind(kind)) return false;
       setEditing((old) => {
         if (!old) return old;
-        const widget = added(
-          code,
-          "s",
-          old.draft.length,
-          spaceId && takesSpaces(kind) ? { spaces: [spaceId] } : {},
-        );
-        return { ...old, draft: [...old.draft, widget] };
+        const remembered = removedRef.current.get(code);
+        removedRef.current.delete(code);
+        const widget = remembered
+          ? {
+              ...added(
+                code,
+                remembered.widget.size,
+                old.draft.length,
+                remembered.widget.filters,
+              ),
+              from_space: remembered.widget.from_space,
+            }
+          : added(
+              code,
+              "m",
+              old.draft.length,
+              spaceId && takesSpaces(kind) ? { spaces: [spaceId] } : {},
+            );
+        const draft = [...old.draft];
+        if (remembered)
+          draft.splice(Math.min(remembered.index, draft.length), 0, widget);
+        else draft.push(widget);
+        pendingSave.current = { widgets: draft, template: old.template };
+        void flushSaveQueue(old.base);
+        return { ...old, draft };
       });
       return true;
     },
@@ -631,7 +708,12 @@ export function HomeClient({
         });
       }}
       onLayoutChange={async (next) => {
-        const result = await save(saved, merge(saved.widgets, next.items));
+        const result = await save(
+          saved,
+          merge(saved.widgets, next.items),
+          undefined,
+          next.pinIds,
+        );
         const current = "home" in result ? result.home.layout : null;
         if (!current) throw new Error(saveFailed);
         keep(current);
@@ -652,6 +734,46 @@ export function HomeClient({
       spaces={frame.spaces}
       queue={{
         requests: reads.queue,
+        receipts,
+        onAnswer: async (request, label, held, optionId) => {
+          const version = request.submittedVersion ?? 0;
+          const result = await answerRequestAction({
+            namespace: namespace.id,
+            space: request.target.spaceId,
+            request: request.targetRequestId ?? request.id,
+            version,
+            ...(optionId ? { option: optionId } : { text: label }),
+            idempotencyKey: newIdempotencyKey(),
+          });
+          if (!result.ok) return false;
+          const undoVersion =
+            result.value && typeof result.value === "object" && "version" in result.value
+              ? Number(result.value.version)
+              : version + 1;
+          setReceipts((current) => ({
+            ...current,
+            [request.id]: {
+              id: request.id,
+              text: label,
+              onUndo: held
+                ? async () => {
+                    const undone = await answerRequestAction({
+                      namespace: namespace.id,
+                      space: request.target.spaceId,
+                      request: request.targetRequestId ?? request.id,
+                      version: undoVersion,
+                      undo: true,
+                      idempotencyKey: newIdempotencyKey(),
+                    });
+                    if (undone.ok) retry();
+                    return undone.ok;
+                  }
+                : undefined,
+            },
+          }));
+          retry();
+          return true;
+        },
         openReview: (request) => {
           const href = requestHref(request);
           if (href) open(href);

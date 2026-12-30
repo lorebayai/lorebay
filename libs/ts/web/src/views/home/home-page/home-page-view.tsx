@@ -3,6 +3,13 @@
 import { useFormats } from "@lorebay/ui/format";
 import { OverlayPresence } from "../../../shell/overlay-presence";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
+import {
+  CardGrid,
+  CardGridItem,
+  LayoutList,
+  templateChanges,
+  type LayoutListEntry,
+} from "@lorebay/ui/widget-grid";
 
 import type { ComponentType } from "react";
 
@@ -52,7 +59,7 @@ import { Tile } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { WidgetGallerySuggestion } from "@lorebay/ui/widget-gallery";
-import { ArrowUpRight, ChevronRight, SlidersHorizontal, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, LayoutGrid, X } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -65,7 +72,6 @@ import {
 } from "react";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
-import { widgetLanes } from "./layout";
 import {
   homeSentence,
   type HomeSentence,
@@ -81,14 +87,7 @@ import {
   type WidgetKind,
   takesSpaces,
 } from "./catalog";
-import {
-  EditablePins,
-  EditableWidgets,
-  EditBar,
-  EditPanels,
-  PhoneEditLayout,
-  type LayoutItem,
-} from "./edit";
+import { EditablePins, type LayoutItem } from "./edit";
 import css from "./home-page-view.module.css";
 import { KnowledgeFocus, type HomeKnowledgeReview } from "./knowledge-focus";
 import {
@@ -309,23 +308,6 @@ function withConnectCard(
   return [...rest.slice(0, at), card, ...rest.slice(at)];
 }
 
-/** The card keeps to one column: moving to the other would close its open steps. */
-function withCardLane(...args: Parameters<typeof widgetLanes>) {
-  const [items, ...rest] = args;
-  const lanes = widgetLanes(
-    items.filter(({ id }) => id !== connectSlot),
-    ...rest,
-  );
-  const [left = [], right = []] = lanes.columns;
-  return {
-    ...lanes,
-    columns: [
-      items.filter((item) => item.id === connectSlot || left.includes(item)),
-      right,
-    ],
-  };
-}
-
 function frontWaiting(items: readonly LayoutItem[]) {
   if (items[0]?.kind === "waiting") return items;
   const first =
@@ -412,42 +394,24 @@ function arrangement(
   phone: boolean,
   items: readonly LayoutItem[],
   render: (item: LayoutItem) => ReactNode,
-  template: string,
-  quiet: boolean,
-  viewer = false,
+  _template: string,
+  _quiet: boolean,
+  _viewer = false,
 ) {
-  function slot(item: LayoutItem) {
-    const order = items.indexOf(item) + 1;
-    return (
-      <div
-        key={item.id}
-        className={css.slot}
-        data-layout-kind={item.kind}
-        data-layout-size={item.size}
-        style={{ "--reading-order": order } as CSSProperties}
-      >
-        {render(item)}
-      </div>
-    );
-  }
-  if (phone) return <div className={css.stack}>{items.map(slot)}</div>;
-  const { columns, tracks } = withCardLane(items, template, quiet, viewer);
-  // The first column stays mounted as items come and go, so what is open there stays open.
-  const paired = columns.every((column) => column.length > 0);
   return (
-    <div
-      className={css.columns}
-      style={{ gridTemplateColumns: paired ? tracks : "minmax(0, 1fr)" }}
-    >
-      {columns.map(
-        (column, index) =>
-          column.length > 0 && (
-            <div key={index} data-column-lane={index}>
-              {column.map(slot)}
-            </div>
-          ),
-      )}
-    </div>
+    <CardGrid count={items.length} phone={phone}>
+      {items.map((item, index) => (
+        <CardGridItem key={item.id}>
+          <div
+            className={css.slot}
+            data-layout-kind={item.kind}
+            style={{ "--reading-order": index + 1 } as CSSProperties}
+          >
+            {render(item)}
+          </div>
+        </CardGridItem>
+      ))}
+    </CardGrid>
   );
 }
 
@@ -505,7 +469,7 @@ function EditLayoutButton({
     <Button
       className={css.editLayout}
       variant="ghost"
-      leadingIcon={SlidersHorizontal}
+      leadingIcon={LayoutGrid}
       data-home-edit-start=""
       onClick={() => {
         onStartEdit(null);
@@ -572,16 +536,22 @@ function renderHomeSentence(
   value: HomeSentence,
   onNavigate?: (href: string) => void,
 ) {
-  const greeting = (
-    <span className={css.sentenceGreeting}>
-      {value.greeting.kind === "noSpace"
-        ? t("web.home.sentence.noSpace")
-        : t.rich("web.home.sentence.greeting", {
-            name: value.greeting.name,
-            person: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-    </span>
-  );
+  const greeting =
+    value.greeting.kind === "none" ? null : (
+      <span className={css.sentenceGreeting}>
+        {value.greeting.kind === "noSpace"
+          ? t("web.home.sentence.noSpace")
+          : value.greeting.kind === "waitingEmpty"
+            ? t.rich("web.home.sentence.waitingEmpty", {
+                name: value.greeting.name,
+                person: (chunks) => <bdi>{chunks}</bdi>,
+              })
+            : t.rich("web.home.sentence.greeting", {
+                name: value.greeting.name,
+                person: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+      </span>
+    );
   const clauseContent = (clause: SentenceClause) => {
     const body = renderClauseBody(t, clause);
     const href = onNavigate ? clause.href : undefined;
@@ -618,6 +588,7 @@ function renderHomeSentence(
         first: (chunks) => <span className={css.sentenceClause}>{chunks}</span>,
         firstBody: () => clauseContent(first),
       });
+  if (!greeting) return clauses;
   return t.rich("web.home.sentence.withClauses", {
     g: () => greeting,
     c: () => clauses,
@@ -1210,6 +1181,7 @@ function HomePageContent({
     name: firstName,
     loading,
     noSpace,
+    firstVisit,
     attention:
       attention === "changes"
         ? {
@@ -1429,11 +1401,21 @@ function HomePageContent({
   }
   const statusReceipt =
     queue.latestReceipt && acceptedReceipt(queue.latestReceipt);
-  const items = activeEdit
+  const baseItems = activeEdit
     ? editing.layout.items
     : waitingFirst && canAnswer
-      ? frontWaiting(layout.items)
+      ? layout.items.some(({ kind }) => kind === "waiting")
+        ? frontWaiting(layout.items)
+        : [{ id: "waiting-forced", kind: "waiting", size: "M" as const }, ...layout.items]
       : layout.items;
+  const items =
+    !activeEdit &&
+    !waitingFirst &&
+    widgetAllowed("done") &&
+    !baseItems.some(({ kind }) => kind === "done") &&
+    !secondaryHidden(widgets, undefined, layout.id === "follow", resultReview)
+      ? [...baseItems, { id: "done-fallback", kind: "done", size: "M" as const }]
+      : baseItems;
   const storageSpaces = canSeeStorage
     ? (navigation.spaces ?? []).filter(({ lead }) => lead)
     : [];
@@ -1488,7 +1470,6 @@ function HomePageContent({
           ) &&
           !(
             item.kind === "waiting" &&
-            firstVisit &&
             !hadWaiting &&
             (waitingState === "ready" || waitingState === "loading")
           ),
@@ -2357,44 +2338,31 @@ function HomePageContent({
 
             {inboxBanner}
 
-            {(notices?.setup ||
-              (notices?.template &&
-                isReleased("template_suggestions", navigation.released))) && (
-              <div className={css.introNote}>
-                <span>{t("web.home.view.setupComplete")}</span>
-                {ready && canEdit && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      if (
-                        notices.template &&
-                        isReleased("template_suggestions", navigation.released)
-                      )
+            {notices?.template &&
+              isReleased("template_suggestions", navigation.released) && (
+                <div className={css.introNote}>
+                  <span>{t("web.home.view.setupComplete")}</span>
+                  {ready && canEdit && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
                         changeTemplate("decide");
-                      else onStartEdit?.("templates");
-                    }}
-                  >
-                    {notices.template &&
-                    isReleased("template_suggestions", navigation.released) ? (
-                      <>
-                        <span className={css.withArrow}>
-                          {t("web.home.view.switchToDecide")}{" "}
-                          <Icon icon={ChevronRight} />
-                        </span>
-                      </>
-                    ) : (
-                      t("web.home.view.change")
-                    )}
-                  </Button>
-                )}
-                <IconButton
-                  className={css.touchIcon}
-                  icon={X}
-                  label={t("web.home.view.dismissSetup")}
-                  onClick={() => onDismissNotice?.("setup")}
-                />
-              </div>
-            )}
+                      }}
+                    >
+                      <span className={css.withArrow}>
+                        {t("web.home.view.switchToDecide")}{" "}
+                        <Icon icon={ChevronRight} />
+                      </span>
+                    </Button>
+                  )}
+                  <IconButton
+                    className={css.touchIcon}
+                    icon={X}
+                    label={t("web.home.view.dismissSetup")}
+                    onClick={() => onDismissNotice?.("setup")}
+                  />
+                </div>
+              )}
 
             {notices?.widget &&
               ready &&
@@ -2505,57 +2473,52 @@ function HomePageContent({
                   viewer,
                 )}
               </div>
-            ) : activeEdit ? (
+            ) : (
               <>
-                <EditBar
-                  layoutChanged={editing.layoutChanged}
-                  error={actionError}
-                  onSave={saveEdit}
-                  onCancel={cancelEdit}
-                  onReset={resetEdit}
-                  onTemplates={openTemplates}
-                  onGallery={openGallery}
-                />
-                <EditableWidgets
-                  items={editing.layout.items}
-                  setItems={changeDraft}
-                  spaces={spaces}
-                  leftItems={leftItems}
-                  title={(kind) =>
-                    spaceWidgets?.[kind]?.title ??
-                    (widgetKind(kind) ? widgetCatalog[kind].title : kind)
-                  }
-                  render={renderWidget}
-                  projectColumns={(ordered) =>
-                    widgetLanes(
-                      ordered,
-                      editing.layout.trackTemplate ?? editing.layout.id,
-                      !waitingFirst,
-                      viewer,
-                    ).columns
-                  }
-                  arrange={(render, value) =>
-                    arrangement(
-                      false,
-                      value,
-                      render,
-                      editing.layout.trackTemplate ?? editing.layout.id,
-                      !waitingFirst,
-                      viewer,
-                    )
-                  }
-                />
-                {editing.onPinOrderChange &&
-                  isReleased("pins", navigation.released) && (
-                    <EditablePins
-                      pins={pinsInOrder(
-                        pinRecords,
-                        editing.layout.pinIds ?? pinIds,
-                      )}
-                      onReorder={changePinOrder}
-                    />
-                  )}
-              </>
+                {!activeEdit &&
+                  phone &&
+                  open.length > 1 &&
+                  inboxHref && (
+                <p className={css.phoneMore}>
+                  <Link
+                    href={inboxHref}
+                    onClick={(event) => {
+                      followRouteLink(event, inboxHref, navigation.onNavigate);
+                    }}
+                  >
+                    {t("web.home.sentence.phoneMoreInInbox", {
+                      count: open.length - 1,
+                    })}
+                  </Link>
+                </p>
+              )}
+            {!activeEdit &&
+              !loading &&
+              agents.some((agent) => agent.state === "Failed") &&
+              (phone || !renderItems.some(({ kind }) => kind === "agents")) && (
+                <div className={css.failedAgents}>
+                  <AgentList
+                    agents={agents.filter((agent) => agent.state === "Failed")}
+                    spaces={spaces}
+                    requests={widgetRequests}
+                    onOpen={onOpen}
+                    onAsk={openRequest}
+                    phone={phone}
+                    shownRequest={first?.id}
+                  />
+                </div>
+              )}
+            {activeEdit ? (
+              arrangement(
+                phone,
+                editing.layout.items.filter(
+                  (item) => !widgetKind(item.kind) || widgetAllowed(item.kind, item),
+                ),
+                (item) => renderWidget(item),
+                editing.layout.trackTemplate ?? editing.layout.id,
+                !waitingFirst,
+                viewer,
+              )
             ) : (
               arrangement(
                 phone,
@@ -2570,73 +2533,172 @@ function HomePageContent({
                 viewer,
               )
             )}
-            {phoneEdit && (
-              <PhoneEditLayout
-                editing={editing}
-                title={(kind) =>
-                  spaceWidgets?.[kind]?.title ??
-                  (widgetKind(kind) ? widgetCatalog[kind].title : kind)
-                }
-                spaces={spaces}
-                leftItems={leftItems}
-                pinned={pinsInOrder(
-                  pinRecords,
-                  editing.layout.pinIds ?? pinIds,
-                )}
-                pinsReleased={isReleased("pins", navigation.released)}
-                error={actionError}
-                onItemsChange={changeDraft}
-                onPinOrderChange={changePinOrder}
-                onSave={saveEdit}
-                onCancel={cancelEdit}
-                onReset={resetEdit}
-                onTemplates={openTemplates}
-                onGallery={openGallery}
-              />
-            )}
-            {editing && (
-              <EditPanels
-                panel={editing.panel}
-                onClose={() => {
-                  editing.onPanelChange(null);
-                }}
-                templates={templates(t).map((entry) => ({
-                  ...entry,
-                  items: entry.items.filter(
-                    ({ kind }) => !widgetKind(kind) || widgetAllowed(kind),
-                  ),
-                }))}
-                template={editing.layout.id}
-                onTemplate={(id) => {
-                  onTemplateChange?.(id, actionScope());
-                }}
-                gallery={galleryOptions}
-                itemCount={editing.itemCount ?? editing.layout.items.length}
-                onAdd={editing.onAdd}
-                spaces={spaces}
-                homeUpkeep={homeUpkeep}
-                phone={phoneEdit}
-                preview={(kind, spaceId) => {
-                  if (!widgetKind(kind)) return null;
-                  const scopedId =
-                    kind === "storage"
-                      ? (spaceId ?? storageSpaces[0]?.id)
-                      : kind === "cant-open"
-                        ? (spaceId ?? spaces[0]?.id)
-                        : spaceId;
-                  return renderWidget(
+            {editing && (() => {
+              const draftItems = editing.layout.items;
+              const currentTitles = (kind: string) =>
+                spaceWidgets?.[kind]?.title ??
+                (widgetKind(kind) ? widgetCatalog[kind].title : kind);
+              const kindCounts = new Map<string, number>();
+              for (const item of draftItems)
+                kindCounts.set(item.kind, (kindCounts.get(item.kind) ?? 0) + 1);
+              const onEntries: LayoutListEntry[] = draftItems
+                .filter(
+                  (item) => !widgetKind(item.kind) || widgetAllowed(item.kind, item),
+                )
+                .map((item) => {
+                  const baseTitle = currentTitles(item.kind);
+                  const scopeIds =
+                    item.scope ?? (item.space ? [item.space] : []);
+                  const duplicate = (kindCounts.get(item.kind) ?? 0) > 1;
+                  const label =
+                    duplicate && scopeIds.length === 1
+                      ? `${baseTitle} (${spaceName(scopeIds[0])})`
+                      : baseTitle;
+                  const canScope =
+                    widgetKind(item.kind) &&
+                    !leftItems?.has(item.id) &&
+                    !item.subjectSpaceId &&
+                    takesSpaces(item.kind) &&
+                    spaces.length > 0;
+                  return {
+                    id: item.id,
+                    kind: item.kind,
+                    label,
+                    on: true,
+                    lockedOn: item.kind === "waiting" && hadWaiting,
+                    spaces: canScope
+                      ? spaces.map(({ id, name }) => ({ id, name }))
+                      : undefined,
+                    selectedSpaceIds: scopeIds,
+                    onScopeChange: canScope
+                      ? (id, nextSpaces) => {
+                          changeDraft(
+                            draftItems.map((other) =>
+                              other.id === id
+                                ? {
+                                    ...other,
+                                    scope: nextSpaces.length
+                                      ? [...nextSpaces]
+                                      : undefined,
+                                    space: nextSpaces[0],
+                                  }
+                                : other,
+                            ),
+                          );
+                        }
+                      : undefined,
+                  };
+                });
+              const onKinds = new Set(draftItems.map(({ kind }) => kind));
+              const offEntries: LayoutListEntry[] = galleryOptions
+                .filter(({ kind }) => !onKinds.has(kind))
+                .map(({ kind, title }) => ({
+                  id: `off:${kind}`,
+                  kind,
+                  label: title,
+                  on: false,
+                }));
+              const setItems = templates(t).map((entry) => {
+                const allowed = entry.items.filter(
+                  ({ kind }) => !widgetKind(kind) || widgetAllowed(kind),
+                );
+                return {
+                  id: entry.id,
+                  name: entry.name,
+                  description: entry.description,
+                  active: entry.id === editing.layout.id,
+                  changes: templateChanges(
+                    draftItems.map((item) => ({
+                      key: item.id,
+                      id: item.kind,
+                      size: item.size,
+                      scope: item.scope,
+                    })),
                     {
-                      ...widget(kind, "S"),
-                      space: scopedId,
-                      subjectSpaceId:
-                        kind === "storage" || kind === "cant-open"
-                          ? scopedId
-                          : undefined,
+                      id: entry.id,
+                      name: entry.name,
+                      items: allowed.map((item) => ({
+                        id: item.kind,
+                        size: item.size,
+                        scope: item.scope,
+                      })),
                     },
-                    true,
-                  );
-                }}
-              />
+                  ),
+                };
+              });
+              const atLimit =
+                (editing.itemCount ?? draftItems.length) >= homeWidgetLimit;
+              return (
+                <LayoutList
+                  open
+                  phone={phoneEdit}
+                  disabled={offline}
+                  mode="manual"
+                  entries={[...onEntries, ...offEntries]}
+                  error={
+                    (editing.layoutChanged || actionError) && (
+                      <Notice tone="danger" role="alert">
+                        {editing.layoutChanged
+                          ? t("web.home.edit.layoutChanged")
+                          : actionError}
+                      </Notice>
+                    )
+                  }
+                  limitReached={
+                    atLimit
+                      ? t("web.home.edit.limitNotice", {
+                          limit: homeWidgetLimit,
+                        })
+                      : undefined
+                  }
+                  onOpenChange={(next) => {
+                    if (!next) cancelEdit();
+                  }}
+                  onToggle={(id, on) => {
+                    if (on) {
+                      const kind = id.replace(/^off:/u, "");
+                      editing.onAdd(kind);
+                    } else {
+                      changeDraft(draftItems.filter((item) => item.id !== id));
+                    }
+                  }}
+                  onReorder={(onIds) => {
+                    const byId = new Map(draftItems.map((item) => [item.id, item]));
+                    const next = onIds.flatMap((id) => {
+                      const found = byId.get(id);
+                      return found ? [found] : [];
+                    });
+                    const untouched = draftItems.filter(
+                      (item) => !onIds.includes(item.id),
+                    );
+                    changeDraft([...next, ...untouched]);
+                  }}
+                  beforeSets={
+                    <>
+                      {editing.onPinOrderChange &&
+                        isReleased("pins", navigation.released) && (
+                          <EditablePins
+                            pins={pinsInOrder(
+                              pinRecords,
+                              editing.layout.pinIds ?? pinIds,
+                            )}
+                            onReorder={changePinOrder}
+                          />
+                        )}
+                      {homeUpkeep}
+                    </>
+                  }
+                  sets={setItems}
+                  onApplySet={(id) => {
+                    onTemplateChange?.(id, actionScope());
+                  }}
+                  onReset={resetEdit}
+                  onCancel={cancelEdit}
+                  onSave={saveEdit}
+                />
+              );
+            })()}
+              </>
             )}
             {phone &&
               waitingAboveView &&
