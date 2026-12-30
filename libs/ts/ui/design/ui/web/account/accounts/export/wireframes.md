@@ -4,9 +4,10 @@ The Export screen's states and their Storybook stories. [Accounts screens](../ov
 
 ## Export · ready to start
 
-Shows the Export row with a short description of what the ZIP contains and an
-`Export…` button that opens the confirmation dialog. Starting asks for a fresh
-sign-in when needed, and the held start continues once after returning.
+Shows the Export row in a single centered 640 px settings card without a tray
+header bar, with a short description of what the ZIP contains and an `Export…`
+button that opens the confirmation dialog. Starting asks for a fresh sign-in
+when needed, and the held start continues once after returning.
 
 Stories in Storybook
 

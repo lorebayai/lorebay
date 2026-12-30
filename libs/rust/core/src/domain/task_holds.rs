@@ -13,7 +13,7 @@ use super::live::can_read_live_task;
 use super::people::people_names;
 use super::request_decide::{end_offer_rows, pending_offers};
 use super::space_state::{SpaceEntry, open_space};
-use super::task_access::{TaskAction, check_task, check_task_party, claim_state_error};
+use super::task_access::{TaskAction, check_task_party, claim_state_error};
 use super::task_leases::{
     current_claim, current_flags, flag_event, reconcile_wait, renew, renew_lease_only,
     require_live_claim, settle_task_voids,
@@ -74,7 +74,13 @@ pub async fn take_over_task(
             return finish_take_over(write, caller, task, (agent, now)).await;
         }
     }
-    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    let (task, _) = super::task_access::check_task_with_goal(
+        write.access(),
+        caller,
+        target.check(TaskAction::Claim),
+        &[],
+    )
+    .await?;
     claim_locked(write, caller, agent, task).await
 }
 
@@ -222,6 +228,7 @@ async fn claim_locked(
         flag_event(write, &caller.tenant_id, &task, &before, now).await?;
     }
     if unchanged {
+        super::goals::refresh_task_goals(write, from_ref(&task)).await?;
         let result = full_task(
             (write.state(), caller, ToolMarks::Fill),
             write.handle(),
@@ -302,7 +309,13 @@ async fn begin_claim(
         .begin_operation(caller, WriteOperation::ClaimTask, target.into())
         .await??;
     let agent = require_stored_id(caller.agent()?)?;
-    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    let (task, _) = super::task_access::check_task_with_goal(
+        write.access(),
+        caller,
+        target.check(TaskAction::Claim),
+        &[],
+    )
+    .await?;
     Ok((agent, task))
 }
 
@@ -332,6 +345,7 @@ async fn save_hold(
         record.key = Some(format_key(KeyKind::Task, task.number));
     }
     let task = update_task(write, task).await?;
+    super::goals::refresh_task_goals(write, from_ref(&task)).await?;
     let mut metadata = BTreeMap::from([
         ("before".into(), json!(before)),
         ("after".into(), json!(task.state)),

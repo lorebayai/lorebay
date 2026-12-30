@@ -22,6 +22,22 @@ const proposalsOf = ({ review, reviewError }: Request) =>
 
 type Held = { id: string; revised_at?: string; change: { hash: string } };
 
+// A held copy still shows what was decided since it was read.
+function withDecided(drawn: Request, latest: Request): Request {
+  const review = drawn.review;
+  if (review?.kind !== "knowledge") return drawn;
+  const proposals = review.proposals.map(
+    (read) =>
+      proposalsOf(latest).find(
+        (next) =>
+          next.id === read.id &&
+          next.state !== "open" &&
+          next.change.hash === read.change.hash,
+      ) ?? read,
+  );
+  return { ...drawn, review: { ...review, proposals } };
+}
+
 /** Keeps a revised Knowledge change as it was read until its reader asks for the new one. */
 export function useHeldRequest(latest: Request) {
   const newer = ({ id, change }: Held) =>
@@ -31,12 +47,14 @@ export function useHeldRequest(latest: Request) {
         next.state === "open" &&
         next.change.hash !== change.hash,
     );
-  const { shown, show } = useHeld(
+  const { shown, held, show } = useHeld(
     latest,
-    (drawn) => drawn.id === latest.id && proposalsOf(drawn).some(newer),
+    (drawn) =>
+      (drawn.recordId ?? drawn.id) === (latest.recordId ?? latest.id) &&
+      proposalsOf(drawn).some(newer),
   );
   return {
-    request: shown,
+    request: held ? withDecided(shown, latest) : shown,
     revised: (proposal: Held) => {
       const next = newer(proposal);
       // Core rewrites a pending change when its entry changes, and leaves `revised_at`.

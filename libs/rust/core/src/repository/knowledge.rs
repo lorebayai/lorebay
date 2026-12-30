@@ -1,13 +1,15 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::pin::pin;
 
+use futures_util::TryStreamExt;
 use sea_orm::sea_query::{
-    Alias, BinOper, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
+    Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
     OnConflict, Order, Query, SelectStatement, SimpleExpr,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
-    TryIntoModel,
+    StreamTrait, TryIntoModel,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -36,9 +38,27 @@ pub(crate) struct KnowledgeListRow {
     pub display_name: Option<String>,
     pub derived_display_name: Option<String>,
     pub summary: String,
-    /// The text in force, read for a keyword's matches alone.
-    pub content: Option<String>,
     pub position: String,
+}
+
+#[derive(Clone, Debug, FromQueryResult)]
+pub(crate) struct KnowledgeSearchText {
+    pub id: Uuid,
+    pub name_folded: String,
+    pub text_folded: Option<String>,
+    pub summary: Option<String>,
+}
+
+#[derive(Clone, Debug, FromQueryResult)]
+pub(crate) struct KnowledgeSearchRow {
+    pub id: Uuid,
+    pub number: i64,
+    pub link_token: String,
+    pub path: String,
+    pub display_name: Option<String>,
+    pub derived_display_name: Option<String>,
+    pub summary: String,
+    pub content: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -47,7 +67,6 @@ pub(crate) struct KnowledgeListRequest<'a> {
     pub tenant: &'a str,
     pub space: &'a str,
     pub prefix: Option<&'a str>,
-    pub keyword: Option<&'a str>,
     pub after: Option<&'a str>,
     pub limit: u64,
 }
@@ -104,6 +123,34 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .filter(Column::Id.is_in(ids.iter().copied()))
             .all(self.connection)
             .await
+    }
+
+    pub async fn live_in_spaces_by_ids(
+        &self,
+        tenant_id: Uuid,
+        space_ids: &[Uuid],
+        ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let unique_spaces = super::unique_uuids(space_ids);
+        let unique_ids = super::unique_uuids(ids);
+        if unique_spaces.is_empty() || unique_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::new();
+        for space_chunk in unique_spaces.chunks(super::RESULT_BATCH) {
+            for id_chunk in unique_ids.chunks(super::RESULT_BATCH) {
+                rows.extend(
+                    Entity::find()
+                        .filter(Column::TenantId.eq(tenant_id))
+                        .filter(Column::SpaceId.is_in(space_chunk.iter().copied()))
+                        .filter(Column::Id.is_in(id_chunk.iter().copied()))
+                        .filter(Column::DeletedAt.is_null())
+                        .all(self.connection)
+                        .await?,
+                );
+            }
+        }
+        Ok(rows)
     }
 
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
@@ -599,19 +646,14 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         let backend = self.connection.get_database_backend();
         let mut query = latest_rows(request.space);
         query.and_where(Expr::col((Entity, Column::TenantId)).eq(stored_id(request.tenant)));
-        let position = if let Some(keyword) = request.keyword {
-            search_page(&mut query, backend, &request, keyword)
-        } else {
-            query.join_subquery(
-                JoinType::InnerJoin,
-                grouped_page(backend, &request),
-                KnowledgePage::Table,
-                Expr::col((Entity, Column::Number))
-                    .eq(Expr::col((KnowledgePage::Table, KnowledgePage::Number))),
-            );
-            query.expr_as(Expr::value(None::<String>), KnowledgePage::Content);
-            Expr::col((KnowledgePage::Table, KnowledgePage::Position))
-        };
+        query.join_subquery(
+            JoinType::InnerJoin,
+            grouped_page(backend, &request),
+            KnowledgePage::Table,
+            Expr::col((Entity, Column::Number))
+                .eq(Expr::col((KnowledgePage::Table, KnowledgePage::Number))),
+        );
+        let position = Expr::col((KnowledgePage::Table, KnowledgePage::Position));
         query
             .column((VersionEntity, VersionColumn::Summary))
             .expr_as(position.clone(), KnowledgePage::Position)
@@ -622,6 +664,68 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await?
             .iter()
             .map(|row| KnowledgeListRow::from_query_result(row, ""))
+            .collect()
+    }
+
+    /// Streams live entries' folded search fields and current summary for keyword scoring.
+    pub async fn visit_search_texts(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        prefix: Option<&str>,
+        mut visit: impl FnMut(KnowledgeSearchText),
+    ) -> Result<(), DbErr>
+    where
+        C: StreamTrait + Send,
+    {
+        let backend = ConnectionTrait::get_database_backend(self.connection);
+        let mut query = Query::select();
+        query
+            .columns([
+                (Entity, Column::Id),
+                (Entity, Column::NameFolded),
+                (Entity, Column::TextFolded),
+            ])
+            .column((VersionEntity, VersionColumn::Summary))
+            .from(Entity)
+            .join(JoinType::InnerJoin, VersionEntity, latest_version_join())
+            .and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
+            .and_where(Expr::col((Entity, Column::SpaceId)).eq(space))
+            .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
+            .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
+            .and_where(Expr::col((Entity, Column::PathKey)).is_not_null());
+        if let Some(prefix) = prefix {
+            let path = collated(backend, Expr::col((Entity, Column::PathKey)));
+            query
+                .and_where(path.clone().gte(format!("{prefix}/")))
+                .and_where(path.lt(format!("{prefix}0")));
+        }
+        let mut rows = pin!(self.connection.stream(&query).await?);
+        while let Some(row) = rows.try_next().await? {
+            visit(KnowledgeSearchText::from_query_result(&row, "")?);
+        }
+        Ok(())
+    }
+
+    pub async fn search_rows_by_ids(
+        &self,
+        tenant: &str,
+        space: &str,
+        ids: &[Uuid],
+    ) -> Result<Vec<KnowledgeSearchRow>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = latest_rows(space);
+        query
+            .and_where(Expr::col((Entity, Column::TenantId)).eq(stored_id(tenant)))
+            .and_where(Expr::col((Entity, Column::Id)).is_in(ids.iter().copied()))
+            .column((VersionEntity, VersionColumn::Summary))
+            .column((VersionEntity, VersionColumn::Content));
+        self.connection
+            .query_all(&query)
+            .await?
+            .iter()
+            .map(|row| KnowledgeSearchRow::from_query_result(row, ""))
             .collect()
     }
 
@@ -783,10 +887,21 @@ fn folder_match(backend: DbBackend, folder: &str) -> Condition {
 
 #[derive(DeriveIden)]
 enum KnowledgePage {
-    Content,
     Number,
     Position,
     Table,
+}
+
+fn latest_version_join() -> Condition {
+    Condition::all()
+        .add(
+            Expr::col((Entity, Column::Id))
+                .eq(Expr::col((VersionEntity, VersionColumn::KnowledgeId))),
+        )
+        .add(
+            Expr::col((Entity, Column::LatestVersion))
+                .eq(Expr::col((VersionEntity, VersionColumn::Version))),
+        )
 }
 
 fn latest_rows(space: &str) -> SelectStatement {
@@ -803,19 +918,7 @@ fn latest_rows(space: &str) -> SelectStatement {
             .map(|column| (Entity, column)),
         )
         .from(Entity)
-        .join(
-            JoinType::InnerJoin,
-            VersionEntity,
-            Condition::all()
-                .add(
-                    Expr::col((Entity, Column::Id))
-                        .eq(Expr::col((VersionEntity, VersionColumn::KnowledgeId))),
-                )
-                .add(
-                    Expr::col((Entity, Column::LatestVersion))
-                        .eq(Expr::col((VersionEntity, VersionColumn::Version))),
-                ),
-        )
+        .join(JoinType::InnerJoin, VersionEntity, latest_version_join())
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space)))
         .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
@@ -881,75 +984,6 @@ fn level_position(backend: DbBackend, prefix: Option<&str>) -> Expr {
         Expr::value(leading).add(slash.clone()),
     ]);
     Expr::case(slash.gt(0), directory).finally(path).into()
-}
-
-/// Keeps the entries holding every word of `keyword` and returns their ranked position.
-fn search_page(
-    query: &mut SelectStatement,
-    backend: DbBackend,
-    request: &KnowledgeListRequest<'_>,
-    keyword: &str,
-) -> Expr {
-    let mut words = folded_words(keyword);
-    words.sort_unstable();
-    words.dedup();
-    let position = ranked_position(backend, &words);
-    filter_page(
-        query,
-        backend,
-        &KnowledgeListRequest {
-            after: None,
-            ..request.clone()
-        },
-    );
-    query
-        .cond_where(words_match(backend, &words))
-        .column((VersionEntity, VersionColumn::Content));
-    if let Some(after) = request.after {
-        query.and_where(collated(backend, position.clone()).gt(after));
-    }
-    position
-}
-
-fn words_match(backend: DbBackend, words: &[String]) -> Condition {
-    if words.is_empty() {
-        return Condition::all().add(Expr::val(false));
-    }
-    words.iter().fold(Condition::all(), |condition, word| {
-        let columns = [
-            (Entity, Column::NameFolded).into_column_ref(),
-            (Entity, Column::TextFolded).into_column_ref(),
-        ];
-        condition.add(folded_condition(backend, word, columns))
-    })
-}
-
-/// A word in the path, title or first summary line puts an entry above one matching in its body.
-fn ranked_position(backend: DbBackend, words: &[String]) -> Expr {
-    let text = Expr::col((Entity, Column::TextFolded));
-    let function = string_position(backend);
-    let ended = text
-        .clone()
-        .binary(BinOper::Custom("||"), Expr::value("\n"));
-    let line_end: Expr = Func::cust(Alias::new(function))
-        .args([ended, Expr::value("\n")])
-        .into();
-    let first_line: Expr = Func::cust(Alias::new("substr"))
-        .args([text, Expr::value(1), line_end.sub(1)])
-        .into();
-    let near = words
-        .iter()
-        .fold(Condition::any().add(Expr::val(false)), |condition, word| {
-            let line = collated(backend, first_line.clone()).like(contains_pattern(word));
-            let name = folded_condition(
-                backend,
-                word,
-                [(Entity, Column::NameFolded).into_column_ref()],
-            );
-            condition.add(name).add(line)
-        });
-    let rank: Expr = Expr::case(near, "0").finally("1").into();
-    rank.binary(BinOper::Custom("||"), Expr::col((Entity, Column::PathKey)))
 }
 
 fn string_position(backend: DbBackend) -> &'static str {

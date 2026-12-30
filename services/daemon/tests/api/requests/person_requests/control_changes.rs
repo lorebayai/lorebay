@@ -304,5 +304,90 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
         assert_eq!(replay["request"]["id"], id);
         assert_eq!(replay["request"]["status"], "resolved");
     }
+    assert_mcp_erase_approval(&server, &owner, &agent, &browser).await;
+    server.stop().await;
+}
+
+async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value, browser: &Value) {
+    let entry = knowledge::seed(server, owner, "Discounts-mcp").await;
+    let key = Uuid::now_v7().to_string();
+    let ask_args = json!({
+        "operation": "erase_knowledge",
+        "arguments": { "entry": entry["id"], "name": entry["name"] },
+        "idempotency_key": key,
+    });
+    let asked = call(server, agent, "ask_approval", ask_args.clone()).await;
+    assert_eq!(asked["outcome"], "waiting", "{asked}");
+    let target = &asked["request"]["target"];
+    assert_eq!(target["kind"], "entry", "{asked}");
+    assert_eq!(target["id"], entry["id"]);
+    assert_eq!(target["key"], entry["key"]);
+    assert_eq!(target["path"], entry["path"]);
+    assert_eq!(target["version"], 1);
+    assert!(target["short_link"].as_str().is_some(), "{asked}");
+    let id = asked["request"]["id"].as_str().unwrap();
+    let approved = browser_request(server, browser, Method::POST, &approve_path(id))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status(), StatusCode::OK);
+    let replay = call(server, agent, "ask_approval", ask_args).await;
+    assert_eq!(replay["request"]["id"], id, "{replay}");
+    assert_eq!(replay["request"]["status"], "resolved", "{replay}");
+}
+
+#[tokio::test]
+async fn erase_proposal_waits_for_owner_browser_approval() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let pending = submit(&server, &owner, creation("Private draft")).await;
+    let request_id = pending["id"].as_str().unwrap();
+    reject(&server, &owner, request_id).await;
+    let child = &pending["proposals"][0];
+    let path = format!(
+        "{}/knowledge/proposals/{}/text",
+        namespace_space_path("team"),
+        child["id"].as_str().unwrap()
+    );
+    let asked = waiting(
+        request(
+            &server,
+            &agent,
+            Method::DELETE,
+            &path,
+            json!({"name":child["proposed_title"]}),
+        )
+        .await,
+    )
+    .await;
+    assert_waits_on_alice(&asked);
+    let asked = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(), "operation":"erase_knowledge",
+            "arguments":{"proposal":child["id"], "name":child["proposed_title"]}}),
+    )
+    .await;
+    assert_waits_on_alice(&asked);
+    assert!(
+        read(&server, &owner, request_id).await["proposals"][0]
+            .get("erased")
+            .is_none()
+    );
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let id = asked["request"]["id"].as_str().unwrap();
+    let approved = browser_request(&server, &browser, Method::POST, &approve_path(id))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        approved.status(),
+        StatusCode::OK,
+        "{}",
+        approved.text().await.unwrap()
+    );
+    assert!(read(&server, &owner, request_id).await["proposals"][0]["erased"].is_object());
     server.stop().await;
 }

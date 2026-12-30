@@ -1,0 +1,4 @@
+.page {
+  min-inline-size: 0;
+  padding-block: var(--space-md) var(--space-lg);
+}

@@ -324,6 +324,7 @@ fn agent_sign_in_ending() -> Cond {
                     "left",
                     "refresh_reused",
                     "removed",
+                    "restored",
                     "unused",
                 ])),
         )

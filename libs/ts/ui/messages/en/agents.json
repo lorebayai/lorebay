@@ -144,7 +144,7 @@
     "nextPictures": "Next: two pictures of {tool}'s settings.",
     "nextMessage": "Next: one message for {tool}.",
     "nextAddress": "Next: {brand}'s address for agents, and how it signs in.",
-    "otherTool": "Other compatible tool",
+    "otherTool": "Another tool",
     "connected": "connected",
     "lastPick": "your last pick",
     "connectTo": "Connect a tool to <name>{organization}</name>",

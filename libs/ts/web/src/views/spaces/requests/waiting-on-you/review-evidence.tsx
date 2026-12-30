@@ -16,7 +16,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { FactList } from "@lorebay/ui/fact-list";
+import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { DotValues, LtrValue } from "@lorebay/ui/ltr-value";
@@ -62,6 +62,7 @@ import {
   actInText,
   actText,
   ChangeToDecide,
+  sheetDetailLabels,
   topLevelText,
   writtenForText,
   type ChangeAct,
@@ -913,6 +914,7 @@ export function KnowledgeProposal({
   declineDrafts,
   around,
   sheet,
+  ruleSheet,
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
@@ -921,7 +923,14 @@ export function KnowledgeProposal({
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
-  sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
+  sheet?: {
+    why?: ReactNode;
+    details?: ReactNode;
+    detailRows?: readonly Fact[];
+    notice?: ReactNode;
+  };
+  /** Approval-sheet metadata for streamlined Rule approval sheets (`listed` keeps title and full text visible even when ineligible). */
+  ruleSheet?: { eligible: boolean; listed?: boolean; heading?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1023,8 +1032,24 @@ export function KnowledgeProposal({
       !saidRow.test(row) &&
       (entry || !row.startsWith("Removes ")),
   );
+  const eligibleRuleSheet = Boolean(sheet && ruleSheet?.eligible);
+  const listedRuleSheet = Boolean(
+    sheet && (ruleSheet?.eligible || ruleSheet?.listed),
+  );
+  // A move, rename or Rule-flag change can leave text_changed false, so the Rule sheet still shows entry.body.
   const showsNewText =
-    !before || (change.text_changed && !body && !spacing.length);
+    !before ||
+    (change.text_changed && !body && !spacing.length) ||
+    (listedRuleSheet &&
+      !body &&
+      !spacing.length &&
+      !tooLarge &&
+      Boolean(entry));
+  const removalText = !entry
+    ? (proposal.previousBody ?? body?.before)
+    : undefined;
+  const showsRemovalBody =
+    listedRuleSheet && !entry && !tooLarge && Boolean(removalText);
   const act: ChangeAct = !before
     ? "new"
     : !entry
@@ -1066,15 +1091,117 @@ export function KnowledgeProposal({
   );
   const isNewRule = !before && Boolean(entry?.rule);
   const kindLine =
-    sheet && spaceName
+    sheet && spaceName && !listedRuleSheet
       ? actInText(t, act, spaceName, { newRule: isNewRule })
       : undefined;
-  const facts = proposalFacts(proposal, {
+  const rawFacts = proposalFacts(proposal, {
     around,
     sheet: Boolean(sheet),
     topLevel: topLevelText(t),
-    newRuleShown: Boolean(kindLine && isNewRule),
+    newRuleShown: Boolean(kindLine && isNewRule) || listedRuleSheet,
   });
+  const movedFolder = eligibleRuleSheet
+    ? (rawFacts.movesTo ?? rawFacts.goesIn)
+    : undefined;
+  const movedEffects = eligibleRuleSheet ? (rawFacts.effects ?? []) : [];
+  const facts: ChangeFacts = eligibleRuleSheet
+    ? {
+        ...rawFacts,
+        goesIn: undefined,
+        movesTo: undefined,
+        effects: undefined,
+        title: !before ? undefined : rawFacts.title,
+        rule: rawFacts.rule === "changes" ? undefined : rawFacts.rule,
+      }
+    : listedRuleSheet && !before
+      ? { ...rawFacts, title: undefined }
+      : rawFacts;
+  const stackedRuleDiff = Boolean(listedRuleSheet && before && entry && body);
+  const isRename = Boolean(before && entry && before.name !== entry.name);
+  const ruleSheetHeading = listedRuleSheet
+    ? (ruleSheet?.heading ??
+      (!isRename && (entry?.name ?? before?.name) ? (
+        <p dir="auto">
+          <strong>{entry?.name ?? before?.name}</strong>
+        </p>
+      ) : undefined))
+    : undefined;
+  const sheetLabels = listedRuleSheet ? sheetDetailLabels(t) : undefined;
+  const wholeTextOnCard =
+    listedRuleSheet &&
+    !tooLarge &&
+    (showsRemovalBody ||
+      stackedRuleDiff ||
+      (showsNewText && (!entry || typeof entry.body === "string")));
+  const summaryOnCard = Boolean(
+    rawFacts.summary || (!before && !eligibleRuleSheet && entry?.summary),
+  );
+  const summaryInPreview = !wholeTextOnCard && Boolean(entry);
+  const movedSummary =
+    listedRuleSheet && !summaryOnCard && !summaryInPreview
+      ? entry?.summary
+      : undefined;
+  const folderDetail =
+    proposal.placement || (eligibleRuleSheet ? movedFolder : undefined);
+  const detailAddress = before
+    ? proposal.entry.path
+    : (entry?.path ?? proposal.entry.path);
+  const sheetDetailRows: Fact[] = listedRuleSheet
+    ? [
+        ...(movedSummary
+          ? [
+              {
+                id: "about",
+                label: sheetLabels?.about ?? "",
+                value: <span dir="auto">{movedSummary}</span>,
+              },
+            ]
+          : []),
+        ...(folderDetail
+          ? [
+              {
+                id: "folder",
+                label: sheetLabels?.folder ?? "",
+                value: <span dir="auto">{folderDetail}</span>,
+              },
+            ]
+          : []),
+        ...(detailAddress
+          ? [
+              {
+                id: "address",
+                label: sheetLabels?.address ?? "",
+                value: (
+                  <ReviewLink {...context} url={proposal.entry.short_link}>
+                    <LtrValue>{detailAddress}</LtrValue>
+                  </ReviewLink>
+                ),
+              },
+            ]
+          : []),
+        ...(movedEffects.length > 0
+          ? [
+              {
+                id: "after-approval",
+                label: sheetLabels?.afterApproval ?? "",
+                value: <span dir="auto">{movedEffects.join(" ")}</span>,
+              },
+            ]
+          : []),
+        ...(proposal.similar?.length
+          ? [
+              {
+                id: "similar",
+                label: sheetLabels?.similar ?? "",
+                value: (
+                  <span dir="auto">{format.list(proposal.similar, "dot")}</span>
+                ),
+              },
+            ]
+          : []),
+        ...(sheet?.detailRows ?? []),
+      ]
+    : [];
   const isRule = Boolean(proposal.rule_change || entry?.rule);
   const soleDecidable = !decidable || decidable === proposal.id;
   const revisedAt = proposal.revised_at;
@@ -1100,7 +1227,30 @@ export function KnowledgeProposal({
       <ChangeToDecide
         kindLine={kindLine}
         ruleText={isRule}
-        sheet={sheet}
+        sheet={
+          sheet
+            ? {
+                ...sheet,
+                heading: ruleSheetHeading,
+                stacked: stackedRuleDiff,
+                quiet: listedRuleSheet,
+                hideSummary: eligibleRuleSheet && !before,
+                phone: listedRuleSheet ? phone : undefined,
+                disclosureLabel: sheetLabels?.seeDetails,
+                phoneLabel: sheetLabels?.whyAndDetails,
+                details: listedRuleSheet ? (
+                  <>
+                    {sheetDetailRows.length > 0 && (
+                      <FactList variant="sheet" facts={sheetDetailRows} />
+                    )}
+                    {sheet.details}
+                  </>
+                ) : (
+                  sheet.details
+                ),
+              }
+            : undefined
+        }
         attachments={
           <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         }
@@ -1159,82 +1309,89 @@ export function KnowledgeProposal({
         }
         facts={sheet ? withReplaced(proposal, facts) : facts}
         details={
-          <>
-            <p className={css.muted} dir="auto">
-              <ReviewLink {...context} url={proposal.entry.short_link}>
-                {proposal.entry.key}
-              </ReviewLink>
-              {keepTogether(" · ")}
-              <LtrValue>{proposal.entry.path}</LtrValue>
-              {proposal.placement && keepTogether(` · ${proposal.placement}`)}
-            </p>
-            {proposal.written_for !== null && !proposal.out_of_date && (
-              <p className={css.muted} dir="auto">
-                {writtenForText(t, proposal.written_for)}
-              </p>
-            )}
-            {proposal.similar && (
-              <p className={css.muted}>
-                {keepTogether(
-                  t("web.requestReview.evidence.similarEntries", {
-                    entries: proposal.similar.length
-                      ? format.list(proposal.similar, "dot")
-                      : t("web.requestReview.evidence.noneStated"),
-                  }),
-                )}
-              </p>
-            )}
-            <section
-              aria-label={t("web.requestReview.evidence.entryAfterApproval")}
-              className={css.preview}
-            >
-              <Sub className={css.previewTitle}>
-                {t("web.requestReview.evidence.previewAsApproved")}
-              </Sub>
-              {entry ? (
+          listedRuleSheet && wholeTextOnCard ? undefined : (
+            <>
+              {!listedRuleSheet && (
                 <>
-                  <p className={css.muted}>
-                    {keepTogether(
-                      format.list(
-                        [
-                          entry.path,
-                          t("web.requestReview.evidence.entryKind", {
-                            rule: entry.rule ? "yes" : "no",
-                          }),
-                        ],
-                        "dot",
-                      ),
-                    )}
+                  <p className={css.muted} dir="auto">
+                    <ReviewLink {...context} url={proposal.entry.short_link}>
+                      {proposal.entry.key}
+                    </ReviewLink>
+                    {keepTogether(" · ")}
+                    <LtrValue>{proposal.entry.path}</LtrValue>
+                    {proposal.placement &&
+                      keepTogether(` · ${proposal.placement}`)}
                   </p>
-                  <p>
-                    <strong>{entry.name}</strong>
-                  </p>
-                  <p dir="auto">{entry.summary}</p>
-                  {typeof entry.body === "string" ? (
-                    <MarkdownView
-                      markdown={entry.body}
-                      entries={entries}
-                      headingLevel={sub}
-                      variant="review"
-                    />
-                  ) : (
-                    <LargeText which="text" {...entry.body.too_large} />
+                  {proposal.written_for !== null && !proposal.out_of_date && (
+                    <p className={css.muted} dir="auto">
+                      {writtenForText(t, proposal.written_for)}
+                    </p>
                   )}
-                  <Attached {...context} files={entry.files} />
+                  {proposal.similar && (
+                    <p className={css.muted}>
+                      {keepTogether(
+                        t("web.requestReview.evidence.similarEntries", {
+                          entries: proposal.similar.length
+                            ? format.list(proposal.similar, "dot")
+                            : t("web.requestReview.evidence.noneStated"),
+                        }),
+                      )}
+                    </p>
+                  )}
                 </>
-              ) : (
-                <p>{t("web.requestReview.evidence.removesEntry")}</p>
               )}
-              {!!change.folder.length && (
-                <>
-                  <p className={css.muted}>
-                    {t("web.requestReview.evidence.folderAfterApproval")}
-                  </p>
-                  <TextLines lines={change.folder} />
-                </>
-              )}
-            </section>
-          </>
+              <section
+                aria-label={t("web.requestReview.evidence.entryAfterApproval")}
+                className={css.preview}
+              >
+                <Sub className={css.previewTitle}>
+                  {t("web.requestReview.evidence.previewAsApproved")}
+                </Sub>
+                {entry ? (
+                  <>
+                    <p className={css.muted}>
+                      {keepTogether(
+                        format.list(
+                          [
+                            entry.path,
+                            t("web.requestReview.evidence.entryKind", {
+                              rule: entry.rule ? "yes" : "no",
+                            }),
+                          ],
+                          "dot",
+                        ),
+                      )}
+                    </p>
+                    <p>
+                      <strong>{entry.name}</strong>
+                    </p>
+                    <p dir="auto">{entry.summary}</p>
+                    {typeof entry.body === "string" ? (
+                      <MarkdownView
+                        markdown={entry.body}
+                        entries={entries}
+                        headingLevel={sub}
+                        variant="review"
+                      />
+                    ) : (
+                      <LargeText which="text" {...entry.body.too_large} />
+                    )}
+                    <Attached {...context} files={entry.files} />
+                  </>
+                ) : (
+                  <p>{t("web.requestReview.evidence.removesEntry")}</p>
+                )}
+                {!!change.folder.length && (
+                  <>
+                    <p className={css.muted}>
+                      {t("web.requestReview.evidence.folderAfterApproval")}
+                    </p>
+                    <TextLines lines={change.folder} />
+                  </>
+                )}
+              </section>
+            </>
+          )
         }
       >
         {tooLarge && <LargeText which="difference" {...tooLarge} />}
@@ -1251,6 +1408,18 @@ export function KnowledgeProposal({
           ) : (
             <LargeText which="text" {...entry.body.too_large} />
           ))}
+        {showsRemovalBody && removalText && (
+          <>
+            <p className={css.muted}>{t("web.requestReview.evidence.now")}</p>
+            <MarkdownView
+              markdown={removalText}
+              entries={entries}
+              headingLevel={sub}
+              topDepth="first"
+              variant="review"
+            />
+          </>
+        )}
         {tooLarge && !!proposal.previousBody && (
           <EvidenceSection
             {...section}
@@ -1266,12 +1435,13 @@ export function KnowledgeProposal({
           </EvidenceSection>
         )}
         {!!spacing.length && <TextLines lines={spacing} />}
-        {before && body && (
+        {before && body && !(listedRuleSheet && !entry) && (
           <DiffView
             path=""
             title=""
             entries={entries}
             changes={[{ byline: null, body }]}
+            layout={stackedRuleDiff ? "stacked" : "inline"}
             surface="embedded"
             context={proposal.rule_change ? "full" : "folded"}
             header="legend"

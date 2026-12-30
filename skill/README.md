@@ -66,6 +66,8 @@ Daily commands use `/lorebay:` in Claude Code and `$lorebay:` in Codex:
 Hooks load context, show arrivals, save choices, renew claims and remind
 agents to checkpoint work. They guard organization and chat identity;
 they never approve tool calls or send your chat to Lorebay.
+On Linux, when Codex keeps Lorebay's sign-in in the system keyring, news,
+arrivals and claim renewals don't run by themselves.
 
 ## Configuration
 

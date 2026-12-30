@@ -813,15 +813,11 @@ export function NotificationSettingsStory({
       phoneNotificationsSummary={
         ready
           ? [
-              preferences.requestEmails
-                ? "Waiting on you"
-                : "Request emails off",
+              preferences.requestEmails ? "Requests" : "Requests off",
               preferences.digest.enabled
                 ? (preferences.digest.frequency === "weekly"
-                    ? "weekly"
-                    : "daily") +
-                  " summary email at " +
-                  digestTime(preferences.digest.time, locale)
+                    ? "Weekly "
+                    : "Daily ") + digestTime(preferences.digest.time, locale)
                 : "Summary email off",
             ].join(" · ")
           : undefined

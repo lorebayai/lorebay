@@ -161,6 +161,7 @@ export function removalImpactFromPreview(
         name: item.space_name,
         count: item.count,
         recipient: item.recipient?.name ?? null,
+        recipientId: item.recipient?.id ?? null,
       });
     } else if (item.kind === "private_tasks") {
       if (

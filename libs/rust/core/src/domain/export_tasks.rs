@@ -10,20 +10,21 @@ use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryO
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::export_build::exportable;
+use super::export_build::{ExportPerson, build_export_people, exportable, load_export_people};
 use super::key::{KeyKind, format_key};
 use super::live_database_now;
-use super::people::people_names;
 use super::person_request_list::effective_requests;
+use super::request_reads::RequestRead;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
+use super::task_verified::VerifiedActorKind;
 use super::tasks::{
-    apply_returned_task_reason, current_result_versions, goals_for, name_task_state_changer,
-    named_checkpoint, named_task, parents_for,
+    TaskWaitingRequest, apply_returned_task_reason, current_result_versions, goals_for,
+    name_task_state_changer, named_checkpoint, named_task, parents_for,
 };
 use crate::entity::{
     space_agent_file as file, space_checkpoint as checkpoint, space_person_request as request,
@@ -50,6 +51,7 @@ pub(super) struct ExportTask {
     pub planner_agent_sponsor: Option<String>,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
+    pub people: Vec<ExportPerson>,
     pub open_questions: Vec<String>,
     pub links: Vec<(String, String)>,
 }
@@ -167,7 +169,7 @@ async fn load_people(
     results: &TaskResults,
     agent_sponsors: &HashMap<Uuid, Uuid>,
 ) -> Result<HashMap<String, String>> {
-    let ids = tasks
+    let ids: Vec<Uuid> = tasks
         .iter()
         .flat_map(|row| {
             [
@@ -188,9 +190,8 @@ async fn load_people(
                 .filter_map(|r| r.waits_on),
         )
         .chain(results.rows.values().flatten().map(|row| row.person_id))
-        .map(|id| id.to_string())
-        .collect::<Vec<_>>();
-    Ok(people_names(tx, &tenant.to_string(), &ids).await?)
+        .collect();
+    Ok(load_export_people(tx, &tenant.to_string(), ids).await?)
 }
 
 async fn load_holder_activity(
@@ -444,6 +445,7 @@ impl TaskResults {
         let extras = self.take_task_extras(row.id, &rows, people);
         let result_ids = rows.iter().map(|row| row.id).collect();
         let results = self.project_versions(&row, rows, &version_context)?;
+        let people_list = collect_task_people(&task, &results);
         Ok(ExportTask {
             db_id: row.id,
             id,
@@ -455,6 +457,7 @@ impl TaskResults {
             planner_agent_sponsor,
             checkpoints,
             results,
+            people: people_list,
             open_questions: extras.open_questions,
             links: extras.links,
         })
@@ -650,6 +653,86 @@ fn format_open_question(row: request::Model, people: &HashMap<String, String>) -
         ),
     }
     .english()
+}
+
+fn collect_task_people(task: &Task, results: &[TaskResultVersion]) -> Vec<ExportPerson> {
+    let mut entries = Vec::new();
+    let mut push = |id: &str, name: &str| {
+        if let Ok(uuid) = Uuid::parse_str(id) {
+            entries.push((uuid, name.to_owned()));
+        }
+    };
+    push(&task.person_id, &task.person);
+    for request in [&task.review_request, &task.waiting_request]
+        .into_iter()
+        .flatten()
+    {
+        if let RequestRead::Full(TaskWaitingRequest {
+            waits_on: Some(person),
+            ..
+        }) = request
+        {
+            push(&person.id, &person.name);
+        }
+    }
+    collect_verdict_people(&task.verdicts, &mut push);
+    if let Some(result) = &task.result {
+        collect_result_people(result, &mut push);
+    }
+    for version in results {
+        push(&version.person_id, &version.person);
+        collect_verdict_people(&version.verdicts, &mut push);
+        collect_result_people(&version.result, &mut push);
+    }
+    build_export_people(entries)
+}
+
+fn collect_verdict_people(verdicts: &[TaskVerdict], push: &mut impl FnMut(&str, &str)) {
+    for verdict in verdicts {
+        push(&verdict.by.id, &verdict.by.name);
+        if let Some(voided) = &verdict.voided_by {
+            push(&voided.id, &voided.name);
+        }
+        if let Some(relay) = &verdict.relay {
+            push(&relay.sponsor.id, &relay.sponsor.name);
+        }
+    }
+}
+
+fn collect_result_people(result: &TaskResult, push: &mut impl FnMut(&str, &str)) {
+    for item in &result.verified {
+        for outcome in &item.outcomes {
+            if outcome.by.kind == VerifiedActorKind::Person {
+                push(&outcome.by.id, &outcome.by.name);
+            }
+        }
+    }
+    for deliverable in &result.deliverables {
+        match deliverable {
+            ResultDeliverable::File(file) => {
+                if let Some(adder) = &file.file.added_by {
+                    push(&adder.id, &adder.name);
+                }
+                if let Some(link) = &file.file.link {
+                    push(&link.recorded_for_person_id, &link.recorded_for_name);
+                }
+            }
+            ResultDeliverable::Tombstone(tombstone) => {
+                if let (Some(id), Some(name)) = (
+                    tombstone
+                        .tombstone_values
+                        .get("by_id")
+                        .and_then(|v| v.as_str()),
+                    tombstone
+                        .tombstone_values
+                        .get("by")
+                        .and_then(|v| v.as_str()),
+                ) {
+                    push(id, name);
+                }
+            }
+        }
+    }
 }
 
 fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {

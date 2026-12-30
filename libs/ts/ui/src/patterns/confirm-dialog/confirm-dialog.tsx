@@ -8,6 +8,7 @@ import {
 } from "@ui-sdk/react/drawer";
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -15,8 +16,9 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { useTranslations } from "#translator";
+import { Icon } from "../../icon";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -44,29 +46,32 @@ import {
 } from "../../primitives/dialog";
 import { PointerSheetSurface } from "../../primitives/dialog/form-sheet";
 import { Drawer } from "../../primitives/drawer";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "../../primitives/disclosure";
 import { Field, FieldLabel } from "../../primitives/field";
 import { IconButton } from "../../primitives/icon-button";
 import { Input } from "../../primitives/input";
 import { Notice } from "../../primitives/notice";
-import {
-  usePhonePreference,
-  useSheetPreference,
-} from "../../primitives/popover/use-opens-as-sheet";
+import { usePhonePreference } from "../../primitives/popover/use-opens-as-sheet";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { InlineOverflow } from "../../styles/inline-overflow";
 import { useOverflowProps } from "../../styles/overflow";
 import styles from "./confirm-dialog.module.css";
 
+export type ConfirmDialogRow =
+  | readonly [label: string, value: ReactNode, id?: string]
+  | readonly [label: ReactElement, value: ReactNode, id: string];
+
 export interface ConfirmDialogSection {
   id?: string;
   heading: string;
   content?: ReactNode;
   contentStyle?: "plain";
-  rows?: readonly (
-    | readonly [label: string, value: ReactNode, id?: string]
-    | readonly [label: ReactElement, value: ReactNode, id: string]
-  )[];
+  rows?: readonly ConfirmDialogRow[];
 }
 
 interface TypedConfirmation {
@@ -100,8 +105,12 @@ type ConfirmationCase =
 type ConfirmDialogBodyProps = ConfirmationCase & {
   title: ReactNode;
   description?: ReactNode;
+  facts?: readonly ConfirmDialogRow[];
+  details?: readonly ConfirmDialogSection[];
   consequences?: ReactNode;
   secondaryAction?: ReactNode;
+  /** Pinned directly above the footer buttons so warnings and refusals stay in sight while details scroll. */
+  notice?: ReactNode;
   children?: ReactNode;
   confirmLabel: ReactNode;
   confirmDisabled?: boolean;
@@ -112,11 +121,14 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   cancelLabel: ReactNode;
   tone?: "default" | "danger";
   layout?: "sectioned" | "membership-departure";
+  /** Keeps the sheet open on outside press while children hold typed text. */
+  keepOnOutsidePress?: boolean;
   onConfirm?: DialogCloseProps["action"];
 };
 
 export type ConfirmDialogProps = Omit<AlertDialogProps, "children"> & {
   presentation?: DialogProps["presentation"] | "full";
+  role?: "alertdialog" | "dialog";
 } & Pick<DialogContentProps, "finalFocus"> &
   ConfirmDialogBodyProps & {
     className?: string;
@@ -130,6 +142,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     className,
     trigger,
     presentation,
+    role = "alertdialog",
     finalFocus,
     onOpenChange,
     open,
@@ -144,23 +157,30 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     container,
     debug,
   } = props;
-  const smallTouchScreen = useSheetPreference();
   const phone = usePhonePreference();
   const automatic = !presentation || presentation === "auto";
-  const wantsSheet =
-    presentation === "sheet" || (automatic && smallTouchScreen === true);
+  const wantsSheet = presentation === "sheet" || (automatic && phone === true);
   const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
   const visible = open ?? localOpen;
   const [openAsSheet, setOpenAsSheet] = useState<boolean>();
+  const [viewingDetails, setViewingDetails] = useState(false);
+  const hasInternalDraftRef = useRef(false);
+  const onDraftChange = useCallback((hasDraft: boolean) => {
+    hasInternalDraftRef.current = hasDraft;
+  }, []);
+  if (!visible && viewingDetails) {
+    setViewingDetails(false);
+  }
   if (
     !controller &&
     visible &&
+    automatic &&
     openAsSheet === undefined &&
-    (!automatic || smallTouchScreen !== undefined)
+    phone !== undefined
   ) {
     setOpenAsSheet(wantsSheet);
   }
-  const sheet = openAsSheet ?? wantsSheet;
+  const sheet = automatic ? (openAsSheet ?? wantsSheet) : wantsSheet;
   const focusReplacement = useRef(false);
   const bindTrigger = useCallback((button: HTMLButtonElement | null) => {
     if (button && focusReplacement.current) {
@@ -226,8 +246,42 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     };
   }, [container, open, presentation]);
   const forwardOpenChange: OpenChange = (nextOpen, details) => {
-    if (details.reason === "outside-press") {
+    if (
+      !nextOpen &&
+      sheet &&
+      viewingDetails &&
+      details.reason === "escape-key"
+    ) {
       details.cancel();
+      setViewingDetails(false);
+      return;
+    }
+    if (
+      !nextOpen &&
+      details.reason !== "action" &&
+      (props.confirmLoading === true || dismissible === false)
+    ) {
+      details.cancel();
+      return;
+    }
+    if (details.reason === "outside-press") {
+      const holdsDraft =
+        Boolean(props.keepOnOutsidePress) ||
+        hasInternalDraftRef.current ||
+        (props.variant === "required-reason" && props.reasonFilled);
+      if (holdsDraft) {
+        details.cancel();
+        return;
+      }
+      onOpenChange?.(nextOpen, {
+        reason: "close-press",
+        source: details.source,
+        cancel: details.cancel,
+        get canceled() {
+          return details.canceled;
+        },
+      });
+      if (!details.canceled && open === undefined) setLocalOpen(nextOpen);
       return;
     }
     if (details.reason === "swipe") {
@@ -250,13 +304,15 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     if (!nextOpen) {
       focusReplacement.current = useOwnedTriggerFocus && sheet !== wantsSheet;
       setOpenAsSheet(undefined);
+      setViewingDetails(false);
+      hasInternalDraftRef.current = false;
     }
     onOpenChangeComplete?.(nextOpen);
   }
   const initialFocus =
     props.variant === "type-to-confirm"
       ? "[data-confirm-input]"
-      : "[data-confirm-cancel]";
+      : "[data-confirm-field], [data-confirm-cancel]";
 
   const rootProps = {
     debug,
@@ -315,21 +371,21 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         side="bottom"
         driver="pointer"
         modal
-        closeOnOutsidePress={false}
+        closeOnOutsidePress
         onOpenChange={forwardOpenChange}
         onOpenChangeComplete={completeOpenChange}
       >
         {triggerRender && (
           <DrawerTrigger ref={bindTrigger} render={triggerRender} />
         )}
-        <PointerSheetSurface
-          {...contentProps}
-          render={<div role="alertdialog" />}
-        >
+        <PointerSheetSurface {...contentProps} render={<div role={role} />}>
           <ConfirmDialogBody
             {...props}
             sheet
             showSheetClose={presentation === "sheet"}
+            viewingDetails={viewingDetails}
+            onViewingDetailsChange={setViewingDetails}
+            onDraftChange={onDraftChange}
           />
         </PointerSheetSurface>
       </Drawer>
@@ -342,7 +398,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       open={visible}
       presentation="dialog"
       modal
-      closeOnOutsidePress={false}
+      closeOnOutsidePress
       onOpenChange={forwardOpenChange}
       onOpenChangeComplete={completeOpenChange}
     >
@@ -350,10 +406,39 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         <DialogTrigger ref={bindTrigger} render={triggerRender} />
       )}
       <DialogBackdrop />
-      <DialogContent {...contentProps} render={<div role="alertdialog" />}>
-        <ConfirmDialogBody {...props} stackedActions={full || phone === true} />
+      <DialogContent {...contentProps} render={<div role={role} />}>
+        <ConfirmDialogBody
+          {...props}
+          stackedActions={full || phone === true}
+          onDraftChange={onDraftChange}
+        />
       </DialogContent>
     </Dialog>
+  );
+}
+
+function renderDetailSections(sections: readonly ConfirmDialogSection[]) {
+  return sections.map(
+    ({ heading, id = heading, content, contentStyle, rows }) => (
+      <section
+        key={id}
+        className={styles.detailSection}
+        data-content-style={contentStyle}
+      >
+        {heading && <h4>{heading}</h4>}
+        {content}
+        {rows && rows.length > 0 && (
+          <dl className={styles.detailRows}>
+            {rows.map(([label, value, rowId]) => (
+              <div key={typeof label === "string" ? (rowId ?? label) : rowId}>
+                <InlineOverflow as="dt">{label}</InlineOverflow>
+                <InlineOverflow as="dd">{value}</InlineOverflow>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+    ),
   );
 }
 
@@ -363,6 +448,9 @@ function ConfirmDialogBody(
     sheet?: boolean;
     stackedActions?: boolean;
     showSheetClose?: boolean;
+    viewingDetails?: boolean;
+    onViewingDetailsChange?: (open: boolean) => void;
+    onDraftChange?: (hasDraft: boolean) => void;
   },
 ) {
   const t = useTranslations();
@@ -385,6 +473,9 @@ function ConfirmDialogBody(
   const {
     title,
     description,
+    facts,
+    details,
+    notice,
     children,
     consequences,
     secondaryAction,
@@ -395,12 +486,39 @@ function ConfirmDialogBody(
     confirmLoadingLabel,
     cancelLabel,
     onConfirm,
+    viewingDetails = false,
+    onViewingDetailsChange,
+    onDraftChange,
   } = props;
+  const visibleDetails = (details ?? []).filter(
+    (section) => section.content != null || (section.rows?.length ?? 0) > 0,
+  );
+  const hasDetails = visibleDetails.length > 0;
+  const resolvedDetailsLabel = t("ui.patterns.confirmDialog.seeChanges");
+  const resolvedDetailsTitle = t("ui.patterns.confirmDialog.whatChanges");
   const id = useId();
   const overflow = useOverflowProps();
   const confirmButton = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const detailsTrigger = useRef<HTMLButtonElement>(null);
+  const hadDetailsOpen = useRef(false);
   const [typed, setTyped] = useState("");
   const [blurred, setBlurred] = useState(false);
+
+  useEffect(() => {
+    onDraftChange?.(typed.length > 0);
+  }, [onDraftChange, typed]);
+
+  useEffect(() => {
+    if (!props.sheet) return;
+    if (viewingDetails) {
+      hadDetailsOpen.current = true;
+      backButton.current?.focus({ preventScroll: true });
+    } else if (hadDetailsOpen.current) {
+      hadDetailsOpen.current = false;
+      detailsTrigger.current?.focus({ preventScroll: true });
+    }
+  }, [props.sheet, viewingDetails]);
   const confirmation =
     props.variant === "type-to-confirm"
       ? props
@@ -490,11 +608,14 @@ function ConfirmDialogBody(
     </Close>
   );
 
+  const showDetailsView = Boolean(props.sheet && viewingDetails && hasDetails);
   return (
     <>
       {props.layout === "membership-departure" && props.showSheetClose ? (
         <DialogHeader className={styles.departureHeader}>
-          <Title className={styles.title}>{title}</Title>
+          <Title className={styles.title}>
+            {showDetailsView ? resolvedDetailsTitle : title}
+          </Title>
           <DrawerClose
             data-drawer-no-drag=""
             render={
@@ -507,11 +628,39 @@ function ConfirmDialogBody(
           />
         </DialogHeader>
       ) : (
-        <Title className={styles.title}>{title}</Title>
+        <Title className={styles.title}>
+          {showDetailsView ? resolvedDetailsTitle : title}
+        </Title>
       )}
-      <div className={styles.details} {...nativeFocusOriginProps} {...overflow}>
+      {showDetailsView && (
+        <div
+          className={styles.detailsView}
+          {...nativeFocusOriginProps}
+          {...overflow}
+        >
+          <div className={styles.detailPanel}>
+            {renderDetailSections(visibleDetails)}
+          </div>
+        </div>
+      )}
+      <div
+        className={styles.details}
+        hidden={showDetailsView || undefined}
+        {...nativeFocusOriginProps}
+        {...overflow}
+      >
         {description != null && (
           <Description className={styles.summary}>{description}</Description>
+        )}
+        {facts && facts.length > 0 && (
+          <dl className={styles.facts}>
+            {facts.map(([label, value, rowId]) => (
+              <div key={typeof label === "string" ? (rowId ?? label) : rowId}>
+                <InlineOverflow as="dt">{label}</InlineOverflow>
+                <InlineOverflow as="dd">{value}</InlineOverflow>
+              </div>
+            ))}
+          </dl>
         )}
         {props.variant === "counted-effects" &&
           props.sections.map(
@@ -614,16 +763,72 @@ function ConfirmDialogBody(
             </div>
           </div>
         )}
+        {hasDetails && !props.sheet && (
+          <Disclosure className={styles.disclosure}>
+            <DisclosureTrigger
+              variant="detail"
+              className={styles.disclosureTrigger}
+            >
+              {resolvedDetailsLabel}
+            </DisclosureTrigger>
+            <DisclosurePanel className={styles.disclosurePanel}>
+              <div className={styles.detailPanel}>
+                {renderDetailSections(visibleDetails)}
+              </div>
+            </DisclosurePanel>
+          </Disclosure>
+        )}
         {children}
       </div>
+      {notice != null && (
+        <div className={styles.notice} data-drawer-no-drag="">
+          {notice}
+        </div>
+      )}
+      {showDetailsView && (
+        <DialogFooter
+          className={styles.actions}
+          data-column=""
+          data-drawer-no-drag=""
+        >
+          <Button
+            ref={backButton}
+            size="page-action"
+            variant="secondary"
+            onClick={() => {
+              onViewingDetailsChange?.(false);
+            }}
+          >
+            {t("ui.patterns.confirmDialog.back")}
+          </Button>
+        </DialogFooter>
+      )}
       <DialogFooter
         className={styles.actions}
         data-column={stacked || undefined}
         data-drawer-no-drag=""
+        hidden={showDetailsView || undefined}
       >
         {cancelAction}
         {confirmAction}
       </DialogFooter>
+      {hasDetails && props.sheet && !showDetailsView && (
+        <button
+          ref={detailsTrigger}
+          type="button"
+          className={styles.sheetDetailsTrigger}
+          disabled={confirmLoading === true}
+          data-drawer-no-drag=""
+          {...nativeFocusOriginProps}
+          onClick={() => {
+            if (confirmLoading === true) return;
+            onViewingDetailsChange?.(true);
+          }}
+        >
+          <span>{resolvedDetailsLabel}</span>
+          <Icon icon={ChevronRight} className={styles.sheetDetailsChevron} />
+        </button>
+      )}
     </>
   );
 }

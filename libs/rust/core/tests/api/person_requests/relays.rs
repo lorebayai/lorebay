@@ -1,4 +1,5 @@
 use crate::catch_up::shared_channel_state;
+use crate::knowledge::erase_proposal::erase_text;
 use crate::request_reads::RequestReadExt;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,12 +9,12 @@ use lorebay_core::{
     KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
     PageOptions, PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
-    WaitingRequestFilters, add_space_member, answer_request, answer_request_in_namespace,
-    approve_person_request, delete_knowledge_entry, list_agent_waiting_requests,
-    list_person_requests, not_me_knowledge, not_me_request, read_events, read_not_me_states,
-    read_person_request, reject_person_request, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, TextSettings,
+    VersionedKnowledgeTarget, WaitingRequestFilters, add_space_member, answer_request,
+    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
+    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
+    read_events, read_not_me_states, read_person_request, reject_person_request,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -21,12 +22,440 @@ use uuid::Uuid;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, target as task_target, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
 
 const WORDS: &str = "Please decline this change.";
+
+#[tokio::test]
+async fn list_relayed_decisions_uses_configured_agent_name_limit() {
+    with_sqlite(async |fixture, _| relayed_agent_references(fixture).await).await;
+    with_postgres(relayed_agent_references).await;
+}
+
+async fn relayed_agent_references(fixture: &Fixture) {
+    let name = "Équipe de validation des livraisons et du suivi opérationnel pour les intégrations régionales et les appels externes";
+    fixture.space().await;
+    let (state, sign_in) = relay_state(
+        fixture,
+        Gates {
+            texts: Some(TextSettings::builder().name(150_usize).build()),
+            ..Gates::default()
+        },
+    );
+    let agent = Caller {
+        agent: fixture.agent_named(&fixture.person, name).await.agent,
+        ..sign_in
+    };
+    let request = super::submit(&state, &fixture.person, "Publish the release notes")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, SPACE, &request.details.id).await;
+
+    let short_names = fixture.state_with(Gates {
+        texts: Some(TextSettings::builder().name(20_usize).build()),
+        ..Gates::default()
+    });
+    let agent_id = agent.agent_id().unwrap().to_string();
+    for (state, reference) in [(&state, name), (&short_names, agent_id.as_str())] {
+        let result = lorebay_core::list_relayed_decisions(
+            state,
+            &fixture.person,
+            page(),
+            WaitingRequestFilters {
+                agent: Some(reference.into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.total, 1);
+        assert_eq!(
+            result.items[0].expect_full().request.as_ref().unwrap().id,
+            request.details.id
+        );
+    }
+    let error = lorebay_core::list_relayed_decisions(
+        &short_names,
+        &fixture.person,
+        page(),
+        WaitingRequestFilters {
+            agent: Some(name.into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, PersonRequestError::InvalidFilter));
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_counts_only_visible_rows() {
+    with_sqlite(async |fixture, _| relayed_count(fixture).await).await;
+    with_postgres(relayed_count).await;
+}
+
+async fn relayed_count(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    for name in ["First", "Second"] {
+        let request = super::submit(&state, &fixture.person, name)
+            .await
+            .unwrap()
+            .person_request;
+        decline(&state, &agent, SPACE, &request.details.id).await;
+    }
+    let hidden = super::super::helpers::mk_space(&state, &fixture.person, "private").await;
+    fixture.join_agent(&agent, &hidden).await;
+    let request = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.person,
+                PersonRequestSource::Space(&hidden),
+                PersonRequestContent::Create {
+                    entry: lorebay_core::NewKnowledgeEntry::new(
+                        "Private".into(),
+                        None,
+                        "Summary".into(),
+                        "Text".into(),
+                    )?,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, &hidden, &request.details.id).await;
+    let hidden_id = super::super::helpers::space_uuid(&state, &fixture.person, &hidden).await;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_request",
+            space_id: Some(hidden_id.to_string()),
+        })),
+        ..Gates::default()
+    });
+    let page = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        PageOptions {
+            page_size: 1,
+            cursor: None,
+        },
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.total, 2);
+    assert!(page.next_cursor.is_some());
+    assert_ne!(
+        page.items[0].expect_full().request.as_ref().unwrap().id,
+        request.details.id
+    );
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_refuses_space_from_other_namespace() {
+    with_sqlite(async |fixture, _| foreign_relay_space(fixture).await).await;
+    with_postgres(foreign_relay_space).await;
+}
+
+async fn foreign_relay_space(fixture: &Fixture) {
+    let (state, _) = setup(fixture).await;
+    let other = Caller {
+        tenant_id: super::super::helpers::SECOND_TENANT_ID.into(),
+        person_id: Uuid::now_v7().to_string(),
+        ..fixture.person.clone()
+    };
+    super::super::helpers::spawn_tenant(state.clone(), other.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::add_person(
+                write,
+                &other.tenant_id,
+                other.tenant_kind,
+                &other.person_id,
+                lorebay_core::PersonDetails::new("bob".to_owned(), "Bob".to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let foreign = super::super::helpers::space_uuid(&state, &fixture.person, SPACE).await;
+    let error = lorebay_core::list_relayed_decisions(
+        &state,
+        &other,
+        PageOptions {
+            page_size: 1,
+            cursor: None,
+        },
+        WaitingRequestFilters {
+            space: Some(foreign.to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, PersonRequestError::NotFound));
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_conceals_shared_channel_cursor() {
+    with_sqlite(async |fixture, _| {
+        shared_relay_cursor(fixture, shared_channel_state(fixture)).await
+    })
+    .await;
+    with_postgres(async |fixture| {
+        shared_relay_cursor(fixture, shared_channel_state(fixture)).await
+    })
+    .await;
+}
+
+async fn shared_relay_cursor(fixture: &Fixture, state: LibraryState) {
+    let (writer, agent) = setup(fixture).await;
+    record_two_relays(fixture, &writer, &agent).await;
+    assert_shared_relay_cursor(&state, &agent).await;
+}
+
+async fn record_two_relays(fixture: &Fixture, writer: &LibraryState, agent: &Caller) {
+    for name in ["First", "Second"] {
+        let request = super::submit(writer, &fixture.person, name)
+            .await
+            .unwrap()
+            .person_request;
+        decline(writer, agent, SPACE, &request.details.id).await;
+    }
+}
+
+async fn assert_shared_relay_cursor(state: &LibraryState, agent: &Caller) {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    let filters = WaitingRequestFilters::default();
+    let page = lorebay_core::list_relayed_decisions(
+        state,
+        agent,
+        PageOptions {
+            page_size: 1,
+            cursor: None,
+        },
+        filters.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        &page.items[0],
+        lorebay_core::RequestRead::Waiting { .. }
+    ));
+    let cursor = page.next_cursor.unwrap();
+    let wire = String::from_utf8(URL_SAFE_NO_PAD.decode(&cursor).unwrap()).unwrap();
+    assert_eq!(
+        wire.lines().nth(2),
+        Some("00000000-0000-0000-0000-000000000000")
+    );
+    assert!(wire.lines().nth(3).is_some_and(
+        |key| key.len() == 65 && key.bytes().skip(1).all(|byte| byte.is_ascii_hexdigit())
+    ));
+    let next = lorebay_core::list_relayed_decisions(
+        state,
+        agent,
+        PageOptions {
+            page_size: 1,
+            cursor: Some(cursor),
+        },
+        filters,
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        serde_json::to_value(page.items).unwrap(),
+        serde_json::to_value(next.items).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_conceals_unattended_sign_ins() {
+    with_sqlite(async |fixture, _| unattended_relay_cursor(fixture).await).await;
+    with_postgres(unattended_relay_cursor).await;
+}
+
+async fn unattended_relay_cursor(fixture: &Fixture) {
+    let (writer, agent) = setup(fixture).await;
+    let resolver = Arc::new(TestCallerResolver::default());
+    let sign_in = Uuid::now_v7().to_string();
+    resolver.set_relay_sign_in(
+        &sign_in,
+        RelaySignIn {
+            unattended: true,
+            ..relay_sign_in(false)
+        },
+    );
+    let state = fixture.state_with(Gates {
+        caller: Some(resolver),
+        ..Gates::default()
+    });
+    record_two_relays(fixture, &writer, &agent).await;
+    let run = Caller {
+        agent_sign_in_id: Some(sign_in),
+        ..agent
+    };
+    assert_shared_relay_cursor(&state, &run).await;
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_keeps_total_on_continuation() {
+    with_sqlite(async |fixture, _| relayed_continuation(fixture).await).await;
+    with_postgres(relayed_continuation).await;
+}
+
+async fn relayed_continuation(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    for name in ["First", "Second"] {
+        let request = super::submit(&state, &fixture.person, name)
+            .await
+            .unwrap()
+            .person_request;
+        decline(&state, &agent, SPACE, &request.details.id).await;
+    }
+    let mut options = PageOptions {
+        page_size: 1,
+        cursor: None,
+    };
+    let filters = WaitingRequestFilters::default();
+    let first = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        options.clone(),
+        filters.clone(),
+    )
+    .await
+    .unwrap();
+    options.cursor = first.next_cursor.clone();
+    assert!(options.cursor.is_some());
+    let second = lorebay_core::list_relayed_decisions(&state, &fixture.person, options, filters)
+        .await
+        .unwrap();
+    assert_eq!(second.total, 2);
+    assert!(second.next_cursor.is_none());
+    assert_ne!(
+        serde_json::to_value(first.items).unwrap(),
+        serde_json::to_value(second.items).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_omits_short_link_to_removed_knowledge() {
+    with_sqlite(async |fixture, _| removed_relay_target(fixture).await).await;
+    with_postgres(removed_relay_target).await;
+}
+
+async fn removed_relay_target(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Guide")
+        .await
+        .unwrap()
+        .person_request;
+    let approved = relay_approval(&state, &agent, &pending, 0).await;
+    let entry = &approved.details.proposals[0].target.id;
+    state
+        .run_write(async |write| {
+            let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
+            let target = VersionedKnowledgeTarget::new(target, 1).unwrap();
+            delete_knowledge_entry(write, &fixture.person, SPACE, target).await
+        })
+        .await
+        .unwrap();
+    let page = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    let target = page.items[0].expect_full().target.as_ref().unwrap();
+    assert_eq!(&target.id, entry);
+    assert!(target.short_link.is_none());
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_omits_agent_link_to_unpublished_knowledge() {
+    with_sqlite(async |fixture, _| unpublished_relay_target(fixture).await).await;
+    with_postgres(unpublished_relay_target).await;
+}
+
+async fn unpublished_relay_target(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Guide")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, SPACE, &pending.details.id).await;
+    let relay = decision(fixture, &pending.details.id).await;
+    void(&state, &fixture.person, &pending.details.id, relay).await;
+    for (reader, link_available) in [(&agent, false), (&fixture.person, true)] {
+        let page = lorebay_core::list_relayed_decisions(
+            &state,
+            reader,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            WaitingRequestFilters::default(),
+        )
+        .await
+        .unwrap();
+        let target = page.items[0].expect_full().target.as_ref().unwrap();
+        assert_eq!(target.id, pending.details.proposals[0].target.id);
+        assert_eq!(target.short_link.is_some(), link_available);
+    }
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_keeps_taken_back_option_label() {
+    with_sqlite(async |fixture, _| taken_back_option_label(fixture).await).await;
+    with_postgres(taken_back_option_label).await;
+}
+
+async fn taken_back_option_label(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let asked = questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question": "Which route?", "options": [{"label": "East"}, {"label": "West"}]}),
+    )
+    .await
+    .unwrap();
+    let details = asked.request.details;
+    let words = serde_json::to_value(details.words).unwrap();
+    let answer = RequestAnswer {
+        option: Some(words["options"][0]["id"].as_str().unwrap().into()),
+        quote: Some("Go east.".into()),
+        ..RequestAnswer::default()
+    };
+    state
+        .run_write(async |write| answer_request(write, &agent, SPACE, &details.id, answer).await)
+        .await
+        .unwrap();
+    let relay = decision(fixture, &details.id).await;
+    void(&state, &fixture.person, &details.id, relay).await;
+
+    let page = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    let item = page.items[0].expect_full();
+    assert_eq!(item.id, relay);
+    assert_eq!(item.outcome, "East");
+}
 
 pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     fixture.space().await;
@@ -40,20 +469,7 @@ pub(crate) fn relay_state(fixture: &Fixture, gates: Gates) -> (LibraryState, Cal
 fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (LibraryState, Caller) {
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
-    resolver.set_relay_sign_in(
-        &id,
-        RelaySignIn {
-            posts,
-            unattended: false,
-            tool_name: "Juno".into(),
-            tool_version: None,
-            vendor: RelayVendor {
-                code: None,
-                name: "Juno".into(),
-                strength: "self_described".into(),
-            },
-        },
-    );
+    resolver.set_relay_sign_in(&id, relay_sign_in(posts));
     gates.caller = Some(resolver);
     let state = fixture.state_with(gates);
     let agent = Caller {
@@ -62,6 +478,20 @@ fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (Librar
         ..fixture.agent.clone()
     };
     (state, agent)
+}
+
+fn relay_sign_in(posts: bool) -> RelaySignIn {
+    RelaySignIn {
+        posts,
+        unattended: false,
+        tool_name: "Juno".into(),
+        tool_version: None,
+        vendor: RelayVendor {
+            code: None,
+            name: "Juno".into(),
+            strength: "self_described".into(),
+        },
+    }
 }
 
 pub(crate) async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &str) {
@@ -80,7 +510,7 @@ pub(crate) async fn decline(state: &LibraryState, caller: &Caller, space: &str, 
         .unwrap();
 }
 
-pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
+pub(crate) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
     decision_nth(fixture, request, 1).await
 }
 
@@ -1638,4 +2068,53 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
+}
+
+#[tokio::test]
+async fn erased_approval_cannot_be_taken_back() {
+    with_sqlite(async |f, _| refuses_erased_approval(f).await).await;
+    with_postgres(refuses_erased_approval).await;
+}
+
+async fn refuses_erased_approval(f: &Fixture) {
+    let (state, agent) = setup(f).await;
+    let pending = super::submit(&state, &f.person, "Private guide")
+        .await
+        .unwrap()
+        .person_request;
+    let approved = relay_approval(&state, &agent, &pending, 0).await;
+    let child = &approved.details.proposals[0];
+    erase_text(&f.state, &f.person, (&child.id, &child.proposed_title))
+        .await
+        .unwrap();
+    let before = read_person_request(&state, &f.person, SPACE, &pending.details.id)
+        .await
+        .unwrap();
+    let error = state
+        .run_write(async |write| {
+            not_me_knowledge(
+                write,
+                &f.person,
+                SPACE,
+                KnowledgeTarget::from_reference(child.target.id.clone()).unwrap(),
+                NotMeKnowledgeInput {
+                    version: Some(1),
+                    mark: None,
+                    confirm: true,
+                    quote: None,
+                    preview: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "person_request.not_found");
+    let after = read_person_request(&state, &f.person, SPACE, &pending.details.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(after).unwrap()
+    );
 }

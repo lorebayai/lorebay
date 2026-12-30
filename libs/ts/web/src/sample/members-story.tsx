@@ -36,6 +36,7 @@ import {
   type RosterAgent,
   type RosterPerson,
   type SpaceRole,
+  type WaitingMemberItem,
 } from "../views/spaces/spaces/members/members-model";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
@@ -352,15 +353,27 @@ function MembersScenario({
     (): MembersAddress =>
       restoredAddress ?? {
         query: state === "no-match" ? "Unlisted person" : "",
-        filters: state === "former" ? { access: ["Former"] } : {},
-        sort: "role",
+        filters: {},
+        show:
+          state === "agents" ||
+          state === "work-on" ||
+          state === "no-agents" ||
+          state === "agents-quiet" ||
+          state === "agent-linked" ||
+          state === "agent-plain"
+            ? "agents"
+            : "people",
+        former: state === "former" ? true : undefined,
+        sort: state === "display-changed" ? "role" : undefined,
         page: 0,
         record:
           state === "personal-details"
             ? personalSpaceHolder.agents[0]?.id
             : state === "details" || (!phone && state === "as-served")
               ? "miles"
-              : state === "offline-harbor" ||
+              : state === "agent-linked" ||
+                  state === "agent-plain" ||
+                  state === "offline-harbor" ||
                   (!phone && ["lead", "offline", "read-only"].includes(state))
                 ? "harbor"
                 : undefined,
@@ -538,10 +551,10 @@ function MembersScenario({
               task: undefined,
             },
             effects: [
-              { label: "1 goal loses its agent" },
-              { label: "2 tasks will be canceled" },
-              { label: "1 planned task will be free for others to take" },
-              { label: "1 request will be withdrawn" },
+              { label: "1 goal", outcome: "Loses its agent" },
+              { label: "2 open tasks", outcome: "Canceled" },
+              { label: "1 planned task", outcome: "Free for others" },
+              { label: "1 request", outcome: "Withdrawn" },
             ],
           })),
           goals: world.goals
@@ -1593,7 +1606,127 @@ function MembersScenario({
         }),
       }))
     : allRows;
-  const selectedAgent = servedRows
+  const storyRows: readonly RosterPerson[] = (() => {
+    if (state === "no-agents") {
+      return servedRows.map((person) => ({
+        ...person,
+        agents: [],
+        formerAgents: undefined,
+      }));
+    }
+    const enrichAgent = (agent: RosterAgent): RosterAgent => {
+      if (state === "agents-quiet" || agent.left) {
+        return { ...agent, href: undefined, spaceState: undefined };
+      }
+      const href =
+        state === "agent-plain"
+          ? undefined
+          : state === "agent-linked" || agent.mayAnswer
+            ? routePath("agent", { name: agent.id })
+            : undefined;
+      if (agent.status === "Waiting on you" || agent.waiting) {
+        return {
+          ...agent,
+          href,
+          spaceState: {
+            kind: "waiting_on_you",
+            label: "Waiting on you",
+            tone: "attention",
+            since:
+              state === "waiting" || state === "agents" ? "2 days" : undefined,
+          },
+        };
+      }
+      if (agent.join) {
+        return {
+          ...agent,
+          href,
+          spaceState: {
+            kind: "waiting_on_join",
+            label: "Waiting for an OK",
+            tone: "quiet",
+          },
+        };
+      }
+      if (agent.status === "Failed") {
+        return {
+          ...agent,
+          href,
+          ...(agent.task ? { task: { ...agent.task, state: "failed" } } : {}),
+          spaceState: { kind: "failed", label: "Failed", tone: "off" },
+        };
+      }
+      if (agent.status === "Working") {
+        return {
+          ...agent,
+          href,
+          spaceState: {
+            kind: "working",
+            label: "Working",
+            tone: "good",
+            requiresWork: true,
+          },
+        };
+      }
+      return {
+        ...agent,
+        href,
+        spaceState: {
+          kind: "idle",
+          label: "Idle",
+          tone: "quiet",
+          requiresWork: true,
+        },
+      };
+    };
+    const baseRows = servedRows.map((person) => ({
+      ...person,
+      ...(person.left && !person.leftMonth && !person.leftAt
+        ? {
+            leftMonth:
+              person.left.split(" ")[0] === "Nov" ? "November" : person.left,
+          }
+        : {}),
+      agents: person.agents.map(enrichAgent),
+      formerAgents: person.formerAgents?.map(enrichAgent),
+    }));
+    if (state !== "over-20" || !baseRows.length) return baseRows;
+    const extras: RosterPerson[] = [];
+    for (let index = 0; index < 22; index++) {
+      const source = baseRows[index % baseRows.length];
+      if (!source) continue;
+      extras.push({
+        ...source,
+        id: `extra-${String(index + 1)}`,
+        name: `${source.name} ${String(index + 2)}`,
+        agents: [],
+        formerAgents: undefined,
+      });
+    }
+    return [...baseRows, ...extras];
+  })();
+  const storyWaiting: readonly WaitingMemberItem[] =
+    state === "waiting" || state === "agents"
+      ? storyRows
+          .flatMap(({ agents }) => agents)
+          .filter(
+            (agent) =>
+              agent.spaceState?.kind === "waiting_on_you" ||
+              agent.join !== undefined,
+          )
+          .slice(0, 3)
+          .map((agent, index) => ({
+            id: `wait-${agent.id}`,
+            askerKind: "agent" as const,
+            askerId: agent.id,
+            name: agent.name,
+            harness: agent.harness,
+            tint: agent.tint,
+            href: `${routePath("inbox")}?request=wait-${agent.id}`,
+            ...(index === 0 ? { since: "2 days" } : {}),
+          }))
+      : [];
+  const selectedAgent = storyRows
     .flatMap(({ agents }) => agents)
     .find(({ id }) => id === address.record);
   const requestId = selectedAgent?.waiting?.id;
@@ -1622,9 +1755,15 @@ function MembersScenario({
           }
       : undefined;
   const phoneAdd =
-    phone && canAdd && writable && allRows.length > 0 && !address.record ? (
+    phone &&
+    (address.show === "agents"
+      ? !personal && !readOnly && availability === "ready"
+      : canAdd && writable && allRows.length > 0) &&
+    !address.record ? (
       <MembersAddDock
+        label={address.show === "agents" ? "Add an agent" : "Add people"}
         onAdd={() => {
+          if (address.show === "agents") return;
           setDialog({ kind: "add" });
         }}
       />
@@ -1711,9 +1850,7 @@ function MembersScenario({
             personal={
               personal ? { holderId: personalSpaceHolder.id } : undefined
             }
-            visibility={
-              asServed ? undefined : spaceId === "research" ? "Private" : "Open"
-            }
+            readerId={readerId}
             state={
               personalGone
                 ? "unknown"
@@ -1727,7 +1864,13 @@ function MembersScenario({
             recordUnavailableReason={
               readOnly ? "Read-only. Ask Jordan Ellis." : undefined
             }
-            rows={servedRows}
+            rows={storyRows}
+            waiting={storyWaiting}
+            onAddAgent={
+              !personal && !readOnly && availability === "ready"
+                ? () => {}
+                : undefined
+            }
             address={address}
             dialog={dialog}
             removal={removal}
@@ -2199,6 +2342,7 @@ export function OrgMembersStory({
               id: "priya-launch-faq",
               name: "Launch FAQ",
               recipient: recipient.name,
+              recipientId: recipient.id,
             },
           ]
         : undefined,
@@ -2208,6 +2352,7 @@ export function OrgMembersStory({
               id: "priya-crew-copy-review",
               name: "Crew copy review",
               recipient: recipient.name,
+              recipientId: recipient.id,
             },
           ]
         : undefined,

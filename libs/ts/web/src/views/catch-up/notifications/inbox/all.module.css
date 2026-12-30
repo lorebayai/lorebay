@@ -375,18 +375,18 @@
   font: var(--type-body-sm);
 }
 
-.phonePaneBody :is(.options, .actions) {
+:global([data-request-phone-pane]) :is(.options, .actions) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
 }
 
-.phonePaneBody .actions > [data-progress] {
+:global([data-request-phone-pane]) .actions > [data-progress] {
   order: -1;
   text-align: center;
 }
 
-.phonePaneBody .objectCard {
+:global([data-request-phone-pane]) .objectCard {
   grid-template-columns: auto minmax(0, 1fr);
 }
 

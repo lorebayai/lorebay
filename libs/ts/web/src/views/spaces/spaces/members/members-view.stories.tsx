@@ -493,3 +493,119 @@ export const MembersAsServedPhone: Story = {
   args: { state: "as-served", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+export const Agents: Story = {
+  name: "Agents",
+  args: { state: "agents" },
+};
+
+export const AgentsPhone: Story = {
+  name: "Agents on a phone",
+  args: { state: "agents", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WaitingOnYou: Story = {
+  name: "Waiting on you",
+  args: { state: "waiting" },
+};
+
+export const WorkOn: Story = {
+  name: "Work on",
+  args: { state: "work-on" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Display" }));
+    const work = await page.findByRole("menuitemcheckbox", { name: "Work" });
+    if (work.getAttribute("aria-checked") !== "true") {
+      await userEvent.click(work);
+    }
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        page.queryByRole("menu", { name: "Display" }),
+      ).not.toBeInTheDocument(),
+    );
+  },
+};
+
+export const OverTwentyRows: Story = {
+  name: "Over 20 rows",
+  args: { state: "over-20" },
+};
+
+export const NoAgents: Story = {
+  name: "No agents",
+  args: { state: "no-agents" },
+};
+
+export const DisplayOpen: Story = {
+  name: "Display open",
+  args: { state: "lead" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Display" }));
+    await waitFor(async () => {
+      await expect(
+        await page.findByRole("menu", { name: "Display" }),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const DisplayChanged: Story = {
+  name: "Display changed",
+  args: { state: "display-changed" },
+};
+
+export const ActionsMenuPhone: Story = {
+  name: "Membership actions on a phone",
+  args: { state: "phone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Membership actions" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        await page.findByRole("menuitem", { name: "Display" }),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const DisplaySheetPhone: Story = {
+  name: "Display sheet on a phone",
+  args: { state: "phone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Membership actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Display" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        await page.findByRole("heading", { name: "Display" }),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const AgentDetailsLinked: Story = {
+  name: "Agent details with link",
+  args: { state: "agent-linked" },
+};
+
+export const AgentDetailsPlain: Story = {
+  name: "Agent details plain name",
+  args: { state: "agent-plain" },
+};
+
+export const AgentsWithoutReadableStates: Story = {
+  name: "Agents without readable states",
+  args: { state: "agents-quiet" },
+};

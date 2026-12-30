@@ -838,7 +838,7 @@ fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest, settings: &L
     }
 }
 
-fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
+pub(super) fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
     match error {
         PersonRequestError::Access(error) => KnowledgeError::Access(error),
         PersonRequestError::Caller(error) => KnowledgeError::Caller(error),
@@ -1496,6 +1496,12 @@ pub(super) fn decided(
         return (None, None);
     }
     let withheld = row.cause.is_some() && details.cause.is_none();
+    // Only the asking agent withdraws its request without a cause; the row records its sponsor.
+    let agent = details
+        .requester_agent_name
+        .clone()
+        .filter(|_| row.cause.is_none() && details.status == PersonRequestStatus::Withdrawn);
+    let decider = decider.map(|person| agent.unwrap_or(person));
     (decider.filter(|_| !withheld), row.decided_at.map(wire_time))
 }
 
@@ -1663,6 +1669,8 @@ async fn proposed_model(
     let (new_display_name, clear_display_name) = proposal_display_name(changes.display_name);
     Ok(proposal::Model {
         id: primary_key(),
+        erased_by: None,
+        erased_at: None,
         tenant_id: parent.tenant_id,
         space_id: parent
             .space_id

@@ -121,6 +121,12 @@ interface InboxContentProps {
   addressedActivity?: Activity;
   focusedActivity?: Activity;
   resolved: readonly Activity[];
+  resolvedFilter?: "recent" | "relayed";
+  onResolvedFilterChange?: (next: "recent" | "relayed") => void;
+  relayed?: readonly Activity[];
+  relayedTotal?: number;
+  relayedOlder?: OlderStatus;
+  onLoadRelayed?: () => void;
   unread: ReadonlySet<string>;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   actors: Readonly<Record<string, KindActor>>;

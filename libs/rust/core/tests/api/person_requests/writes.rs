@@ -2488,6 +2488,13 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
                 PersonRequestStatus::Withdrawn
             }
         );
+        let agent = fixture.agent.agent.as_ref().map(|agent| agent.name.clone());
+        assert_eq!(closed.details.proposals[0].decided_by, agent);
+        assert_eq!(
+            closed.details.proposals[1].decided_by != agent,
+            decide_first
+        );
+        assert_eq!(closed.decided_by == agent, !decide_first);
         assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
         let terminal = if decide_first {
             "request.resolved"

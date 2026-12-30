@@ -770,7 +770,7 @@ function Prompt({
     <FocusedPage
       fullScreen
       titleSize="section"
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       trust={org && <ConsentParties tool={tool} org={org} request={request} />}
       title={
         <h1 tabIndex={-1}>
@@ -917,7 +917,7 @@ function WrongAccount({
     <FocusedPage
       fullScreen
       titleSize="section"
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       title={
         <h1 className={styles.breakable} tabIndex={-1}>
           {message}
@@ -975,7 +975,7 @@ function Stopped({
     <FocusedPage
       fullScreen
       titleSize="section"
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       title={<h1 tabIndex={-1}>{title}</h1>}
       footer={language ?? undefined}
     >
@@ -1065,7 +1065,7 @@ export function ConsentView(props: ConsentViewProps) {
         <FocusedPage
           fullScreen
           titleSize={success ? "headline" : "section"}
-          brand={<Logo />}
+          brand={<Logo size="lg" />}
           trust={success ? <Seal pose="approved" size="moment" /> : undefined}
           title={<h1 tabIndex={-1}>{outcomeTitle(t, props)}</h1>}
           primaryAction={

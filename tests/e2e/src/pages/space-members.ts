@@ -2,14 +2,6 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { at } from "../address";
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
-function firstWord(name: string): string {
-  return name.split(" ")[0] ?? name;
-}
-
 /** A space's Members page, with its person record and removal dialog. */
 export class SpaceMembersPage {
   constructor(
@@ -28,18 +20,22 @@ export class SpaceMembersPage {
     ).toBeVisible();
   }
 
-  private memberButton(username: string): Locator {
+  private memberButton(personId: string): Locator {
     return this.page
       .getByRole("button")
-      .and(this.page.locator(`[data-member="${username}"]`));
+      .and(this.page.locator(`[data-member="${personId}"]`));
   }
 
-  async expectMemberListed(username: string): Promise<void> {
-    await expect(this.memberButton(username)).toBeVisible();
+  async expectMemberListed(personId: string): Promise<void> {
+    await expect(this.memberButton(personId)).toBeVisible();
   }
 
-  async openMember(username: string, name: string): Promise<void> {
-    await this.memberButton(username).click();
+  async expectMemberNotListed(personId: string): Promise<void> {
+    await expect(this.memberButton(personId)).toHaveCount(0);
+  }
+
+  async openMember(personId: string, name: string): Promise<void> {
+    await this.memberButton(personId).click();
     await expect(
       this.page.getByRole("button", {
         name: `Actions for \u2068${name}\u2069`,
@@ -48,8 +44,8 @@ export class SpaceMembersPage {
     ).toBeVisible();
   }
 
-  async expectMemberClosedOpen(username: string, name: string): Promise<void> {
-    await this.memberButton(username).click();
+  async expectMemberClosedOpen(personId: string, name: string): Promise<void> {
+    await this.memberButton(personId).click();
     await expect(
       this.page.getByRole("combobox", {
         name: `Role for \u2068${name}\u2069`,
@@ -77,6 +73,7 @@ export class SpaceMembersPage {
     name: string,
     agentName: string,
     effects: readonly string[],
+    phone = false,
   ): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
     await expect(dialog).toBeVisible();
@@ -86,10 +83,25 @@ export class SpaceMembersPage {
         exact: true,
       }),
     ).toBeVisible();
-    await expect(dialog.getByText(agentName, { exact: true })).toBeVisible();
-    await expect(dialog.getByText("Reads only", { exact: true })).toBeVisible();
-    for (const effect of effects) {
+    await dialog
+      .getByRole("button", { name: "See what changes", exact: true })
+      .click();
+    const section = dialog
+      .getByRole("heading", { name: agentName, exact: true })
+      .locator("..");
+    await expect(section).toBeVisible();
+    const row = section.locator("div").filter({ hasText: effects[0] ?? "" });
+    for (const effect of effects.slice(0, 2)) {
+      await expect(row.getByText(effect, { exact: true })).toBeVisible();
+    }
+    for (const effect of effects.slice(2)) {
       await expect(dialog.getByText(effect, { exact: true })).toBeVisible();
+    }
+    if (phone) {
+      await dialog.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(
+        dialog.getByRole("button", { name: "See what changes", exact: true }),
+      ).toBeFocused();
     }
   }
 
@@ -97,7 +109,7 @@ export class SpaceMembersPage {
     const dialog = this.page.getByRole("alertdialog");
     await dialog
       .getByRole("button", {
-        name: `Make ${firstWord(name)} a Viewer`,
+        name: "Make Viewer",
         exact: true,
       })
       .click();
@@ -106,24 +118,6 @@ export class SpaceMembersPage {
       this.page
         .getByRole("status")
         .filter({ hasText: `${name} is now a Viewer.` }),
-    ).toBeVisible();
-  }
-
-  async filterFormer(): Promise<void> {
-    await this.page
-      .getByRole("button", { name: "Membership", exact: true })
-      .click();
-    await this.page.getByRole("menuitemcheckbox", { name: /^Former/u }).click();
-    await this.page.keyboard.press("Escape");
-  }
-
-  async expectFormerAgent(name: string): Promise<void> {
-    await expect(
-      this.page
-        .getByRole("button", {
-          name: new RegExp(`^${escapeRegExp(name)}(?:\\s|$)`, "u"),
-        })
-        .filter({ hasText: "Former" }),
     ).toBeVisible();
   }
 
@@ -147,25 +141,21 @@ export class SpaceMembersPage {
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByRole("heading", {
-        name: `Remove ${name} from `,
+        name: `Remove ${name}?`,
       }),
     ).toBeVisible();
     await expect(dialog.getByText(agentName, { exact: true })).toBeVisible();
   }
 
-  async keepMember(name: string): Promise<void> {
+  async keepMember(): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
-    await dialog
-      .getByRole("button", { name: `Keep ${firstWord(name)}`, exact: true })
-      .click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).toHaveCount(0);
   }
 
-  async confirmRemove(name: string): Promise<void> {
+  async confirmRemove(): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
-    await dialog
-      .getByRole("button", { name: `Remove ${firstWord(name)}`, exact: true })
-      .click();
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(dialog).toHaveCount(0);
   }
 

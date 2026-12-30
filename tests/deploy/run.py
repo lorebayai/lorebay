@@ -91,6 +91,9 @@ class Suite:
         self.secrets.append(self.password)
         self.domain = "deploy.lorebay.test"
         self.server_admins = [{"name": "Server admin", "username": "server-admin"}]
+        self.results = ROOT / "target/deploy-results"
+        if self.results.exists():
+            shutil.rmtree(self.results)
         parent = Path("/tmp") / getpass.getuser() / "lorebay"
         self.created_parents = [p for p in (parent.parent, parent) if not p.exists()]
         parent.mkdir(parents=True, exist_ok=True)
@@ -603,6 +606,50 @@ class Suite:
         claimed = set(self.execute(container, "ls", "-1", "/pool/claims").stdout.splitlines())
         self.pool = [name for name in self.pool if name not in claimed]
 
+    def save_test_results(self, client, name):
+        check = self.execute(
+            client,
+            "sh",
+            "-c",
+            'test -d /repo/tests/e2e/test-results && [ -n "$(ls -A /repo/tests/e2e/test-results)" ]',
+            check=False,
+        )
+        if check.returncode != 0:
+            return
+        destination = self.results / self.method / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(destination, ignore_errors=True)
+        result = self.docker("cp", f"{client}:/repo/tests/e2e/test-results", destination, check=False)
+        if result.returncode == 0:
+            self.say(f"Saved failed test results to {destination.relative_to(ROOT)}")
+        else:
+            self.say(f"Failed to copy test results from {client}: {result.stderr.strip()}")
+
+    def run_playwright(self, client, project, spec):
+        try:
+            result = self.execute(
+                client,
+                "pnpm",
+                "--filter",
+                "@lorebay/e2e",
+                "exec",
+                "playwright",
+                "test",
+                "--config",
+                "installed.config.ts",
+                f"--project={project}",
+                spec,
+                timeout=600,
+            )
+        except Exception:
+            try:
+                self.save_test_results(client, Path(spec).name)
+            except Exception as error:
+                self.say(f"Failed to save test results from {client}: {error}")
+            raise
+        self.say(result.stdout.strip())
+        self.consume_claims(client)
+
     def journey_checks(self):
         journeys_dir = HERE.parent / "e2e/src/journeys"
         all_files = {p.name for p in journeys_dir.glob("*.test.ts")}
@@ -619,22 +666,7 @@ class Suite:
                 require(bool(ip) and ip not in seen_ips, "Journey containers reused an address")
                 seen_ips.add(ip)
                 self.write_pool(client)
-                result = self.execute(
-                    client,
-                    "pnpm",
-                    "--filter",
-                    "@lorebay/e2e",
-                    "exec",
-                    "playwright",
-                    "test",
-                    "--config",
-                    "installed.config.ts",
-                    "--project=core",
-                    "src/journeys/" + filename,
-                    timeout=600,
-                )
-                self.say(result.stdout.strip())
-                self.consume_claims(client)
+                self.run_playwright(client, "core", "src/journeys/" + filename)
                 self.execute(client, "rm", "-rf", "/pool")
         finally:
             for client in journey_clients:
@@ -673,22 +705,7 @@ class Suite:
         thread = threading.Thread(target=sample)
         thread.start()
         try:
-            result = self.execute(
-                self.client_a,
-                "pnpm",
-                "--filter",
-                "@lorebay/e2e",
-                "exec",
-                "playwright",
-                "test",
-                "--config",
-                "installed.config.ts",
-                "--project=host",
-                "src/installed/install.test.ts",
-                timeout=600,
-            )
-            self.say(result.stdout.strip())
-            self.consume_claims(self.client_a)
+            self.run_playwright(self.client_a, "host", "src/installed/install.test.ts")
         finally:
             stop.set()
             thread.join(timeout=30)

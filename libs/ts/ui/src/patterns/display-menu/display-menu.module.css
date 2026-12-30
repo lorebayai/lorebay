@@ -1,0 +1,199 @@
+.trigger {
+  min-inline-size: 0;
+}
+
+.trigger[data-changed] {
+  border-color: transparent;
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trigger[data-changed]:hover:not([data-disabled]) {
+    background: color-mix(
+      in oklab,
+      var(--color-primary-subtle) 92%,
+      var(--color-on-primary-subtle)
+    );
+  }
+}
+
+.content[data-presentation="popover"] {
+  --content-width: var(--display-menu-width);
+}
+
+.viewSection {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs) var(--menu-item-padding);
+}
+
+.sectionLabel.sectionLabel {
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.viewControl {
+  display: flex;
+  box-sizing: border-box;
+  gap: var(--space-3xs);
+  inline-size: 100%;
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--segmented-control-padding);
+  border-radius: var(--segmented-control-rounded);
+  background: var(--segmented-control-background-color);
+}
+
+.content .viewControl .viewOption.viewOption {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: var(--segmented-control-height);
+  border-radius: var(--segmented-control-item-rounded);
+  padding: var(--segmented-control-padding)
+    var(--segmented-control-item-padding);
+  background: transparent;
+  color: var(--segmented-control-text-color);
+  font: var(--segmented-control-typography);
+  text-align: center;
+  transition:
+    transform var(--duration-fast) var(--easing-out),
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out);
+}
+
+.content .viewControl .viewOption.viewOption:active:not([data-disabled]) {
+  transform: scale(var(--segmented-control-press-scale, var(--scale-press)));
+}
+
+.content .viewControl .viewOption.viewOption[data-checked] {
+  background: var(--segmented-control-selected-background-color);
+  color: var(--segmented-control-selected-text-color);
+  box-shadow: var(--shadow-control);
+}
+
+.content
+  .viewControl
+  .viewOption.viewOption[data-highlighted]:not(
+    [data-checked],
+    [data-disabled]
+  ) {
+  background: var(--menu-item-hover-background-color);
+  color: var(--color-on-surface);
+}
+
+@media (pointer: coarse) {
+  .content .viewControl .viewOption.viewOption {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.disclosureItem {
+  justify-content: space-between;
+}
+
+.choiceEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+}
+
+.choiceValue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  color: var(--color-on-surface-subtle);
+}
+
+.chevronForward {
+  transform: scaleX(var(--inline-direction-sign));
+}
+
+.nestedItem {
+  padding-inline-start: calc(var(--menu-item-padding) + var(--space-md));
+}
+
+.sheetDone.sheetDone {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.sheetBody {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.sheetField {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sheetLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.sheetSection {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.sheetDisclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-block-size: var(--space-target-touch);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-2xs);
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sheetDisclosure:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.switchList {
+  display: grid;
+}
+
+.sheetReset {
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.resetButton {
+  inline-size: 100%;
+  justify-content: center;
+}
+
+@media (pointer: coarse) {
+  .sheetDone {
+    min-block-size: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+  }
+}

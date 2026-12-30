@@ -46,7 +46,7 @@ export function LoadingTask({
       aria-busy="true"
       tabIndex={0}
       className={[pageCss.page, css.loading].join(" ")}
-      data-page-column={page ? "wide" : undefined}
+      data-page-column={page ? "task-result" : undefined}
       data-server-markup={serverMarkup || undefined}
       data-phone-header-pending=""
       data-phone={phone || undefined}
