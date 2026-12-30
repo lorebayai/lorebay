@@ -360,7 +360,8 @@ impl Records {
         let FeedAccess { tx, tenant, .. } = *access;
         let refs = |kind| rows.clone().filter(move |row| row.record_kind == kind);
         let ids = |kind| refs(kind).map(|row| row.record_id);
-        let task_ids = rows.clone().filter_map(readable_task_id).chain(
+        let readable_tasks = rows.clone().filter_map(readable_task_id);
+        let task_ids = readable_tasks.clone().chain(
             cards
                 .clone()
                 .filter(|card| card.anchor_kind == "task")
@@ -407,11 +408,7 @@ impl Records {
             .load_goals(access, rows.clone(), cards.clone())
             .await?;
         records
-            .check_anchors(
-                access,
-                rows.clone().filter_map(readable_task_id),
-                cards.clone(),
-            )
+            .check_anchors(access, readable_tasks, cards.clone())
             .await?;
         records.load_goal_states(access).await?;
         records.load_update_notes(access).await?;
