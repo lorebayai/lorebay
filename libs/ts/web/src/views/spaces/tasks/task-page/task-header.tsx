@@ -72,7 +72,10 @@ export function StandingVerdictLine({ view }: { view: TaskView }) {
   const t = useTranslations();
   const { scene } = view;
   const statusName = scene.statusBy;
-  const recordedReason = view.verdict ? undefined : view.verdictReason;
+  const recordedReason =
+    view.verdict || view.verdictReason === scene.verdictRelayQuote
+      ? undefined
+      : view.verdictReason;
 
   const relayBy = scene.verdictRelayBy ?? statusName;
   const verdictChannel = scene.verdictChannel;
