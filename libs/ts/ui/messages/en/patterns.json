@@ -101,13 +101,17 @@
   },
   "displayMenu": {
     "trigger": "Display",
+    "triggerChanged": "Display (filters or options on)",
     "view": "View",
     "group": "Group",
     "sort": "Sort",
     "show": "Show",
     "alsoShow": "Also show",
     "reset": "Reset",
-    "done": "Done"
+    "done": "Done",
+    "unreadOnly": "Unread only",
+    "markAllRead": "Mark all as read",
+    "all": "All"
   },
   "filterBar": {
     "filters": "Filters",

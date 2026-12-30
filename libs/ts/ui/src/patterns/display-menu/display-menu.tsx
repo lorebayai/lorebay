@@ -1,7 +1,12 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronDown, ChevronRight, SlidersHorizontal } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  SlidersHorizontal,
+  type LucideIcon,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
@@ -19,10 +24,27 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../primitives/menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../primitives/popover";
 import { RadioGroup, RadioOption } from "../../primitives/radio-group";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectList,
+  SelectTrigger,
+  SelectValue,
+} from "../../primitives/select";
 import { SwitchRow } from "../../primitives/switch";
 import { cx } from "../../styles/cx";
-import { PhoneSheet, PhoneSheetContent } from "../phone-sheet";
+import {
+  PhoneSheet,
+  PhoneSheetContent,
+  PhoneSheetTrigger,
+} from "../phone-sheet";
 import styles from "./display-menu.module.css";
 
 export type DisplayChoiceOption = {
@@ -43,8 +65,34 @@ export type DisplayFact = {
   shown: boolean;
 };
 
+export type DisplayFilterOption = {
+  value: string;
+  label: string;
+};
+
+export type DisplayMenuFilter = {
+  id: string;
+  label: string;
+  value?: string;
+  options: readonly DisplayFilterOption[];
+  onChange: (value: string | undefined) => void;
+};
+
+export type DisplayMenuSort = {
+  value: string;
+  options: readonly DisplayFilterOption[];
+  onChange: (value: string) => void;
+};
+
+export type DisplayMenuShow = {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+};
+
 export type DisplayMenuProps = {
-  presentation: "popover" | "sheet";
+  presentation?: "popover" | "sheet";
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   defaultOpen?: boolean;
@@ -55,11 +103,24 @@ export type DisplayMenuProps = {
   alsoShow?: DisplayChoiceGroup;
   facts?: readonly DisplayFact[];
   onFactChange?: (id: string, shown: boolean) => void;
-  changed: boolean;
-  onReset: () => void;
+  sort?: DisplayMenuSort;
+  filters?: readonly DisplayMenuFilter[];
+  shows?: readonly DisplayMenuShow[];
+  unreadOnly?: {
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+  };
+  onMarkAllRead?: () => void;
+  changed?: boolean;
+  onReset?: () => void;
   triggerLabel?: string;
+  triggerIcon?: LucideIcon;
+  /** Shows an icon-only button on compact headers. */
+  iconOnly?: boolean;
   className?: string;
 };
+
+const allValue = "__all__";
 
 function selectedLabel(group: DisplayChoiceGroup | undefined) {
   return (
@@ -73,8 +134,237 @@ function optionText(option: DisplayChoiceOption) {
     : option.label;
 }
 
-export function DisplayMenu({
-  presentation,
+export function DisplayMenu(props: DisplayMenuProps) {
+  const usesPopoverPanel =
+    props.filters !== undefined ||
+    props.sort !== undefined ||
+    props.shows !== undefined ||
+    props.unreadOnly !== undefined ||
+    props.onMarkAllRead !== undefined ||
+    props.iconOnly !== undefined;
+  return usesPopoverPanel ? (
+    <PopoverDisplayMenu {...props} />
+  ) : (
+    <MenuDisplayMenu {...props} />
+  );
+}
+
+function PopoverDisplayMenu({
+  sort,
+  filters = [],
+  shows = [],
+  unreadOnly,
+  onMarkAllRead,
+  changed = false,
+  onReset,
+  presentation = "popover",
+  className,
+  triggerLabel,
+  triggerIcon = SlidersHorizontal,
+  iconOnly = false,
+}: DisplayMenuProps) {
+  const t = useTranslations();
+  const [open, setOpen] = useState(false);
+  const label = triggerLabel ?? t("ui.patterns.displayMenu.trigger");
+  const ariaLabel = changed
+    ? t("ui.patterns.displayMenu.triggerChanged")
+    : label;
+
+  const trigger = (
+    <Button
+      type="button"
+      variant={iconOnly ? "ghost" : "secondary"}
+      size={iconOnly ? "sm" : "md"}
+      leadingIcon={triggerIcon}
+      className={cx(styles.inboxTrigger, className)}
+      aria-label={ariaLabel}
+      data-changed={changed || undefined}
+      data-icon-only={iconOnly || undefined}
+    >
+      {!iconOnly && label}
+      {changed && <span className={styles.dot} aria-hidden="true" />}
+    </Button>
+  );
+
+  const controls = (
+    <div className={styles.body}>
+      {filters.length > 0 && (
+        <div className={styles.group}>
+          {filters.map((filter) => (
+            <div key={filter.id} className={styles.row}>
+              <span className={styles.rowLabel}>{filter.label}</span>
+              <Select
+                value={filter.value ?? allValue}
+                onValueChange={(next) => {
+                  filter.onChange(
+                    !next || next === allValue ? undefined : next,
+                  );
+                }}
+              >
+                <SelectTrigger
+                  className={styles.selectTrigger}
+                  aria-label={filter.label}
+                >
+                  <SelectValue>
+                    {filter.value
+                      ? (filter.options.find((o) => o.value === filter.value)
+                          ?.label ?? filter.value)
+                      : t("ui.patterns.displayMenu.all")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectList>
+                    <SelectItem value={allValue}>
+                      {t("ui.patterns.displayMenu.all")}
+                    </SelectItem>
+                    {filter.options.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectList>
+                </SelectContent>
+              </Select>
+            </div>
+          ))}
+        </div>
+      )}
+      {sort && sort.options.length > 1 && (
+        <div className={styles.group}>
+          <div className={styles.row}>
+            <span className={styles.rowLabel}>
+              {t("ui.patterns.displayMenu.sort")}
+            </span>
+            <Select
+              value={sort.value}
+              onValueChange={(next) => {
+                if (next) sort.onChange(next);
+              }}
+            >
+              <SelectTrigger
+                className={styles.selectTrigger}
+                aria-label={t("ui.patterns.displayMenu.sort")}
+              >
+                <SelectValue>
+                  {sort.options.find((o) => o.value === sort.value)?.label ??
+                    sort.value}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectList>
+                  {sort.options.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectList>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      )}
+      {(shows.length > 0 || unreadOnly) && (
+        <div className={styles.group}>
+          <span className={styles.groupTitle}>
+            {t("ui.patterns.displayMenu.show")}
+          </span>
+          <div className={styles.switchList}>
+            {shows.map((item) => (
+              <SwitchRow
+                key={item.id}
+                variant={presentation === "sheet" ? "phone" : undefined}
+                label={item.label}
+                switchProps={{
+                  checked: item.checked,
+                  onCheckedChange: (checked) => {
+                    item.onChange(checked);
+                  },
+                }}
+              />
+            ))}
+            {unreadOnly && (
+              <SwitchRow
+                variant={presentation === "sheet" ? "phone" : undefined}
+                label={t("ui.patterns.displayMenu.unreadOnly")}
+                switchProps={{
+                  checked: unreadOnly.checked,
+                  onCheckedChange: (checked) => {
+                    unreadOnly.onChange(checked);
+                  },
+                }}
+              />
+            )}
+          </div>
+        </div>
+      )}
+      {(onMarkAllRead || (changed && onReset)) && (
+        <div className={styles.footer}>
+          {onMarkAllRead && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                onMarkAllRead();
+                setOpen(false);
+              }}
+            >
+              {t("ui.patterns.displayMenu.markAllRead")}
+            </Button>
+          )}
+          {changed && onReset && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={styles.reset}
+              onClick={() => {
+                onReset();
+              }}
+            >
+              {t("ui.patterns.displayMenu.reset")}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  if (presentation === "sheet") {
+    return (
+      <PhoneSheet open={open} onOpenChange={setOpen}>
+        <PhoneSheetTrigger render={trigger} />
+        <PhoneSheetContent title={label}>
+          {controls}
+          <div className={styles.inboxSheetDone}>
+            <Button
+              type="button"
+              variant="primary"
+              size="touch"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              {t("ui.patterns.displayMenu.done")}
+            </Button>
+          </div>
+        </PhoneSheetContent>
+      </PhoneSheet>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen} presentation="popover">
+      <PopoverTrigger render={trigger} />
+      <PopoverContent align="end" aria-label={label} className={styles.popover}>
+        {controls}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function MenuDisplayMenu({
+  presentation = "popover",
   open,
   onOpenChange,
   defaultOpen,
@@ -85,7 +375,7 @@ export function DisplayMenu({
   alsoShow,
   facts,
   onFactChange,
-  changed,
+  changed = false,
   onReset,
   triggerLabel,
   className,
@@ -128,7 +418,7 @@ export function DisplayMenu({
               {t("ui.patterns.displayMenu.done")}
             </DrawerClose>
           }
-          className={cx(styles.sheet, className)}
+          className={className}
           detail={
             <div className={styles.sheetBody} data-drawer-no-drag="">
               {showViews && views && (
@@ -287,7 +577,7 @@ export function DisplayMenu({
                   </div>
                 </fieldset>
               )}
-              {changed && (
+              {changed && onReset && (
                 <div className={styles.sheetReset}>
                   <Button
                     variant="ghost"
@@ -483,8 +773,8 @@ export function DisplayMenu({
             ))}
           </MenuGroup>
         )}
-        {showFacts && changed && <MenuSeparator />}
-        {changed && (
+        {showFacts && changed && onReset && <MenuSeparator />}
+        {changed && onReset && (
           <MenuItem
             onSelect={() => {
               onReset();

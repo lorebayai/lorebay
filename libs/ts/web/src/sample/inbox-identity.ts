@@ -21,7 +21,13 @@ export function inboxStoryIdentity<T extends Request>(
   };
   for (const { actor: name } of updates) {
     const entry = name && agent(name);
-    if (name && entry) actors[name] = { name, type: "agent", tint: entry.tint };
+    if (name && entry)
+      actors[name] = {
+        name,
+        type: "agent",
+        tint: entry.tint,
+        harness: entry.harness,
+      };
   }
   const provenance: Record<string, readonly ProvenanceSegment[]> = {};
   for (const request of requests) {
@@ -32,6 +38,7 @@ export function inboxStoryIdentity<T extends Request>(
         name: request.asker,
         type: "agent",
         tint: actor.tint,
+        harness: actor.harness,
       };
       const by = byline(request.asker);
       author = { ...by, forName: request.askerSponsor ?? by.forName };

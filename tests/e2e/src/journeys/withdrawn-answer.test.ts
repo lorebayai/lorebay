@@ -60,7 +60,7 @@ test("core/requests: Typed answer stays as unsent text when the request is withd
   }
   await focused.openSpaceRequest(org.slug, space.slug, question.key);
   await session.page
-    .getByRole("button", { name: /Write my own answer/i })
+    .getByRole("button", { name: /Write another answer/i })
     .click();
   const draft = "Wait until Friday so everyone reviews the summary first.";
   await session.page.getByRole("textbox").fill(draft);
@@ -76,6 +76,6 @@ test("core/requests: Typed answer stays as unsent text when the request is withd
     session.page.getByRole("button", { name: "Copy", exact: true }),
   ).toBeVisible();
   await expect(
-    session.page.getByRole("button", { name: "Send answer", exact: true }),
+    session.page.getByRole("button", { name: "Send", exact: true }),
   ).toHaveCount(0);
 });

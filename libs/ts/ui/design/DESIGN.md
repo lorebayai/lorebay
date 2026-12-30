@@ -2033,6 +2033,21 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
+  display-menu-popover: {width: 310px}
+  queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-tile: {size: 32px}
+  queue-row-badge: {size: 16px}
+  queue-row-dot: {size: 7px}
+  request-pane-column: {width: 520px}
+  request-pane-top: {padding: 36px}
+  request-pane-foot: {height: 24rem}
+  request-pane-question: {size: 26px}
+  request-pane-question-long: {size: 22px}
+  request-pane-badge: {size: 18px}
+  request-pane-badge-glyph: {size: 12px}
+  answer-options-gap: {size: 10px}
+  answer-options-badge: {size: 12px}
+  answer-options-badge-glyph: {size: 8px}
   request-pane-phone: {width: 390px}
   request-pane-action-phone: {height: 48px}
   queue-row-undo: {width: 48px}
