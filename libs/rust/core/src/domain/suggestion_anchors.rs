@@ -108,7 +108,7 @@ pub(super) async fn anchor_records_for_goals(
     let goal_ids: Vec<Uuid> = goals.iter().map(|goal| goal.id).collect();
     add_goal_check_records((tx, tenant_id), goals, &goal_ids, &mut records).await?;
     add_goal_plan_records(tx, tenant_id, &goal_ids, &mut records).await?;
-    add_goal_round_records(tx, &goal_ids, &mut records).await?;
+    add_goal_round_records((tx, tenant_id), &goal_ids, &mut records).await?;
     Ok(records)
 }
 
@@ -300,14 +300,14 @@ async fn add_goal_plan_item_records(
 }
 
 async fn add_goal_round_records(
-    tx: &impl ConnectionTrait,
+    (tx, tenant_id): (&impl ConnectionTrait, Uuid),
     goal_ids: &[Uuid],
     records: &mut HashMap<Uuid, Vec<AnchorRecord>>,
 ) -> Result<(), DbErr> {
     let rounds = GoalRoundRepository::builder()
         .connection(tx)
         .build()
-        .for_goals(goal_ids)
+        .for_goals(tenant_id, goal_ids)
         .await?;
     for row in rounds {
         records.entry(row.goal_id).or_default().push(AnchorRecord {

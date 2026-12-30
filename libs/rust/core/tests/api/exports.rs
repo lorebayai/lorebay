@@ -682,6 +682,7 @@ async fn record_goal_evidence(
 
 async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
     let rev1 = NewPlanRevision {
+        addresses: None,
         base: 0,
         reason: "Initial rollout plan".into(),
         round_cap: Some(4),
@@ -714,6 +715,7 @@ async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: Pursuit
         .unwrap();
     let kept = recorded.plan.items[0].key.clone();
     let rev2 = NewPlanRevision {
+        addresses: None,
         base: 1,
         reason: "Drop redundant check".into(),
         round_cap: Some(4),

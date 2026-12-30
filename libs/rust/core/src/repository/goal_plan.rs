@@ -127,18 +127,6 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
             .await
     }
 
-    pub async fn for_goals(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        let goals = super::unique_uuids(goals);
-        if goals.is_empty() {
-            return Ok(Vec::new());
-        }
-        Entity::find()
-            .filter(Column::GoalId.is_in(goals))
-            .order_by_asc(Column::Number)
-            .all(self.connection)
-            .await
-    }
-
     pub async fn latest_for_goals(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         let goals = unique_uuids(goals);
         if goals.is_empty() {

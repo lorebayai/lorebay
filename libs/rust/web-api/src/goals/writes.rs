@@ -7,7 +7,7 @@ use lorebay_core::{
     GoalAccept, GoalAnswer, GoalApproval, GoalBlock, GoalChanges, GoalCheckChange, GoalCheckKind,
     GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
     GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal, PursuitTarget, StepUpWait, TargetKind,
-    Write, WriteCall, WriteOperation, Written, write_once_or_release_or_refuse,
+    Write, WriteCall, WriteOperation, Written, write_once, write_once_or_release_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
