@@ -10,6 +10,7 @@ use crate::{
     RevokeExportsJob, SettleHeldDecisionsJob,
 };
 
+/// Core's background jobs, including event retention, export generation, previews and reminders.
 pub fn jobs() -> Vec<Arc<dyn Job>> {
     let mut jobs: Vec<Arc<dyn Job>> = vec![
         Arc::new(ChangeGoalHealthJob),

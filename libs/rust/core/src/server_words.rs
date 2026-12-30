@@ -14,6 +14,7 @@ type Renderer = Arc<dyn Fn(&ServerWordsInput) -> Option<String> + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct ServerWords(BTreeMap<ServerWordPlace, (Option<Surface>, Renderer)>);
 
+/// The Host-customizable instruction places Core renders for agents.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ServerWordPlace {
     AccountJoinPrompt,
