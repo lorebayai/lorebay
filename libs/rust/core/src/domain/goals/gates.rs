@@ -232,6 +232,8 @@ pub(in crate::domain) async fn stale_reopened_gate(
                 .fixed_offset(),
         );
         StoredReason::set_request(&reason, row);
+    } else if let Some(gate) = &row.gate {
+        row.waits_on = Some(gate_recipient(write.transaction(), &goal, gate).await?);
     }
     Ok(())
 }
