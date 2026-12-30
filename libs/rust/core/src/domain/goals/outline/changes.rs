@@ -12,7 +12,7 @@ use crate::domain::task_outline::changes::{
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
-use crate::events::Event;
+use crate::events::{Event, TASK_PLANNED};
 use crate::repository::{PersonRequestRepository, RESULT_BATCH, TaskRepository, TaskResultRepository};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -24,6 +24,7 @@ struct Changes {
     boundaries: BTreeSet<i64>,
     tasks: BTreeSet<Uuid>,
     renamed_tasks: BTreeSet<Uuid>,
+    planned: BTreeSet<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -124,6 +125,9 @@ impl Changes {
             {
                 self.renamed_tasks.insert(task);
             }
+            if event.kind == TASK_PLANNED.name {
+                self.planned.insert(task);
+            }
         }
         Ok(())
     }
@@ -214,7 +218,19 @@ pub(super) async fn select(
             })
             .map(|r| r.id),
     );
-    super::work::tasks(read, chapters, objects, tasks, Some(&changes.tasks)).await?;
+    let mut summary_tasks = changes.tasks.clone();
+    if !changes.planned.is_empty() {
+        for row in tasks.iter().filter(|row| changes.planned.contains(&row.id)) {
+            if let Some(parent) = row.parent_id
+                && let Some(random_id) = sources.tasks.get(&parent)
+            {
+                changes.ids.insert(parent);
+                changes.ids.insert(*random_id);
+                summary_tasks.insert(parent);
+            }
+        }
+    }
+    super::work::tasks(read, chapters, objects, tasks, Some(&summary_tasks)).await?;
     changes.filter(chapters, objects, headings);
     Ok(())
 }

@@ -763,3 +763,60 @@ async fn outline_changes_refresh_task_requests_when_task_is_renamed() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn outline_changes_refresh_parent_when_child_is_planned() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let parent = goal_parent(&t.state, &t.quill, "Parent task").await;
+        let before = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        t.clock.advance(60);
+        let child = super::tasks::try_plan(
+            &t.state,
+            (&t.quill, SPACE),
+            parent.task_id.expose(),
+            "Planned child",
+            None,
+        )
+        .await
+        .unwrap();
+        let delta = wait_for_outline("planned child in goal outline", async || {
+            let page = outline(
+                &t.state,
+                &f.person,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(before.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            page.objects
+                .iter()
+                .any(|o| matches!(&o.content, Content::Task(s) if s.task_id.expose() == child.task_id.expose()))
+                .then_some(page)
+        })
+        .await;
+        let lapses = |page: &lorebay_core::GoalOutline| {
+            page.objects
+                .iter()
+                .find_map(|o| match &o.content {
+                    Content::Task(s) if s.task_id.expose() == parent.task_id.expose() => {
+                        Some(s.claim.as_ref().unwrap().lapses_at)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let full = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let fresh = lapses(&full);
+        assert!(fresh > lapses(&before));
+        assert_eq!(lapses(&delta), fresh);
+    })
+    .await;
+}
