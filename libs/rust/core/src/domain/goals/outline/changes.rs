@@ -16,7 +16,8 @@ use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
 use crate::events::{Event, TASK_PLANNED};
 use crate::repository::{
-    PersonRequestRepository, RESULT_BATCH, TaskRepository, TaskResultRepository,
+    PersonRequestRepository, RESULT_BATCH, TaskBlockerRepository, TaskRepository,
+    TaskResultRepository,
 };
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -37,6 +38,7 @@ struct Sources {
     tasks: HashMap<Uuid, Uuid>,
     requests: HashMap<Uuid, Uuid>,
     goal_requests: BTreeSet<Uuid>,
+    blocked_tasks: BTreeSet<Uuid>,
 }
 
 impl Sources {
@@ -64,10 +66,28 @@ impl Sources {
             .filter(|r| r.goal_id == Some(read.goal.id))
             .map(|r| r.id)
             .collect();
+        let blockers = events
+            .iter()
+            .filter(|e| {
+                e.refs.space_id == Some(read.goal.space_id)
+                    && !OUTSIDE_OUTLINE.contains(&e.kind.as_str())
+            })
+            .filter_map(|e| event_task(e, request_id(e), &requests))
+            .collect::<BTreeSet<_>>();
+        let blocked_tasks = TaskBlockerRepository::builder()
+            .connection(tx)
+            .tenant_id(read.goal.tenant_id)
+            .build()
+            .blocked_by(&blockers.into_iter().collect::<Vec<_>>())
+            .await?
+            .into_iter()
+            .map(|r| r.task_id)
+            .collect();
         Ok(Self {
             tasks,
             requests,
             goal_requests,
+            blocked_tasks,
         })
     }
 }
@@ -190,6 +210,12 @@ impl Changes {
                         .filter(|r| matches!(r.kind.as_str(), "question" | "approval" | "result"))
                         .map(|r| r.id),
                 );
+            }
+        }
+        for task in &sources.blocked_tasks {
+            if let Some(random_id) = sources.tasks.get(task) {
+                self.tasks.insert(*task);
+                self.ids.insert(*random_id);
             }
         }
         let mut summary_tasks = self.tasks.clone();

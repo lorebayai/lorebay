@@ -10,14 +10,14 @@ use lorebay_core::{
     GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue, GoalOffer,
     GoalOutlineContent as Content, GoalOutlineInput as Input, LibraryState, NewAgentFile,
     NewAgentFileStore, NewKnowledgeEntry, NewPlanItem, NewPlanRevision, NewRoundFinding,
-    NewRoundUsed, NotePassageInput, OpenNoteInput, PersonRequestContent, PersonRequestSource,
-    PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
-    answer_request, ask_question, block_goal, cancel_task, change_goal, change_task, claim_task,
-    decline_goal, finish_task, get_goal_outline as outline, not_me_request, offer_goal,
-    put_agent_file_part, read_person_request, reopen_goal, report_agent_file,
-    start_agent_file_store, submit_person_request,
+    NewRoundUsed, NewTask, NotePassageInput, OpenNoteInput, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection,
+    StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
+    TaskTitle, accept_goal, answer_goal, answer_request, ask_question, block_goal, cancel_task,
+    change_goal, change_task, claim_task, decline_goal, finish_task, get_goal_outline as outline,
+    not_me_request, offer_goal, plan_task, put_agent_file_part, read_person_request, reopen_goal,
+    report_agent_file, start_agent_file_store, submit_person_request,
 };
 use serde_json::json;
 
@@ -32,7 +32,7 @@ use super::rounds::{
 use super::updates::{report, send};
 use crate::agent_file_stores::support::body;
 use crate::declined_duplicates::RefuseReadTarget;
-use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target};
+use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target, title};
 use crate::person_requests::backdate;
 use crate::person_requests::relays::relay_state;
 use crate::wait_for_outline;
@@ -1261,4 +1261,42 @@ async fn outline_hides_summary_requests_when_space_request_read_is_refused() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn outline_changes_refresh_tasks_when_blocker_finishes() {
+    for goal in [Some("G-1"), None] {
+        databases(async |f| {
+            let t = team(f).await;
+            start(f, &t, vec![pass_fail("Ready")]).await;
+            let parent = goal_parent(&t.state, &t.quill, "Parent").await;
+            let blocker_parent = match goal {
+                Some(_) => parent.clone(),
+                None => super::tasks::start(&t.state, &t.quill, SPACE, "Other parent", None).await,
+            };
+            let blocker = super::tasks::try_plan(
+                &t.state, (&t.quill, SPACE), blocker_parent.task_id.expose(), "Blocker", None,
+            ).await.unwrap();
+            let child = NewTask::builder().title(title("Blocked child"))
+                .blocked_by(vec![blocker.key.clone()]).build();
+            let child = t.state.run_write(async |w| plan_task(w, &t.quill, SPACE, parent.task_id.expose(), child).await).await.unwrap();
+            let before = outline(&t.state, &f.person, at("G-1"), Input::builder().build()).await.unwrap();
+            assert!(before.objects.iter().any(|o| matches!(&o.content,
+                Content::Task(s) if s.task_id.expose() == child.task_id.expose() && !s.flags.is_empty())));
+            claim_and_finish_task(&t.state, &t.quill, &blocker, "Blocker").await;
+            let delta = wait_for_outline("unblocked dependent in goal outline", async || {
+                let page = outline(&t.state, &f.person, at("G-1"), Input::builder()
+                    .since(Some(Text(before.revision.clone()))).build()).await.unwrap();
+                page.objects.iter().any(|o| matches!(&o.content,
+                    Content::Task(s) if s.task_id.expose() == child.task_id.expose() && s.flags.is_empty()))
+                    .then_some(page)
+            }).await;
+            let full = outline(&t.state, &f.person, at("G-1"), Input::builder().build()).await.unwrap();
+            let summary = |page: &lorebay_core::GoalOutline| page.objects.iter().find_map(|o| match &o.content {
+                Content::Task(s) if s.task_id.expose() == child.task_id.expose() => Some(serde_json::to_value(s).unwrap()),
+                _ => None,
+            });
+            assert_eq!(summary(&delta), summary(&full));
+        }).await;
+    }
 }
