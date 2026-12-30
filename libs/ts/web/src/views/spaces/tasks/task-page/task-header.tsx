@@ -255,10 +255,9 @@ function HeaderTaskStatus({ view }: { view: TaskView }) {
           state: state === "returned" ? "changes_requested" : (state ?? ""),
           ownParty: scene.verdictOwnParty ? "yes" : "no",
           who: () => (
-            <VerdictName
-              name={statusName}
-              channel={scene.verdictChannel ?? ""}
-            />
+            <bdi>
+              <span>{statusName}</span>
+            </bdi>
           ),
         })
       : undefined;

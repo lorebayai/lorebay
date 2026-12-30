@@ -3,13 +3,12 @@
   text-wrap: balance;
 }
 
-.verdictLine > span > button {
-  max-inline-size: 65%;
+.verdictLine > span > bdi {
   display: inline-block;
-  vertical-align: baseline;
+  max-inline-size: 65%;
 }
 
-.verdictLine > span > button > bdi {
+.verdictLine > span > bdi > span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
