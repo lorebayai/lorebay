@@ -33,7 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { PhoneBarActions } from "../../../../shell/app-frame";
+import { PhoneHeaderEnd } from "../../../../shell/app-frame";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { filesTitle } from "./files-loading";
 import css from "./files-list-view.module.css";
@@ -595,7 +595,7 @@ export function FilesListView(props: FilesListViewProps) {
         !hideHeading &&
         (props.display || props.showSearchControl || hasPhoneFilter) && (
           <>
-            <PhoneBarActions>
+            <PhoneHeaderEnd>
               <Menu presentation="sheet">
                 <MenuTrigger
                   render={
@@ -636,7 +636,7 @@ export function FilesListView(props: FilesListViewProps) {
                   )}
                 </MenuContent>
               </Menu>
-            </PhoneBarActions>
+            </PhoneHeaderEnd>
             {props.display && (
               <DisplayMenu
                 {...props.display}

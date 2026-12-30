@@ -213,7 +213,6 @@ import type { AgentStoryRecord } from "./agent-view-story";
 import type { SpaceData } from "./space-settings-story";
 import { rosterFixtures } from "./space-members";
 import { addressedGoal } from "./space-goals";
-import { hasGoalMapSample } from "./goal-map";
 import {
   cards,
   hasUnseenChanges,
@@ -4745,8 +4744,7 @@ function SpaceStoryRouteBody({
     } else if (section === "tasks" && !id) {
       const mode = url.searchParams.get("view");
       const goalKey = url.searchParams.get("goal");
-      const mapGoal =
-        mode === "map" && hasGoalMapSample(space, goalKey) ? goalKey : null;
+      const mapGoal = mode === "map" ? goalKey : null;
       const historyEntry = storyHistory();
       const previous =
         !searchVisit && historyEntry?.sampleDestination === href

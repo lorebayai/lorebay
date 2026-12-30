@@ -847,14 +847,17 @@ async fn task_verdicts_and_returned_group_over_cli() {
         ),
     )
     .await;
+    let dup_key = t_dup["key"].as_str().unwrap();
+    let dup = server
+        .run(&["task", "show", dup_key, "--space", &space, "--json"])
+        .await;
+    assert_success(&dup);
+    let dup_link = body(&dup)["short_link"].as_str().unwrap().to_owned();
     assert_cli_decline_and_next_attempt(
         &server,
         &space,
         &agent,
-        (
-            t_own["key"].as_str().unwrap(),
-            t_dup["key"].as_str().unwrap(),
-        ),
+        (t_own["key"].as_str().unwrap(), dup_key, &dup_link),
     )
     .await;
 }
@@ -1002,7 +1005,7 @@ async fn assert_cli_decline_and_next_attempt(
     server: &Server,
     space: &str,
     agent: &Value,
-    (key, dup_key): (&str, &str),
+    (key, dup_key, dup_link): (&str, &str, &str),
 ) {
     let declined = server
         .run(&[
@@ -1014,7 +1017,7 @@ async fn assert_cli_decline_and_next_attempt(
             "--reason",
             "duplicate",
             "--of",
-            dup_key,
+            dup_link,
             "--after",
             "2",
             "--space",

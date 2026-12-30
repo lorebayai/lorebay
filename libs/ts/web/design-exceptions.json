@@ -17,7 +17,6 @@
   ],
   "surface-gradient": [
     "src/views/spaces/tasks/task-page/page.module.css",
-    "src/views/spaces/tasks/task-page/result-page.module.css",
-    "src/views/spaces/tasks/tasks-board/kanban.module.css"
+    "src/views/spaces/tasks/task-page/result-page.module.css"
   ]
 }

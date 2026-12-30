@@ -789,7 +789,7 @@ function FileDetailView({
           ) {
             router.replace(href, { scroll: false });
           } else {
-            router.push(href, { scroll: false });
+            router.push(href);
           }
         }}
         onAddress={(next) => {
