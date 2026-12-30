@@ -268,9 +268,13 @@ async fn export_goal_proposals(state: &LibraryState, agent: &Caller, bob: &Calle
 fn assert_export_goal_history(data: &Value, md: &str, bob: &Caller) {
     let pursuits = data["pursuits"].as_array().unwrap();
     assert_ne!(pursuits[0]["id"], pursuits[1]["id"]);
-    for (update, pursuit) in data["updates"].as_array().unwrap().iter().zip(pursuits) {
+    let updates = data["updates"].as_array().unwrap();
+    assert_eq!(updates.len(), 2);
+    for (update, pursuit) in updates.iter().zip(pursuits) {
         assert_eq!(update["pursuit_id"], pursuit["id"]);
-        let started = pursuit["started_at"].as_str().unwrap();
+        let started = DateTime::parse_from_rfc3339(pursuit["started_at"].as_str().unwrap())
+            .unwrap()
+            .to_rfc3339();
         let headline = update["headline"].as_str().unwrap();
         let after_heading = md.split(&format!("### {headline}\n\n")).nth(1).unwrap();
         assert!(
@@ -293,7 +297,9 @@ fn assert_export_goal_history(data: &Value, md: &str, bob: &Caller) {
             .iter()
             .any(|p| p["id"] == bob.person_id && p["former"] == true)
     );
-    let bound = pursuits[0]["goal_mode_bound_at"].as_str().unwrap();
+    let bound = DateTime::parse_from_rfc3339(pursuits[0]["goal_mode_bound_at"].as_str().unwrap())
+        .unwrap()
+        .to_rfc3339();
     assert!(md.contains(&format!("Mode: Careful rollout · set at {bound}")));
     assert_eq!(data["verifiers"][0]["agent_name"], "Scout");
     assert!(
