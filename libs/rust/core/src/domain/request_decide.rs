@@ -2293,6 +2293,10 @@ async fn decide_locked(
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
+    let form = matches!(source, AnswerSource::Form { .. });
+    if form {
+        open_form_spaces(write, caller, &row, entry).await?;
+    }
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {
         HoldAction::TakeBack
@@ -2300,12 +2304,10 @@ async fn decide_locked(
         HoldAction::Keep
     };
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
-    Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
-    if matches!(source, AnswerSource::Form { .. })
-        && let Err(error) = check_closed_request(write, caller, &row).await
-    {
-        if hold.is_some() {
-            open_request_spaces(write, &row, entry, Some(caller)).await?;
+    let reconciled = Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
+    let settled = hold.as_ref().is_some_and(|hold| hold.state != "held") || reconciled.is_some();
+    if form && let Err(error) = check_closed_request(write, caller, &row).await {
+        if settled {
             super::goals::refresh_request_goals(write, from_ref(&row)).await?;
         }
         return Err(error);
@@ -2313,7 +2315,9 @@ async fn decide_locked(
     if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
     }
-    open_request_spaces(write, &row, entry, Some(caller)).await?;
+    if !form {
+        open_request_spaces(write, &row, entry, Some(caller)).await?;
+    }
     // A shell agent can use its person's CLI sign-in, so only a browser session proves a click.
     let clicked = !caller.is_agent() && caller.channel == Some(ActorChannel::Web);
     // Tested after the settle, which can reopen a decided request in this same call.
@@ -2321,7 +2325,11 @@ async fn decide_locked(
         return Err(needs_click(write, caller, &row).await?);
     }
     let call = (operation, &mut input);
-    let (relay, removed) = Box::pin(decision_words(write, caller, &row, call, source)).await?;
+    let words = Box::pin(decision_words(write, caller, &row, call, source)).await;
+    if form && settled && matches!(words, Err(PersonRequestError::RelayNotAllowed(_))) {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
+    }
+    let (relay, removed) = words?;
     let repeated = boxed(|| check_state(write, caller, &row, operation, &input)).await?;
     let health_changed = hold.is_some() || !repeated;
     if !repeated {
@@ -2342,6 +2350,25 @@ async fn decide_locked(
         super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     decided_response(write, caller, &row, removed).await
+}
+
+async fn open_form_spaces(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    entry: SpaceEntry,
+) -> Result<(), PersonRequestError> {
+    if row.status != "pending"
+        && RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .active(row.id)
+            .await?
+            .is_none()
+    {
+        check_closed_request(write, caller, row).await?;
+    }
+    open_request_spaces(write, row, entry, Some(caller)).await
 }
 
 fn approves(row: &space_person_request::Model, operation: WriteOperation) -> bool {

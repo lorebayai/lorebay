@@ -1,18 +1,21 @@
 use std::collections::HashMap;
+use std::iter::once;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use lorebay_core::{
     ActorChannel, AllowAll, AskedRequest, Caller, DecisionTarget, Event, FormAnswer, FormOffer,
-    FormOutcome, KnowledgeChanges, KnowledgeTarget, KnowledgeVersionKind, LibraryState,
+    FormOutcome, KnowledgeChanges, KnowledgeTarget, KnowledgeVersionKind, LibraryState, NewTask,
     NotMeKnowledgeInput, NotMeRead, NotMeRequestInput, PageOptions, PersonRequest,
     PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn,
-    RelayVendor, RequestAnswer, SpaceRole, TextSettings, VersionedKnowledgeTarget,
+    RelayVendor, RequestAnswer, SpaceHoldScope, SpaceRole, TextSettings, VersionedKnowledgeTarget,
     WaitingRequestFilters, add_space_member, answer_request, answer_request_in_form,
-    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
-    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
-    read_decisions_in, read_events, read_form_offer, read_not_me_states, read_person_request,
-    reject_person_request, submit_person_request, submit_person_requests, withdraw_person_request,
+    answer_request_in_namespace, approve_person_request, change_space_hold, create_task,
+    delete_knowledge_entry, get_goal, list_agent_waiting_requests, list_person_requests,
+    not_me_knowledge, not_me_request, read_decisions_in, read_events, read_form_offer,
+    read_not_me_states, read_person_request, reject_person_request, set_goal,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
@@ -20,12 +23,15 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::catch_up::shared_channel_state;
+use crate::goals::input as goal_input;
 use crate::knowledge::erase_proposal::erase_text;
 use crate::request_reads::RequestReadExt;
+use crate::space_hold::hold_for_review;
+use crate::task_claims::StepClock;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target, title,
     wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
@@ -240,7 +246,7 @@ async fn answer_request_in_form_refused_when_due_not_me_reopens() {
 }
 
 async fn form_reopened(fixture: &Fixture) {
-    let (state, agent, asked, handle) = form_question(fixture).await;
+    let (state, agent, asked, handle) = form_goal_question(fixture).await;
     let answer = FormAnswer {
         text: Some("Take the coastal route.".into()),
         ..Default::default()
@@ -248,6 +254,7 @@ async fn form_reopened(fixture: &Fixture) {
     submit_form(&state, &agent, &handle, answer.clone())
         .await
         .unwrap();
+    assert_goal_waiting(&state, &fixture.person, false).await;
     let decision = decision(fixture, &asked.request.details.id).await;
     let web = Caller {
         channel: Some(ActorChannel::Web),
@@ -269,7 +276,9 @@ async fn form_reopened(fixture: &Fixture) {
     questions::backdate(fixture, &asked.request.details.id)
         .await
         .unwrap();
+    assert_read_only_form(&state, &agent, &handle, answer.clone()).await;
     let result = submit_form(&state, &agent, &handle, answer).await.unwrap();
+    assert_goal_waiting(&state, &fixture.person, true).await;
     assert!(matches!(result, FormOutcome::Refused { page: Some(_), .. }));
     let read = read_person_request(&state, &fixture.person, SPACE, &asked.request.details.id)
         .await
@@ -306,17 +315,14 @@ async fn form_due_pick(fixture: &Fixture) {
     let offered = read_form_offer(&state, &agent, "ask_question", id)
         .await
         .unwrap();
-    let result = submit_form(
-        &state,
-        &agent,
-        &handle,
-        FormAnswer {
-            option: Some(option),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
+    let answer = FormAnswer {
+        option: Some(option),
+        ..Default::default()
+    };
+    assert_read_only_form(&state, &agent, &handle, answer.clone()).await;
+    let result = submit_form(&state, &agent, &handle, answer.clone())
+        .await
+        .unwrap();
     assert!(matches!(result, FormOutcome::Outcome(_)), "{result:?}");
     assert!(matches!(offered, FormOffer::Outcome), "{offered:?}");
     let read = read_person_request(&state, &fixture.person, SPACE, id)
@@ -325,6 +331,77 @@ async fn form_due_pick(fixture: &Fixture) {
     assert_eq!(
         read.details.resolution.unwrap().channel_code.as_deref(),
         Some("web")
+    );
+    hold_for_review(&state, &agent.tenant_id, SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
+    let result = submit_form(&state, &agent, &handle, answer).await.unwrap();
+    assert!(matches!(result, FormOutcome::Outcome(_)), "{result:?}");
+}
+
+async fn assert_read_only_form(
+    state: &LibraryState,
+    agent: &Caller,
+    handle: &str,
+    answer: FormAnswer,
+) {
+    hold_for_review(state, &agent.tenant_id, SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
+    let result = submit_form(state, agent, handle, answer).await.unwrap();
+    assert!(matches!(result, FormOutcome::ReadOnly(_)), "{result:?}");
+    change_space_hold(state, &agent.tenant_id, SpaceHoldScope::Tenant, None)
+        .await
+        .unwrap();
+}
+
+async fn form_goal_question(fixture: &Fixture) -> (LibraryState, Caller, AskedRequest, String) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let (state, agent) = relay_state(
+        fixture,
+        Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        },
+    );
+    state
+        .run_write(async |write| set_goal(write, &fixture.person, SPACE, goal_input()).await)
+        .await
+        .unwrap();
+    let task = NewTask::builder()
+        .title(title("Choose route"))
+        .goal(Some("G-1".into()))
+        .build();
+    let task = state
+        .run_write(async |write| create_task(write, &fixture.agent, SPACE, task).await)
+        .await
+        .unwrap();
+    let asked = questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Which route?", "task_id":task.task_id,"wait":true}),
+    )
+    .await
+    .unwrap();
+    let handle = form_handle(&state, &agent, &asked.request.details.id).await;
+    clock.advance(24 * 3600);
+    (state, agent, asked, handle)
+}
+
+async fn assert_goal_waiting(state: &LibraryState, person: &Caller, waiting: bool) {
+    let goal = get_goal(state, person, SPACE, "G-1", None)
+        .await
+        .unwrap()
+        .goal;
+    let mut reasons =
+        once(&goal.health.reason).chain(goal.health.fired.iter().map(|rule| &rule.reason));
+    assert_eq!(
+        reasons.any(|reason| reason.contains("R-1 waiting")),
+        waiting,
+        "{:?}",
+        goal.health
     );
 }
 
@@ -338,15 +415,19 @@ async fn form_question(fixture: &Fixture) -> (LibraryState, Caller, AskedRequest
     )
     .await
     .unwrap();
-    let offer = read_form_offer(&state, &agent, "ask_question", &asked.request.details.id)
+    let handle = form_handle(&state, &agent, &asked.request.details.id).await;
+    (state, agent, asked, handle)
+}
+
+async fn form_handle(state: &LibraryState, agent: &Caller, id: &str) -> String {
+    let offer = read_form_offer(state, agent, "ask_question", id)
         .await
         .unwrap();
-    let request_state = match offer {
+    match offer {
         FormOffer::Form { request_state, .. } => Some(request_state),
         _ => None,
     }
-    .unwrap();
-    (state, agent, asked, request_state)
+    .unwrap()
 }
 
 async fn submit_form(
