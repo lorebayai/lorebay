@@ -298,6 +298,7 @@
     "handOffChangeReason": "\u2068{from}\u2069 → \u2068{to}\u2069 · {reason}",
     "handOffFromReason": "\u2068{from}\u2069 · {reason}",
     "handOffToReason": "\u2068{to}\u2069 · {reason}",
+    "reasonGoalOwnership": "Goal ownership",
     "reasonRoleChanged": "their space role changed",
     "reasonMemberRemoved": "they were removed from the space",
     "reasonMemberLeft": "they left the space",

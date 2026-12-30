@@ -126,6 +126,23 @@ impl ToolRegistry {
             })
             .collect()
     }
+
+    pub(crate) fn described(&self, released: &Released) -> Vec<serde_json::Value> {
+        self.tools
+            .iter()
+            .map(|tool| {
+                let surface = tool.surface().map(|surface| surface.0);
+                let enabled = tool
+                    .surface()
+                    .is_none_or(|surface| released.contains(surface));
+                serde_json::json!({
+                    "tool": tool.definition,
+                    "surface": surface,
+                    "enabled": enabled,
+                })
+            })
+            .collect()
+    }
 }
 
 fn has_prefix(name: &str) -> bool {

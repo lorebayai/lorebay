@@ -100,7 +100,13 @@ pub enum DecisionBound {
 pub enum RequestWords {
     Achievement(AchievementWords),
     Approval(ApprovalWords),
-    BlockedGoal { needs: String },
+    BlockedGoal {
+        needs: String,
+    },
+    Ownership {
+        goal: super::goals::GoalRequest,
+        ask: String,
+    },
     Proposal(ProposalWords),
     Question(QuestionWords),
     Result(ResultWords),
@@ -919,13 +925,13 @@ async fn project_nonempty_requests(
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds, mode)).await?;
-    let mut people = projection_people(rows, &children, &assignments, &approvals);
+    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
+    let mut people = projection_people(rows, &children, &assignments, &approvals, &goals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
     let ctx = (tenant, caller, reader);
-    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
     let link = &mut linkable_entries;
     let erase = load_erase_targets((handle, state), ctx, (rows, mode, &roles), link).await?;
@@ -1640,10 +1646,24 @@ fn projection_people(
     children: &[(proposal::Model, Option<entry::Model>)],
     assignments: &[assignment::Model],
     approvals: &[space_agent_approval::Model],
+    goals: &HashMap<Uuid, space_goal::Model>,
 ) -> Vec<String> {
     let mut people = Vec::new();
     for row in rows {
         people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
+        if row.kind == "ownership" {
+            people.push(
+                row.goal_id
+                    .and_then(|id| goals.get(&id))
+                    .map(|goal| goal.owner_person_id),
+            );
+        }
+        people.push(
+            row.values
+                .as_ref()
+                .and_then(|v| v["previous_owner"].as_str())
+                .and_then(stored_id),
+        );
     }
     for (child, _) in children {
         people.extend([
@@ -1998,6 +2018,8 @@ impl RequestProjection<'_> {
             Vec::new()
         } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             self.goal_proposal_decisions(row)
+        } else if row.kind == "ownership" {
+            self.ownership_decisions(row)
         } else if row.kind == "blocked_goal" {
             if row.waits_on.map(|id| id.to_string()).as_deref()
                 != self.caller.map(Caller::person_id)
@@ -2039,6 +2061,28 @@ impl RequestProjection<'_> {
         } else {
             Vec::new()
         }
+    }
+
+    fn ownership_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
+        if self
+            .caller
+            .is_none_or(|caller| caller.is_agent() || stored_id(caller.person_id()) != row.waits_on)
+        {
+            return Vec::new();
+        }
+        [("accept_goal", "Accept"), ("decline_goal", "Decline")]
+            .into_iter()
+            .map(|(operation, label)| {
+                result_decision(
+                    operation,
+                    label,
+                    Vec::new(),
+                    DecisionBound::Goal {
+                        goal: row.goal_id.map(|id| id.to_string()).unwrap_or_default(),
+                    },
+                )
+            })
+            .collect()
     }
 
     fn decider_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
@@ -2435,7 +2479,10 @@ impl RequestProjection<'_> {
             agent_bound(row)
         } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             goal_version_bound(row)
-        } else if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
+        } else if matches!(
+            row.kind.as_str(),
+            "achievement" | "blocked_goal" | "ownership"
+        ) {
             achievement_bound(row, row.resolution_decision.as_deref().unwrap_or_default())
         } else if row.kind == "result" {
             row.from_task_id.and_then(|id| self.tasks.get(&id)).map_or(
@@ -2530,7 +2577,7 @@ impl RequestProjection<'_> {
         }
         if matches!(
             row.kind.as_str(),
-            "achievement" | "blocked_goal" | "goal_change"
+            "achievement" | "blocked_goal" | "ownership" | "goal_change"
         ) && let Some(goal_id) = row.goal_id
             && self
                 .goal_pursuits
@@ -3061,12 +3108,58 @@ impl RequestProjection<'_> {
         Ok(())
     }
 
+    fn ownership_words(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<RequestWords, PersonRequestError> {
+        let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
+        let offerer = person_name(self.names, row.requested_by)?;
+        let key = format_key(KeyKind::Goal, goal.number);
+        let previous = row
+            .values
+            .as_ref()
+            .and_then(|v| v["previous_owner"].as_str());
+        let owner = if row.status == "resolved"
+            && row.resolution_decision.as_deref() == Some("accept_goal")
+        {
+            previous.and_then(stored_id).unwrap_or(goal.owner_person_id)
+        } else {
+            goal.owner_person_id
+        };
+        let owner = person_name(self.names, owner)?;
+        let ask = if let Some(recipient) = row.waits_on.or(row.decided_by) {
+            message!(
+                messages,
+                "goal-offer-words",
+                offerer = MessageValue::Text(offerer),
+                goal = MessageValue::Text(key.clone()),
+                title = MessageValue::Text(goal.title.clone()),
+                owner = MessageValue::Text(owner),
+                recipient = MessageValue::Text(person_name(self.names, recipient)?)
+            )
+        } else {
+            message!(
+                messages,
+                "goal-offer-withdrawn-words",
+                offerer = MessageValue::Text(offerer),
+                goal = MessageValue::Text(key.clone()),
+                title = MessageValue::Text(goal.title.clone()),
+                owner = MessageValue::Text(owner)
+            )
+        };
+        Ok(RequestWords::Ownership {
+            goal: super::goals::GoalRequest { id: goal.id, key },
+            ask: ask.english(),
+        })
+    }
+
     fn request_words(
         &self,
         row: &space_person_request::Model,
     ) -> Result<Option<RequestWords>, PersonRequestError> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
+            "ownership" => self.ownership_words(row)?,
             "goal_proposal" | "goal_change" => {
                 let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
                 RequestWords::Proposal(ProposalWords {
@@ -3584,7 +3677,7 @@ async fn request_goal_pursuits(
         .filter(|row| {
             matches!(
                 row.kind.as_str(),
-                "achievement" | "blocked_goal" | "goal_change"
+                "achievement" | "blocked_goal" | "ownership" | "goal_change"
             ) && row.decision_id.is_some_and(|id| relays.contains_key(&id))
         })
         .filter_map(|row| row.goal_id)
@@ -3705,6 +3798,7 @@ fn request_words(
     goal: Option<&space_goal::Model>,
 ) -> Result<Option<RequestWords>, PersonRequestError> {
     let words = match row.kind.as_str() {
+        "ownership" => return Ok(None),
         "blocked_goal" => RequestWords::BlockedGoal {
             needs: row.prompt.clone().unwrap_or_default(),
         },
@@ -4027,7 +4121,7 @@ fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
         "blocked_goal" => "answer",
-        "achievement" | "goal_proposal" | "goal_change" => "decide",
+        "ownership" | "achievement" | "goal_proposal" | "goal_change" => "decide",
         "question" => "answer",
         "knowledge" | "result" => "review",
         _ => "review",

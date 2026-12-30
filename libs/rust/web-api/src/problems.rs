@@ -41,6 +41,12 @@ pub(crate) const KNOWLEDGE_CONFIRM_MISMATCH: ErrorCode = ErrorCode {
     title: "Name does not match",
     exit_code: 2,
 };
+pub(crate) const KNOWLEDGE_ENTRY_REMOVED: ErrorCode = ErrorCode {
+    code: "knowledge.entry_removed",
+    status: 409,
+    title: "Entry removed",
+    exit_code: 1,
+};
 pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,
@@ -760,6 +766,7 @@ impl From<KnowledgeError> for ApiProblem {
         match error {
             KnowledgeError::Access(error) => error.into(),
             KnowledgeError::Caller(error) => error.into(),
+            KnowledgeError::EntryRemoved => Self::new(KNOWLEDGE_ENTRY_REMOVED, detail),
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::ProposalOpen { .. } => Self::new(KNOWLEDGE_PROPOSAL_OPEN, detail),
             KnowledgeError::ConfirmMismatch => {

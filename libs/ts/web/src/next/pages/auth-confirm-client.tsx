@@ -77,6 +77,7 @@ export function AuthConfirmClient({
   kind,
   newLinkHref,
   signInHref,
+  continueHref,
   newAccount,
 }: {
   action: (
@@ -86,6 +87,7 @@ export function AuthConfirmClient({
   kind: ConfirmationKind;
   newLinkHref?: string;
   signInHref?: string;
+  continueHref?: string;
   /** Present for a hosted sign-up's link alone. */
   newAccount?: NewAccount;
 }) {
@@ -97,7 +99,12 @@ export function AuthConfirmClient({
   const refusal = result?.ok === false ? result : undefined;
   const errors = useFieldWords(refusal?.fields, newAccount?.rule);
   if (value?.kind === "email_confirmed")
-    return <EmailChangeConfirmedView confirmBoth={value.otherAddressPending} />;
+    return (
+      <EmailChangeConfirmedView
+        confirmBoth={value.otherAddressPending}
+        continueHref={continueHref}
+      />
+    );
   if (refusal?.code === "link.invalid")
     return (
       <InvalidAuthLink

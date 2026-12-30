@@ -8,7 +8,7 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const RELAY_OPERATIONS: [&str; 14] = [
+const RELAY_OPERATIONS: [&str; 16] = [
     "answer_request",
     "approve_request",
     "decline_request",
@@ -22,6 +22,8 @@ const RELAY_OPERATIONS: [&str; 14] = [
     "decline_goal",
     "confirm_goal",
     "answer_goal",
+    "accept_goal",
+    "offer_goal",
     "not_yet_goal",
 ];
 
@@ -351,6 +353,7 @@ fn assignment() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceRequestAssignment::CreatedAt))
         .check(Expr::col(SpaceRequestAssignment::Cause).is_in([
             "role_changed",
+            "goal_accepted",
             "member_removed",
             "member_left",
             "person_removed",
@@ -1094,11 +1097,17 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 "decline_request",
                 "decline_task",
                 "answer_goal",
+                "accept_goal",
                 "not_yet_goal",
                 "ok_agent",
                 "return_task",
             ]),
-        ))
+        ));
+    request_resolution_text(table);
+}
+
+fn request_resolution_text(table: &mut TableCreateStatement) {
+    table
         .col(text_null(SpacePersonRequest::ResolutionText))
         .check((
             "space_person_request_resolution_text_check",
@@ -1358,6 +1367,7 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "goal_change",
                 "achievement",
                 "blocked_goal",
+                "ownership",
             ]),
         ))
         .check((
@@ -1520,6 +1530,21 @@ async fn goal_request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
         )
         .to_owned();
     manager.create_index(one_pending).await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("space_person_request_ownership_goal_id_key")
+                .table(SpacePersonRequest::Table)
+                .col(SpacePersonRequest::GoalId)
+                .unique()
+                .and_where(
+                    Expr::col(SpacePersonRequest::Kind)
+                        .eq("ownership")
+                        .and(Expr::col(SpacePersonRequest::Status).eq("pending")),
+                )
+                .to_owned(),
+        )
+        .await?;
     let latest = index(
         "space_person_request_goal_id_created_at_idx",
         SpacePersonRequest::Table,
@@ -2403,6 +2428,7 @@ fn goal_request_check(table: &mut TableCreateStatement) {
         Cond::any()
             .add(Expr::col(SpacePersonRequest::Kind).is_not_in([
                 "achievement",
+                "ownership",
                 "goal_proposal",
                 "goal_change",
             ]))

@@ -52,3 +52,21 @@ request-approval-gate = [qaa] { $goal } · Ask before: '{ $wording }'
 request-approval-gate-unlisted = [qaa] { $goal } · Ask before: not listed
 request-stale-goal-gate-changed = [qaa] The gate's wording or person changed
 request-stale-goal-gate-removed = [qaa] The gate was removed
+request-decision-noun = [qaa] { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
+    [accept_task] acceptance
+    [answer_goal] answer
+    [answer_request] answer
+    [approve_goal] approval
+    [approve_request] approval
+    [approve_knowledge] approval
+    [confirm_goal] confirmation
+    [not_yet_goal] Not yet
+    [return_task] request for changes
+    [dismiss_goal] dismissal
+    [dismiss_question] dismissal
+    [up_to_date_knowledge] mark
+   *[decline] decline
+}
+# What a decision that carries no words of its own came to, quoted inside another sentence.

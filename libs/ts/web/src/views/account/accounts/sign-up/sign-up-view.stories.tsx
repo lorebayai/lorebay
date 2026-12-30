@@ -584,6 +584,21 @@ export const BothAddressesConfirmed: Story = {
   render: () => <EmailChangeConfirmedView confirmBoth />,
 };
 
+export const EmailChangeConfirmed: Story = {
+  name: "Email change confirmed · Continue",
+  render: () => (
+    <EmailChangeConfirmedView continueHref={routePath("settings_profile")} />
+  ),
+};
+
+export const EmailChangeConfirmedPhone: Story = {
+  name: "Email change confirmed · Continue on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <EmailChangeConfirmedView continueHref={routePath("settings_profile")} />
+  ),
+};
+
 export const FirstSpaceForANewAccount: Story = {
   ...Default,
   name: "Create the first space for a new account",
@@ -688,7 +703,7 @@ export const OpenSetupLinkAfterSignup: Story = {
       await canvas.findByRole("button", { name: "Confirm" }),
     );
     await expect(
-      await canvas.findByRole("heading", { name: "Join Rowanfield" }),
+      await canvas.findByRole("heading", { name: "Join Rowanfield?" }),
     ).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Accept" })).toBeVisible();
     await expect(canvas.queryByText(/setup-7k2/u)).toBeNull();

@@ -255,12 +255,14 @@ export function ProfileStory({
   settingsNavItems,
   pluginCommandsHref,
   downloadRefusal,
+  confirmBoth,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
   settingsNavItems?: readonly NavEntry[];
   pluginCommandsHref?: string;
   downloadRefusal?: DownloadRefusal;
+  confirmBoth?: boolean;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
@@ -625,6 +627,7 @@ export function ProfileStory({
 
             account={account}
             emailChange={emailChange}
+            confirmBoth={confirmBoth}
             panel={panel}
             initialDraft={initialDraft}
             save={save}
