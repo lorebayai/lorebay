@@ -407,7 +407,11 @@ impl Records {
             .load_goals(access, rows.clone(), cards.clone())
             .await?;
         records
-            .check_anchors(access, rows.clone().filter_map(readable_task_id), cards.clone())
+            .check_anchors(
+                access,
+                rows.clone().filter_map(readable_task_id),
+                cards.clone(),
+            )
             .await?;
         records.load_goal_states(access).await?;
         records.load_update_notes(access).await?;
