@@ -31,7 +31,7 @@ const DELETION_START: &str = "auth.account_deletion";
 #[serde(untagged)]
 enum DeletionStartPart {
     WithAct(Uuid, Uuid, Option<Uuid>),
-    Legacy(Uuid, Uuid),
+    WithoutAct(Uuid, Uuid),
 }
 
 pub(crate) fn erasure_parts(
@@ -115,14 +115,16 @@ impl PurgeFunction for AccountReplay {
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         Box::pin(async move {
             let (events, account, change, operator_act_id) = match self {
-                Self::DeletionStart(events) => match serde_json::from_value(part.clone())
-                    .map_err(|_| StorageError::Corrupt)?
-                {
-                    DeletionStartPart::WithAct(account, change, act_id) => {
-                        (events, account, change, act_id)
+                Self::DeletionStart(events) => {
+                    match serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)? {
+                        DeletionStartPart::WithAct(account, change, act_id) => {
+                            (events, account, change, act_id)
+                        }
+                        DeletionStartPart::WithoutAct(account, change) => {
+                            (events, account, change, None)
+                        }
                     }
-                    DeletionStartPart::Legacy(account, change) => (events, account, change, None),
-                },
+                }
                 Self::PreviousEmail(events) => {
                     let account =
                         serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;

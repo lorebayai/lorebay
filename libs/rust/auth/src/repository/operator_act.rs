@@ -38,9 +38,11 @@ pub enum OperatorActState {
     Waiting,
 }
 
-#[derive(Clone, Debug, FromQueryResult)]
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct OperatorActActorRow {
     pub id: Uuid,
+    pub state: String,
     pub by_name: String,
     pub reason: String,
     pub decided_by_name: Option<String>,
@@ -180,6 +182,7 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .select_only()
             .columns([
                 Column::Id,
+                Column::State,
                 Column::ByName,
                 Column::Reason,
                 Column::DecidedByName,

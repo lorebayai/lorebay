@@ -35,6 +35,9 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::session::SessionRepository;
 use crate::sign_up_policy::{address_key, normalized_address};
 
+/// Event metadata key carrying the originating operator act UUID.
+pub const OPERATOR_ACT_METADATA_KEY: &str = "operator_act";
+
 /// A recorded operator act returned by `act list`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct OperatorAct {
@@ -54,14 +57,6 @@ pub struct OperatorAct {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
-
-/// Event metadata key carrying the originating operator act UUID.
-pub const OPERATOR_ACT_METADATA_KEY: &str = "operator_act";
-
-const RESTORE_RELEASE_ACTOR: &str = "restore_release";
-const RESTORE_RELEASE_REASON: &str = "Cancelled when a restored database was released.";
-const EMAIL_CHANGE_ACTOR: &str = "email_change";
-const EMAIL_CHANGE_REASON: &str = "Verified email address changed.";
 
 /// Name and reason shown for an `operator` actor in an org's audit log.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -274,9 +269,10 @@ pub async fn record_export(
     let now = DateTime::<Utc>::from(input.now).fixed_offset();
     let tx = database.begin_write().await?;
     let outcome = async {
-        let account = lock_eligible_account(
+        let account = lock_account_for_operator(
             &tx,
             input.account_id,
+            OperatorCommand::AccountExport,
             input.expected_email_key.as_deref(),
             None,
         )
@@ -342,7 +338,12 @@ pub async fn read_account_export_in(
         .await?
         .is_some();
     ensure!(!deleting, "account is being deleted");
-    check_eligibility(&account, None, Some(binding))?;
+    check_eligibility(
+        &account,
+        OperatorCommand::AccountExport,
+        None,
+        Some(binding),
+    )?;
     let language = AccountLanguage {
         language: account.language.as_deref().and_then(Locale::from_tag),
         language_detected: account
@@ -400,7 +401,14 @@ pub async fn finish_export(
     let now = DateTime::<Utc>::from(input.now).fixed_offset();
     let tx = database.begin_write().await?;
     let outcome = async {
-        lock_eligible_account(&tx, input.binding.account_id, None, Some(&input.binding)).await?;
+        lock_account_for_operator(
+            &tx,
+            input.binding.account_id,
+            OperatorCommand::AccountExport,
+            None,
+            Some(&input.binding),
+        )
+        .await?;
         guard_live_tenants(&tx, &input.live_tenants).await?;
         let acts = OperatorActRepository::builder().connection(&tx).build();
         let row = acts
@@ -475,9 +483,9 @@ pub async fn start_account_close(
         let account = lock_account_for_operator(
             &tx,
             input.account_id,
+            OperatorCommand::AccountClose,
             input.expected_email_key.as_deref(),
             None,
-            true,
         )
         .await?;
         let (email, email_key) = verified_email(&account)?;
@@ -734,7 +742,7 @@ fn account_language(account: &account::Model) -> AccountLanguage {
     }
 }
 
-/// Batch-loads audit actor name/reason pairs (`decided_*` when present, else start values).
+/// Batch-loads audit actor name/reason pairs (using `decided_*` only for finished acts).
 pub async fn operator_act_actors_in(
     connection: &impl ConnectionTrait,
     ids: &[Uuid],
@@ -744,16 +752,19 @@ pub async fn operator_act_actors_in(
         .build()
         .actor_rows_by_ids(ids)
         .await?;
+    let finished = OperatorActState::Finished.to_value();
     Ok(rows
         .into_iter()
         .map(|row| {
-            (
-                row.id,
-                OperatorActActor {
-                    name: row.decided_by_name.unwrap_or(row.by_name),
-                    reason: row.decided_reason.unwrap_or(row.reason),
-                },
-            )
+            let (name, reason) = if row.state == finished {
+                (
+                    row.decided_by_name.unwrap_or(row.by_name),
+                    row.decided_reason.unwrap_or(row.reason),
+                )
+            } else {
+                (row.by_name, row.reason)
+            };
+            (row.id, OperatorActActor { name, reason })
         })
         .collect())
 }
@@ -771,21 +782,17 @@ pub async fn operator_act_reasons_in(
         .await?)
 }
 
-async fn lock_eligible_account(
-    tx: &DatabaseTransaction,
-    account_id: Uuid,
-    expected_email_key: Option<&str>,
-    binding: Option<&AccountExportBinding>,
-) -> Result<account::Model> {
-    lock_account_for_operator(tx, account_id, expected_email_key, binding, false).await
-}
+const EMAIL_CHANGE_ACTOR: &str = "email_change";
+const EMAIL_CHANGE_REASON: &str = "Verified email address changed.";
+const RESTORE_RELEASE_ACTOR: &str = "restore_release";
+const RESTORE_RELEASE_REASON: &str = "Cancelled when a restored database was released.";
 
 async fn lock_account_for_operator(
     tx: &DatabaseTransaction,
     account_id: Uuid,
+    command: OperatorCommand,
     expected_email_key: Option<&str>,
     binding: Option<&AccountExportBinding>,
-    allow_stopped: bool,
 ) -> Result<account::Model> {
     let account = AccountRepository::builder()
         .connection(tx)
@@ -803,38 +810,24 @@ async fn lock_account_for_operator(
         !changes.iter().any(|change| change.kind == deletion),
         "account is being deleted"
     );
-    if !allow_stopped {
-        ensure!(account.stopped_at.is_none(), "account is stopped");
-    }
-    let (email, email_key) = verified_email(&account)?;
-    if let Some(expected) = expected_email_key {
-        ensure!(
-            email_key == expected,
-            "account verified address changed before operator act started"
-        );
-    }
-    if let Some(binding) = binding {
-        ensure!(
-            account.id == binding.account_id
-                && email == binding.email
-                && email_key == binding.email_key,
-            "account verified address changed during export"
-        );
-    }
+    check_eligibility(&account, command, expected_email_key, binding)?;
     Ok(account)
 }
 
 fn check_eligibility(
     account: &account::Model,
+    command: OperatorCommand,
     expected_email_key: Option<&str>,
     binding: Option<&AccountExportBinding>,
 ) -> Result<()> {
-    ensure!(account.stopped_at.is_none(), "account is stopped");
+    if command != OperatorCommand::AccountClose {
+        ensure!(account.stopped_at.is_none(), "account is stopped");
+    }
     let (email, email_key) = verified_email(account)?;
     if let Some(expected) = expected_email_key {
         ensure!(
             email_key == expected,
-            "account verified address changed before export started"
+            "account verified address changed before operator act started"
         );
     }
     if let Some(binding) = binding {
