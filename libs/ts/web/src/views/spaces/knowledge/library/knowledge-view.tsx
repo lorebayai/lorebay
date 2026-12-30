@@ -118,6 +118,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   own?: { waiting: number; redo: number };
   /** Where the open entry's waiting line leads this reader. */
   changeLink?: ChangeLink;
+  /** The open entry's latest version number, which is also how many History lists. */
+  versionCount?: number;
   entryComments?: { entryId: string; record: RecordComments };
   entryActions?: readonly { id: string; label: string; disabled?: boolean }[];
   pin?: RecordPinControls;
@@ -649,6 +651,7 @@ function KnowledgeLibrary(
               onFix,
               waiting,
               changeLink: props.changeLink,
+              versionCount: props.versionCount,
               asOf,
               baseHref,
               destination: { base: webBase, navigation },

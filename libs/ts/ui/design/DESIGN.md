@@ -1262,8 +1262,7 @@ here.
   changes ask for a fresh sign-in.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
-  "Versions", "Details"). Versions shows a count when the history total is
-  available. At a pane width of 1000px, the prose grows to
+  "Versions N", "Details"). At a pane width of 1000px, the prose grows to
   18px with a 1.65 line height and a 740px measure. The sections move beside
   it, with Contents first. Contents and Links stay open in that column.
   The editor writes on the reading column.

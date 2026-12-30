@@ -2811,6 +2811,7 @@ function KnowledgeRecordStory({
             {...scopedNavigation}
             pin={pin}
             spacePageLayout
+            versionCount={versions[0]?.n}
             provenanceOpen={state === "provenance"}
             entryEditor={
               mode === "edit" ? (

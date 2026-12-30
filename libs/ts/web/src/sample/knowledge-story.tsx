@@ -718,6 +718,7 @@ function KnowledgeScenario({
             }}
             phone={phone}
             spacePageLayout
+            versionCount={2}
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}

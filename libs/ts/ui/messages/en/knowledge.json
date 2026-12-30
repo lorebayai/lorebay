@@ -53,6 +53,7 @@
     "copyLink": "Copy link",
     "history": "History",
     "versions": "Versions",
+    "versionsCount": "Versions {count}",
     "details": "Details",
     "linkCount": "Links {count}",
     "editEntry": "Edit",

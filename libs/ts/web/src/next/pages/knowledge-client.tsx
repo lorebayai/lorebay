@@ -2515,6 +2515,7 @@ function KnowledgeWorkspace({
         waiting={review?.waiting}
         own={canWrite ? review?.own : undefined}
         changeLink={changeLink}
+        versionCount={resolved.mode === "entry" ? resolved.version : undefined}
         canEdit={canEditHere}
         canFix={canEditHere && currentEntry?.flag === "broken-links"}
         pin={canShowEntryPin ? recordPin.controls : undefined}

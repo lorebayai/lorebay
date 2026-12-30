@@ -43,6 +43,7 @@ export function KnowledgeReading({
   spaceName,
   provenanceOpen,
   changeLink,
+  versionCount,
 }: {
   entry: Entry;
   root: Folder;
@@ -61,6 +62,7 @@ export function KnowledgeReading({
   spaceName?: string;
   provenanceOpen?: boolean;
   changeLink?: ChangeLink;
+  versionCount?: number;
 }) {
   const locale = useLocale();
   const t = useTranslations();
@@ -212,6 +214,7 @@ export function KnowledgeReading({
             ? { ...waiting, actor: waiting.actor }
             : undefined,
       }}
+      versionCount={versionCount}
       onVersions={
         entry.proposed
           ? undefined

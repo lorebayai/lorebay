@@ -166,8 +166,7 @@ export class KnowledgePage {
 
   async openHistory(entryName: string): Promise<void> {
     const versions = this.page.getByRole("button", {
-      name: "Versions",
-      exact: true,
+      name: /^Versions( [\d,]+)?$/,
     });
     if (await versions.isVisible()) await versions.click();
     else await this.openEntryAction(entryName, "History");

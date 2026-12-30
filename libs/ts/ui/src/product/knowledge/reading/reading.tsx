@@ -164,6 +164,7 @@ export interface ReadingProps {
   fix?: { text: string; action: string; onFix?: () => void };
   menu?: ReactNode;
   details?: ReactNode;
+  versionCount?: number;
   onVersions?: () => void;
   onEntry: (entryId: string) => void;
   onAddress: (href: string) => boolean;
@@ -268,6 +269,7 @@ export function Reading({
   fix,
   menu,
   details,
+  versionCount,
   onVersions,
   outgoing,
   backlinks,
@@ -485,7 +487,11 @@ export function Reading({
               onClick={onVersions}
             >
               <span className={styles.versionsContent}>
-                {t("ui.knowledge.reading.versions")}
+                {versionCount === undefined
+                  ? t("ui.knowledge.reading.versions")
+                  : t("ui.knowledge.reading.versionsCount", {
+                      count: formats.number(versionCount),
+                    })}
                 <Icon icon={ChevronRight} size="sm" />
               </span>
             </Button>
