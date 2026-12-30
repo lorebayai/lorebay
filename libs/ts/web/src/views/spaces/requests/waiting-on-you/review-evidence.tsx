@@ -1930,7 +1930,6 @@ export function GoalProposal({
         {keepTogether(
           serverLines
             ? t("web.requestReview.evidence.goal.versionedChangeTitle", {
-                title: change.title,
                 version: change.version,
                 terms: change.termsVersion,
               })
@@ -1943,7 +1942,8 @@ export function GoalProposal({
       {proposer && (
         <ProposedBy
           author={
-            proposer.agent.vendor ? (
+            proposer.agent.vendor &&
+            proposer.agent.vendor.name !== proposer.agent.name ? (
               <AgentAuthor
                 name={proposer.agent.name}
                 tool={proposer.agent.vendor.name}
@@ -2010,9 +2010,10 @@ export function GoalProposal({
         <>
           <SheetBand>
             {head}
+            {serverLines && rationale}
             {fields}
           </SheetBand>
-          {change.rationale !== sheet.claim && rationale}
+          {!serverLines && change.rationale !== sheet.claim && rationale}
           {sheet.why}
         </>
       ) : (
