@@ -31,7 +31,7 @@ const goalFinding = z.object({
   id: z.string(),
   wording_version: z.number().int().positive(),
   independent: z.boolean(),
-  verdict: z.string(),
+  verdict: z.enum(["passed", "failed"]),
   reading: z
     .object({ value: z.number(), unit: z.string(), meets_target: z.boolean() })
     .nullable(),
@@ -118,6 +118,7 @@ export const goalRead = z.object({
     other_units: z.array(amount.extend({ words: z.string() })),
     figures: z.array(amount.extend({ words: z.string(), by: person })),
     coverage: z.boolean().nullable(),
+    stopped: z.array(z.object({ words: z.string() })),
   }),
   proposed: reqRead(
     z.object({

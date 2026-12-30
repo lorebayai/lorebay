@@ -353,7 +353,6 @@ function checkRouteMessages() {
       "libs/ts/web/src/views/spaces/requests/step-up/step-up-view.tsx:StepUpView",
     ],
     "libs/ts/web/src/next/pages/goal.tsx": [
-      "libs/ts/ui/src/patterns/line-chart/line-chart.tsx:LineChart",
       "libs/ts/ui/src/patterns/bar-series/bar-series.tsx:BarSeries",
     ],
     "libs/ts/web/src/next/pages/my-agents.tsx": [

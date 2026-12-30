@@ -166,6 +166,23 @@ export function GoalClient({
     setPrevState(goal.state);
     setTab(defaultGoalTab(goal));
   }
+  const currentAchievement = achievementRequestFor(goal, reader);
+  const currentChecks = goal.checks.map(({ id, state, wording_version }) => ({
+    id,
+    state,
+    wording_version,
+  }));
+  const unknownAttemptSuperseded =
+    attempt !== undefined &&
+    !attempt.pending &&
+    attempt.outcome?.kind === "unknown" &&
+    (goal.revision !== attempt.payload.reviewedGoalRevision ||
+      currentAchievement?.request.id !== attempt.payload.requestId ||
+      JSON.stringify(currentChecks) !== JSON.stringify(attempt.payload.checks));
+  if (unknownAttemptSuperseded) {
+    setAttempt(undefined);
+    setNotice(t("web.goalPages.page.decisionChanged"));
+  }
   if (
     dialogState &&
     dialogState.revision !== goal.revision &&
@@ -349,6 +366,16 @@ export function GoalClient({
       request: achievement.request.id,
     }).catch(() => undefined);
     if (answer?.ok) {
+      if (
+        attempt &&
+        !attempt.pending &&
+        attempt.outcome?.kind === "unknown" &&
+        attempt.payload.kind === "confirm" &&
+        attempt.payload.requestId === achievement.request.id &&
+        attempt.payload.requestRevision !== answer.value.revision
+      ) {
+        setAttempt(undefined);
+      }
       setPreviewState((current) =>
         current?.dialogId === sentDialog
           ? current
@@ -536,8 +563,30 @@ export function GoalClient({
         {manual && <ManualCopy label={manual.label} value={manual.value} />}
       </>
     ) : undefined;
+  const savedNotYetOutcome =
+    !unknownAttemptSuperseded &&
+    attempt &&
+    !attempt.pending &&
+    attempt.outcome?.kind === "unknown" &&
+    attempt.payload.kind === "not-yet" &&
+    attempt.payload.requestId === achievement?.request.id
+      ? attempt.outcome
+      : undefined;
+  const savedNotYetReason =
+    !unknownAttemptSuperseded &&
+    attempt &&
+    !attempt.pending &&
+    attempt.outcome?.kind === "unknown" &&
+    attempt.payload.kind === "not-yet" &&
+    attempt.payload.requestId === achievement?.request.id
+      ? attempt.payload.reason
+      : undefined;
   const currentOutcome =
-    dialogOutcome?.dialogId === dialogId ? dialogOutcome.outcome : undefined;
+    dialogOutcome?.dialogId === dialogId
+      ? dialogOutcome.outcome
+      : dialog?.kind === "not-yet"
+        ? savedNotYetOutcome
+        : undefined;
 
   return (
     <>
@@ -656,6 +705,7 @@ export function GoalClient({
           context={`${goal.key} ${goal.title}`}
           label={t("web.goals.confirmAchieved.whatRemains")}
           submit={t("web.goals.confirmAchieved.keepGoalOpen")}
+          initialReason={savedNotYetReason}
           hint={
             goal.pursuer
               ? t("web.goals.confirmAchieved.notYetHint", {

@@ -41,7 +41,7 @@
     "checksLabel": "Checks",
     "budgetLabel": "Budget",
     "spendLabel": "Spend",
-    "spendCoverageMissing": "Some agents have not reported spend in the budget unit.",
+    "spendCoverageMissing": "Spend reporting in the budget unit is incomplete.",
     "proposedAtLabel": "Proposed",
     "recordedAtLabel": "Recorded",
     "proofNeededLabel": "Proof needed",

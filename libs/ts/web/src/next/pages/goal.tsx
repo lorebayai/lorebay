@@ -145,6 +145,7 @@ export default withAreas(
     "web.goals",
     "web.requestReview",
     "ui.goalChecks",
+    "ui.charts",
     "ui.agentWidgets",
     "web.spaces",
   ],

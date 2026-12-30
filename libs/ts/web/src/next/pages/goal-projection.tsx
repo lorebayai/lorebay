@@ -124,43 +124,41 @@ function additionalReasons(t: Translate, goal: GoalRead) {
 function targetTermsText(
   t: Translate,
   target: NonNullable<GoalReadCheck["target"]>,
+  checkWording?: string,
 ) {
   const direction = t(
     target.direction === "at_least"
       ? "web.goals.setup.directionAtLeast"
       : "web.goals.setup.directionAtMost",
   );
-  return t("web.goals.setup.targetTerms", {
+  const terms = t("web.goals.setup.targetTerms", {
     direction,
     target: target.target,
     baseline: target.baseline,
     unit: target.unit,
   });
+  const metric = target.name.trim();
+  const includeMetric =
+    metric.length > 0 &&
+    metric.toLowerCase() !== (checkWording ?? "").trim().toLowerCase();
+  return includeMetric ? `${metric}: ${terms}` : terms;
 }
 
 function determiningFinding(check: GoalReadCheck) {
-  let state: "not_checked" | "claimed_pass" | "passed" | "failed" =
-    "not_checked";
-  let setter: GoalReadCheck["findings"][number] | undefined;
-  const current = check.findings
-    .filter((f) => f.wording_version === check.wording_version)
-    .slice()
-    .sort((a, b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at));
-  for (const f of current) {
-    const failed = f.verdict === "fail";
-    if (!f.sets_state || (!failed && !hasEvidence(f))) continue;
-    if (failed) {
-      state = "failed";
-      setter = f;
-    } else if (f.independent) {
-      state = "passed";
-      setter = f;
-    } else if (state === "not_checked" || state === "claimed_pass") {
-      state = "claimed_pass";
-      setter = f;
+  if (check.state === "not_checked") return undefined;
+  return check.findings.find((f) => {
+    if (f.wording_version !== check.wording_version || !f.sets_state) {
+      return false;
     }
-  }
-  return setter && state === check.state ? setter : undefined;
+    if (check.state === "failed") return f.verdict === "failed";
+    if (check.state === "passed") {
+      return f.verdict === "passed" && f.independent && hasEvidence(f);
+    }
+    if (check.state === "claimed_pass") {
+      return f.verdict === "passed" && !f.independent && hasEvidence(f);
+    }
+    return false;
+  });
 }
 
 export function projectGoalClaimText(goal: GoalRead): string | undefined {
@@ -254,6 +252,7 @@ export function projectGoalStatus(
       ...extra,
       reason: (
         <>
+          {warning && goal.health.reason ? `${goal.health.reason} · ` : null}
           {notYet.words}
           {options?.onCheckAgain && (
             <>
@@ -377,7 +376,7 @@ export function projectGoalChecks(
           baseline: check.target.baseline,
           target: check.target.target,
           version: check.wording_version,
-          lines: [targetTermsText(t, check.target)],
+          lines: [targetTermsText(t, check.target, plain(check.wording))],
           readings: check.findings
             .filter(
               (f): f is typeof f & { reading: NonNullable<typeof f.reading> } =>
@@ -388,7 +387,7 @@ export function projectGoalChecks(
               value: f.reading.value,
               unit: f.reading.unit,
               source: f.source.by.name,
-              independent: f.independent,
+              independent: f.independent && hasEvidence(f),
               setsState: f === setter,
               version: f.wording_version,
             })),
@@ -436,15 +435,21 @@ export function projectGoalUpdates(
     : undefined;
   const u = goal.latest_update;
   if (!u) return { current, updates: [] };
-  const derived = goal.health.health ?? u.health;
-  const [derivedKey, , derivedTone] = healthMeta[derived];
+  const derived = goal.health.health;
   const [statedKey] = healthMeta[u.health];
   const checkById = new Map(goal.checks.map((c) => [c.id, c.key]));
   const verified = u.verified.map((v) => {
     const key = checkById.get(v.check);
     return key ? `${key}: ${v.text}` : v.text;
   });
-  const body = [u.plan, ...verified, u.remaining, u.next, u.stopped]
+  const text = [
+    ...(u.done ? [u.words] : []),
+    u.plan,
+    ...verified,
+    u.remaining,
+    u.next,
+    u.stopped,
+  ]
     .filter((part): part is string => Boolean(part))
     .join(" · ");
   return {
@@ -461,10 +466,12 @@ export function projectGoalUpdates(
       {
         date: u.at,
         title: u.headline,
-        text: body || (u.done ? u.words : ""),
-        health: { label: t(derivedKey), tone: derivedTone },
+        text,
+        health: derived
+          ? { label: t(healthMeta[derived][0]), tone: healthMeta[derived][2] }
+          : undefined,
         reportedHealth:
-          u.health !== derived
+          !derived || u.health !== derived
             ? t("web.goalPages.page.reportedHealthPrefix", {
                 health: t(statedKey),
               })
@@ -528,14 +535,21 @@ export function projectGoalDetails(
   const isProposed = goal.state === "proposed";
   const proposed =
     goal.proposed && "by" in goal.proposed ? goal.proposed : undefined;
-  const otherUnits = goal.spend.other_units.map((u) => u.words);
+  const otherUnits =
+    goal.spend.budget !== null
+      ? goal.spend.other_units.map((u) => u.words)
+      : [];
+  const coverageLines =
+    goal.spend.coverage === false
+      ? goal.spend.stopped.length > 0
+        ? goal.spend.stopped.map((s) => s.words)
+        : [t("web.goalPages.page.spendCoverageMissing")]
+      : [];
   const spendLines = [
     goal.spend.words,
-    ...otherUnits.filter((line) => !goal.spend.words.includes(line)),
+    ...otherUnits,
     ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
-    ...(goal.spend.coverage === false
-      ? [t("web.goalPages.page.spendCoverageMissing")]
-      : []),
+    ...coverageLines,
   ].filter(Boolean);
   const gatesRow =
     goal.terms.gates.length > 0
@@ -599,7 +613,9 @@ export function projectGoalDetails(
                 {goal.checks.map((c) => (
                   <li key={c.id}>
                     <TermWords value={c.wording} />
-                    {c.target ? ` · ${targetTermsText(t, c.target)}` : ""}
+                    {c.target
+                      ? ` · ${targetTermsText(t, c.target, plain(c.wording))}`
+                      : ""}
                     {c.evidence_needed && (
                       <>
                         {" · "}
