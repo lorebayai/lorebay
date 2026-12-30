@@ -224,7 +224,11 @@
       "contributor": "Contributor",
       "viewer": "Viewer"
     },
-    "joinTitle": "Join <org></org>",
+    "offerRoles": {
+      "admin": "Admin, manages its people",
+      "member": "Member, works in its spaces"
+    },
+    "joinTitle": "Join <org></org>?",
     "checking": "Checking…",
     "joining": "Joining…",
     "checkAgain": "Check again",
@@ -234,6 +238,7 @@
     "signedInAs": "Signed in as",
     "includedSpaces": "Included spaces",
     "openSpaces": "Open spaces",
+    "openSpacesCount": "Open spaces {count, number}",
     "switchAccount": "Switch account",
     "anotherAddressTitle": "This setup link is for another address",
     "anotherAddressSignedIn": "You’re signed in as <address></address>.",
