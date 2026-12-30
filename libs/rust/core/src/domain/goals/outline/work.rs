@@ -18,7 +18,7 @@ use crate::domain::space_access::read_operation_allowed;
 use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
 use crate::domain::task_outline::records::Target;
-use crate::domain::task_results::hydrate_results_for_tasks;
+use crate::domain::task_results::{filter_task_files, hydrate_results_for_tasks};
 use crate::domain::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use crate::domain::task_verified::derive_state;
 use crate::entity::{space_person_request, space_task, space_task_result};
@@ -153,12 +153,21 @@ impl Results {
             .iter()
             .map(|t| (t.id, t.number))
             .collect::<HashMap<_, _>>();
-        let hydrated = hydrate_results_for_tasks(
+        let mut hydrated = hydrate_results_for_tasks(
             tx,
             (&c.caller.tenant_id, read.goal.space_id, Some(c.caller)),
             (&numbers, &agents, c.state.settings()),
             &rows,
             |_, _, _| {},
+        )
+        .await
+        .map_err(from_task)?;
+        filter_task_files(
+            (c.state, c.caller),
+            c.handle,
+            &read.goal.space_id.to_string(),
+            &mut Vec::new(),
+            hydrated.values_mut(),
         )
         .await
         .map_err(from_task)?;

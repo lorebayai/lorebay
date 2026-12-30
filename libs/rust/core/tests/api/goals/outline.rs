@@ -2,13 +2,16 @@ use std::sync::Arc;
 
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    ActorChannel, AskQuestion, Caller, CancelTaskInput, GoalAccept, GoalAnswer, GoalBlock,
-    GoalDecline, GoalError, GoalHealthValue, GoalOffer, GoalOutlineContent as Content,
-    GoalOutlineInput as Input, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
-    PersonRequestTarget, RequestAnswer, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskGoalChange, TaskReason, TaskState, accept_goal, answer_goal, answer_request, ask_question,
-    block_goal, cancel_task, change_task, claim_task, decline_goal, get_goal_outline as outline,
-    not_me_request, offer_goal, read_person_request,
+    ActorChannel, AgentFileName, AgentFileSummary, AskQuestion, Caller, CancelTaskInput, FileAt,
+    GoalAccept, GoalAnswer, GoalBlock, GoalDecline, GoalError, GoalHealthValue, GoalOffer,
+    GoalOutlineContent as Content, GoalOutlineInput as Input, NewAgentFile, NewAgentFileStore,
+    NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed, NotePassageInput, OpenNoteInput,
+    PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode,
+    TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, accept_goal, answer_goal, answer_request,
+    ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal, finish_task,
+    get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
+    read_person_request, report_agent_file, start_agent_file_store,
 };
 use serde_json::json;
 
@@ -617,6 +620,86 @@ async fn outline_keeps_missed_chapter_task_counts_at_boundary() {
         assert_eq!(chapter.chapters[0].tasks.done, 1);
         assert_eq!(chapter.chapters[0].tasks.failed, 0);
         assert_eq!(chapter.chapters[0].tasks.open, 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_hides_result_files_and_resets_since_when_file_read_is_refused() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "File task").await;
+        let content = b"a\nb\nc\n";
+        let store = NewAgentFileStore {
+            file: NewAgentFile::builder()
+                .file_name(AgentFileName::try_from("notes.md".to_owned()).unwrap())
+                .summary(AgentFileSummary::try_from("Notes".to_owned()).unwrap())
+                .build(),
+            size: content.len() as u64,
+        };
+        let file = t
+            .state
+            .run_write(async |w| {
+                start_agent_file_store(w, &f.streams, &t.quill, target(&task), store).await
+            })
+            .await
+            .unwrap();
+        let part = StorePart { at: FileAt { space: SPACE, file: &file.file_id }, store: &file.id, offset: 0 };
+        put_agent_file_part(&t.state, &f.streams, &t.quill, part, crate::agent_file_stores::support::body(content.to_vec())).await.unwrap();
+        report_agent_file(&t.state, &f.streams, &t.quill, StoreReport { at: None, store: &file.id, sent: content.len() as u64 }).await.unwrap();
+        let passage = NotePassageInput::builder().file(file.key.clone()).version(1).start(2).end(2).quote("b").build();
+        let note = OpenNoteInput::builder().text("Quoted").passage(Some(passage)).build();
+        let result = TaskResultInput::try_new(TaskResultDraft::builder().headline(Some("Done".to_owned())).open(vec![note]).build()).unwrap();
+        let finish = TaskFinishInput::builder().ending(TaskEnding::Done).result(Some(result)).build();
+        t.state
+            .run_write(async |w| finish_task(w, &t.quill, target(&task), finish).await)
+            .await
+            .unwrap();
+        let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let visible = full
+            .objects
+            .iter()
+            .find_map(|o| match &o.content {
+                Content::Result { result, .. } => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!visible.deliverables.is_empty());
+        assert!(visible.open[0].passage.is_some());
+        let denied = f.state_with(Gates {
+            clock: Some(t.clock.clone()),
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_file",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let redacted = hidden
+            .objects
+            .iter()
+            .find_map(|o| match &o.content {
+                Content::Result { result, .. } => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert!(redacted.deliverables.is_empty());
+        assert!(redacted.empty_sections.contains(&ResultSection::Deliverables));
+        assert!(redacted.open[0].passage.is_none());
+        let reset = outline(
+            &denied,
+            &t.sam,
+            at("G-1"),
+            Input::builder().since(Some(Text(full.revision))).build(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(reset, GoalError::Validation { field, .. } if field == "since"));
     })
     .await;
 }
