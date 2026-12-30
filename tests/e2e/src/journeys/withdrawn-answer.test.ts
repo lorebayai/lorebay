@@ -66,7 +66,10 @@ test("core/requests: Typed answer stays as unsent text when the request is withd
   await session.page.getByRole("textbox").fill(draft);
   await toolWrite(agent, "withdraw_request", { request_id: question.id });
   await expect(
-    session.page.getByText("Request withdrawn", { exact: true }),
+    session.page.getByText(
+      "Scout withdrew this question. Your answer wasn’t sent.",
+      { exact: true },
+    ),
   ).toBeVisible();
   await expect(
     session.page.getByText("Not sent from this page", { exact: true }),

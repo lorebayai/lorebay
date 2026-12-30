@@ -39,7 +39,16 @@ const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
 pub(crate) fn findings_route<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
     lorebay_http::apply_limits(
         apply_body_limit(
-            Router::new().route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
+            Router::new()
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer",
+                    post(writes::offer::<S>),
+                )
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/goals/{goal}/accept",
+                    post(writes::accept::<S>),
+                )
+                .route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
             sizes.file_start.max(sizes.verdict),
         ),
         lorebay_http::RouteLimits::builder()
@@ -216,6 +225,8 @@ pub(crate) struct SetRequest {
     /// Ask-first conditions and their deciding people.
     #[serde(default)]
     gates: Vec<GateRequest>,
+    /// A non-Viewer person invited to own this goal.
+    offer_to: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -290,6 +301,7 @@ impl From<ListQuery> for GoalQuery {
 impl From<SetRequest> for NewGoal {
     fn from(value: SetRequest) -> Self {
         Self {
+            offer_to: value.offer_to,
             title: value.title,
             outcome: value.outcome,
             constraints: value.constraints,

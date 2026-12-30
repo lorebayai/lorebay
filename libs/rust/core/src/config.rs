@@ -47,6 +47,12 @@ pub struct Config {
     /// The characters of an entry's text a Knowledge search shows around a match: 40 to 1,000, 160 by default.
     #[builder(default = None)]
     pub knowledge_snippet_characters: Option<usize>,
+    /// Share of searched entries above which a word is too common to match alone: 1 to 100, 50 by default; 100 turns it off.
+    #[builder(default = None)]
+    pub knowledge_common_word_percent: Option<usize>,
+    /// Fewest readable entries searched before any word counts as too common: positive, 10 by default.
+    #[builder(default = None)]
+    pub knowledge_common_word_entries: Option<usize>,
     /// Days without a person or agent read before a Knowledge entry is flagged Unused: 1 to 3,650, 90 by default.
     #[builder(default = None)]
     pub knowledge_unused_days: Option<u32>,
@@ -108,6 +114,8 @@ pub struct Settings {
     pub check_findings_shown: NonZeroU32,
     pub export_record_kept: Duration,
     pub knowledge_snippet_characters: NonZeroUsize,
+    pub knowledge_common_word_percent: NonZeroUsize,
+    pub knowledge_common_word_entries: NonZeroUsize,
     pub knowledge_unused_days: NonZeroU32,
     pub knowledge_agent_reads_days: NonZeroU32,
     /// From `capacity`, as are `previews_at_once`, `searches_at_once`, `pages` and `filter_ids`.
@@ -188,6 +196,7 @@ impl Config {
         self.check_news(group, &mut settings);
         self.check_text_safety(group, &mut settings);
         self.check_snippet(group, &mut settings);
+        self.check_common_words(group, &mut settings);
         self.check_knowledge_reads(group, &mut settings);
         settings
     }
@@ -224,6 +233,25 @@ impl Config {
             KNOWLEDGE_SNIPPET_CHARACTERS_RANGE,
         );
         *value = NonZeroUsize::new(checked.value).unwrap_or(*value);
+    }
+
+    fn check_common_words(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let percent = &mut settings.knowledge_common_word_percent;
+        let checked_percent = group.count(
+            "knowledge_common_word_percent",
+            self.knowledge_common_word_percent,
+            percent.get(),
+            KNOWLEDGE_COMMON_WORD_PERCENT_RANGE,
+        );
+        *percent = NonZeroUsize::new(checked_percent.value).unwrap_or(*percent);
+        let entries = &mut settings.knowledge_common_word_entries;
+        let checked_entries = group.count(
+            "knowledge_common_word_entries",
+            self.knowledge_common_word_entries,
+            entries.get(),
+            1..,
+        );
+        *entries = NonZeroUsize::new(checked_entries.value).unwrap_or(*entries);
     }
 
     fn check_text_safety(&self, group: &mut Group<'_>, settings: &mut Settings) {
@@ -341,6 +369,8 @@ impl Default for Settings {
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             export_record_kept: DEFAULT_EXPORT_RECORD_KEPT,
             knowledge_snippet_characters: DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS,
+            knowledge_common_word_percent: DEFAULT_KNOWLEDGE_COMMON_WORD_PERCENT,
+            knowledge_common_word_entries: DEFAULT_KNOWLEDGE_COMMON_WORD_ENTRIES,
             knowledge_unused_days: DEFAULT_KNOWLEDGE_UNUSED_DAYS,
             knowledge_agent_reads_days: DEFAULT_KNOWLEDGE_AGENT_READS_DAYS,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
@@ -389,6 +419,9 @@ const DEFAULT_PASSAGE_LINES_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_a
 const PASSAGE_LINES_NAMED_MAX: usize = 100;
 const DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(159);
 const KNOWLEDGE_SNIPPET_CHARACTERS_RANGE: RangeInclusive<usize> = 40..=1_000;
+const DEFAULT_KNOWLEDGE_COMMON_WORD_PERCENT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(49);
+const KNOWLEDGE_COMMON_WORD_PERCENT_RANGE: RangeInclusive<usize> = 1..=100;
+const DEFAULT_KNOWLEDGE_COMMON_WORD_ENTRIES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const DEFAULT_KNOWLEDGE_UNUSED_DAYS: NonZeroU32 = NonZeroU32::MIN.saturating_add(89);
 const KNOWLEDGE_UNUSED_DAYS_RANGE: RangeInclusive<usize> = 1..=3_650;
 const DEFAULT_KNOWLEDGE_AGENT_READS_DAYS: NonZeroU32 = NonZeroU32::MIN.saturating_add(13);

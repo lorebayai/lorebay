@@ -18,8 +18,17 @@ use crate::{McpServer, McpTool, Settings, transport};
 pub struct McpState {
     pub(crate) database: Database,
     pub(crate) library: LibraryState,
+    pub(crate) tools: Arc<ToolRegistry>,
     pub(crate) transport: StreamableHttpService<McpServer, NeverSessionManager>,
     pub(crate) web: Url,
+}
+
+impl McpState {
+    /// Returns every registered tool's schema JSON along with its optional release surface.
+    #[doc(hidden)]
+    pub fn described_tools(&self, released: &Released) -> Vec<serde_json::Value> {
+        self.tools.described(released)
+    }
 }
 
 impl fmt::Debug for McpState {
@@ -41,7 +50,7 @@ pub fn state(parts: &Parts) -> Result<McpState> {
     let transport = transport(
         &library,
         streams,
-        tools,
+        tools.clone(),
         released,
         (
             REQUEST_CARD_DISPLAY_NAME,
@@ -54,6 +63,7 @@ pub fn state(parts: &Parts) -> Result<McpState> {
     Ok(McpState {
         database: parts.get::<Database>().context("missing Database")?,
         library,
+        tools,
         transport,
         web: parts.get::<Bases>().context("missing Bases")?.web,
     })
