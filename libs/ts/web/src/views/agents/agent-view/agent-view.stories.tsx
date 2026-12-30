@@ -359,7 +359,7 @@ function agentRosterLink(withRoster: boolean): NonNullable<Story["play"]> {
     ).toBeVisible();
     if (!withRoster) {
       await expect(
-        canvas.queryByRole("link", { name: /^My agents$/u }),
+        canvas.queryByRole("link", { name: /^(Back to )?My agents$/u }),
       ).not.toBeInTheDocument();
       return;
     }

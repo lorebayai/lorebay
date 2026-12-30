@@ -279,24 +279,25 @@ function RosterRow({
       ? record.line
         ? t("web.agents.myAgents.lastRead", { line: record.line })
         : t("web.agents.myAgents.nothingReadYet")
-      : record.status === "Waiting on you"
-        ? (record.task?.title ?? record.line)
-        : record.line || record.task?.title;
+      : (record.task?.title ?? record.line);
   const statusLabel = record.statusLabel ?? record.status;
   const connectionNote =
-    record.connection !== "live" ||
-    record.connectionLabel === "Unused" ||
-    record.connectionLabel === "Waiting for OK"
+    record.connectionLabel &&
+    (record.connection !== "live" ||
+      record.connectionLabel !== t("web.agents.myAgents.connectionConnected"))
       ? record.connectionLabel
       : undefined;
-  const statusNode = blocked ? (
-    <AgentStatus label={blocked} tone={statusTones[record.status]} />
-  ) : connectionNote ? (
-    <span className={styles.statusWithConnection}>
-      <AgentStatus label={statusLabel} tone={statusTones[record.status]} />
-      <span className={styles.connectionNote}>{connectionNote}</span>
-    </span>
-  ) : undefined;
+  const statusNode =
+    !phone && blocked ? (
+      connectionNote ? (
+        <span className={styles.statusWithConnection}>
+          <AgentStatus label={blocked} tone={statusTones[record.status]} />
+          <span className={styles.connectionNote}>{connectionNote}</span>
+        </span>
+      ) : (
+        <AgentStatus label={blocked} tone={statusTones[record.status]} />
+      )
+    ) : undefined;
   return (
     <AgentRow
       variant="roster"
@@ -307,6 +308,7 @@ function RosterRow({
         label: statusLabel,
         tone: statusTones[record.status],
       }}
+      statusNote={connectionNote}
       linkedStatus={statusNode}
       line={line}
       facts={phone ? undefined : rowFacts(record, shownFacts)}

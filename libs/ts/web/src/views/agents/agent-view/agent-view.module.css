@@ -5,10 +5,15 @@
   min-inline-size: 0;
 }
 
-.page:not([data-phone]):not([data-panel]) {
+.page:not([data-phone]):not([data-panel]):not([data-roster]) {
   inline-size: 100%;
   max-inline-size: 40rem;
   margin-inline: auto;
+  padding: var(--space-xl) var(--space-md) 0;
+}
+
+.page[data-roster]:not([data-phone]) {
+  inline-size: 100%;
   padding: var(--space-xl) var(--space-md) 0;
 }
 
@@ -92,7 +97,8 @@
   min-block-size: var(--space-target-touch);
 }
 
-.sidePanel {
+.sidePanel.sidePanel[data-record-header],
+.sidePanel.sidePanel[data-variant="record"] {
   --side-panel-width: var(--side-panel-member-width);
 }
 

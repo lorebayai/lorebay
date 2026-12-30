@@ -74,9 +74,14 @@
 }
 
 .phoneSheetBody {
-  overflow-y: auto;
-  max-block-size: 70dvh;
   margin-inline: calc(-1 * var(--space-sm));
+}
+
+@media (pointer: coarse) {
+  .sheetDone {
+    min-block-size: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+  }
 }
 
 .mainCardActions {

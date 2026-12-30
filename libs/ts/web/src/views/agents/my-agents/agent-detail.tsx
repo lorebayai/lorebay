@@ -48,6 +48,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { DrawerClose } from "@lorebay/ui/drawer";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { TrackRecord } from "@lorebay/ui/track-record";
 import { TrayHeader } from "@lorebay/ui/tray";
@@ -1019,8 +1020,21 @@ function AgentRecordCards({
           <PhoneSheetContent
             variant="question"
             title={t("web.agents.myAgents.spacesSignInsDetails")}
+            titleAction={
+              <DrawerClose
+                className={styles.sheetDone}
+                render={<Button variant="ghost" size="sm" />}
+              >
+                {t("web.agents.registry.done")}
+              </DrawerClose>
+            }
+            detail={
+              <div className={styles.phoneSheetBody} data-drawer-no-drag="">
+                {disclosureSections}
+              </div>
+            }
           >
-            <div className={styles.phoneSheetBody}>{disclosureSections}</div>
+            {null}
           </PhoneSheetContent>
         </PhoneSheet>
       )}

@@ -494,6 +494,7 @@ export function PeopleAgentsStory({
     return {
       ...record,
       status: "Working" as const,
+      task: undefined,
       line: `${answer.outcome.verb} ${answer.outcome.answer}`,
     };
   });

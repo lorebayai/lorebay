@@ -250,6 +250,7 @@ export function AgentView({
   ];
   const optionButton = options.length ? (
     <MenuButton
+      phone={phone}
       size={phone ? "touch" : "md"}
       actions={options}
       label={t("web.agentPages.agent.actions")}
@@ -353,6 +354,7 @@ export function AgentView({
       className={css.page}
       data-phone={phone || undefined}
       data-panel={panel || undefined}
+      data-roster={roster ? "" : undefined}
     >
       {roster && phone ? (
         <>
