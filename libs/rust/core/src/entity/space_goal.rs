@@ -133,6 +133,8 @@ pub enum Relation {
     SpaceStepUp,
     #[sea_orm(has_many = "super::space_task::Entity")]
     SpaceTask,
+    #[sea_orm(has_many = "super::space_task_goal_history::Entity")]
+    SpaceTaskGoalHistory,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -228,6 +230,12 @@ impl Related<super::space_step_up::Entity> for Entity {
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_task_goal_history::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskGoalHistory.def()
     }
 }
 

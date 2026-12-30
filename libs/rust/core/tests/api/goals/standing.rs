@@ -3,11 +3,12 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm,
-    GoalError, GoalHealthValue, GoalHistoryInput, GoalStandingInput, LibraryState, NewFinding,
-    NewGoalBudget, NewPlanItem, NewPlanRevision, PersonRequestTarget, SpendInput, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings, TaskTarget, ack_goal, add_finding,
-    add_spend_report, answer_goal, block_goal, change_goal, claim_task, confirm_goal, finish_task,
-    get_goal_history, make_goal_standing, revise_plan, set_goal, withdraw_person_request,
+    GoalError, GoalHealthValue, GoalHistoryInput, GoalOutlineInput, GoalStandingInput,
+    LibraryState, NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument,
+    PersonRequestTarget, SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
+    TaskSettings, TaskTarget, ack_goal, add_finding, add_spend_report, answer_goal, block_goal,
+    change_goal, claim_task, confirm_goal, finish_task, get_goal_history, get_goal_outline,
+    make_goal_standing, revise_plan, set_goal, withdraw_person_request,
 };
 
 use lorebay_http::ApiTime;
@@ -15,9 +16,10 @@ use lorebay_http::ApiTime;
 use super::findings::{fail, pass};
 use super::health::tick;
 use super::pursuit::{at, clocked, drop_key, pursue, read, release};
+use super::rounds::{claim_and_finish_task, goal_parent};
 use super::updates::{report, send};
 use super::{databases, input};
-use crate::helpers::{Fixture, Gates, SPACE, target};
+use crate::helpers::{Fixture, Gates, SPACE, target, wait_for_events};
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
@@ -149,6 +151,109 @@ async fn standing_period_in_grace_ignores_next_periods_pass() {
 }
 
 #[tokio::test]
+async fn standing_closed_chapter_checks_ignore_earlier_period_findings() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, pass()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        assert_eq!(
+            read(&state, &f.person, "G-1").await.terms.checks[0].state,
+            "not_checked"
+        );
+        clock.advance(DAY);
+        let outline = get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        let first = outline
+            .chapters
+            .iter()
+            .find(|c| c.heading.number == 1)
+            .unwrap();
+        assert_eq!(first.checks[0].state, "passed");
+        let second = outline
+            .chapters
+            .iter()
+            .find(|c| c.heading.number == 2)
+            .unwrap();
+        assert_eq!(second.heading.state, "closed");
+        assert_eq!(second.checks[0].state, "not_checked");
+        assert!(second.checks[0].findings.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_closed_chapter_counts_work_at_due_time_after_early_update() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let parent = goal_parent(&state, &f.agent, "Release work").await;
+        let child = super::tasks::try_plan(
+            &state,
+            (&f.agent, SPACE),
+            parent.task_id.expose(),
+            "Ship release",
+            None,
+        )
+        .await
+        .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(1);
+        claim_and_finish_task(&state, &f.agent, &child, "Ship release").await;
+        let input = GoalOutlineInput::builder().build();
+        let live = get_goal_outline(&state, &f.person, at("G-1"), input.clone())
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE - 1);
+        let before = get_goal_outline(&state, &f.person, at("G-1"), input.clone())
+            .await
+            .unwrap();
+        assert_eq!(before.chapters[0].heading.state, "closed");
+        let counts = &before.chapters[0].tasks;
+        assert_eq!((counts.done, counts.failed, counts.open), (1, 0, 1));
+        let delta = get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder()
+                .since(Some(PageArgument::Text(live.revision)))
+                .build(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            format!("{:?}", delta.chapters),
+            format!("{:?}", before.chapters)
+        );
+        assert_eq!(
+            format!("{:?}", delta.objects),
+            format!("{:?}", before.objects)
+        );
+        clock.advance(1);
+        goal_parent(&state, &f.agent, "Next period work").await;
+        tick(&state).await;
+        let after = get_goal_outline(&state, &f.person, at("G-1"), input)
+            .await
+            .unwrap();
+        let counts = &after.chapters[0].tasks;
+        assert_eq!((counts.done, counts.failed, counts.open), (1, 0, 1));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn make_goal_standing_resets_checks_without_rewording_and_stales_achievement() {
     databases(async |f| {
         f.space().await;
@@ -266,6 +371,32 @@ async fn standing_spend_is_scoped_and_late_reports_change_only_their_period() {
         assert!(second.spend.contains("between day 2 and day 3"));
     })
     .await;
+}
+
+#[tokio::test]
+async fn standing_outline_resets_since_after_spend_reports() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        for (index, (period, figure)) in [(2, Figure::Unsplit(25.0)), (1, Figure::Split(10.0))].into_iter().enumerate() {
+            let before = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
+            spend(&state, &f.agent, period, figure).await;
+            wait_for_events(&f.database, index + 1, |e| e.kind == "spend_report.added").await.unwrap();
+            let delta = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder()
+                .since(Some(PageArgument::Text(before.revision))).build()).await;
+            assert!(matches!(&delta, Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
+            let full = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
+            if index == 0 {
+                assert!([1, 2].into_iter().all(|chapter| full.objects.iter().any(|o| o.chapter == chapter && matches!(&o.content,
+                    lorebay_core::GoalOutlineContent::Event(e) if e.kind == "spend_unsplit" && e.words.contains("$25")))));
+            } else {
+                let closed = full.chapters.iter().find(|c| c.heading.number == 1).unwrap();
+                assert_eq!(closed.heading.spend[0].amount, 10.0);
+            }
+        }
+    }).await;
 }
 
 #[tokio::test]

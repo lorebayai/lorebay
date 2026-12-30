@@ -459,6 +459,20 @@ core-validation-failed-goal-sponsor-agent = Choose the ID of an agent pursuing t
 
 goal-ack-future = Give an answer time in the future.
 goal-block-seen = Seen · by { $by }
+
+goal-outline-request-asked = { $kind ->
+    [achievement] Asked the owner to confirm { $goal }
+    [knowledge] Asked for knowledge { $key }
+   *[other] Asked { $kind } { $key }
+    }
+goal-outline-waiting-at-close = { $words } · still waiting when the chapter closed
+
+goal-outline-outcome = { $status ->
+    [withdrawn] Withdrawn
+    [stale] Out of date
+   *[other] { $outcome }
+    }
+
 goal-standing-exclusive = Give a period instead of a deadline and cadence.
 goal-standing-fixed-period = A standing goal keeps its period. Drop it and set a new goal to change that period.
 goal-standing-finite-only = Only an active finite goal can be made standing.
@@ -595,7 +609,7 @@ export-goal-plans = ## Plans
 export-goal-pursuit-active = { $author } · { $started } (active)
 export-goal-pursuit-end-reason = Reason: { $reason }
 export-goal-pursuit-ended = { $author } · { $started } to { $ended }
-export-goal-pursuit-mode = Mode: { $mode }
+export-goal-pursuit-mode = Mode: { $mode } · set at { $at }
 export-goal-pursuits = ## Pursuits
 export-goal-reading = Reading: { $value } { $unit }
 export-goal-round = Round { $number }
@@ -637,3 +651,24 @@ export-goal-update-stopped = Stopped: { $text }
 export-goal-update-verified = Verified { $check }: { $text }
 export-goal-verifier = { $author } · Joined { $at }
 export-goal-verifiers = ## Verifiers
+
+export-goal-update-pursuit = Pursuit started { $at }
+export-goal-passed-on = Passed to { $to } from { $from } at { $at } · { $reason }
+export-goal-passed-cause =
+    { $cause ->
+        [accepted] { $to } accepted
+        [acceptance_taken_back] { $from } took back the acceptance
+        [member_left] { $from } left the space
+        [member_removed] { $from } was removed from the space
+        [person_left] { $from } left the organization
+        [person_removed] { $from } was removed from the organization
+       *[other] { $from } became a Viewer
+    }
+export-goal-proposals = ## Proposed changes
+export-goal-proposal = ### { $key } · version { $version } · { $status }
+export-goal-proposal-title = Proposed title: { $title }
+export-goal-proposal-rationale = Reason given: { $text }
+export-goal-proposal-drop = Proposed: drop the goal
+export-goal-proposal-drop-reason = Reason for dropping: { $text }
+export-goal-proposal-gates = #### Ask-first gates
+export-goal-proposal-checks = #### Checks

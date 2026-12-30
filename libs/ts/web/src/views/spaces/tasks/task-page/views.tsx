@@ -70,6 +70,7 @@ type Draft = {
   /** Bytes. */
   size?: number;
   unscanned?: boolean;
+  cantOpenNotice?: string;
   host?: string;
 } & (
   | { href?: string; url?: never }
@@ -536,7 +537,17 @@ function Drafts({
       {items.length > 0 && (
         <ul>
           {items.map(
-            ({ id, label, href, kind, size, unscanned, host, url }) => {
+            ({
+              id,
+              label,
+              href,
+              kind,
+              size,
+              unscanned,
+              cantOpenNotice,
+              host,
+              url,
+            }) => {
               const draft = kind !== "link";
               return (
                 <li key={id}>
@@ -556,6 +567,7 @@ function Drafts({
                     }
                     size={size === undefined ? undefined : format.size(size)}
                     unscanned={unscanned}
+                    cantOpenNotice={cantOpenNotice}
                     href={href ?? url}
                     target={url ? "_blank" : undefined}
                     rel={url ? "noopener noreferrer" : undefined}

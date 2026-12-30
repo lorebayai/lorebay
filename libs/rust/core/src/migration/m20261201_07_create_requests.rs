@@ -1992,8 +1992,8 @@ fn request_relay() -> TableCreateStatement {
         .col(text_null(R::VendorCode))
         .col(text(R::VendorName))
         .col(text(R::VendorStrength))
-        .col(boolean(R::ViaChat))
-        .col(text(R::Quote))
+        .col(text(R::Channel))
+        .col(text_null(R::Quote))
         .col(uuid_null(R::VoidedBy))
         .col(timestamp_with_time_zone_null(R::VoidedAt))
         .col(timestamp_with_time_zone(R::CreatedAt))
@@ -2014,13 +2014,29 @@ fn request_relay() -> TableCreateStatement {
             Expr::col(R::VendorStrength).is_in(["verified", "declared", "self_described"]),
         ))
         .check((
-            "space_request_relay_quote_check",
-            length(R::Quote).between(1, TEXT_CEILING),
+            "space_request_relay_channel_check",
+            Expr::col(R::Channel).is_in(["chat_relay", "cli_relay", "form"]),
         ))
+        .check(("space_request_relay_quote_check", relay_quote_check()))
         .to_owned();
     request_relay_checks(&mut table);
     request_relay_foreign_keys(&mut table);
     table
+}
+
+fn relay_quote_check() -> Cond {
+    use SpaceRequestRelay as R;
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(R::Channel).eq("form"))
+                .add(Expr::col(R::Quote).is_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(R::Quote).is_not_null())
+                .add(length(R::Quote).between(1, TEXT_CEILING)),
+        )
 }
 
 fn request_relay_foreign_keys(table: &mut TableCreateStatement) {

@@ -49,7 +49,7 @@ use crate::{
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct Draft {
+pub(in crate::domain) struct Draft {
     #[serde(with = "draft_serde::Terms")]
     pub terms: space_goal_terms::Model,
     #[serde(with = "draft_serde::checks")]

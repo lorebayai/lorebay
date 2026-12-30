@@ -251,6 +251,28 @@ work-end-wont-do = { $agent } won't do this
 
 core-feed-former-member = { $name } · former member
 
+core-feed-task-work-named = { $state ->
+    [task_started] Started working on { $title }
+   *[task_ended] Stopped working on { $title }
+}
+core-feed-task-ended-named = { $state ->
+    [task_failed] Failed { $title }
+   *[task_canceled] Canceled { $title }
+}{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-delivered-named = { $has_headline ->
+    [yes] Delivered { $headline } on { $title }
+   *[no] Delivered a result on { $title }
+}
+core-feed-task-verdict-named = { $verb } v{ $version } of { $title }{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-review-opened-named = Asked for review of v{ $version } of { $title }{ $suffix }
+core-feed-task-review-answered-named = { $answer } v{ $version } of { $title }
+
 export-task-agent = Agent: { $agent } (for { $person })
 export-task-canceled = Canceled: { $reason }
 export-task-created = Created: { $at }

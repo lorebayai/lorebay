@@ -69,7 +69,10 @@ async fn relayed_blocked_goal_answer_shows_recorded_words_and_pursuer() {
         .unwrap();
         let decision = result.items[0].expect_full();
         assert_eq!(decision.outcome, "Use the team vault");
-        assert_eq!(decision.relay.quote, "The login lives in our vault.");
+        assert_eq!(
+            decision.relay.quote.as_deref(),
+            Some("The login lives in our vault.")
+        );
         assert_eq!(
             decision.relay.attribution.as_deref(),
             Some("relayed by Quill, working on G-1")

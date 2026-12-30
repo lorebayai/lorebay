@@ -847,6 +847,8 @@ pub(super) enum Member {
     ContextRevision,
     CreatedAt,
     Id,
+    LoweredAt,
+    LoweredRole,
     OwnRole,
     RemovedActorAt,
     RemovedActorName,
@@ -1045,6 +1047,7 @@ pub(super) enum CatchUp {
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestRelay {
     AgentId,
+    Channel,
     CreatedAt,
     Id,
     KnowledgeId,
@@ -1065,7 +1068,6 @@ pub(super) enum SpaceRequestRelay {
     VendorName,
     VendorStrength,
     Version,
-    ViaChat,
     VoidedAt,
     VoidedBy,
 }
@@ -1343,6 +1345,20 @@ pub(super) enum SpaceTaskBlocker {
     TenantId,
 }
 
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceTaskGoalHistory {
+    ChangedAt,
+    CreatedAt,
+    GoalId,
+    Id,
+    SpaceId,
+    State,
+    Table,
+    TaskId,
+    TenantId,
+    UpdatedAt,
+}
+
 #[derive(DeriveIden)]
 pub(super) enum SpaceTaskKnowledge {
     CreatedAt,
@@ -1410,6 +1426,9 @@ pub(super) enum SpaceGoalPeriod {
     Result,
     StartsAt,
     Table,
+    TasksDone,
+    TasksFailed,
+    TasksOpen,
     TenantId,
     Zone,
 }

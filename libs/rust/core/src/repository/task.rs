@@ -27,7 +27,7 @@ use super::space::addressable_space;
 use super::task_snapshot::{SnapshotTimes, holding_from, not_superseded_not_me};
 use super::{
     DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
-    TaskKnowledgeRepository,
+    TaskGoalHistoryRepository, TaskKnowledgeRepository,
 };
 use crate::StoredReason;
 use crate::domain::id::decode_task_id;
@@ -1374,6 +1374,12 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .build()
             .delete_for_task(id)
             .await?;
+        TaskGoalHistoryRepository::builder()
+            .connection(self.connection)
+            .tenant_id(tenant_id)
+            .build()
+            .delete_for_task(id)
+            .await?;
         TaskKnowledgeRepository::builder()
             .connection(self.connection)
             .tenant_id(tenant_id)
@@ -2004,6 +2010,17 @@ fn group_expression() -> SimpleExpr {
     )
     .finally(Expr::col(Column::State))
     .into()
+}
+
+impl<C: ConnectionTrait> TaskRepository<'_, C> {
+    pub async fn under_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.query()
+            .filter(Column::GoalId.eq(goal))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
 }
 
 struct WebGroupCtx<'a> {

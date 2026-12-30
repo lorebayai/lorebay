@@ -9,6 +9,9 @@ pub(super) enum DecisionChannel {
     CliSignIn {
         device: Option<String>,
     },
+    Form {
+        tool: String,
+    },
     Relay {
         in_chat: bool,
         agent: String,
@@ -43,8 +46,13 @@ impl DecisionChannel {
     }
 
     pub(super) fn relayed(relay: &space_request_relay::Model, agent: &str) -> Self {
+        if relay.channel == "form" {
+            return Self::Form {
+                tool: relay.tool_name.clone(),
+            };
+        }
         Self::Relay {
-            in_chat: relay.via_chat,
+            in_chat: relay.channel == "chat_relay",
             agent: agent.to_owned(),
             vendor: relay.vendor_name.clone(),
         }
@@ -62,6 +70,7 @@ impl DecisionChannel {
                 device = text(device)
             ),
             Self::CliSignIn { device: None } => message!(messages, "request-channel-cli"),
+            Self::Form { tool } => message!(messages, "request-channel-form", tool = text(tool)),
             Self::Relay {
                 in_chat: true,
                 agent,
@@ -91,6 +100,7 @@ impl DecisionChannel {
     pub(super) fn code(&self) -> &'static str {
         match self {
             Self::CliSignIn { .. } => "cli_sign_in",
+            Self::Form { .. } => "form",
             Self::Relay { in_chat: true, .. } => "chat_relay",
             Self::Relay { in_chat: false, .. } => "cli_relay",
             Self::StepUp { .. } => "step_up",
