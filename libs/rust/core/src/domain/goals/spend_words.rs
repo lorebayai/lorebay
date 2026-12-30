@@ -105,6 +105,15 @@ pub(super) async fn reads(
     )
     .await?;
     let mut figures = figures(state, reports, &agents)?;
+    let raw = crate::repository::GoalSpendReportRepository::builder()
+        .connection(tx)
+        .build()
+        .period_reports(
+            require_stored_id(&caller.tenant_id)?,
+            &rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            None,
+        )
+        .await?;
     let (bare_names, prompts) = bounds_context(tx, caller, &spaces, pursuers).await?;
     terms
         .iter()
@@ -120,6 +129,7 @@ pub(super) async fn reads(
                 (tasks, reports),
                 (pursuers.get(&terms.goal_id), &agents, &sponsors),
             )?;
+            add_unsplit_words(&mut spend, terms, reports, &raw);
             spend.bounds = pursuers.get(&terms.goal_id).map(|pursuer| {
                 let agent_name = bare_names
                     .as_ref()
@@ -176,7 +186,7 @@ fn figures(
     agents: &HashMap<Uuid, super::GoalAgent>,
 ) -> Result<HashMap<Uuid, Vec<GoalSpendFigure>>, GoalError> {
     let mut figures = HashMap::<_, Vec<_>>::new();
-    for row in reports {
+    for row in reports.iter().filter(|r| r.unsplit_amount.is_none()) {
         let agent = agents
             .get(&row.agent_id)
             .ok_or_else(|| anyhow::anyhow!("Missing spend agent"))?;
@@ -338,7 +348,9 @@ pub(super) async fn preview(
     let names =
         super::words::names(tx, &caller.tenant_id, (goals, iter::empty()), terms, &[]).await?;
     let pursuers = super::pursuit::current_pursuers((tx, write.state()), caller, goals).await?;
-    let (tasks, reports) = super::health_inputs::spend_inputs((tx, write.state()), goals).await?;
+    let (tasks, reports) =
+        super::health_inputs::spend_inputs((tx, write.state()), goals, write.state().read_time())
+            .await?;
     let mut inputs = RuleInputs::default();
     inputs.tasks = tasks;
     inputs.reports = reports;
@@ -397,7 +409,7 @@ fn stopped(
         agent,
         sponsor,
         last: GoalLastSpend {
-            amount: row.amount,
+            amount: row.unsplit_amount.unwrap_or(row.amount),
             unit: row.unit.clone(),
             as_of: api_time(row.as_of),
         },
@@ -445,4 +457,23 @@ fn apply_coverage(
             .collect::<Result<_, _>>()?;
     }
     Ok(())
+}
+
+fn add_unsplit_words(
+    spend: &mut GoalSpend,
+    terms: &space_goal_terms::Model,
+    reports: &[space_goal_spend_report::Model],
+    raw: &[space_goal_spend_report::Model],
+) {
+    if let Some(period) = &terms.period {
+        for report in reports
+            .iter()
+            .filter(|r| r.goal_id == terms.goal_id && r.unsplit_amount.is_some())
+        {
+            spend.words.push_str(" · ");
+            spend
+                .words
+                .push_str(&super::standing_reads::unsplit_words(raw, report, period));
+        }
+    }
 }

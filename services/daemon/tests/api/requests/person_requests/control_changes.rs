@@ -271,7 +271,13 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
             entry = knowledge::change(&server, &owner, &path, json!({"summary":"Current"})).await;
         }
         if selector == "path" {
-            entry = knowledge::change(&server, &owner, &path, json!({"path":"Moved"})).await;
+            entry = knowledge::change(
+                &server,
+                &owner,
+                &path,
+                json!({"path":"Dairy/Supplies/Moved"}),
+            )
+            .await;
         }
         let erase = format!("{path}/{suffix}");
         let key = Uuid::now_v7().to_string();
@@ -305,9 +311,31 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
             waiting(send(&server, &agent, (Method::DELETE, &erase, &key), body).await).await;
         assert_eq!(replay["request"]["id"], id);
         assert_eq!(replay["request"]["status"], "resolved");
+        if selector == "path" {
+            assert_erase_receipt(&server, &browser, id, &moved_erase_title(&entry)).await;
+        }
     }
     assert_mcp_erase_approval(&server, &owner, &agent, &browser).await;
     server.stop().await;
+}
+
+fn moved_erase_title(entry: &Value) -> String {
+    let name = entry["name"].as_str().unwrap();
+    let key = entry["key"].as_str().unwrap();
+    format!("Erase {name} ({key}, in Dairy/Supplies) for good")
+}
+
+async fn assert_erase_receipt(server: &Server, browser: &Value, id: &str, expected: &str) {
+    let approved = browser_request(server, browser, Method::GET, &by_key(id))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(approved["words"]["action"], expected, "{approved}");
 }
 
 async fn assert_erasure_target(server: &Server, owner: &Value, path: &str, suffix: &str) {
@@ -385,6 +413,10 @@ async fn erase_proposal_waits_for_owner_browser_approval() {
     )
     .await;
     assert_waits_on_alice(&asked);
+    let title = child["proposed_title"].as_str().unwrap();
+    let key = child["target"]["key"].as_str().unwrap();
+    let expected = format!("Erase {title} ({key}) for good");
+    assert_eq!(asked["request"]["words"]["action"], expected, "{asked}");
     assert!(
         read(&server, &owner, request_id).await["proposals"][0]
             .get("erased")
@@ -404,5 +436,6 @@ async fn erase_proposal_waits_for_owner_browser_approval() {
         approved.text().await.unwrap()
     );
     assert!(read(&server, &owner, request_id).await["proposals"][0]["erased"].is_object());
+    assert_erase_receipt(&server, &browser, id, &expected).await;
     server.stop().await;
 }

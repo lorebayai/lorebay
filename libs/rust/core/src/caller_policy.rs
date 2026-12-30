@@ -26,6 +26,7 @@ use crate::{
 /// It answers from rows only: it writes nothing, makes no outside call, and locks nothing
 /// except in `removal_needs_fresh_sign_in`, which may lock its own rows on the removal's transaction.
 /// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
+/// `JoinSpace` preflight and write pass the requested target before resolving the space; direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.
 pub trait CallerPolicy: Send + Sync {
     /// Answers the namespace permissions in the read transaction, including any Host permissions.
     fn permissions<'a>(
@@ -325,10 +326,12 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddComment
             | WriteOperation::AddPin
             | WriteOperation::ChangeGoal
+            | WriteOperation::MakeGoalStanding
             | WriteOperation::ChangeGoalGates
             | WriteOperation::AddFileTexts
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
+            | WriteOperation::AddGoalPeriods
             | WriteOperation::DropGoal
             | WriteOperation::ApproveGoal
             | WriteOperation::DeclineGoal

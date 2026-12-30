@@ -14,6 +14,11 @@ pub struct Model {
     pub sponsor_person_id: Uuid,
     #[sea_orm(column_type = "Double")]
     pub amount: f64,
+    pub period_number: Option<i64>,
+    #[sea_orm(column_type = "Double", nullable)]
+    pub period_amount: Option<f64>,
+    #[sea_orm(column_type = "Double", nullable)]
+    pub unsplit_amount: Option<f64>,
     #[sea_orm(column_type = "Text")]
     pub unit: String,
     #[sea_orm(column_type = "Text")]

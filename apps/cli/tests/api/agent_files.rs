@@ -18,7 +18,7 @@ use crate::helpers::{
     assert_usage, body, create, create_task, file_key, list_items, output_args, space_path,
     task_with_agent_files, terminal, upload_task_agent_file,
 };
-use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, Proxy};
+use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, Proxy, REFUSE_ENCODED_SLASH};
 
 #[tokio::test]
 async fn open_compares_file_versions() {
@@ -161,6 +161,7 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
     let directory = server.directory.path().join("downloads");
     fs::create_dir(&directory).unwrap();
+    assert_named_file_forms(&proxy, &space, file, &directory).await;
     assert_download_targets(server, &space, file, &directory).await;
     assert_download_destinations(&proxy, &space, file, &directory).await;
     assert_download_names(&proxy, &space, file, &directory).await;
@@ -168,6 +169,49 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     assert_download_redirect(&proxy, &space, key, &directory).await;
     assert_download_refusals(server, &space, key, &directory).await;
     assert_version_downloads(server, &space, &agent, &task, &directory).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates file references and downloaded fixture bytes."
+)]
+async fn assert_named_file_forms(proxy: &Proxy, space: &str, file: &Value, directory: &Path) {
+    let server = &proxy.server;
+    let key = file["key"].as_str().unwrap();
+    let shown = server
+        .run(&["file", "show", key, "--space", space, "--json"])
+        .await;
+    assert_success(&shown);
+    let record = body(&shown);
+    let link = record["short_link"].as_str().unwrap();
+    proxy.fault.store(REFUSE_ENCODED_SLASH, Ordering::SeqCst);
+    let shown = server.run(&["file", "show", link, "--json"]).await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["id"], file["id"]);
+    let destination = directory.join("short-link");
+    fs::create_dir(&destination).unwrap();
+    let downloaded = server
+        .run(&[
+            "file",
+            "download",
+            link,
+            "--to",
+            destination.to_str().unwrap(),
+        ])
+        .await;
+    assert_success(&downloaded);
+    let name = file["file_name"].as_str().unwrap();
+    assert_eq!(
+        fs::read(destination.join(name)).unwrap(),
+        AGENT_FILE_BYTES.as_bytes()
+    );
+    let path = format!("T-1/{name}");
+    let shown = server
+        .run(&["file", "show", &path, "--space", space, "--json"])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["id"], file["id"]);
+    proxy.fault.store(0, Ordering::SeqCst);
 }
 
 #[expect(
