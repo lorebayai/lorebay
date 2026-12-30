@@ -440,7 +440,7 @@ async fn render_with_words(
     )
     .await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
-    let rendered = rendered_terms(context, (&row, &terms), (checks, &names)).await?;
+    let rendered = rendered_terms(context, (&row, &terms), (checks, &names, &board)).await?;
     let passed = rendered.checks.iter().filter(|c| c.state == PASSED).count();
     Ok(present_goal_requests(
         Goal {
@@ -573,7 +573,7 @@ async fn goal_board(
         (tx, state, Some(caller)),
         row,
         &space.space.name,
-        (&checks, terms.version),
+        (&checks, terms.version, words::gate_people(terms)?),
         &[],
     )
     .await?;
@@ -1340,7 +1340,11 @@ pub(super) async fn render_draft(
         (tx, state, Some(caller)),
         row,
         &space.space.name,
-        (&draft.checks, row.terms_version),
+        (
+            &draft.checks,
+            row.terms_version,
+            words::gate_people(&draft.terms)?,
+        ),
         &[],
     )
     .await?;
@@ -1365,7 +1369,7 @@ pub(super) async fn render_draft(
         checks.len(),
     );
     goal.title = draft.terms.title.clone();
-    goal.terms = words::terms(&draft.terms, checks, &names)?;
+    goal.terms = words::terms(&draft.terms, checks, &names, &board)?;
     Ok(goal)
 }
 
@@ -1437,11 +1441,11 @@ async fn taken_back(
 async fn rendered_terms(
     context @ (tx, state, _caller): (&DatabaseTransaction, &LibraryState, &Caller),
     (goal, terms): (&space_goal::Model, &space_goal_terms::Model),
-    (checks, names): (Vec<super::GoalCheck>, &words::Names),
+    (checks, names, board): (Vec<super::GoalCheck>, &words::Names, &Board),
 ) -> Result<super::GoalTerms, GoalError> {
     let relayed = terms_relayer(context, goal, terms).await?;
     let taken_back = taken_back((tx, state), goal, terms).await?;
-    let mut rendered = words::terms(terms, checks, names)?;
+    let mut rendered = words::terms(terms, checks, names, board)?;
     rendered.made.relayed = relayed;
     rendered.made.taken_back = taken_back;
     Ok(rendered)

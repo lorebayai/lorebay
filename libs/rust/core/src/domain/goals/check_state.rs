@@ -35,7 +35,7 @@ pub(super) const PASSED: &str = "passed";
 /// A run of failures names the weekday it began while that is less than this long ago.
 const WEEKDAY_DAYS: i64 = 7;
 
-/// Why a judgment check's named decider can't decide it now.
+/// Why a named decider can't decide now.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Absence {
     Left,
@@ -66,7 +66,7 @@ impl Board {
         (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
         row: &space_goal::Model,
         space_name: &str,
-        (checks, version): (&[space_goal_term_check::Model], i64),
+        (checks, version, mut deciders): (&[space_goal_term_check::Model], i64, Vec<Uuid>),
         named: &[space_goal_finding::Model],
     ) -> Result<Self, GoalError> {
         let repository = GoalFindingRepository::builder().connection(tx).build();
@@ -92,11 +92,8 @@ impl Board {
         let worded = load_wordings(tx, row.id, shown()).await?;
         let reopened = reopened_versions(tx, row.id, checks).await?;
         let agents: Vec<_> = shown()
-            .flat_map(|finding| {
-                [finding.agent_id, finding.evidence_agent_id]
-                    .into_iter()
-                    .flatten()
-            })
+            .flat_map(|finding| [finding.agent_id, finding.evidence_agent_id])
+            .flatten()
             .collect();
         let tenant = row.tenant_id.to_string();
         let agents = named_agents(
@@ -108,7 +105,10 @@ impl Board {
         )
         .await?;
         // A repeat may name the decider of an earlier wording.
-        let absent = absent_deciders(tx, row.space_id, &[checks, &worded].concat()).await?;
+        for check in checks.iter().chain(&worded) {
+            deciders.extend(check.decider_person_id);
+        }
+        let absent = absent_deciders(tx, row.space_id, &deciders).await?;
         let file_ids: Vec<_> = shown()
             .filter_map(|finding| finding.evidence_file_id)
             .collect();
@@ -422,10 +422,22 @@ impl Board {
 
     fn decider(&self, named: Uuid, names: &Names) -> Result<GoalDecider, GoalError> {
         let decider = person(names, named)?;
-        let in_place = self
-            .absent
+        Ok(GoalDecider {
+            id: decider.id,
+            name: decider.name,
+            in_place: self.in_place(named, names)?,
+        })
+    }
+
+    pub(super) fn in_place(
+        &self,
+        named: Uuid,
+        names: &Names,
+    ) -> Result<Option<GoalInPlace>, GoalError> {
+        self.absent
             .get(&named)
             .map(|absence| {
+                let decider = person(names, named)?;
                 let by = person(names, self.owner)?;
                 let why = match absence {
                     Absence::Left => format!("{} left {}", decider.name, self.space),
@@ -436,12 +448,7 @@ impl Board {
                 let words = format!("{} decides in {}'s place · {why}", by.name, decider.name);
                 Ok::<_, GoalError>(GoalInPlace { by, words })
             })
-            .transpose()?;
-        Ok(GoalDecider {
-            id: decider.id,
-            name: decider.name,
-            in_place,
-        })
+            .transpose()
     }
 }
 
@@ -449,13 +456,9 @@ impl Board {
 pub(super) async fn absent_deciders(
     tx: &DatabaseTransaction,
     space: Uuid,
-    checks: &[space_goal_term_check::Model],
+    named: &[Uuid],
 ) -> Result<HashMap<Uuid, Absence>, DbErr> {
-    let named: Vec<_> = checks
-        .iter()
-        .filter_map(|check| check.decider_person_id)
-        .collect();
-    let named = unique_uuids(&named);
+    let named = unique_uuids(named);
     let members = MemberRepository::builder()
         .connection(tx)
         .build()

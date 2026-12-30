@@ -215,8 +215,11 @@ pub struct GoalGate {
     pub id: Uuid,
     /// The words describing what this check or gate requires.
     pub wording: GoalText,
-    /// The active, non-Viewer person who decides this gate.
+    /// The person the gate names.
     pub person: PersonRef,
+    /// Who decides while the named person can't, or null.
+    #[schema(required = true)]
+    pub in_place: Option<GoalInPlace>,
     /// Newest approved asks first, capped and filled only by `get_goal`.
     #[builder(default = Vec::new())]
     pub approvals: Vec<RequestRead<GoalGateApproval>>,
