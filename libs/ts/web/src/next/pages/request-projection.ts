@@ -555,17 +555,18 @@ export function projectFocusedRequest(
       : bareName
         ? agentName(t, bareName, req.asker?.sponsor, ctx.reader)
         : requesterName;
+  const harness =
+    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const actor: KindActor = req.requester_agent_id
     ? {
         name: requesterName,
         type: "agent",
         tint: 1,
         initial: Array.from(bareName ?? requesterName)[0],
+        ...(harness ? { harness } : {}),
       }
     : { name: requesterName, type: "person" };
 
-  const harness =
-    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const provenance: ProvenanceSegment[] = req.requester_agent_id
     ? [
         {

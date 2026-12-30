@@ -287,7 +287,7 @@ export function FocusedRequestView({
     : t("web.focusedRequest.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
-  const detailSpace = variant === "page" && back ? undefined : space;
+  const detailSpace = space;
 
   const detail = (
     <RequestDetail

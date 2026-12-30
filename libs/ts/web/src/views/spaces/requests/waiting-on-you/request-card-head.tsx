@@ -6,6 +6,7 @@ import { isolateValues } from "@lorebay/ui/ltr-value";
 import { personInitials } from "@lorebay/ui/person-initials";
 import { Tile } from "@lorebay/ui/tile";
 import { ToolBadge } from "@lorebay/ui/vendor-mark";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import css from "./request-detail.module.css";
@@ -58,7 +59,12 @@ export function RequestCardHead({
           )}
         </span>
         <div className={css.askerCopy}>
-          <strong className={css.askerName}>{asksLine}</strong>
+          <strong className={css.askerName} dir="auto">
+            {asksLine}
+            {actor.type !== "person" && actor.harness && (
+              <VisuallyHidden> ({actor.harness})</VisuallyHidden>
+            )}
+          </strong>
           {askerSubline && (
             <span className={css.askerSpace}>
               <bdi>{askerSubline}</bdi>

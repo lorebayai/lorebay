@@ -135,6 +135,8 @@
     "asked": "{name} asked",
     "asksApproval": "{name} asks for your approval",
     "askedApproval": "{name} asked for your approval",
+    "asksApprovalReadOnly": "{name} asks for approval",
+    "askedApprovalReadOnly": "{name} asked for approval",
     "saysGoalReached": "{name} says this goal is reached",
     "saidGoalReached": "{name} said this goal is reached",
     "afterApprove": "After you approve, <who>{asker}</who> can go ahead. {brand} itself does nothing.",

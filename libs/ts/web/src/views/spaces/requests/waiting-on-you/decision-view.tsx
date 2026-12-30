@@ -152,6 +152,7 @@ export function DecisionEvidence({
   navigation,
   sheet,
   skipPayment,
+  hideResultName,
 }: {
   request: Request;
   navigation: RouteNavigation;
@@ -159,6 +160,8 @@ export function DecisionEvidence({
   sheet?: { why?: ReactNode };
   /** True when the caller renders ApprovalBlock in place of PaymentEvidence. */
   skipPayment?: boolean;
+  /** True when the request heading already prints the result's name. */
+  hideResultName?: boolean;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
@@ -319,15 +322,24 @@ export function DecisionEvidence({
   }
   if (result) {
     const href = requestTargetHref(base, navigation, target);
+    const resultHref =
+      href &&
+      (request.submittedVersion === undefined
+        ? href.replace(/#.*$/u, "") + "#result"
+        : requestHref({ ...request, target: { ...target, href } }));
+    const hasVisibleBody = Boolean(
+      !hideResultName ||
+      result.preview ||
+      result.checks ||
+      result.fact ||
+      resultHref,
+    );
+    if (!hasVisibleBody) return sheet?.why;
     return banded(
       <ResultCard
         {...result}
-        href={
-          href &&
-          (request.submittedVersion === undefined
-            ? href.replace(/#.*$/u, "") + "#result"
-            : requestHref({ ...request, target: { ...target, href } }))
-        }
+        hideName={hideResultName}
+        href={resultHref}
         onNavigate={navigation.onNavigate}
       />,
     );
@@ -981,6 +993,7 @@ export function DecisionActions({
       dialogShell={dialogShell}
       dialogCancel={dialogCancel}
       compact={stickyFooter}
+      desktopPair={presentation === "card" && !phone}
     >
       {handoff}
       {showPrimary && (

@@ -430,6 +430,15 @@ export function RequestDetail({
     ) : undefined);
   const shortAsker =
     (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
+  const approvalAsker = request.askerLabel ?? request.asker;
+  const isolatedApprovalAsker = `\u2068${approvalAsker}\u2069`;
+  const stickyCardHead =
+    isCard && !isQuestionCard && request.question.length <= 120;
+  const normalizeTitle = (value: string) => value.trim().replace(/\.$/u, "");
+  const resultMatchesQuestion =
+    Boolean(request.result) &&
+    normalizeTitle(request.result?.name ?? "") ===
+      normalizeTitle(request.question);
   const showApprovalConsequence =
     waiting &&
     !actionOverride &&
@@ -836,11 +845,21 @@ export function RequestDetail({
         </Button>
       </div>
     );
+  const detailsDisclosure = !phone && isCard && (
+    <details className={css.detailsDisclosure}>
+      <summary className={css.detailsSummary}>
+        <span>{t("web.requests.requestDetail.seeDetails")}</span>
+        <Icon icon={ChevronDown} size="sm" />
+      </summary>
+      {secondaryDetails}
+    </details>
+  );
   const footer =
     !inlineDesktopQuestionActions &&
     (!declining || actionOverride || currentReceipt || outcome) &&
     (error ||
       blocked ||
+      (!isQuestionCard && detailsDisclosure) ||
       shownActions ||
       phoneDetailsTrigger ||
       declineRemaining ||
@@ -861,6 +880,7 @@ export function RequestDetail({
             )}
           </CapabilityLine>
         )}
+        {!isQuestionCard && detailsDisclosure}
         {keptDecline && resolved}
         {shownActions}
         {phoneDetailsTrigger}
@@ -917,10 +937,14 @@ export function RequestDetail({
         )
       : request.kind === "Approval" && !request.goalAction
         ? t(
-            outcome
-              ? "web.requests.requestDetail.askedApproval"
-              : "web.requests.requestDetail.asksApproval",
-            { name: shortAsker },
+            readOnlyHint
+              ? outcome
+                ? "web.requests.requestDetail.askedApprovalReadOnly"
+                : "web.requests.requestDetail.asksApprovalReadOnly"
+              : outcome
+                ? "web.requests.requestDetail.askedApproval"
+                : "web.requests.requestDetail.asksApproval",
+            { name: isolatedApprovalAsker },
           )
         : t(
             outcome
@@ -928,19 +952,11 @@ export function RequestDetail({
               : "web.requests.requestDetail.asks",
             { name: shortAsker },
           );
-  const detailsDisclosure = !phone && isCard && (
-    <details className={css.detailsDisclosure}>
-      <summary className={css.detailsSummary}>
-        <span>{t("web.requests.requestDetail.seeDetails")}</span>
-        <Icon icon={ChevronDown} size="sm" />
-      </summary>
-      {secondaryDetails}
-    </details>
-  );
   return (
     <RequestPane
       topBar={topBar}
       unified={isCard && !phone}
+      wideCard={isCard && !isQuestionCard}
       footer={
         recovery ? (
           <>
@@ -965,6 +981,8 @@ export function RequestDetail({
         <div
           className={isQuestionCard ? css.questionCenter : css.cardHead}
           data-question-center={isQuestionCard ? "" : undefined}
+          data-card-center={stickyCardHead ? "" : undefined}
+          data-sticky-head={stickyCardHead ? "" : undefined}
           data-phone={phone || undefined}
         >
           <RequestCardHead
@@ -1242,6 +1260,7 @@ export function RequestDetail({
           request={request}
           navigation={navigation}
           skipPayment={usesApprovalBlock}
+          hideResultName={resultMatchesQuestion}
           sheet={{ why: isCard ? undefined : why }}
         />
       )}
@@ -1274,11 +1293,11 @@ export function RequestDetail({
             <p className={css.consequence} dir="auto">
               {request.serverActed
                 ? t.rich("web.requests.requestDetail.afterApproveOnly", {
-                    asker: shortAsker,
+                    asker: approvalAsker,
                     who: (chunks) => <bdi>{chunks}</bdi>,
                   })
                 : t.rich("web.requests.requestDetail.afterApprove", {
-                    asker: shortAsker,
+                    asker: approvalAsker,
                     brand: t("brand"),
                     who: (chunks) => <bdi>{chunks}</bdi>,
                   })}
@@ -1374,7 +1393,6 @@ export function RequestDetail({
           })}
         </p>
       )}
-      {isCard && !isQuestionCard && detailsDisclosure}
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}

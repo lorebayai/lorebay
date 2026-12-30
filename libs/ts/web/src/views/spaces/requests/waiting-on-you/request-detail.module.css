@@ -192,30 +192,28 @@
 }
 
 .cardHead {
-  position: sticky;
-  inset-block-start: calc(-1 * var(--request-pane-top-padding));
-  z-index: 1;
+  position: static;
   display: grid;
   gap: var(--space-md);
   min-inline-size: 0;
-  margin-block-start: calc(-1 * var(--request-pane-top-padding));
-  padding-block: var(--request-pane-top-padding) var(--space-xs);
-  background: var(--color-surface-raised);
+  background: transparent;
 }
 
-.cardHead[data-phone] {
-  inset-block-start: calc(-1 * var(--space-md));
-  margin-block-start: calc(-1 * var(--space-md));
-  padding-block: var(--space-md) var(--space-xs);
-  background: var(--color-surface);
-}
+@media (height > 48rem) and (width > 640px) {
+  .cardHead[data-sticky-head] {
+    position: sticky;
+    inset-block-start: calc(-1 * var(--request-pane-top-padding));
+    z-index: 1;
+    margin-block-start: calc(-1 * var(--request-pane-top-padding));
+    padding-block: var(--request-pane-top-padding) var(--space-xs);
+    background: var(--color-surface-raised);
+  }
 
-@media (height <= 40rem) {
-  .cardHead,
-  .cardHead[data-phone] {
-    position: static;
-    margin-block-start: 0;
-    padding-block-start: 0;
+  :global([data-request-phone-pane]) .cardHead[data-sticky-head] {
+    inset-block-start: calc(-1 * var(--space-md));
+    margin-block-start: calc(-1 * var(--space-md));
+    padding-block: var(--space-md) var(--space-xs);
+    background: var(--color-surface);
   }
 }
 
@@ -276,6 +274,7 @@
   color: var(--color-on-surface);
   font: var(--type-label-md);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .askerSpace {
@@ -286,6 +285,16 @@
 .detailsDisclosure {
   display: grid;
   gap: var(--space-xs);
+}
+
+:global([data-wide-card]) .detailsDisclosure {
+  margin-block-end: var(--space-xs);
+}
+
+:global([data-wide-card]) .detailsBody {
+  max-block-size: min(28dvh, 12rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .detailsSummary {

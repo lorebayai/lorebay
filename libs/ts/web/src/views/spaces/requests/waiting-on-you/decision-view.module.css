@@ -382,13 +382,22 @@
 }
 
 @container decision-row (width < 30rem) {
-  .fill:not([data-compact], [data-measuring]) {
+  .fill:not([data-compact], [data-measuring], [data-desktop-pair]) {
     flex-direction: column;
   }
 
-  .fill:not([data-compact], [data-measuring]) > * {
+  .fill:not([data-compact], [data-measuring], [data-desktop-pair]) > * {
     inline-size: 100%;
   }
+}
+
+.fill[data-desktop-pair]:not([data-measuring]) {
+  flex-wrap: wrap;
+}
+
+.fill[data-desktop-pair]:not([data-measuring]) > * {
+  flex: 1 1 0;
+  min-inline-size: min(100%, 8rem);
 }
 
 @media (width < 640px), (pointer: coarse) {
@@ -400,7 +409,7 @@
   }
 
   @container decision-row (width < 30rem) {
-    .fill:not([data-compact], [data-measuring]) > * {
+    .fill:not([data-compact], [data-measuring], [data-desktop-pair]) > * {
       min-block-size: var(--space-2xl);
     }
   }
