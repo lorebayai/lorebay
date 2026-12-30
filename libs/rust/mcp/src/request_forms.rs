@@ -148,16 +148,20 @@ async fn complete(
     id: Uuid,
     outcome: FormOutcome,
 ) -> Result<CallToolResponse, ToolError> {
+    let mut removed = Vec::new();
     let say = match outcome {
-        FormOutcome::Recorded(_) => relay_copy_say(
-            state,
-            caller,
-            WriteOperation::AnswerRequest,
-            &id.to_string(),
-        )
-        .await
-        .map_err(ToolError::from)?
-        .map(Value::String),
+        FormOutcome::Recorded(recorded) => {
+            removed = recorded.removed;
+            relay_copy_say(
+                state,
+                caller,
+                WriteOperation::AnswerRequest,
+                &id.to_string(),
+            )
+            .await
+            .map_err(ToolError::from)?
+            .map(Value::String)
+        }
         FormOutcome::Outcome(sentence) | FormOutcome::ReadOnly(sentence) => Some(json!(sentence)),
         FormOutcome::Refused { sentence, page } => Some(json!(
             page.filter(|page| !sentence.contains(page))
@@ -172,6 +176,9 @@ async fn complete(
             body["say"] = say;
         } else if let Some(body) = body.as_object_mut() {
             body.remove("say");
+        }
+        if !removed.is_empty() {
+            body["removed"] = json!(removed);
         }
         result = CallToolResult::structured(body);
     }

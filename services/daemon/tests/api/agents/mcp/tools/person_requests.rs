@@ -118,6 +118,36 @@ async fn form_answer_retry_records_in_form_and_returns_full_text() {
 }
 
 #[tokio::test]
+async fn form_answer_preserves_sanitization_warnings() {
+    let (server, _, agent) = tasks::setup().await;
+    let mut body = form_request("ask_question", json!({"question":"Which route?"}));
+    let offered = form_invoke(&server, &agent, &body).await;
+    form_response(
+        &mut body,
+        &offered,
+        "accept",
+        json!({"answer":"write", "text":"Take the east road.<!--hidden-->", "note":"password=secret12"}),
+    );
+    let result = form_invoke(&server, &agent, &body).await;
+    assert_eq!(result["isError"], false, "{result}");
+    let done = &result["structuredContent"];
+    assert_eq!(done["status"], "resolved");
+    assert_eq!(done["resolution"]["outcome"], "Take the east road.");
+    assert_eq!(
+        done["resolution"]["relay"]["quote"],
+        "password=[secret removed by Lorebay]"
+    );
+    assert_eq!(
+        done["removed"],
+        json!([
+            "Hidden text removed from R-1's answer: 1 HTML comment.",
+            "1 secret removed from the form's note; rotate it."
+        ])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn form_cancel_records_nothing() {
     let (server, person, agent) = tasks::setup().await;
     let mut body = form_request("ask_question", json!({"question":"Which route?"}));
