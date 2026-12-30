@@ -287,15 +287,19 @@ pub(crate) struct EditRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DecisionRequest {
+    /// Proposal content hash from the request read; required unless `all` is true.
     #[serde(default)]
     #[schema(nullable = false)]
     hash: Option<String>,
+    /// Quoted text from the proposal; cannot be combined with `all`.
     #[serde(default)]
     #[builder(default = None)]
     quote: Option<String>,
+    /// Optional edits to apply on approval; cannot be combined with `all`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     edit: Option<EditRequest>,
+    /// Set true to approve every eligible viewed proposal in the batch at once (excludes `hash`, `edit`, and `quote`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     #[schema(nullable = false)]
