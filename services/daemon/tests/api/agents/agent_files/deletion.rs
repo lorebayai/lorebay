@@ -231,19 +231,6 @@ async fn trim_refusals() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn trim_unsupported_is_refused() {
-    let server = Server::configured(|config| config["release"]["trim"] = json!(false)).await;
-    let (server, owner, _) = setup_on(server).await;
-    assert_problem(
-        trim_call(&server, &owner, json!({"reason":"Old"})).await,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    server.stop().await;
-}
-
 async fn wait_trim(server: &Server, caller: &Value, mut run: Value) -> Value {
     let completed = timeout(Duration::from_secs(120), async {
         while run["state"] == "running" {

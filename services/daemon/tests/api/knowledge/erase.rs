@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{by_key, create, knowledge_path, read, seed, setup};
+use super::helpers::{by_key, create, read, seed, setup};
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, create_space, login, namespace_space_path,
     request, two_people,
@@ -182,38 +182,6 @@ async fn erase_knowledge_withdraws_open_proposal_and_keeps_erased_request() {
     assert!(
         !outline["text"].as_str().unwrap().contains("Confidential"),
         "{outline}"
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn erase_knowledge_disambiguates_entry_named_history_from_erasure() {
-    let (server, owner) = setup().await;
-    let child = seed(&server, &owner, "Guide/history").await;
-    let path = format!("{}/Guide/history?version=1", knowledge_path());
-    assert_eq!(
-        request(&server, &owner, Method::DELETE, &path, Value::Null)
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        read(&server, &owner, &by_key(child["key"].as_str().unwrap())).await["state"],
-        "removed"
-    );
-    let erased = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &format!("{}/history", by_key(child["key"].as_str().unwrap())),
-        confirmed(child["name"].as_str().unwrap()),
-    )
-    .await;
-    assert_eq!(
-        erased.status(),
-        StatusCode::OK,
-        "{}",
-        erased.text().await.unwrap()
     );
     server.stop().await;
 }

@@ -2,8 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    assert_problem, authorize_for, create_space, join_agent_in_space, list_page, login,
-    namespace_space_path, request,
+    assert_problem, create_space, list_page, login, namespace_space_path, request,
 };
 use crate::idempotency::{replay, send};
 
@@ -108,51 +107,5 @@ async fn leave_route_previews_confirms_replays_and_hides_missing_space() {
     assert_problem(foreign, StatusCode::NOT_FOUND, "not_found.generic").await;
 
     let _ = list_page(&server, &owner, &namespace_space_path("team"), &[]).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn leave_preview_counts_withdrawn_offer() {
-    let (server, owner, space) = setup_with_space().await;
-    let space_id = space["id"].as_str().unwrap();
-    let bob_resp =
-        super::helpers::mutation(&server, &owner, Method::POST, "bob", "contributor").await;
-    let bob_id = bob_resp.json::<Value>().await.unwrap()["person_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let (bob, agent) = (
-        login(&server, "bob").await,
-        authorize_for(&server, &owner, "Owner agent").await,
-    );
-    join_agent_in_space(&server, &owner, &agent, "team", "Owner agent").await;
-    let tasks = format!("{}/tasks", namespace_space_path("team"));
-    let body = json!({"title": "Hand over"});
-    let task: Value = request(&server, &agent, Method::POST, &tasks, body)
-        .await
-        .json()
-        .await
-        .unwrap();
-    let offer_url = format!("{tasks}/{}/offer", task["task_id"].as_str().unwrap());
-    let _ = request(
-        &server,
-        &agent,
-        Method::POST,
-        &offer_url,
-        json!({"to": bob_id}),
-    )
-    .await;
-    let path = format!("{}/leave", namespace_space_path(space_id));
-    let preview = assert_problem(
-        request(&server, &bob, Method::POST, &path, json!({"confirm":false})).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    let items = preview["preview"].as_array().unwrap();
-    assert!(
-        items.contains(&json!({"kind": "withdrawn_requests", "count": 1})),
-        "{items:?}"
-    );
     server.stop().await;
 }

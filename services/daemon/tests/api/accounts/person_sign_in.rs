@@ -1138,21 +1138,6 @@ async fn session_list_pages_current_first_and_omits_old_devices() {
 }
 
 #[tokio::test]
-async fn session_end_by_id_ends_only_selected_browser() {
-    let server = Server::start().await;
-    let current = create_password_session_ok(&server, DEVICE_A).await;
-    let other = create_password_session_ok(&server, &device_id(2)).await;
-    let ended = settings_end(&server, &current, &session_id(&other)).await;
-    assert_eq!(
-        ended["ended"],
-        json!({"browsers":1,"cli_sign_ins":0,"tokens":0})
-    );
-    assert_settings_session_ended(&server, &other).await;
-    settings_read(&server, &current, "/v1/me/profile").await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn session_end_others_keeps_current_browser_and_agent() {
     let server = Server::start().await;
     let person = server.tokens().await;

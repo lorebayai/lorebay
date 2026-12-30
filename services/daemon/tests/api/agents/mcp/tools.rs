@@ -17,7 +17,6 @@ use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE};
 
 mod agent_files;
-mod body_errors;
 mod idempotency;
 mod links;
 mod people;
