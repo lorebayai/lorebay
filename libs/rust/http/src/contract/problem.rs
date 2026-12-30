@@ -162,6 +162,11 @@ impl ProblemResponse {
     pub fn into_problem(self) -> Problem {
         *self.0
     }
+
+    /// Borrows the inner problem document.
+    pub fn problem(&self) -> &Problem {
+        &self.0
+    }
 }
 
 /// Selects whether documents carry CLI exit codes, which host server errors name and the
