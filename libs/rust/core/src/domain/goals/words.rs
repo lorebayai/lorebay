@@ -267,6 +267,7 @@ pub(super) fn checks(
                 decider: None,
                 state: String::new(),
                 state_line: String::new(),
+                state_finding: None,
                 reset: None,
                 findings: Vec::new(),
             };
