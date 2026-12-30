@@ -450,7 +450,7 @@ function KnowledgeWorkspace({
   const rootName = knowledgeRootName(t);
   const router = useRouter();
   const navigate = useAppNavigate();
-  const phone = usePhone();
+  const phone = usePhone("(width < 1000px)");
   const offlineRetry = useContext(FrameOfflineRetry);
   const formId = useId();
   const knowledgeBase = useMemo(
@@ -853,7 +853,11 @@ function KnowledgeWorkspace({
   }
 
   function openReview() {
-    leaveWithConfirm(`${knowledgeBase}?view=review`);
+    const request =
+      resolved.mode === "folder" ? review?.waiting?.request : undefined;
+    const params = new URLSearchParams({ view: "review" });
+    if (request) params.set("request", request);
+    leaveWithConfirm(`${knowledgeBase}?${params}`);
   }
 
   const waitingChanges =
@@ -865,9 +869,7 @@ function KnowledgeWorkspace({
     : undefined;
   const changeLink = changeHref
     ? {
-        label: waitingChanges?.link?.approves
-          ? t("web.library.client.review")
-          : t("web.library.client.seeYourChange"),
+        label: t("web.library.client.review"),
         href: changeHref,
         open: () => {
           leaveWithConfirm(changeHref);
@@ -957,9 +959,14 @@ function KnowledgeWorkspace({
       return;
     }
     if (action === "/copy-link" && entryHref) {
-      const href = /^https?:\/\//iu.test(entryHref)
-        ? entryHref
-        : new URL(entryHref, window.location.origin).href;
+      const shortLink = allowedRouteHref(
+        webBase,
+        scene.navigation,
+        currentEntry?.shortLink,
+        "knowledge_link",
+        { spaceId: scene.spaceId },
+      );
+      const href = new URL(shortLink ?? entryHref, window.location.origin).href;
       void copyText(href).then(
         () => {
           setManualCopy(undefined);
@@ -2525,8 +2532,9 @@ function KnowledgeWorkspace({
         waiting={review?.waiting}
         own={canWrite ? review?.own : undefined}
         changeLink={changeLink}
+        versionCount={resolved.mode === "entry" ? resolved.version : undefined}
         canEdit={canEditHere}
-        canFix={false}
+        canFix={canEditHere && currentEntry?.flag === "broken-links"}
         pin={canShowEntryPin ? recordPin.controls : undefined}
         canSeeProposed={
           resolved.mode === "entry" && Boolean(resolved.entry.proposed)
@@ -2552,17 +2560,8 @@ function KnowledgeWorkspace({
             : undefined
         }
         ruleUse={0}
-        entryEditDock={
-          resolved.mode === "entry" &&
-          !olderVersion &&
-          !resolved.entry.removed &&
-          !resolved.entry.proposed &&
-          !editor &&
-          !query
-        }
         spacePageLayout
         spaceBanner={spaceBanner}
-        pageNotice={hasPageNotice}
         entryEditor={
           editor ? (
             inlineConfirmation ? (
@@ -2573,6 +2572,12 @@ function KnowledgeWorkspace({
                 webBase={webBase}
                 phone={phone}
                 formId={formId}
+                hue={
+                  levelsAt(
+                    resolved.root,
+                    editor.draft.folderPath ?? resolved.path,
+                  ).at(-1)?.hue
+                }
                 spaceName={spaceName}
                 namesFolder={editor.namesFolder}
                 skipDuplicateCheck={
@@ -2770,8 +2775,9 @@ function KnowledgeWorkspace({
         onQuery={onQuery}
         onAction={handleAction}
         onReview={openReview}
-        onHealth={() => {}}
-        onFix={() => {}}
+        onFix={() => {
+          handleAction("/edit");
+        }}
       />
       {focusNode &&
         (phone ? (

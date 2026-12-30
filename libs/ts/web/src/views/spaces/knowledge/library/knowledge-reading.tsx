@@ -1,15 +1,17 @@
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
+import {
+  markdownLinks,
+  resolveMarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import { Reading } from "@lorebay/ui/reading";
 import {
-  compareNames,
   displayDate,
   entryFlag,
   knowledgeBacklinks,
   knowledgeLinks,
-  listedEntries,
   provenanceFor,
   type Entry,
   type Folder,
@@ -24,8 +26,8 @@ export interface ChangeLink {
 
 export function KnowledgeReading({
   entry,
+  hue,
   root,
-  folder,
   all,
   phone,
   activity,
@@ -41,10 +43,11 @@ export function KnowledgeReading({
   spaceName,
   provenanceOpen,
   changeLink,
+  versionCount,
 }: {
   entry: Entry;
+  hue: Folder["hue"];
   root: Folder;
-  folder: Folder;
   all: readonly Entry[];
   phone: boolean;
   activity: boolean;
@@ -60,6 +63,7 @@ export function KnowledgeReading({
   spaceName?: string;
   provenanceOpen?: boolean;
   changeLink?: ChangeLink;
+  versionCount?: number;
 }) {
   const locale = useLocale();
   const t = useTranslations();
@@ -99,19 +103,24 @@ export function KnowledgeReading({
   const backlinks = knowledgeBacklinks(entry, entries, format.compare).map(
     ({ id, name }) => ({ entryId: id, name }),
   );
-  const outgoing = (entry.linksTo ?? []).map(({ name, entryId }) => ({
+  const inferred = [...markdownLinks(entry.body)].flatMap(
+    ({ name, target }) => {
+      if (!target.startsWith("entry:")) return [];
+      const link = resolveMarkdownEntryLink(
+        markdown,
+        target.slice("entry:".length),
+      );
+      return [{ name, entryId: link && byHref.get(link.href) }];
+    },
+  );
+  const outgoing = (entry.linksTo ?? inferred).map(({ name, entryId }) => ({
     name,
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
   }));
-  const siblings = listedEntries(folder, false).sort((a, b) =>
-    compareNames(a, b, format.compare),
-  );
-  const index = siblings.findIndex(({ id }) => id === entry.id);
-  const neighbor = (item?: Entry) =>
-    item && { entryId: item.id, name: item.name };
   const approved = entry.approver;
-  const flag = activity && entryFlag({ ...entry, linksTo: outgoing }, asOf);
-  const broken = outgoing.filter(({ entryId }) => !entryId).length;
+  const flag = entryFlag({ ...entry, linksTo: outgoing }, asOf);
+  const broken =
+    entry.brokenLinkCount ?? outgoing.filter(({ entryId }) => !entryId).length;
   const fix = flag
     ? {
         text:
@@ -155,6 +164,7 @@ export function KnowledgeReading({
   return (
     <Reading
       id={entry.id}
+      hue={hue}
       summary={summary}
       body={entry.body}
       attachments={
@@ -173,6 +183,13 @@ export function KnowledgeReading({
       }
       phone={phone}
       byline={{
+        author: entry.writtenBy && {
+          ...entry.writtenBy,
+          date: displayDate(
+            locale,
+            entry.writtenBy.isoDate ?? entry.writtenBy.date,
+          ),
+        },
         approver: approved && {
           ...approved,
           date: displayDate(locale, approved.isoDate ?? approved.date),
@@ -195,6 +212,39 @@ export function KnowledgeReading({
             ? { ...waiting, actor: waiting.actor }
             : undefined,
       }}
+      versionCount={versionCount}
+      onVersions={
+        entry.proposed
+          ? undefined
+          : () => {
+              onAction("/history");
+            }
+      }
+      details={
+        <>
+          {entry.agentReads && (
+            <p>
+              {t("web.library.reading.readsDetails", {
+                reads: format.number(entry.agentReads.reads),
+                tasks: format.number(entry.agentReads.tasks),
+                days: format.number(entry.agentReads.days),
+              })}
+            </p>
+          )}
+          {entry.version !== undefined && (
+            <p>
+              {t("web.library.reading.viewedVersion", {
+                version: format.number(entry.version),
+              })}
+            </p>
+          )}
+          {entry.key && (
+            <p>
+              <bdi>{entry.key}</bdi>
+            </p>
+          )}
+        </>
+      }
       entries={markdown}
       rule={entry.rule && !entry.proposed}
       spaceName={spaceName}
@@ -209,8 +259,6 @@ export function KnowledgeReading({
       outgoing={outgoing}
       backlinks={backlinks}
       brokenLinkCount={entry.brokenLinkCount}
-      previous={index > 0 ? neighbor(siblings[index - 1]) : undefined}
-      next={index >= 0 ? neighbor(siblings[index + 1]) : undefined}
       onEntry={onEntry}
       onAddress={(href) => {
         if (changeLink && href === changeLink.href) {

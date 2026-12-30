@@ -77,7 +77,8 @@ export function linkRecord(reported: boolean): LinkCardRecord {
     live: reported,
     status: "Available, as of Nov 16",
     statusAge: "9 days ago",
-    access: "Audience unknown. Ask Miles Carter for access.",
+    access: "Audience unknown",
+    accessKind: "unknown",
     check: {
       title: "Plan limits match the shipped plan sheet",
       href: goal.href,

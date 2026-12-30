@@ -25,6 +25,7 @@ import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-pres
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 
 import { Button } from "@lorebay/ui/button";
+import { Cover, type CoverHue } from "@lorebay/ui/cover";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -542,6 +543,7 @@ export function EntryHistory({
 
 export type EntryEditorPageProps = SceneNavigation & {
   phone: boolean;
+  hue?: CoverHue;
   formId: string;
   spaceName: string;
   base: Draft;
@@ -578,6 +580,7 @@ export type EntryEditorPageProps = SceneNavigation & {
 
 export function EntryEditorPage({
   phone,
+  hue = "rules",
   formId,
   spaceName,
   base,
@@ -625,6 +628,24 @@ export function EntryEditorPage({
   const editor = (
     <EntryEditor
       draft={draft}
+      header={(titleNode, options) => (
+        <Cover
+          title={draft.name}
+          titleNode={titleNode}
+          hue={hue}
+          variant="entry"
+          phoneBack={
+            phone
+              ? { label: t("web.library.history.closeEditor"), onBack }
+              : undefined
+          }
+        >
+          <div className={css.editorControls}>
+            {options}
+            {!phone && actions}
+          </div>
+        </Cover>
+      )}
       spaceName={spaceName}
       initial={base}
       update={onUpdate}
@@ -665,20 +686,15 @@ export function EntryEditorPage({
       <FullScreenView
         active
         title={creating ? t("web.library.history.newEntry") : base.name}
-        closeAction={
-          <IconButton
-            icon={ArrowLeft}
-            label={t("web.library.history.back")}
-            size="touch"
-            onClick={onBack}
-          />
-        }
-        actionLayout="paired"
+        className={css.phoneEditor}
+        customHeader
+        actionLayout="stack"
         actions={actions}
         onDismiss={onBack}
       >
         {spaceBanner}
-        {editor}
+        {/* A scrolling sheet body is a region, where a bare cover header reads as a page banner. */}
+        <section>{editor}</section>
         <EntryEditorNotes
           spaceName={spaceName}
           base={base}
@@ -692,8 +708,16 @@ export function EntryEditorPage({
   return (
     <section className={css.page} data-workflow="editor">
       {spaceBanner}
-      <div data-page-column="editor">{editor}</div>
-      {actions}
+      {editor}
+      <div className={css.editorNotes}>
+        <EntryEditorNotes
+          spaceName={spaceName}
+          base={base}
+          draft={draft}
+          contributor={contributor}
+          restriction={blocked ?? impact.restriction}
+        />
+      </div>
     </section>
   );
 }
@@ -752,7 +776,6 @@ function EntryEditorNotes({
 export function EntryEditorActions({
   phone,
   formId,
-  spaceName,
   base,
   draft,
   contributor,
@@ -765,53 +788,47 @@ export function EntryEditorActions({
   const dirty = hasDraftChanges(draft, base);
   const size = "lg";
   const cancel = (
-    <Button
-      variant={phone ? "secondary" : "ghost"}
-      size={size}
+    <IconButton
+      type="button"
+      icon={X}
+      className={css.editorClose}
+      label={t("web.library.history.closeEditor")}
       onClick={() => {
         onClose(dirty);
       }}
-    >
-      {t("web.library.history.cancel")}
-    </Button>
+    />
   );
   const publish = (
     <Button
       variant="primary"
-      size={size}
+      className={phone ? undefined : css.editorPublish}
+      size={phone ? "touch" : size}
       type="submit"
       form={formId}
       data-confirm="publish"
       disabled={
-        !dirty || Boolean(restriction) || Boolean(conflict) || Boolean(removed)
+        !dirty ||
+        !draft.name.trim() ||
+        !draft.summary.trim() ||
+        !draft.body.trim() ||
+        !draft.folder.trim() ||
+        Boolean(restriction) ||
+        Boolean(conflict) ||
+        Boolean(removed)
       }
       focusableWhenDisabled
     >
       {contributor
-        ? t("web.library.history.askForApproval")
+        ? t("web.library.history.sendForApproval")
         : t("web.library.history.publish")}
     </Button>
   );
-  if (phone) {
-    return (
-      <>
-        {cancel}
-        {publish}
-      </>
-    );
-  }
+  if (phone) return publish;
   return (
-    <footer className={css.actions}>
-      {publish}
+    <div className={css.editorControls}>
       {cancel}
-      <EntryEditorNotes
-        spaceName={spaceName}
-        base={base}
-        draft={draft}
-        contributor={contributor}
-        restriction={restriction}
-      />
-    </footer>
+      {publish}
+    </div>
   );
 }
 

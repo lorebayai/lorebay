@@ -21,6 +21,7 @@ import type { RouteNavigation } from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import { notMeRequestAction } from "../actions/request";
 import type {
+  ClosedQuestion,
   DecisionDetails,
   Outcome,
   Request,
@@ -42,6 +43,8 @@ import { answerResult, useHeldNotes } from "./request-held";
 import {
   clientHold,
   clientNotMeHold,
+  closedCardFor,
+  closedQuestionReason,
   decisionIntent,
   holdDelay,
   holdFromResult,
@@ -242,6 +245,9 @@ export function FocusedRequestClient({
     OptimisticOutcome | undefined
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
+  const [closedCard, setClosedCard] = useState<
+    ClosedQuestion & { id: string }
+  >();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
   const failedDecline =
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
@@ -260,11 +266,37 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setErrorIntent(undefined);
       setAcceptedSend(undefined);
+      setClosedCard(undefined);
       setFailedWrite(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
     } else {
+      if (
+        model &&
+        tracked?.status === "pending" &&
+        model.status !== "pending" &&
+        model.request.kind === "Question" &&
+        (model.status === "withdrawn" ||
+          (!busy &&
+            acceptedSend !== model.id &&
+            !optimisticOutcome &&
+            !hold &&
+            !heldNotes.lost.has(model.id) &&
+            heldNotes.notes[model.id] !== "unknown"))
+      ) {
+        setClosedCard(
+          closedCardFor(
+            model.id,
+            model.status === "withdrawn"
+              ? "withdrawn"
+              : model.status === "stale"
+                ? "stale"
+                : "decided",
+            model.request.asker,
+          ),
+        );
+      }
       if (model?.status !== "pending" && !failedDecline)
         setFailedWrite(undefined);
       if (
@@ -414,6 +446,25 @@ export function FocusedRequestClient({
           });
           return;
         }
+        const closedReason =
+          intent.kind !== "undo" && currentModel.request.kind === "Question"
+            ? closedQuestionReason(result.code)
+            : undefined;
+        if (closedReason) {
+          setFailedWrite(undefined);
+          setError(undefined);
+          setErrorCode(undefined);
+          setErrorIntent(undefined);
+          setClosedCard(
+            closedCardFor(
+              currentModel.id,
+              closedReason,
+              currentModel.request.asker,
+            ),
+          );
+          if (closedReason !== "no-access") router.refresh();
+          return;
+        }
         setFailedWrite(undefined);
         setErrorCode(result.code);
         setErrorIntent(intent.kind);
@@ -435,6 +486,9 @@ export function FocusedRequestClient({
       }
 
       setFailedWrite(undefined);
+      setClosedCard((before) =>
+        before?.id === currentModel.id ? undefined : before,
+      );
       // A pick can be undone and a Knowledge decision is one change's, so their request keeps its words.
       if (
         intent.kind === "text" ||
@@ -901,6 +955,9 @@ export function FocusedRequestClient({
       readOnlyHint={currentModel.readOnlyHint}
       back={back}
       finalFocus={finalFocus}
+      closedQuestion={
+        closedCard?.id === currentModel.id ? closedCard : undefined
+      }
     />
   );
   return (

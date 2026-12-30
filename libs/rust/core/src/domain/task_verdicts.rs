@@ -844,7 +844,7 @@ async fn check_making_agent_accept(
     Err(TaskError::RelayNotAllowed(detail))
 }
 
-fn task_relay_error(error: PersonRequestError) -> TaskError {
+pub(super) fn task_relay_error(error: PersonRequestError) -> TaskError {
     match error {
         PersonRequestError::Caller(error) => TaskError::Caller(error),
         PersonRequestError::Database(error) => TaskError::Database(error),

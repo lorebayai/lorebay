@@ -78,23 +78,45 @@ export async function readFileView(input: z.output<typeof query>) {
     return { kind: "erased", ...file, missingPair, ignoredPair } as const;
   const task = file.task?.task_id;
   const scope = { namespace: target.namespace, space: file.space.id };
-  const [siblings, restorable] = task
+  const [siblings, taskInfo] = task
     ? await Promise.all([
         call(listSpaceFiles, { ...scope, task, limit: 1 }).then(
           ({ items }) => items[0]?.files,
         ),
-        !file.link &&
-          call(readTask, { ...scope, task, limit: 1 }).then(
-            ({ state }) => state === "done",
-            () => false,
-          ),
+        !file.link
+          ? call(readTask, { ...scope, task, limit: 1 }).then(
+              (detail) => {
+                const match = detail.result?.deliverables.find(
+                  (item) => "id" in item && item.id === file.id,
+                );
+                return {
+                  restorable: detail.state === "done",
+                  review: match
+                    ? {
+                        state: detail.state,
+                        review: detail.review,
+                        resultVersion: detail.result_version,
+                        waiting: Boolean(detail.review_request),
+                        waitsOnId: detail.review_request?.waits_on?.id ?? null,
+                        deliverableVersion:
+                          "version" in match && match.version !== undefined
+                            ? match.version
+                            : file.version,
+                      }
+                    : undefined,
+                };
+              },
+              () => ({ restorable: false, review: undefined }),
+            )
+          : { restorable: false, review: undefined },
       ])
-    : [undefined, false];
+    : [undefined, { restorable: false, review: undefined }];
   return {
     kind: "open",
     file,
     siblings,
-    restorable,
+    restorable: taskInfo.restorable,
+    review: taskInfo.review,
     notKept,
     ignoredPair,
     missingPair,
