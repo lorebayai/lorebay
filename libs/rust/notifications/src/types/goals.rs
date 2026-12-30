@@ -6,7 +6,7 @@ use lorebay_messages::{Locale, Value as MessageValue, message};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::moments::SPACE_ID;
+use super::moments::{ACTOR_PERSON_ID, SPACE_ID};
 use super::{
     Action, EmailRule, Fields, Link, NotificationClass, NotificationType, RenderContext,
     RenderedText, TypeHandler, UpdateKind, moments, open_label,
@@ -24,7 +24,7 @@ const GOAL_KEY: &str = "goal_key";
 const SECOND_CLAIMANT_AGENT_ID: &str = "second_claimant_agent_id";
 const TO: &str = "to";
 
-pub(super) fn types() -> [NotificationType; 2] {
+pub(super) fn types() -> [NotificationType; 3] {
     [
         NotificationType::builder()
             .key("goals.changed")
@@ -33,6 +33,14 @@ pub(super) fn types() -> [NotificationType; 2] {
             .email(EmailRule::Never)
             .moments(BTreeMap::from([("goal.health_changed".into(), vec![1])]))
             .handler(Arc::new(GoalNotice::Changed))
+            .build(),
+        NotificationType::builder()
+            .key("goals.offer_declined")
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Goal))
+            .email(EmailRule::Never)
+            .moments(BTreeMap::from([("goal.offer_declined".into(), vec![1])]))
+            .handler(Arc::new(GoalNotice::OfferDeclined))
             .build(),
         NotificationType::builder()
             .key("goals.ready_to_confirm")
@@ -48,6 +56,7 @@ pub(super) fn types() -> [NotificationType; 2] {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GoalNotice {
     Changed,
+    OfferDeclined,
     ReadyToConfirm,
 }
 
@@ -102,6 +111,15 @@ impl TypeHandler for GoalNotice {
                 }
                 Some(Fields(fields))
             }
+            Self::OfferDeclined => Some(Fields(BTreeMap::from([
+                (SPACE_ID.into(), json!(space_id)),
+                (GOAL_ID.into(), json!(record.id)),
+                (
+                    GOAL_KEY.into(),
+                    json!(moments::record_key(event, moments::GOAL_RECORD)?),
+                ),
+                (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
+            ]))),
             Self::ReadyToConfirm => ready_fields(event, space_id),
         }
     }
@@ -109,9 +127,37 @@ impl TypeHandler for GoalNotice {
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         match self {
             Self::Changed => render_changed(fields, context),
+            Self::OfferDeclined => render_declined(fields, context),
             Self::ReadyToConfirm => render_ready(fields, context),
         }
     }
+}
+
+fn render_declined(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+    let space_id = fields.uuid(SPACE_ID)?;
+    let key = fields.text(GOAL_KEY)?;
+    let goal = goal_label(key, context.name_value(fields.uuid(GOAL_ID)));
+    let actor = context.name_or(
+        fields.optional_uuid(ACTOR_PERSON_ID)?,
+        message!(messages, "notifications-someone-first"),
+    );
+    let words = message!(
+        messages,
+        "notifications-goal-offer-declined",
+        actor = actor,
+        goal = goal,
+        space = context.space_name(Some(space_id)),
+    );
+    let key_value = MessageValue::Text(key.into());
+    let link = context.space_page(
+        space_id,
+        &format!("/goals/{key}"),
+        open_label(key_value.clone()),
+    );
+    Some(RenderedText::sentence(
+        words,
+        Some(Action::open_in_lorebay(key_value, link)),
+    ))
 }
 
 fn ready_fields(event: &Event, space_id: uuid::Uuid) -> Option<Fields> {

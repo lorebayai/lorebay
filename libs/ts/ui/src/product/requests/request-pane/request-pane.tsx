@@ -41,6 +41,7 @@ export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   unified?: boolean;
   /** Marks non-question approval and goal cards for the wider 640px column and scroll fade. */
   wideCard?: boolean;
+  compact?: boolean;
 };
 
 export function RequestPane({
@@ -57,6 +58,7 @@ export function RequestPane({
   flow,
   unified,
   wideCard,
+  compact,
   render,
   ...props
 }: RequestPaneProps) {
@@ -70,6 +72,7 @@ export function RequestPane({
         "data-request-pane": "",
         "aria-label": t("ui.requests.requestPane.selectedRecord"),
         "data-flow": flow || undefined,
+        "data-compact": compact || undefined,
         "data-unified": unified || undefined,
         "data-wide-card": wideCard || undefined,
         "data-has-top-bar": topBar ? "" : undefined,

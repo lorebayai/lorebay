@@ -206,6 +206,7 @@
     "deliveredResult": "{actor} delivered a result",
     "waitingOnName": "Waiting on <v>{name}</v>.",
     "markAllRead": "Mark all read",
+    "unreadOnly": "Unread only",
     "markAsRead": "Mark as read",
     "markAsUnread": "Mark as unread",
     "nothingHereYet": "Nothing here yet",

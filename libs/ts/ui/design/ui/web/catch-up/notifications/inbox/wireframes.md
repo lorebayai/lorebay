@@ -11,10 +11,10 @@ with tool corner mark, 1-line truncated title, muted actor, and trailing wait
 once over a day (`2 days`, not `2 d`); the selected row uses `primary-subtle`
 with radius 10. Request rows in All use the same compact row form, keeping All's
 fixed unread-dot gutter, normal weight when read, resolved outcome, error line,
-Undo and mark-read action. A Display menu holds filters, order (`default`, `oldest` on
-All; `default`, `oldest`, `space`, `kind` on Waiting), show switches (`Name of
+and Undo. The shared 280px Display menu holds filters that open in place, Sort (`default`, `oldest` on
+All; `default`, `oldest`, `space`, `kind` on Waiting), Show (`Name of
 the space`, `Kind of request`, `Age`) saved per organization and person, Unread
-only and Mark all as read on All, and Reset. It is always shown while something
+only and Mark all as read on All, and Reset. Show uses checkmarks on a computer and switches in the phone sheet. It is always shown while something
 waits. On a phone it opens as a sheet from `⋯`; New for you shows two rows then
 a quiet `N more` line. Resolved omits its daily total when 0. A filled
 `inboxBanner` slot sits above the tabs and counts nowhere. The kind filter's

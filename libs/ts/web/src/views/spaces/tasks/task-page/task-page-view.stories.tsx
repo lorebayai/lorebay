@@ -1535,10 +1535,13 @@ const takeBackStanding: NonNullable<Story["play"]> = async ({
   const verdict = acceptance
     ? relayedVerdicts.acceptance
     : relayedVerdicts.returned;
+  const row = history.getByRole("button", {
+    name: `${verdict.words} · Version ${String(verdict.version)} · ${verdict.when} ${verdict.who} took it back`,
+  });
+  await expect(row).toBeVisible();
+  await expect(history.queryByText(verdict.relayQuote)).not.toBeInTheDocument();
+  await userEvent.click(row);
   await expect(history.getByText(verdict.relayQuote)).toBeVisible();
-  await expect(
-    history.getByText(/^Accepted · taken back by|^Returned · taken back by/u),
-  ).toBeVisible();
 };
 
 export const RelayedVerdict: Story = {
@@ -1582,7 +1585,11 @@ export const RelayedEarlierVerdict: Story = {
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Take it back" }),
     );
-    await expect(history.getByText(/^Accepted · taken back by/u)).toBeVisible();
+    await userEvent.click(
+      history.getByRole("button", {
+        name: /^Accepted · Version .* took it back/u,
+      }),
+    );
     await expect(
       history.getByText(relayedVerdicts.acceptance.relayQuote),
     ).toBeVisible();
@@ -1625,7 +1632,11 @@ export const RelayedEarlierVerdictPhone: Story = {
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Take it back" }),
     );
-    await expect(history.getByText(/^Accepted · taken back by/u)).toBeVisible();
+    await userEvent.click(
+      history.getByRole("button", {
+        name: /^Accepted · Version .* took it back/u,
+      }),
+    );
     await expect(
       history.getByText(relayedVerdicts.acceptance.relayQuote),
     ).toBeVisible();
@@ -1651,8 +1662,16 @@ export const RelayedVerdictsOtherReader: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const history = await openEarlierVerdicts(canvasElement);
-    await expect(history.getByText(/^Accepted · taken back by/u)).toBeVisible();
-    await expect(history.getByText(/^Returned · taken back by/u)).toBeVisible();
+    await userEvent.click(
+      history.getByRole("button", {
+        name: /^Accepted · Version .* took it back/u,
+      }),
+    );
+    await userEvent.click(
+      history.getByRole("button", {
+        name: /^Returned · Version .* took it back/u,
+      }),
+    );
     await expect(
       history.getByText(relayedVerdicts.acceptance.relayQuote),
     ).toBeVisible();
@@ -1686,9 +1705,11 @@ export const RelayedVerdictHistory: Story = {
     await userEvent.click(
       await activity.findByRole("button", { name: "Previous chapter" }),
     );
-    await expect(
-      await activity.findByText(/taken back by Elena Ortiz \(Not me\)/),
-    ).toBeVisible();
+    await userEvent.click(
+      await activity.findByRole("button", {
+        name: /^Returned · Version \d+ · Nov 20 Elena Ortiz took it back$/u,
+      }),
+    );
     await expect(
       activity.getByText(/Hold off until answer 9 links the sheet/),
     ).toBeVisible();
