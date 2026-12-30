@@ -644,22 +644,23 @@ pub(super) async fn place_proposal_files(
 }
 
 pub(super) async fn publish_entry_files(
-    tx: &DatabaseTransaction,
+    write: &mut Write<'_>,
     entry: &entry::Model,
     ids: &[Uuid],
 ) -> Result<bool, AgentFileError> {
     if ids.is_empty() {
         return Ok(false);
     }
-    let repository = AgentFileRepository::builder().connection(tx).build();
-    let rows = repository
+    let rows = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build()
         .knowledge_files(entry.tenant_id, &[entry.id])
         .await?;
     let mut names: HashSet<_> = rows
         .iter()
         .filter_map(|row| row.knowledge_reserved_name.clone())
         .collect();
-    let versions = FileVisibility::load(tx, &rows).await?;
+    let versions = FileVisibility::load(write.transaction(), &rows).await?;
     let mut published = false;
     for row in rows.into_iter().filter(|row| {
         ids.contains(&row.id) && row.knowledge_name.is_none() && versions.visible(row)
@@ -673,7 +674,13 @@ pub(super) async fn publish_entry_files(
         model.knowledge_reserved_name = Set(Some(name.clone()));
         model.knowledge_name = Set(Some(name.clone()));
         model.file_name = Set(Some(name));
-        repository.update(model).await?;
+        // The approval can still refuse; a refusal recorded on a key commits unmarked writes.
+        write.mark_mutated();
+        AgentFileRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(model)
+            .await?;
         published = true;
     }
     Ok(published)
@@ -777,6 +784,7 @@ async fn erase_knowledge_file_version(
     version: &stored::Model,
     actor: Uuid,
 ) -> Result<(), AgentFileError> {
+    write.mark_mutated();
     let (_, _, record) = erase_person_file_version(write, version, actor).await?;
     if let Some(record) = record {
         write.record_erasure(record);
@@ -785,17 +793,20 @@ async fn erase_knowledge_file_version(
 }
 
 pub(super) async fn unpublish_proposal_files(
-    tx: &DatabaseTransaction,
+    write: &mut Write<'_>,
     proposal: &proposal::Model,
 ) -> Result<(), DbErr> {
     let ids = file_ids(proposal.attached_file_ids.as_ref())?;
-    let files = AgentFileRepository::builder().connection(tx).build();
-    for row in files
+    for row in AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build()
         .in_tenant(proposal.tenant_id, &ids)
         .await?
         .into_iter()
         .filter(|file| file.proposal_id == Some(proposal.id) && file.knowledge_name.is_some())
     {
+        write.mark_mutated();
+        let tx = write.transaction();
         PinRepository(tx)
             .delete_matching(
                 (row.tenant_id, row.space_id),
@@ -807,7 +818,11 @@ pub(super) async fn unpublish_proposal_files(
         let mut model = row.into_active_model();
         model.knowledge_name = Set(None);
         model.file_name = Set(model.proposal_name.as_ref().clone());
-        files.update(model).await?;
+        AgentFileRepository::builder()
+            .connection(tx)
+            .build()
+            .update(model)
+            .await?;
     }
     Ok(())
 }

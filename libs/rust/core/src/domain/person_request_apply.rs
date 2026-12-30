@@ -1608,10 +1608,9 @@ async fn apply_target_and_effects(
     super::knowledge_files::remove_entry_files(write, caller, &entry, &removed)
         .await
         .map_err(KnowledgeError::from)?;
-    let published =
-        super::knowledge_files::publish_entry_files(write.transaction(), &entry, &attached)
-            .await
-            .map_err(KnowledgeError::from)?;
+    let published = super::knowledge_files::publish_entry_files(write, &entry, &attached)
+        .await
+        .map_err(KnowledgeError::from)?;
     let rules_limit = write.state().settings().core.texts.rules as u64;
     let entry = apply_person_request(
         write.transaction(),

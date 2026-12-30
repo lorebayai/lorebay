@@ -808,7 +808,7 @@ async fn restore_in_force(
 ) -> Result<(entry::Model, request::Model), PersonRequestError> {
     let locked = &context.locked;
     let before = EntrySnapshot::read(write.transaction(), &locked.entry).await?;
-    super::knowledge_files::unpublish_proposal_files(write.transaction(), &locked.proposal).await?;
+    super::knowledge_files::unpublish_proposal_files(write, &locked.proposal).await?;
     let changes = if context.removes_entry() {
         None
     } else {

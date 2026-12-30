@@ -1387,7 +1387,7 @@ pub(super) async fn apply_direct_change(
     } = change;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     remove_entry_files(write, caller, &entry, &changes.files.remove).await?;
-    publish_entry_files(write.transaction(), &entry, &changes.files.attach).await?;
+    publish_entry_files(write, &entry, &changes.files.attach).await?;
     let entry = apply_changes(
         write.transaction(),
         caller,

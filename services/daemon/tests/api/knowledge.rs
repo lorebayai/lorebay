@@ -174,6 +174,71 @@ async fn an_inline_attach_may_be_larger_than_an_entry_text_body() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn an_approval_refused_for_a_taken_name_leaves_the_attached_file_waiting() {
+    let users = [TEST_USERNAME, "bob", "carol"].map(|name| (name, TEST_PASSWORD));
+    let server = Server::configured_with_users(&users, |_| {}).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let entry = seed(&server, &owner, "Guide").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let space = namespace_space_path("team");
+    let member = json!({"person":"carol","role":"viewer"});
+    let members = format!("{space}/members");
+    let response = request(&server, &owner, Method::POST, &members, member).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let storage = format!("{space}/files/storage");
+    let before = list_page(&server, &owner, &storage, &[]).await["total"].clone();
+    let attachment = attach_and_rename(&server, &entry, "Renamed").await;
+    seed(&server, &owner, "Renamed").await;
+    let key = attachment["requests"][0]["key"].as_str().unwrap();
+
+    let waiting = request_helpers::read(&server, &owner, key).await;
+    let proposal = waiting["proposals"][0]["id"].as_str().unwrap();
+    let decision = request_helpers::proposal_path(&server, proposal).await;
+    let decision = format!("{decision}/approve");
+    let call = Uuid::now_v7().to_string();
+    let call = (Method::POST, decision.as_str(), call.as_str());
+    let hash = json!({"hash":waiting["proposals"][0]["hash"]});
+    let response = idempotency::send(&server, &owner, call, hash).await;
+    assert_problem(response, StatusCode::CONFLICT, "knowledge.path_taken").await;
+
+    let viewer = login(&server, "carol").await;
+    let found = read(&server, &viewer, &by_key(entry["key"].as_str().unwrap())).await;
+    assert_eq!(found["files"], json!([]));
+    let file = format!(
+        "{space}/files/{}",
+        attachment["file"]["key"].as_str().unwrap()
+    );
+    let response = request(&server, &viewer, Method::GET, &file, Value::Null).await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    request_helpers::reject(&server, &owner, key).await;
+    let after = list_page(&server, &owner, &storage, &[]).await;
+    assert_eq!(after["total"], before);
+    server.stop().await;
+}
+
+/// Bob proposes a file on the entry and renames the entry in the same change.
+async fn attach_and_rename(server: &Server, entry: &Value, name: &str) -> Value {
+    let contributor = login(server, "bob").await;
+    let path = resource(&by_key(entry["key"].as_str().unwrap()), "attach");
+    let body = json!({"version":1,"name":"note.txt","encoding":"utf-8","content":"Note"});
+    let response = request(server, &contributor, Method::POST, &path, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let attachment: Value = response.json().await.unwrap();
+    let revisions = format!(
+        "{}/requests/{}/revisions",
+        namespace_space_path("team"),
+        attachment["requests"][0]["id"].as_str().unwrap()
+    );
+    let revision = json!({
+        "proposal_id":attachment["requests"][0]["proposals"][0]["id"], "path":name,
+    });
+    let response = request(server, &contributor, Method::POST, &revisions, revision).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    attachment
+}
+
 async fn erase_version(server: &Server, owner: &Value, path: &str, version: i64) {
     let path = format!("{path}/versions/{version}");
     let confirmed = json!({"confirm":true,"name":"Guide"});
