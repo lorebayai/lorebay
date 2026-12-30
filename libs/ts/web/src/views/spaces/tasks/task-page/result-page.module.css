@@ -20,9 +20,14 @@
 
 .phoneReviewBody {
   display: grid;
+  flex: none;
   gap: var(--space-md);
   padding-block-start: var(--space-sm);
   min-inline-size: 0;
+}
+
+.result[data-phone-review]:not([data-expanded]) .phoneReviewBody {
+  margin-block-end: var(--space-xs);
 }
 
 .phoneReviewHeadline {
@@ -43,6 +48,10 @@
   min-inline-size: 0;
   min-block-size: 0;
   margin-block-start: var(--space-xs);
+}
+
+.result[data-phone-review]:not([data-expanded]) .phoneReviewPreview {
+  display: contents;
 }
 
 .checksScroll {
@@ -305,6 +314,7 @@
 
 .phoneFileBar {
   display: flex;
+  flex: none;
   gap: var(--space-xs);
   align-items: center;
   justify-content: space-between;
@@ -315,6 +325,7 @@
 
 .phoneFileButton {
   display: flex;
+  flex: none;
   gap: var(--space-xs);
   align-items: center;
   justify-content: space-between;
@@ -541,7 +552,6 @@
   flex: none;
   background: var(--color-surface);
   border-block-start: 0;
-  margin-block-start: auto;
 }
 
 .phoneFoot {
@@ -561,7 +571,6 @@
 
 .phoneFoot .checksSlot {
   padding-block-start: 0;
-  margin-block-start: 0;
 }
 
 .result[data-phone] .phoneFoot .pinnedFooter {
