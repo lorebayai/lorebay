@@ -16,12 +16,20 @@ import {
   type JoinPromptTool,
 } from "../../api/space-settings";
 import type {
+  JoinedAgent,
   JoinTarget,
   PluginOffer,
   PluginTool,
   ToolConnection,
 } from "../../views/agents/join-prompt/join-view";
-import { defaultJoinSpace, type AgentMemberSpace } from "./agents-data";
+import {
+  defaultJoinSpace,
+  harnessFor,
+  pluginToolForSignIn,
+  toneFor,
+  type AgentMemberSpace,
+} from "./agents-data";
+import { readUnfilteredAgents } from "./use-agent-roster";
 import {
   joinTool,
   joinToolCatalog,
@@ -257,9 +265,17 @@ export function useJoinControl({
     }
   }
   const [prevOpen, setPrevOpen] = useState(flowOpen);
+  const [openSeq, setOpenSeq] = useState(0);
+  const [joinedState, setJoinedState] = useState<{
+    key: string;
+    agent: JoinedAgent;
+  } | null>(null);
   if (flowOpen !== prevOpen) {
     setPrevOpen(flowOpen);
-    if (!flowOpen) {
+    setJoinedState(null);
+    if (flowOpen) {
+      setOpenSeq((seq) => seq + 1);
+    } else {
       panelReq.clear();
       setPanelSpaceId(undefined);
       setAttempt(undefined);
@@ -521,6 +537,95 @@ export function useJoinControl({
         }
       : undefined;
 
+  const joinKey =
+    flowOpen && !initialJoin?.account && ownServer && panelSpaceId
+      ? `${String(openSeq)}:${panelSpaceId}:${panelTool ?? ""}`
+      : undefined;
+  const activeJoined =
+    joinKey && joinedState?.key === joinKey ? joinedState.agent : undefined;
+  useEffect(() => {
+    if (!joinKey || !panelSpaceId || !panelSpace || activeJoined) return;
+    let stopped = false;
+    let baseline: Set<string> | undefined;
+    const ms = Math.max(2000, check.checkIntervalSeconds * 1000);
+    const spaceId = panelSpaceId;
+    const spaceName = panelSpace.name;
+    const expectedTool = panelTool;
+    const poll = async () => {
+      try {
+        const items = await readUnfilteredAgents(webBase, namespace.slug);
+        if (stopped) return;
+        if (!baseline) {
+          baseline = new Set(
+            items
+              .filter((item) => item.disconnected === null)
+              .flatMap((item) =>
+                item.spaces.map((space) => `${item.id}:${space.id}`),
+              ),
+          );
+          return;
+        }
+        const match = items.find((item) => {
+          if (item.disconnected !== null) return false;
+          if (!item.spaces.some((space) => space.id === spaceId)) return false;
+          if (baseline?.has(`${item.id}:${spaceId}`)) return false;
+          if (!expectedTool) return true;
+          return item.sign_ins.some((signIn) => {
+            const code =
+              signIn.vendor.code ??
+              signIn.tool.software_id ??
+              signIn.tool.name.toLowerCase();
+            return (
+              code === expectedTool ||
+              pluginToolForSignIn(signIn) === expectedTool
+            );
+          });
+        });
+        if (!match) return;
+        const matchingSignIn = match.sign_ins.find((signIn) => {
+          if (!signIn.plugin_request) return false;
+          if (!expectedTool) return true;
+          return pluginToolForSignIn(signIn) === expectedTool;
+        });
+        setJoinedState({
+          key: joinKey,
+          agent: {
+            agentName: match.name,
+            spaceName,
+            harness: harnessFor(match),
+            tone: toneFor(match.id),
+            plugin: matchingSignIn?.plugin_request
+              ? {
+                  request: matchingSignIn.plugin_request,
+                  tool: pluginToolForSignIn(matchingSignIn),
+                  onDismiss: () => undefined,
+                }
+              : undefined,
+          },
+        });
+      } catch {
+        // Ignore transient poll errors; next tick retries.
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => {
+      void poll();
+    }, ms);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+    };
+  }, [
+    joinKey,
+    panelSpaceId,
+    panelSpace,
+    panelTool,
+    activeJoined,
+    check.checkIntervalSeconds,
+    webBase,
+    namespace.slug,
+  ]);
+
   return {
     join: cardTarget && {
       targets: targetsFor(memberSpaces, cardReq.answer),
@@ -548,6 +653,7 @@ export function useJoinControl({
       targets: targetsFor(memberSpaces, panelReq.answer),
       target: panelTarget,
       inSpace: !initialJoin?.account,
+      joined: activeJoined,
       connected: panelConnectedTool !== null,
       connectedToolCode: panelConnectedTool ?? undefined,
       connectedTool: labelFor(panelConnectedTool),

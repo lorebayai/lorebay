@@ -92,7 +92,9 @@ function DialogPane({
         initialFocus={overlay && !phone ? undefined : "content"}
         finalFocus={focusReturn && (() => returnTarget(focusReturn))}
       >
-        {hideHeader ? null : full ? (
+        {hideHeader ? (
+          <DialogTitle className={styles.srOnly}>{title}</DialogTitle>
+        ) : full ? (
           <>
             <div className={styles.phoneHead}>
               <Button

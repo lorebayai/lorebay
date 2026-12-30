@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import {
   Disclosure,
   DisclosurePanel,
@@ -103,6 +104,7 @@ export function ConnectMessage({
   const box = useRef<HTMLQuoteElement>(null);
   const quote = useId();
   const [refused, setRefused] = useState(false);
+  const [manualAttempt, setManualAttempt] = useState(0);
   const [whole, setWhole] = useState(false);
   const [otherOpen, setOtherOpen] = useState(false);
   // The copy button selects what the box holds when it fails, so expand first.
@@ -147,21 +149,29 @@ export function ConnectMessage({
             onResult={(result) => {
               setRefused(result === "failed");
               if (result === "failed") {
+                setManualAttempt((attempt) => attempt + 1);
                 setOtherOpen(true);
                 setWhole(true);
               }
               if (result === "copied") onCopied?.();
             }}
           />
-          {refused && (
-            <p className={styles.hint} role="status">
-              {t(
-                isMac()
-                  ? "web.connectAi.join.promptCopyFailedMac"
-                  : "web.connectAi.join.promptCopyFailed",
-              )}
-            </p>
-          )}
+          {refused &&
+            (hideOtherWays ? (
+              <ManualCopy
+                key={manualAttempt}
+                value={message}
+                label={t("web.connectAi.join.textToCopyByHand")}
+              />
+            ) : (
+              <p className={styles.hint} role="status">
+                {t(
+                  isMac()
+                    ? "web.connectAi.join.promptCopyFailedMac"
+                    : "web.connectAi.join.promptCopyFailed",
+                )}
+              </p>
+            ))}
         </>
       ) : (
         <Spinner size="md" label={t("web.connectAi.status.gettingMessage")} />
