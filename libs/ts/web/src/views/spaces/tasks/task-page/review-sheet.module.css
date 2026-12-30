@@ -264,6 +264,10 @@
   min-inline-size: 0;
 }
 
+.phoneChangesForm > .authority {
+  text-wrap: balance;
+}
+
 .phoneChangesTextarea {
   min-block-size: 132px;
   font: var(--type-body-lg);

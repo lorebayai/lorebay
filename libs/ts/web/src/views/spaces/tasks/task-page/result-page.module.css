@@ -588,6 +588,7 @@
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+  text-wrap: balance;
 }
 
 @container result (width < 420px) {
