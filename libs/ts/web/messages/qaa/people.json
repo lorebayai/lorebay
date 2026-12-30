@@ -8,14 +8,5 @@
     "privateSpaces": "[qaa] {spaces, plural, one {# private space} other {# private spaces}}",
     "nothing": "[qaa] Nothing",
     "restoredAccess": "[qaa] {self, select, yes {Your higher roles in spaces apply again.} other {{name}’s higher roles in spaces apply again.}}"
-  },
-  "memberEffects": {
-    "pursuits": "[qaa] {count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
-    "inPrivateSpaces": "[qaa] {spaces, plural, one {Work in # private space} other {Work in # private spaces}}",
-    "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
-    "withdrawn": "[qaa] Withdrawn",
-    "nobodyYet": "[qaa] Nobody yet",
-    "requestsInSpace": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}",
-    "privateRequestsUnassigned": "[qaa] {count, plural, one {# request in private spaces} other {# requests in private spaces}}"
   }
 }

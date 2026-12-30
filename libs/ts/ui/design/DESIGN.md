@@ -3383,6 +3383,7 @@ components:
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
+  confirm-dialog-reading: {width: 560px}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}

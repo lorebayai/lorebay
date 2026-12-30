@@ -113,6 +113,56 @@ async fn spaces_removed_writes_update_for_removed_person_only() -> Result<()> {
 }
 
 #[tokio::test]
+async fn spaces_departure_transfers_notify_actor_only_for_org_departure() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let mut goal_event = member_event("goal.owner_changed", "RemovePerson", LARK, Some(LARK))?;
+        goal_event.metadata = metadata(json!({
+            "cause": "person_removed",
+            "from": PAT,
+            "to": LARK,
+            "key": "G-1",
+        }))?;
+        raise(db, &directory, &goal_event).await?;
+        let mut req_event = member_event("member.left", "RemovePerson", PAT, Some(LARK))?;
+        req_event.recipients = vec![LARK];
+        req_event.metadata = metadata(json!({
+            "cause": "person_left",
+            "passed_requests": [{ "to": LARK, "count": 2 }],
+        }))?;
+        raise(db, &directory, &req_event).await?;
+        let mut removed_event = member_event("member.removed", "RemovePerson", PAT, Some(LARK))?;
+        removed_event.recipients = vec![LARK];
+        removed_event.metadata = metadata(json!({
+            "cause": "person_removed",
+            "passed_requests": [{ "to": LARK, "count": 1 }],
+        }))?;
+        raise(db, &directory, &removed_event).await?;
+        let mut role_goal = member_event("goal.owner_changed", "ChangeMember", LARK, Some(LARK))?;
+        role_goal.metadata = metadata(json!({
+            "cause": "role_changed",
+            "from": PAT,
+            "to": LARK,
+            "key": "G-2",
+        }))?;
+        raise(db, &directory, &role_goal).await?;
+
+        let rows = list_inbox(
+            db.database.connection(),
+            &inbox_query(LARK_ACCOUNT, TENANT, 10),
+        )
+        .await?;
+        assert_eq!(rows.len(), 3);
+        let keys: Vec<_> = rows.iter().map(|row| row.type_key.as_str()).collect();
+        assert!(keys.contains(&"spaces.goals_received"));
+        assert!(keys.contains(&"spaces.requests_received"));
+        assert!(keys.contains(&"spaces.removed"));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
