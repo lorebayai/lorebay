@@ -735,7 +735,7 @@ function ScopedGoalsList({
                   <span className={css.phoneTitle} dir="auto">
                     {goal.title}
                   </span>
-                  {(word || extraFact || showBlockedIcon) && (
+                  {(word || showBlockedIcon) && (
                     <span className={css.phoneTrailing}>
                       {showBlockedIcon && (
                         <Icon
@@ -745,14 +745,14 @@ function ScopedGoalsList({
                         />
                       )}
                       {word && <WordBadge word={word} />}
-                      {extraFact && (
-                        <span className={css.phoneExtra} dir="auto">
-                          {extraFact}
-                        </span>
-                      )}
                     </span>
                   )}
                 </span>
+                {extraFact && (
+                  <span className={css.phoneExtra} dir="auto">
+                    {extraFact}
+                  </span>
+                )}
                 <span className={css.phoneBottom}>
                   <span className={css.phoneBar}>
                     <CheckPipsBar states={bar.states} unit={bar.unit} />

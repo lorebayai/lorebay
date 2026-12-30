@@ -336,20 +336,14 @@
 }
 
 .phoneExtra {
-  flex: 0 1 auto;
+  display: block;
   min-inline-size: 0;
   max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
-}
-
-@media (width < 640px) {
-  .phoneExtra {
-    display: none;
-  }
+  font: var(--type-body-sm);
 }
 
 .phoneBottom {
