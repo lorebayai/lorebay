@@ -40,7 +40,7 @@ docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml logs
 ## Logs
 
 Configure structured logs in `telemetry.*` (see
-[libs/rust/telemetry/README.md](../libs/rust/telemetry/README.md#configuration)):
+[Telemetry configuration](configuration.md#telemetry)):
 
 - `telemetry.log_filter` (default `info`): tracing filter for logs and spans.
 - `telemetry.log_format` (default `json`): `json` or `text`.

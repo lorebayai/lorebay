@@ -142,6 +142,7 @@ knowledge-erased-reason = The Knowledge it changed was erased.
 knowledge-erase-entry-prompt = Erase the Knowledge entry for good
 knowledge-erase-entry-key = Erase { $name } ({ $key }) for good
 knowledge-erase-entry-folder = Erase { $name } ({ $key }, in { $folder }) for good
+knowledge-erasure-scope-expanded = Erasing this version would now erase the whole entry. Ask for approval again so an Owner can review the whole-entry erasure.
 knowledge-erase-versions = Versions: { $count }
 knowledge-erase-proposals = Proposals: { $count }
 knowledge-erase-comments = Comments and replies: { $count }
@@ -149,6 +150,14 @@ knowledge-erase-pins = Pins: { $count }
 knowledge-erase-copies = The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
 
 core-feed-approval-relay = { $approval }, relayed by { $agent }
+
+knowledge-erase-version-copies = This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.
+knowledge-erase-reopened = The reopened change that wrote this version is withdrawn.
+knowledge-erase-reopened-closes = The reopened change that wrote this version is withdrawn, and its open request closes.
+knowledge-erase-only-version = This is the entry's only remaining version, so the entry is erased.
+knowledge-erase-removal-version = v{ $version } is the entry's removal and holds no text. Erase the entry or one of its versions.
+knowledge-erase-rules-fallback = v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.
+knowledge-erase-version = Version: v{ $version }
 
 knowledge-proposal-open = Proposal { $proposal } is still open. Decide or withdraw it before erasing its text.
 knowledge-erase-proposal-copies = The proposal loses its text, rationale, revisions, comments, replies and pins. Its decision stays. What agents already hold in their own tools can't be recalled.
@@ -163,3 +172,4 @@ knowledge-move-effect =
         [one] 1 entry links here; its links redirect to the new path.
        *[other] { $count } entries link here; their links redirect to the new path.
     }
+knowledge-erase-outcome = Outcome

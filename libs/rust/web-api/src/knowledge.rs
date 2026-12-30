@@ -4,19 +4,20 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get};
 use axum::{Json, Router};
+use futures_util::FutureExt;
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryState,
-    KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem,
-    KnowledgeMarkRelayAgent, KnowledgeMarkSummary, KnowledgeProposalVendor, KnowledgeProvenance,
-    KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion,
-    KnowledgeVersionKind, KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent,
-    LibraryState, NewKnowledgeEntry, PersonRequestPerson, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
-    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_plain_by_id,
-    read_knowledge_version, read_space, read_submitted_person_requests, record_knowledge_reads,
-    resolve_knowledge_target_id, resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
-    search_knowledge,
+    KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError, KnowledgeFilters,
+    KnowledgeListItem, KnowledgeMarkRelayAgent, KnowledgeMarkSummary, KnowledgeProposalVendor,
+    KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval,
+    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome,
+    KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry, PersonRequestPerson,
+    SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
+    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
+    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
+    read_knowledge_entry_plain_by_id, read_knowledge_version, read_space,
+    read_submitted_person_requests, record_knowledge_reads, resolve_knowledge_target_id,
+    resolve_readable_knowledge_target_id, roll_back_knowledge_entry, search_knowledge,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
@@ -43,7 +44,9 @@ use crate::times::api_time;
 
 mod erase;
 use erase::EraseKnowledgeRequest;
-pub(crate) use erase::{__path_erase, __path_erase_proposal, erase, erase_proposal};
+pub(crate) use erase::{
+    __path_erase, __path_erase_proposal, __path_erase_version, erase, erase_proposal, erase_version,
+};
 mod health;
 mod marks;
 mod not_me;
@@ -196,6 +199,7 @@ impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
 pub(crate) struct KnowledgePutBackResponse {
     change: KnowledgePutBackChange,
     version: i64,
+    from_version: i64,
     by: PersonRequestPerson,
     at: ApiTime,
     line: String,
@@ -311,7 +315,19 @@ pub(crate) struct KnowledgeEntryResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeErasedVersionResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    by: Option<PersonRequestPerson>,
+    at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeVersionResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    erased: Option<KnowledgeErasedVersionResponse>,
     rule: bool,
     version: i64,
     kind: ApiKnowledgeVersionKind,
@@ -391,6 +407,7 @@ impl TryFrom<KnowledgePutBack> for KnowledgePutBackResponse {
         Ok(Self::builder()
             .change(put_back.change)
             .version(put_back.version)
+            .from_version(put_back.from_version)
             .by(put_back.by)
             .at(api_time(put_back.at)?)
             .line(put_back.line)
@@ -509,6 +526,17 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
     }
 }
 
+impl TryFrom<KnowledgeErasedVersion> for KnowledgeErasedVersionResponse {
+    type Error = ApiProblem;
+
+    fn try_from(erased: KnowledgeErasedVersion) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .by(erased.by)
+            .at(api_time(erased.at)?)
+            .build())
+    }
+}
+
 impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
     type Error = ApiProblem;
 
@@ -517,6 +545,12 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
             .rule(version.rule)
             .version(version.version)
             .kind(version.kind)
+            .erased(
+                version
+                    .erased
+                    .map(KnowledgeErasedVersionResponse::try_from)
+                    .transpose()?,
+            )
             .provenance(KnowledgeProvenanceResponse::try_from(version.provenance)?)
             .not_me(version.not_me)
             .taken_back(version.taken_back)
@@ -655,7 +689,9 @@ pub(crate) async fn create<S: WebApiState>(
             .await?;
     }
     let outcome = match write_once(state.library(), call, async |write| {
-        let outcome = create_knowledge_entry(write, &caller, &space, input).await?;
+        let outcome = create_knowledge_entry(write, &caller, &space, input)
+            .boxed()
+            .await?;
         record_write_outcome(
             outcome,
             201_u16,
@@ -859,7 +895,9 @@ pub(crate) async fn change<S: WebApiState>(
             .await?;
     }
     let outcome = match write_once(state.library(), call, async |write| {
-        let outcome = change_knowledge_entry(write, &caller, &space, target, changes).await?;
+        let outcome = change_knowledge_entry(write, &caller, &space, target, changes)
+            .boxed()
+            .await?;
         record_write_outcome(
             outcome,
             200_u16,
@@ -947,7 +985,9 @@ pub(crate) async fn remove<S: WebApiState>(
             .await?;
     }
     let outcome = match write_once(state.library(), call, async |write| {
-        let outcome = delete_knowledge_entry(write, &caller, &space, target).await?;
+        let outcome = delete_knowledge_entry(write, &caller, &space, target)
+            .boxed()
+            .await?;
         record_write_outcome(outcome, 200_u16, |entry| &entry.id, direct_entry_result)
     })
     .await?
@@ -1224,12 +1264,14 @@ enum EntryOperation {
     ReviewDate,
     Rule,
     UpToDate,
+    Version(i64),
 }
 
 #[derive(Clone, Copy, Debug)]
 enum EntryAction {
     Change,
     EraseEntry,
+    EraseVersion(i64),
     History,
     Move,
     NotMe,
@@ -1246,6 +1288,7 @@ impl EntryOperation {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
             Self::History => "GET, HEAD, DELETE",
+            Self::Version(_) => "DELETE",
             Self::Move
             | Self::NotMe
             | Self::Restore
@@ -1273,6 +1316,7 @@ impl EntryAction {
             (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
             (EntryOperation::History, Method::GET) => Some(Self::History),
             (EntryOperation::History, Method::DELETE) => Some(Self::EraseEntry),
+            (EntryOperation::Version(number), Method::DELETE) => Some(Self::EraseVersion(number)),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
@@ -1306,6 +1350,12 @@ enum PreparedInput {
 }
 
 fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
+    if let Some((prefix, number)) = entry.rsplit_once("/versions/")
+        && let Ok(number) = number.parse::<i64>()
+        && number > 0
+    {
+        return Some((prefix, EntryOperation::Version(number)));
+    }
     entry
         .rsplit_once('/')
         .and_then(|(prefix, suffix)| match suffix {
@@ -1326,11 +1376,13 @@ fn call_operation(
     caller: &lorebay_core::Caller,
 ) -> CallOperation {
     match action {
-        EntryAction::EraseEntry => CallOperation::Write(if caller.is_agent() {
-            WriteOperation::AskApproval
-        } else {
-            WriteOperation::EraseKnowledge
-        }),
+        EntryAction::EraseEntry | EntryAction::EraseVersion(_) => {
+            CallOperation::Write(if caller.is_agent() {
+                WriteOperation::AskApproval
+            } else {
+                WriteOperation::EraseKnowledge
+            })
+        }
         EntryAction::Read if has_version => CallOperation::Read("get_knowledge_history"),
         EntryAction::Read => CallOperation::Read("get_knowledge"),
         EntryAction::History => CallOperation::Read("get_knowledge_history"),
@@ -1354,7 +1406,10 @@ async fn prepare_input<S: WebApiState>(
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     if matches!(
         (primary_action, secondary_action),
-        (Some(EntryAction::Remove), Some(EntryAction::EraseEntry))
+        (
+            Some(EntryAction::Remove),
+            Some(EntryAction::EraseEntry | EntryAction::EraseVersion(_))
+        )
     ) {
         let (mut parts, body) = request.into_parts();
         let remove = ApiQuery::<RemoveQuery>::from_request_parts(&mut parts, state)
@@ -1398,7 +1453,7 @@ async fn prepare_action_input<S: WebApiState>(
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     match action {
-        EntryAction::EraseEntry => Ok((
+        EntryAction::EraseEntry | EntryAction::EraseVersion(_) => Ok((
             PreparedInput::Erase(ApiJson::from_request(request, state).await?),
             false,
         )),
@@ -1497,10 +1552,13 @@ async fn dispatch_entry<S: WebApiState>(
             suffix.unwrap_or(EntryOperation::Entry).allow(),
         ));
     }
-    let (prepared, has_version) =
-        prepare_input(&state, primary_action, secondary_action, request).await?;
+    let (prepared, has_version) = prepare_input(&state, primary_action, secondary_action, request)
+        .boxed()
+        .await?;
     let (prepared, repeat_path) =
-        erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared).await?;
+        erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared)
+            .boxed()
+            .await?;
     // Marking several entries up to date lets a later item succeed when the first entry is missing.
     let (path, action) =
         if let Some(direct) = direct_entry_action(&entry_path, repeat_path, secondary_action) {
@@ -1512,6 +1570,7 @@ async fn dispatch_entry<S: WebApiState>(
                 (&method, has_version, key.is_some()),
                 entry_path,
             )
+            .boxed()
             .await?;
             let Some(action) = EntryAction::resolve(operation, &method) else {
                 return Ok(method_refusal(&request_path, &method, operation.allow()));
@@ -1526,7 +1585,9 @@ async fn dispatch_entry<S: WebApiState>(
             ReadRecording::Skip
         },
     };
-    execute_operation(state, caller, (path, action), (prepared, key), mode).await
+    execute_operation(state, caller, (path, action), (prepared, key), mode)
+        .boxed()
+        .await
 }
 
 fn direct_entry_action(
@@ -1535,7 +1596,7 @@ fn direct_entry_action(
     secondary_action: Option<EntryAction>,
 ) -> Option<(EntryPath, EntryAction)> {
     repeat_path
-        .map(|path| (path, EntryAction::EraseEntry))
+        .map(|path| (path, secondary_action.unwrap_or(EntryAction::EraseEntry)))
         .or_else(|| {
             if !matches!(secondary_action, Some(EntryAction::UpToDate)) {
                 return None;
@@ -1612,52 +1673,76 @@ async fn execute_write_action<S: WebApiState>(
     let prepared = match prepared {
         PreparedInput::RemoveOrErase { remove, erase } => match action {
             EntryAction::Remove => PreparedInput::Remove(remove?),
-            EntryAction::EraseEntry => PreparedInput::Erase(erase?),
+            EntryAction::EraseEntry | EntryAction::EraseVersion(_) => PreparedInput::Erase(erase?),
             _ => return Err(ApiProblem::not_found()),
         },
         prepared => prepared,
     };
     match (action, prepared) {
         (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
-            erase(state_extract, caller, path, key, body).await
+            erase(state_extract, caller, path, key, body).boxed().await
+        }
+        (EntryAction::EraseVersion(number), PreparedInput::Erase(body)) => {
+            erase_version(state_extract, caller, (path, number), key, body)
+                .boxed()
+                .await
         }
         (EntryAction::Change, PreparedInput::Change(body)) => {
             Ok(change(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::Remove, PreparedInput::Remove(query)) => {
             Ok(remove(state_extract, caller, path, query, key)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::NotMe, PreparedInput::NotMe(body)) => {
             Ok(not_me(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
+        other => execute_entry_setting_action((state_extract, caller), path, key, other).await,
+    }
+}
+
+async fn execute_entry_setting_action<S: WebApiState>(
+    (state_extract, caller): (State<S>, NamespaceCaller),
+    path: ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
+    action: (EntryAction, PreparedInput),
+) -> Result<Response, ApiProblem> {
+    match action {
         (EntryAction::Move, PreparedInput::Move(body)) => {
             Ok(move_entry(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::Restore, PreparedInput::Restore(body)) => {
             Ok(restore(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::ReviewDate, PreparedInput::ReviewDate(body)) => {
             Ok(review_date(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::Rule, PreparedInput::Rule(body)) => {
             Ok(rule(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
         (EntryAction::UpToDate, PreparedInput::UpToDate(body)) => {
             Ok(up_to_date(state_extract, caller, path, key, body)
+                .boxed()
                 .await?
                 .into_response())
         }
@@ -1707,7 +1792,10 @@ async fn resolve_operation<S: WebApiState>(
         return Err(refusal.into());
     }
     if keyed
-        && matches!(secondary_action, Some(EntryAction::EraseEntry))
+        && matches!(
+            secondary_action,
+            Some(EntryAction::EraseEntry | EntryAction::EraseVersion(_))
+        )
         && let Some((prefix, operation)) = suffix
         && secondary.is_some()
     {
@@ -1772,7 +1860,11 @@ async fn resolve_live_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if (keyed || !action.is_read()) && !matches!(action, EntryAction::EraseEntry) {
+        path.entry = if (keyed || !action.is_read())
+            && !matches!(
+                action,
+                EntryAction::EraseEntry | EntryAction::EraseVersion(_)
+            ) {
             id.to_string()
         } else {
             prefix.clone()
@@ -1825,7 +1917,11 @@ async fn resolve_left_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if is_read || matches!(action, EntryAction::EraseEntry) {
+        path.entry = if is_read
+            || matches!(
+                action,
+                EntryAction::EraseEntry | EntryAction::EraseVersion(_)
+            ) {
             prefix
         } else {
             id.to_string()

@@ -35,6 +35,7 @@ import { guardedRead } from "./read-guard";
 import {
   isSupportedFocusedRequest,
   projectFocusedRequest,
+  takenBackWords,
 } from "./request-projection";
 import {
   readSpacePage,
@@ -248,12 +249,39 @@ async function readTaskPage(
     focusedRaw.proposals.length >= 2 &&
     (focusedRaw.status === "resolved" ||
       focusedRaw.status === "approved" ||
-      focusedRaw.status === "rejected") &&
+      focusedRaw.status === "rejected" ||
+      focusedRaw.status === "withdrawn") &&
     hasProposalEntryLink(focusedRaw.words);
   const knowledgeEntries = resolvedBatchHasLink
     ? await readKnowledgeEntryLinks(page.namespace, page.space, page.navigation)
     : undefined;
   const now = Date.now();
+  const staleResult =
+    focusedRaw?.kind === "result" && focusedRaw.status === "stale"
+      ? {
+          request: focusedRaw.key ?? focusedRaw.id,
+          version:
+            focusedRaw.words &&
+            "headline" in focusedRaw.words &&
+            task.result_version > focusedRaw.words.version
+              ? task.result_version
+              : undefined,
+          replacement:
+            reviewRequest?.kind === "result" &&
+            reviewRequest.status === "pending" &&
+            reviewRequest.id !== focusedRaw.id
+              ? {
+                  request: reviewRequest.key ?? reviewRequest.id,
+                  href: basedRouteHref(host.bases.web, "request", {
+                    namespace: page.namespace.slug,
+                    space: page.space.slug,
+                    key: reviewRequest.key ?? reviewRequest.id,
+                  }),
+                }
+              : undefined,
+          history: takenBackWords(t, focusedRaw.taken_back_decisions),
+        }
+      : undefined;
   const focusedRequest =
     focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
       ? projectFocusedRequest(t, focusedRaw, {
@@ -287,6 +315,7 @@ async function readTaskPage(
     waitingRequest,
     waitingRequests,
     reviewRequest,
+    staleResult,
     focusedRequest,
     verdictNotMe,
     filingGoals,
@@ -346,6 +375,7 @@ export async function TaskRoute({
     waitingRequest,
     waitingRequests,
     reviewRequest,
+    staleResult,
     focusedRequest,
     verdictNotMe,
     filingGoals,
@@ -383,6 +413,7 @@ export async function TaskRoute({
         waitingRequest={waitingRequest}
         waitingRequests={waitingRequests}
         reviewRequest={reviewRequest}
+        staleResult={staleResult}
         focusedRequest={focusedRequest}
         verdictNotMe={verdictNotMe}
         filingGoals={filingGoals}

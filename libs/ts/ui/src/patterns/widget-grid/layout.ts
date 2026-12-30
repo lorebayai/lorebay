@@ -148,7 +148,6 @@ export function templateChanges(
     }
     const { item, index } = found;
     order.push(index);
-    if (target.size !== item.size) changes++;
     const targetScope = new Set(target.scope);
     const itemScope = new Set(item.scope);
     if (

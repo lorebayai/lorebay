@@ -1,6 +1,6 @@
 use futures_util::{FutureExt, future::BoxFuture};
-use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::DatabaseTransaction;
+use lorebay_messages::{Message, Value as MessageValue, message};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -15,15 +15,19 @@ use super::knowledge::{readable_entry, resolved_display_name};
 use super::knowledge_erase::{
     confirm_name, erase_knowledge_locked, erase_preview, erased_reason, require_erase_owner,
 };
+use super::knowledge_erase_version::remaining_content;
+use super::person_request_list::approval_values;
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, check_space_membership};
 use crate::entity::{space_knowledge, space_knowledge_proposal, space_person_request};
+use crate::messages;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PinLockRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
+    PinLockRepository,
 };
 use crate::{
     ApprovalValue, CallTarget, Caller, EraseKnowledgeInput, KnowledgeError, KnowledgeTarget,
-    PersonRequestEntry, PersonRequestError, TextSanitizer, Write, WriteOperation, messages,
+    PersonRequestEntry, PersonRequestError, StoredReason, TextSanitizer, Write, WriteOperation,
 };
 
 pub(super) struct EraseKnowledge;
@@ -34,6 +38,8 @@ pub(super) struct EraseReceipt {
     pub entry_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     proposal_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<i64>,
     number: i64,
     name: String,
     folder: String,
@@ -50,10 +56,16 @@ impl EraseReceipt {
         Self {
             entry_id: entry.id,
             proposal_id: None,
+            version: None,
             number: entry.number,
             name: resolved_display_name(entry),
             folder: folder_of(&entry.path),
         }
+    }
+
+    pub(super) fn with_version(mut self, version: Option<i64>) -> Self {
+        self.version = version;
+        self
     }
 
     pub(super) fn from_proposal(
@@ -67,6 +79,7 @@ impl EraseReceipt {
         Self {
             entry_id: entry.id,
             proposal_id: Some(child.id),
+            version: None,
             number: entry.number,
             name: super::knowledge_proposal_erase::proposal_name(child, entry),
             folder: folder_of(path),
@@ -74,7 +87,7 @@ impl EraseReceipt {
     }
 
     pub(super) fn title(&self) -> String {
-        let name = MessageValue::Text(self.name.clone());
+        let name = MessageValue::Text(erasure_subject(&self.name, self.version));
         let key = MessageValue::Text(format_key(KeyKind::Knowledge, self.number));
         if self.folder.is_empty() {
             message!(
@@ -118,6 +131,13 @@ pub(super) fn erase_entry_prompt() -> String {
     message!(messages, "knowledge-erase-entry-prompt").english()
 }
 
+pub(super) fn erase_version(row: &space_person_request::Model) -> Option<i64> {
+    if row.operation.as_deref() != Some("erase_knowledge") {
+        return None;
+    }
+    row.arguments.as_ref()?.get("version")?.as_i64()
+}
+
 pub(super) fn approved_erase_receipt(row: &space_person_request::Model) -> Option<EraseReceipt> {
     let target = erase_target(row)?;
     if row.status != "resolved" || row.resolution_decision.as_deref() != Some("approve_request") {
@@ -140,12 +160,13 @@ pub(super) async fn keep_erase_receipt(
     };
     let receipt = match target {
         EraseTarget::Entry(id) => {
+            let version = erase_version(row);
             let target =
                 KnowledgeTarget::from_reference(id.to_string()).map_err(KnowledgeError::from)?;
-            let entry = find_entry(write.transaction(), &space.to_string(), &target)
+            let entry = find_entry(write.transaction(), &space.to_string(), &target, version)
                 .await?
                 .ok_or(KnowledgeError::NotFound)?;
-            EraseReceipt::from_entry(&entry)
+            EraseReceipt::from_entry(&entry).with_version(version)
         }
         EraseTarget::Proposal(id) => {
             let (child, entry) =
@@ -166,6 +187,27 @@ struct EraseArguments {
     entry: Option<String>,
     proposal: Option<String>,
     name: String,
+    #[serde(default)]
+    #[builder(default = None)]
+    version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct StoredEraseArguments {
+    #[serde(default)]
+    #[builder(default = None)]
+    entry: Option<String>,
+    #[serde(default)]
+    #[builder(default = None)]
+    proposal: Option<String>,
+    name: String,
+    #[serde(default)]
+    #[builder(default = None)]
+    version: Option<i64>,
+    #[serde(default)]
+    #[builder(default = false)]
+    erases_entry: bool,
 }
 
 impl ControlOperation for EraseKnowledge {
@@ -183,7 +225,10 @@ impl ControlOperation for EraseKnowledge {
     ) -> String {
         format!(
             "erasing {} for good",
-            arguments["name"].as_str().unwrap_or_default()
+            erasure_subject(
+                arguments["name"].as_str().unwrap_or_default(),
+                arguments["version"].as_i64()
+            )
         )
     }
     fn rights<'a>(
@@ -260,26 +305,42 @@ impl ControlOperation for EraseKnowledge {
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let args = stored_arguments(row)?;
-            let exists = if let Some(id) = args.proposal {
-                read_proposal(tx, &row_space(row)?.to_string(), &id)
+            if let Some(id) = args.proposal {
+                let exists = read_proposal(tx, &row_space(row)?.to_string(), &id)
                     .await?
-                    .is_some()
-            } else {
-                let target =
-                    KnowledgeTarget::from_reference(args.entry.ok_or(KnowledgeError::NotFound)?)
-                        .map_err(KnowledgeError::from)?;
-                find_entry(tx, &row_space(row)?.to_string(), &target)
-                    .await?
-                    .is_some()
-            };
-            Ok(if exists {
-                Verdict::Ready(None)
-            } else {
-                Verdict::Gone {
+                    .is_some();
+                return Ok(if exists {
+                    Verdict::Ready(None)
+                } else {
+                    Verdict::Gone {
+                        cause: "knowledge_erased",
+                        words: erased_reason(),
+                    }
+                });
+            }
+            let target =
+                KnowledgeTarget::from_reference(args.entry.ok_or(KnowledgeError::NotFound)?)
+                    .map_err(KnowledgeError::from)?;
+            let Some(entry) =
+                find_entry(tx, &row_space(row)?.to_string(), &target, args.version).await?
+            else {
+                return Ok(Verdict::Gone {
                     cause: "knowledge_erased",
                     words: erased_reason(),
-                }
-            })
+                });
+            };
+            if let Some(number) = args.version.filter(|_| !args.erases_entry)
+                && remaining_content(tx, entry.id, number).await?.is_none()
+            {
+                return Ok(Verdict::Gone {
+                    cause: "knowledge.erasure_scope_expanded",
+                    words: StoredReason::coded(
+                        "knowledge.erasure_scope_expanded",
+                        message!(messages, "knowledge-erasure-scope-expanded"),
+                    ),
+                });
+            }
+            Ok(Verdict::Ready(None))
         }
         .boxed()
     }
@@ -291,11 +352,12 @@ impl ControlOperation for EraseKnowledge {
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
             let args = stored_arguments(row)?;
-            erase_knowledge_locked(
+            let result = erase_knowledge_locked(
                 write,
                 approver,
                 &row_space(row)?.to_string(),
                 EraseKnowledgeInput {
+                    version: args.version,
                     target: args
                         .entry
                         .map(KnowledgeTarget::from_reference)
@@ -307,29 +369,77 @@ impl ControlOperation for EraseKnowledge {
                 },
             )
             .await?;
+            if let Some(notice) = result.notice {
+                save_erasure_notice(write, row, notice).await?;
+            }
             Ok(())
         }
         .boxed()
     }
 }
 
-fn stored_arguments(row: &ControlRequest) -> Result<EraseArguments, PersonRequestError> {
-    serde_json::from_value(row.arguments.clone().unwrap_or_default())
-        .map_err(anyhow::Error::from)
-        .map_err(Into::into)
+async fn save_erasure_notice(
+    write: &Write<'_>,
+    row: &ControlRequest,
+    notice: Message,
+) -> Result<(), PersonRequestError> {
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let stored = requests
+        .by_id(&row.id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let mut values = approval_values(stored.values.as_ref()).map_err(anyhow::Error::from)?;
+    values.push(
+        ApprovalValue::builder()
+            .name(message!(messages, "knowledge-erase-outcome").english())
+            .value(notice.english())
+            .build(),
+    );
+    let mut active = stored.into_active_model();
+    active.values = Set(Some(
+        serde_json::to_value(values).map_err(anyhow::Error::from)?,
+    ));
+    requests.update(active).await?;
+    Ok(())
+}
+
+fn stored_arguments(row: &ControlRequest) -> Result<StoredEraseArguments, PersonRequestError> {
+    let mut args: StoredEraseArguments =
+        serde_json::from_value(row.arguments.clone().unwrap_or_default())
+            .map_err(anyhow::Error::from)?;
+    args.erases_entry |= args.proposal.is_none() && args.version.is_none();
+    Ok(args)
 }
 
 async fn find_entry(
     tx: &DatabaseTransaction,
     space: &str,
     target: &KnowledgeTarget,
+    number: Option<i64>,
 ) -> Result<Option<space_knowledge::Model>, PersonRequestError> {
-    Ok(KnowledgeRepository::builder()
+    let entry = KnowledgeRepository::builder()
         .connection(tx)
         .build()
         .target(space, target, false)
         .await?
-        .filter(|entry| entry.latest_version.is_some()))
+        .filter(|entry| entry.latest_version.is_some());
+    if let (Some(entry), Some(number)) = (&entry, number) {
+        let version = crate::repository::KnowledgeVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .find_by_number(&entry.id.to_string(), number)
+            .await?;
+        if version.is_none_or(|version| version.erased_at.is_some()) {
+            return Ok(None);
+        }
+    }
+    Ok(entry)
+}
+
+fn erasure_subject(name: &str, version: Option<i64>) -> String {
+    version.map_or_else(|| name.to_owned(), |number| format!("v{number} of {name}"))
 }
 
 async fn resolve_target(
@@ -339,7 +449,7 @@ async fn resolve_target(
     args: &EraseArguments,
 ) -> Result<(Value, super::EraseKnowledgePreview), PersonRequestError> {
     if let Some(id) = args.proposal.as_deref() {
-        if args.entry.is_some() {
+        if args.entry.is_some() || args.version.is_some() {
             return Err(crate::KnowledgeInputError::InvalidTarget.into());
         }
         let (child, entry) = read_proposal(write.transaction(), space, id)
@@ -376,12 +486,20 @@ async fn resolve_target(
         ask.approver,
     )
     .await?
-    .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
+    .filter(|entry| {
+        (entry.deleted_at.is_none() || args.version.is_some()) && entry.latest_version.is_some()
+    })
     .ok_or(KnowledgeError::NotFound)?;
     confirm_name(&entry, Some(&args.name))?;
+    let preview = erase_preview(write.transaction(), &entry, args.version).await?;
     Ok((
-        json!({"entry":entry.id,"name":args.name}),
-        erase_preview(write.transaction(), &entry).await?,
+        json!({
+            "entry": entry.id,
+            "name": args.name,
+            "version": args.version,
+            "erases_entry": preview.erases_entry
+        }),
+        preview,
     ))
 }
 

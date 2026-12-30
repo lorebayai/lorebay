@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, Query, SelectStatement, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -100,7 +100,11 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
     }
 
     /// Requests of any status whose held Not me would put a proposal back on this entry.
-    pub async fn held_void_parent_ids_for_entry(&self, entry: Uuid) -> Result<Vec<Uuid>, DbErr> {
+    pub async fn held_void_parent_ids_for_entry(
+        &self,
+        entry: Uuid,
+        version: Option<i64>,
+    ) -> Result<Vec<Uuid>, DbErr> {
         // Joins by primary key from the live holds, whatever the size of the history.
         let decision = Entity::belongs_to(relay::Entity)
             .from(Column::DecisionId)
@@ -117,6 +121,9 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             .filter(Column::State.eq("held"))
             .filter(Column::Kind.eq("not_me"))
             .filter(proposal::Column::KnowledgeId.eq(entry))
+            .apply_if(version, |query, number| {
+                query.filter(proposal::Column::BaseVersion.eq(number))
+            })
             .into_tuple()
             .all(self.connection)
             .await

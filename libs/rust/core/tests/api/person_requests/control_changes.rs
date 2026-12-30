@@ -1081,3 +1081,112 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn knowledge_erasure_approval_withdraws_when_scope_expands() {
+    with_sqlite(async |f, _| withdraws_expanded_erasure(f).await.unwrap()).await;
+    with_postgres(async |f| withdraws_expanded_erasure(f).await.unwrap()).await;
+}
+
+async fn withdraws_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
+    let (asked, target) = expanded_erasure(f).await?;
+    let owner = browser(&f.person);
+    let outcome = approve(&f.state, &owner, &asked.request.details.id).await?;
+    let ApproveRequestOutcome::Withdrawn(withdrawn) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        withdrawn.request.details.reason_code.as_deref(),
+        Some("knowledge.erasure_scope_expanded")
+    );
+    let current =
+        lorebay_core::read_knowledge_entry(&f.state, &owner, SPACE, target.clone()).await?;
+    assert_eq!(current.version, Some(2));
+    assert_eq!(current.content.as_deref(), Some("Second"));
+    let fresh = ask(
+        f,
+        &f.agent,
+        "erase_knowledge",
+        json!({"entry":current.id,"name":"Guide","version":2}),
+    )
+    .await?;
+    let words = serde_json::to_value(fresh.request.details.words)?;
+    assert!(
+        words.to_string().contains("only remaining version"),
+        "{words}"
+    );
+    assert_resolved(&approve(&f.state, &owner, &fresh.request.details.id).await?);
+    assert!(matches!(
+        lorebay_core::read_knowledge_entry(&f.state, &owner, SPACE, target).await,
+        Err(lorebay_core::KnowledgeError::NotFound)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_erasure_approval_read_withdraws_expanded_scope() {
+    with_sqlite(async |f, _| reads_expanded_erasure(f).await.unwrap()).await;
+    with_postgres(async |f| reads_expanded_erasure(f).await.unwrap()).await;
+}
+
+async fn reads_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
+    let (asked, _) = expanded_erasure(f).await?;
+    let read = request(f, &asked.request.details.id).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        read.details.reason_code.as_deref(),
+        Some("knowledge.erasure_scope_expanded")
+    );
+    Ok(())
+}
+
+async fn expanded_erasure(
+    f: &Fixture,
+) -> anyhow::Result<(AskedRequest, lorebay_core::KnowledgeTarget)> {
+    f.space().await;
+    let entry = create_entry(&f.state, &f.person, "Guide", "Summary", "First").await?;
+    let target = lorebay_core::KnowledgeTarget::from_reference(entry.id.clone())?;
+    f.state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                lorebay_core::VersionedKnowledgeTarget::new(target.clone(), 1)?,
+                lorebay_core::KnowledgeChanges::new(
+                    None,
+                    lorebay_core::DisplayNameChange::Keep,
+                    None,
+                    Some("Second".into()),
+                    None,
+                )?,
+            )
+            .await
+        })
+        .await?;
+    let asked = ask(
+        f,
+        &f.agent,
+        "erase_knowledge",
+        json!({"entry":entry.id,"name":"Guide","version":2}),
+    )
+    .await?;
+    f.state
+        .run_write(async |w| {
+            lorebay_core::erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target: Some(target.clone()),
+                    proposal: None,
+                    version: Some(1),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await?;
+    Ok((asked, target))
+}

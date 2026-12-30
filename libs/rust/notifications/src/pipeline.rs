@@ -56,6 +56,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "files-link-reported-updates",
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
+    "goal-offer-declined-updates",
     "goal-ownership-offer-relay-copies",
     "goal-ready-to-confirm-updates",
     "held-answer-not-sent-updates",

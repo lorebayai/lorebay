@@ -23,6 +23,7 @@ use super::agent_waiting_list::audience_refusal;
 use super::change_reading::{drop_work_lines, read_change};
 use super::control_knowledge::{
     EraseReceipt, EraseTarget, approved_erase_receipt, erase_entry_prompt, erase_target,
+    erase_version,
 };
 use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
 use super::decision_channel::DecisionChannel;
@@ -30,7 +31,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{policy_readable_entries, readable_entries, readable_entries_by_policy};
-use super::knowledge_diff::{ProposalDifference, proposal_difference};
+use super::knowledge_diff::{ProposalDifference, find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{ReadRecord, allowed_records, readable_live_goals, readable_live_tasks};
@@ -297,6 +298,11 @@ pub struct RequestResolution {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub result_decline_detail: Option<String>,
+    /// The approval dropped its goal.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub drops_goal: Option<bool>,
     pub version: i64,
     pub bound: DecisionBound,
     #[schema(required = true)]
@@ -730,6 +736,10 @@ pub struct PersonRequestListItem {
     #[serde(skip)]
     #[builder(default = None)]
     pub(super) achievement_title: Option<String>,
+    /// Set on a goal decision, true for a change; `kind` names both `proposal`.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub(super) goal_change: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -1300,10 +1310,10 @@ struct EraseTargets {
 }
 
 impl EraseTargets {
-    fn title(&self, request_id: Uuid) -> String {
+    fn title(&self, request_id: Uuid, version: Option<i64>) -> String {
         self.live
             .get(&request_id)
-            .map(EraseReceipt::from_entry)
+            .map(|entry| EraseReceipt::from_entry(entry).with_version(version))
             .as_ref()
             .or_else(|| self.proposals.get(&request_id))
             .or_else(|| self.approved.get(&request_id))
@@ -1395,9 +1405,18 @@ pub(super) async fn erase_request_titles(
         &candidates,
     )
     .await?;
+    let versions: HashMap<Uuid, i64> = rows
+        .iter()
+        .filter_map(|row| Some((row.id, erase_version(row)?)))
+        .collect();
     Ok(candidates
         .into_iter()
-        .map(|(request, _, _)| (request, targets.title(request)))
+        .map(|(request, _, _)| {
+            (
+                request,
+                targets.title(request, versions.get(&request).copied()),
+            )
+        })
         .collect())
 }
 
@@ -2089,6 +2108,8 @@ impl RequestProjection<'_> {
             created_at: wire_time(row.created_at),
             opened_by: row.opened_by,
             achievement_title: self.achievement_title(row),
+            goal_change: matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
+                .then(|| row.kind == "goal_change"),
         })
     }
 
@@ -2657,6 +2678,7 @@ impl RequestProjection<'_> {
             outcome_bare: web.then_some(bare),
             outcome_names_take_back: web.then_some(names_take_back),
             result_decline_detail: detail,
+            drops_goal: drops_goal(row, decision),
             version: row.target_version,
             bound: self.resolution_bound(row),
             relay: resolution_relay,
@@ -3130,20 +3152,22 @@ impl RequestProjection<'_> {
         entry: &entry::Model,
         row: &space_person_request::Model,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
-        let base_version = self
-            .versions
-            .iter()
-            .filter(|v| {
-                v.knowledge_id == child.knowledge_id
-                    && Some(v.version) <= child.base_version
-                    && v.kind == "content"
-            })
-            .max_by_key(|v| v.version);
+        let base_version =
+            find_content_version(self.versions, child.knowledge_id, child.base_version);
         let (hash, proposed_title) = if child.erased_at.is_some() {
             (String::new(), String::new())
         } else {
+            let hash = if base_version.is_none()
+                && child.base_version.is_some()
+                && child.status != "pending"
+                && child.action == "change"
+            {
+                String::new()
+            } else {
+                super::knowledge_hash::proposal_hash(child, entry, base_version)?
+            };
             (
-                super::knowledge_hash::proposal_hash(child, entry, base_version)?,
+                hash,
                 super::knowledge_hash::resolved_proposal_title(child, entry, base_version),
             )
         };
@@ -3423,7 +3447,7 @@ impl RequestProjection<'_> {
         };
         words.server_worded = true;
         if erase_target(row).is_some() {
-            words.action = self.erase_targets.title(row.id);
+            words.action = self.erase_targets.title(row.id, erase_version(row));
             return Ok(());
         }
         let Some(details) = row.details.as_ref().filter(|_| self.reads_change(row)) else {
@@ -3755,6 +3779,16 @@ fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
             not_me: None,
         })
         .collect()
+}
+
+fn drops_goal(row: &space_person_request::Model, decision: &str) -> Option<bool> {
+    let drops = row.kind == "goal_change"
+        && matches!(decision, "approve_goal" | "approve_request")
+        && row
+            .values
+            .as_ref()
+            .is_some_and(|values| values["drop_reason"].is_string());
+    drops.then_some(true)
 }
 
 fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {
