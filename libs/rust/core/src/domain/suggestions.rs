@@ -4,7 +4,7 @@ use std::slice::from_ref;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, sea_query::LockType};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -540,10 +540,18 @@ async fn open_suggestion_for_write(
     let (row, role) =
         load_suggestion_for_caller(OperationAccess::Write(write), caller, target).await?;
     open_space(write, row.space_id, SpaceEntry::Target(role)).await?;
+    let tx = write.transaction();
+    // Lock the task before checking ownership so a concurrent task takeover cannot commit in between.
     let task = TaskRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
-        .by_id(&row.task_id.to_string())
+        .lock_by_id_with(&row.task_id.to_string(), LockType::NoKeyUpdate)
+        .await?
+        .ok_or(SuggestionError::NotFound)?;
+    let row = MemberSuggestionRepository::builder()
+        .connection(tx)
+        .build()
+        .find_by_id(row.tenant_id, row.id)
         .await?
         .ok_or(SuggestionError::NotFound)?;
     Ok((row, task))
