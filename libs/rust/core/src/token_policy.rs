@@ -8,7 +8,7 @@ use crate::decode_task_id;
 use crate::domain::stored::stored_id;
 use crate::repository::{
     AgentFileRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    PersonRequestRepository, SpaceRepository, TaskRepository,
+    MemberSuggestionRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerPolicy, Refusal, RefusalKind,
@@ -176,6 +176,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AddPin
         | WriteOperation::AddRound
         | WriteOperation::AddSpendReport
+        | WriteOperation::AddressSuggestion
         | WriteOperation::AnswerGoal
         | WriteOperation::AnswerRequest
         | WriteOperation::ApproveGoal
@@ -198,6 +199,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::CreateTask
         | WriteOperation::DeclineGoal
         | WriteOperation::DeclineRequest
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteComment
         | WriteOperation::DeleteKnowledgeEntry
@@ -247,7 +249,8 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::VerifyTask
         | WriteOperation::WithdrawPersonRequest
         | WriteOperation::WithdrawReport
-        | WriteOperation::WithdrawRequest => false,
+        | WriteOperation::WithdrawRequest
+        | WriteOperation::WithdrawSuggestion => false,
         WriteOperation::CreateSpace | WriteOperation::JoinSpace => true,
     };
     if token.can == TokenGrant::Read {
@@ -388,6 +391,7 @@ async fn object_spaces(
         TargetKind::KnowledgeEntry,
         TargetKind::KnowledgeProposal,
         TargetKind::Request,
+        TargetKind::Suggestion,
         TargetKind::Task,
     ] {
         let ids: Vec<_> = calls
@@ -467,6 +471,14 @@ async fn target_rows(
             .await?
             .into_iter()
             .map(|r| (r.id, r.tenant_id, r.space_id))
+            .collect(),
+        TargetKind::Suggestion => MemberSuggestionRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(ids)
+            .await?
+            .into_iter()
+            .map(|r| (r.id, r.tenant_id, Some(r.space_id)))
             .collect(),
         TargetKind::Task => TaskRepository::builder()
             .connection(tx)

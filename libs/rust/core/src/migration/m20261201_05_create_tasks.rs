@@ -1614,12 +1614,29 @@ async fn create_member_suggestions(manager: &SchemaManager<'_>) -> Result<(), Db
             [S::TenantId, S::SpaceId, S::TaskId, S::Number],
         ))
         .await?;
+    manager
+        .create_index(
+            index(
+                "space_member_suggestion_unanswered_task_idx",
+                S::Table,
+                [S::TenantId, S::SpaceId, S::TaskId, S::PickedUpAt, S::Number],
+            )
+            .and_where(
+                Expr::col(S::PickedUpAt)
+                    .is_not_null()
+                    .and(Expr::col(S::WithdrawnAt).is_null())
+                    .and(Expr::col(S::AddressedAt).is_null())
+                    .and(Expr::col(S::DeclinedAt).is_null()),
+            )
+            .to_owned(),
+        )
+        .await?;
     Ok(())
 }
 
 fn member_suggestion() -> TableCreateStatement {
     use SpaceMemberSuggestion as S;
-    TableBuilder::create()
+    let mut table = TableBuilder::create()
         .table(S::Table)
         .col(uuid(S::Id).primary_key())
         .col(uuid(S::TenantId))
@@ -1635,6 +1652,13 @@ fn member_suggestion() -> TableCreateStatement {
         .col(timestamp_with_time_zone(S::UpdatedAt))
         .col(timestamp_with_time_zone(S::SentAt))
         .col(timestamp_with_time_zone_null(S::PickedUpAt))
+        .col(timestamp_with_time_zone_null(S::WithdrawnAt))
+        .col(timestamp_with_time_zone_null(S::AddressedAt))
+        .col(timestamp_with_time_zone_null(S::DeclinedAt))
+        .col(text_null(S::AddressedByKind))
+        .col(uuid_null(S::AddressedById))
+        .col(big_integer_null(S::AddressedByNumber))
+        .col(text_null(S::DeclineReason))
         .check((
             "space_member_suggestion_words_check",
             length(S::Words).between(1, 2000),
@@ -1667,7 +1691,62 @@ fn member_suggestion() -> TableCreateStatement {
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
         ))
-        .to_owned()
+        .to_owned();
+    member_suggestion_answer_checks(&mut table);
+    table
+}
+
+fn member_suggestion_answer_checks(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestion as S;
+    table
+        .check((
+            "space_member_suggestion_answer_exclusive_check",
+            Expr::col(S::AddressedAt)
+                .is_null()
+                .or(Expr::col(S::DeclinedAt).is_null()),
+        ))
+        .check((
+            "space_member_suggestion_addressed_by_kind_check",
+            Expr::col(S::AddressedByKind)
+                .is_null()
+                .or(Expr::col(S::AddressedByKind).is_in(["checkpoint", "decision"])),
+        ))
+        .check((
+            "space_member_suggestion_addressed_by_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(S::AddressedAt).is_null())
+                        .add(Expr::col(S::AddressedByKind).is_null())
+                        .add(Expr::col(S::AddressedById).is_null())
+                        .add(Expr::col(S::AddressedByNumber).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(S::AddressedAt).is_not_null())
+                        .add(Expr::col(S::AddressedByKind).is_not_null())
+                        .add(
+                            Expr::col(S::AddressedById)
+                                .is_not_null()
+                                .and(Expr::col(S::AddressedByNumber).is_null())
+                                .or(Expr::col(S::AddressedById)
+                                    .is_null()
+                                    .and(Expr::col(S::AddressedByNumber).is_not_null())),
+                        ),
+                ),
+        ))
+        .check((
+            "space_member_suggestion_decline_reason_check",
+            Expr::col(S::DeclineReason)
+                .is_null()
+                .or(length(S::DeclineReason).between(1, TEXT_CEILING)),
+        ))
+        .check((
+            "space_member_suggestion_declined_pair_check",
+            Expr::col(S::DeclinedAt)
+                .is_null()
+                .eq(Expr::col(S::DeclineReason).is_null()),
+        ));
 }
 
 fn member_suggestion_anchor() -> TableCreateStatement {

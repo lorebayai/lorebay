@@ -4332,47 +4332,77 @@ pub(super) async fn refresh_current_version(
     tx: &DatabaseTransaction,
     file: Uuid,
 ) -> Result<(), DbErr> {
-    let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    let current = match versions.latest_live_version(file).await? {
-        Some((id, _)) => versions.by_id(id, false).await?,
-        None => None,
-    };
     let files = AgentFileRepository::builder().connection(tx).build();
     let parent = files
         .by_id(file)
         .await?
         .ok_or_else(|| DbErr::Type("Missing file".into()))?;
-    let current = match current {
-        Some(row) => Some(restore_current_version_state(tx, &versions, &parent, row).await?),
-        None => None,
-    };
-    let mut active = parent.into_active_model();
-    active.agent_id = Set(current
-        .as_ref()
-        .and_then(|row| row.agent_id.or(row.restored_agent_id)));
-    active.summary = Set(current.as_ref().and_then(|row| row.summary.clone()));
-    active.role = Set(current.as_ref().and_then(|row| row.role.clone()));
-    active.completed_at = Set(current.and_then(|row| row.completed_at));
-    files.update(active).await?;
+    refresh_current_versions(tx, &[parent]).await
+}
+
+pub(super) async fn refresh_current_versions(
+    tx: &DatabaseTransaction,
+    parents: &[file::Model],
+) -> Result<(), DbErr> {
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    let mut current = versions.latest_live_for_files(parents).await?;
+    let task_ids: Vec<_> = current
+        .values()
+        .filter(|row| row.state.as_deref() == Some(FileVersionState::Superseded.as_str()))
+        .filter_map(|row| row.task_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let tasks: BTreeMap<_, _> = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&task_ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, task))
+        .collect();
+    let files = AgentFileRepository::builder().connection(tx).build();
+    // Kept versions have different state and parent fields, so their updates remain individual.
+    for parent in parents {
+        let row = match current.remove(&parent.id) {
+            Some(row) => Some(restore_current_version_state(&versions, parent, row, &tasks).await?),
+            None => None,
+        };
+        let agent_id = row
+            .as_ref()
+            .and_then(|row| row.agent_id.or(row.restored_agent_id));
+        let summary = row.as_ref().and_then(|row| row.summary.clone());
+        let role = row.as_ref().and_then(|row| row.role.clone());
+        let completed_at = row.and_then(|row| row.completed_at);
+        if parent.agent_id == agent_id
+            && parent.summary == summary
+            && parent.role == role
+            && parent.completed_at == completed_at
+        {
+            continue;
+        }
+        let mut active = parent.clone().into_active_model();
+        active.agent_id = Set(agent_id);
+        active.summary = Set(summary);
+        active.role = Set(role);
+        active.completed_at = Set(completed_at);
+        files.update(active).await?;
+    }
     Ok(())
 }
 
 async fn restore_current_version_state(
-    tx: &DatabaseTransaction,
     versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
     parent: &file::Model,
     row: version::Model,
+    tasks: &BTreeMap<Uuid, space_task::Model>,
 ) -> Result<version::Model, DbErr> {
     if row.state.as_deref() != Some(FileVersionState::Superseded.as_str()) {
         return Ok(row);
     }
     let state = match parent.task_id {
         Some(task_id) => {
-            let task = TaskRepository::builder()
-                .connection(tx)
-                .build()
-                .by_id(&task_id.to_string())
-                .await?;
+            let task = tasks.get(&task_id);
             if task.is_some_and(|task| task.state == super::TaskState::Done.as_str()) {
                 FileVersionState::Final
             } else {

@@ -120,6 +120,18 @@ pub enum AgentFileError {
         field: &'static str,
         error: AgentFileTextError,
     },
+    #[error("{}", self.message().english())]
+    TrimConfirm(Box<super::TrimPlan>),
+    #[error("{}", self.message().english())]
+    TrimPlanExpired,
+    #[error("{}", self.message().english())]
+    TrimReasonRequired,
+    #[error("{}", self.message().english())]
+    TrimRoleRequired { space: String },
+    #[error("{}", self.message().english())]
+    TrimRunning { space: String },
+    #[error("{}", self.message().english())]
+    TrimUnsupported,
     #[error("{}", tombstone.english())]
     VersionDeleted {
         tombstone: Message,
@@ -418,7 +430,14 @@ impl AgentFileError {
             Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
                 "validation.failed"
             }
-            Self::DeleteConfirm(_) | Self::InvalidReason(_) => "validation.failed",
+            Self::DeleteConfirm(_)
+            | Self::InvalidReason(_)
+            | Self::TrimConfirm(_)
+            | Self::TrimReasonRequired => "validation.failed",
+            Self::TrimPlanExpired => "file.trim_plan_expired",
+            Self::TrimRoleRequired { .. } => "access.role_not_allowed",
+            Self::TrimRunning { .. } => "file.trim_running",
+            Self::TrimUnsupported => "server.feature_unsupported",
             Self::FileTooLarge { .. } => "file.too_large",
             Self::GoalRefused { .. } => "validation.failed",
             Self::InProgress => IDEMPOTENCY_IN_PROGRESS.code,
@@ -458,6 +477,12 @@ impl AgentFileError {
             }
             Self::Storage(_) => Message::default(),
             Self::DeleteConfirm(_) => message!(messages, "file-delete-confirm"),
+            Self::TrimConfirm(_) => message!(messages, "file-trim-confirm"),
+            Self::TrimPlanExpired => message!(messages, "file-trim-plan-expired"),
+            Self::TrimReasonRequired => message!(messages, "file-trim-reason"),
+            Self::TrimRoleRequired { space } => trim_role_message(space),
+            Self::TrimRunning { space } => trim_running_message(space),
+            Self::TrimUnsupported => message!(messages, "file-trim-unsupported"),
             Self::InvalidReason(Some(length)) => crate::TaskTextError::TooLong(*length).message(),
             Self::InvalidReason(None) => message!(messages, "file-delete-reason"),
             Self::FileTooLarge { name, size, limit } => message!(
@@ -1060,6 +1085,22 @@ pub(super) fn deleted_file_names(
             },
         ),
     ])
+}
+
+fn trim_role_message(space: &str) -> Message {
+    message!(
+        messages,
+        "file-trim-role",
+        space = MessageValue::Text(space.to_owned())
+    )
+}
+
+fn trim_running_message(space: &str) -> Message {
+    message!(
+        messages,
+        "file-trim-running",
+        space = MessageValue::Text(space.to_owned())
+    )
 }
 
 #[cfg(test)]

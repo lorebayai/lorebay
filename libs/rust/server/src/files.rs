@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lorebay_config::{DURATION_RANGE, DurationText, Group, SizeText};
-use lorebay_core::{FilesConfig, PreviewWorkConfig, ScannedPdfConfig};
+use lorebay_core::{FilesConfig, PreviewWorkConfig, ScannedPdfConfig, TrimConfig};
 use lorebay_storage::check_keep_after_restore;
 use lorebay_types::Parts;
 use lorebay_web_api::UploadSlots;
@@ -33,6 +33,8 @@ pub struct Files {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct FilesAdvanced {
+    /// Bounds and lifetimes of file version counts and trim runs.
+    pub trim: TrimConfig,
     /// The largest file sent inside one call, `64KiB` to `8MiB`, at most `part_size` and
     /// `largest_file`; the smallest of `1MiB` and both by default.
     pub inline_upload: Option<SizeText>,
@@ -118,6 +120,7 @@ impl Files {
     fn core(&self) -> FilesConfig {
         let advanced = &self.advanced;
         FilesConfig::builder()
+            .trim(advanced.trim.clone())
             .largest_file(self.largest_file.clone())
             .largest_preview(self.largest_preview.clone())
             .export_ready_for(self.export_ready_for.clone())
