@@ -1034,11 +1034,9 @@ export function RequestDetail({
     <RequestPane
       topBar={closed ? undefined : topBar}
       pinnedHeader={
-        hasPinnedQuestion && headScrolledOut ? (
-          <span dir="auto">
-            {isolateValues(request.question, "", wrapValues)}
-          </span>
-        ) : undefined
+        hasPinnedQuestion && headScrolledOut
+          ? isolateValues(request.question, "", wrapValues)
+          : undefined
       }
       scrollBodyRef={paneBodyRef}
       unified={isCard && !phone}

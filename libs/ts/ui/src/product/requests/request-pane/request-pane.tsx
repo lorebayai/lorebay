@@ -76,16 +76,20 @@ export function RequestPane({
         children: (
           <>
             {topBar && <div className={styles.topBar}>{topBar}</div>}
-            {pinnedHeader && (
-              <div
-                className={styles.pinnedHeader}
-                aria-hidden="true"
-                data-pinned-question=""
-              >
-                {pinnedHeader}
-              </div>
-            )}
             <div ref={scrollBodyRef} className={styles.paneBody}>
+              {pinnedHeader && (
+                <div
+                  className={styles.pinnedHeader}
+                  aria-hidden="true"
+                  data-pinned-question=""
+                >
+                  <div className={styles.pinnedHeaderBar}>
+                    <div className={styles.pinnedHeaderText} dir="auto">
+                      {pinnedHeader}
+                    </div>
+                  </div>
+                </div>
+              )}
               {head}
               {words}
               {evidence}
