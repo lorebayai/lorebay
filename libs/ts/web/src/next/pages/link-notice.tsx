@@ -930,33 +930,42 @@ export default async function LinkNoticePage() {
     );
   }
   if (page.value.kind === "rule_step_up") {
-    return (
+    const isFramedRule = frame === "shell" && page.value.model.kind === "rule";
+    const stepUp = (
+      <Messages
+        areas={[
+          "ui.diffView",
+          "ui.goals",
+          "web.requests",
+          "web.requestReview",
+          "web.knowledge",
+          "web.requestStepUp",
+          "web.stepUp",
+          "web.goalStepUp",
+        ]}
+      >
+        {isFramedRule && (
+          <DrawnNamespace id={page.value.model.namespaceId} address={address} />
+        )}
+        <RequestStepUpClient
+          initial={page.value.model}
+          webBase={page.value.webBase}
+          viewerId={page.value.viewerId}
+          normalHref={page.value.normalHref}
+        />
+      </Messages>
+    );
+    return !isFramedRule ? (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
         reader={page.value.viewerId}
         returnPath={address}
         reloadOnRestore
       >
-        <Messages
-          areas={[
-            "ui.diffView",
-            "ui.goals",
-            "web.requests",
-            "web.requestReview",
-            "web.knowledge",
-            "web.requestStepUp",
-            "web.stepUp",
-            "web.goalStepUp",
-          ]}
-        >
-          <RequestStepUpClient
-            initial={page.value.model}
-            webBase={page.value.webBase}
-            viewerId={page.value.viewerId}
-            normalHref={page.value.normalHref}
-          />
-        </Messages>
+        {stepUp}
       </StandaloneNoticeClient>
+    ) : (
+      stepUp
     );
   }
   if (page.value.kind === "switch_namespace") {
@@ -964,21 +973,22 @@ export default async function LinkNoticePage() {
   }
   if (page.value.kind === "join") {
     const { viewerId, join } = page.value;
+    const isFramedJoin = frame === "shell" && match.id !== "request_link";
     const offer = (
       <Messages areas={["spaces", "ui.files"]}>
-        {frame === "shell" && (
+        {isFramedJoin && (
           <DrawnNamespace id={join.namespace} address={address} />
         )}
         <JoinSpaceClient
           namespace={join.namespace}
           space={join.space}
           linked
-          frame={frame}
-          reload={frame === "shell"}
+          frame={isFramedJoin ? "shell" : "standalone"}
+          reload={isFramedJoin}
         />
       </Messages>
     );
-    return frame === "standalone" ? (
+    return !isFramedJoin ? (
       <StandaloneNoticeClient
         webBase={host.bases.web}
         reader={viewerId}

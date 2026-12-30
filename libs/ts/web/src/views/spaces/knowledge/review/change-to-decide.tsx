@@ -23,7 +23,7 @@ export interface ChangeFacts {
   effects?: readonly string[];
   removes?: boolean;
   /** The name and address the change replaces. */
-  was?: { title?: string; address?: string };
+  was?: { title?: string; address?: string; addressHref?: ReactNode };
 }
 
 export function actText(t: Translate, act: ChangeAct) {
@@ -164,7 +164,7 @@ function Facts({
             {
               id: "oldAddress",
               label: t("web.knowledge.oldAddressLabel"),
-              value: <LtrValue>{was.address}</LtrValue>,
+              value: was.addressHref ?? <LtrValue>{was.address}</LtrValue>,
             },
           ]
         : []),
@@ -296,6 +296,8 @@ export function ChangeToDecide({
     hideSummary?: boolean;
     /** Folds the reason and details into a bottom sheet on phones. */
     phone?: boolean;
+    /** Hides the reason, rows and Details while keeping the Rule text mounted. */
+    hideMeta?: boolean;
     disclosureLabel?: string;
     phoneLabel?: string;
   };
@@ -357,16 +359,16 @@ export function ChangeToDecide({
           ) : (
             <SheetBand>{bodyContent}</SheetBand>
           )}
-          {!phoneSheet && (
+          {!phoneSheet && !sheet.hideMeta && (
             <>
               {sheet.why}
               {quote}
             </>
           )}
-          {sheet.rows && sheet.rows.length > 0 && (
+          {!sheet.hideMeta && sheet.rows && sheet.rows.length > 0 && (
             <FactList variant="sheet" facts={sheet.rows} />
           )}
-          {sheet.underRows}
+          {!sheet.hideMeta && sheet.underRows}
         </>
       ) : (
         <>
@@ -378,29 +380,31 @@ export function ChangeToDecide({
           {end}
         </>
       )}
-      <SheetDetails
-        phone={phoneSheet}
-        label={triggerLabel}
-        phoneLabel={phoneTriggerLabel}
-        backLabel={t("web.knowledge.back")}
-        defaultOpen={detailsOpen}
-      >
-        {phoneSheet ? (
-          <>
-            {sheet?.why}
-            {quote}
-            {details}
-            {sheet?.details}
-          </>
-        ) : (
-          detailsBody && (
+      {!sheet?.hideMeta && (
+        <SheetDetails
+          phone={phoneSheet}
+          label={triggerLabel}
+          phoneLabel={phoneTriggerLabel}
+          backLabel={t("web.knowledge.back")}
+          defaultOpen={detailsOpen}
+        >
+          {phoneSheet ? (
             <>
+              {sheet?.why}
+              {quote}
               {details}
               {sheet?.details}
             </>
-          )
-        )}
-      </SheetDetails>
+          ) : (
+            detailsBody && (
+              <>
+                {details}
+                {sheet?.details}
+              </>
+            )
+          )}
+        </SheetDetails>
+      )}
     </div>
   );
 }

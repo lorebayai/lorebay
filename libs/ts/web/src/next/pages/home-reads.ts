@@ -10,6 +10,7 @@ import type { HomeAnswers } from "./home-data";
 
 export type HomeReads = {
   queue: Request[];
+  waitingTotal?: number;
   agents: HomeAgent[];
   contributors: Record<string, HomeContributor>;
   changes: HomeChange[];
@@ -36,9 +37,9 @@ export function neededSources(
     const source = homeWidgets[code]?.source;
     if (source) needed.add(source);
   }
-  // Waiting requests, feed entries and results show agents' faces.
-  if (needed.has("waiting") || needed.has("feed") || needed.has("results"))
-    needed.add("agents");
+  // Done lately stands in when nothing waits; agents surface failed work above the cards.
+  needed.add("done");
+  needed.add("agents");
   // An agent links to the request it waits on.
   if (codes.some((code) => homeWidgets[code]?.view === "agents"))
     needed.add("waiting");
@@ -54,6 +55,7 @@ export function joinHome(
   const queue = waiting?.queue ?? [];
   return {
     queue,
+    waitingTotal: waiting?.total,
     agents: (agents?.agents ?? []).map((agent) => ({
       ...agent,
       requestId:

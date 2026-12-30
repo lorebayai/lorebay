@@ -201,7 +201,7 @@ const sharedRoutes = {
     surface: "short_links",
     built: true,
     audience: "any",
-    frame: "standalone",
+    frame: "shell",
     hints: [],
   },
   goal_link: {

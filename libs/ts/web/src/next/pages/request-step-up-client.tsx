@@ -111,6 +111,28 @@ export function RequestStepUpClient({
     ],
   );
 
+  const revalidate = useEffectEvent(() => {
+    const current = modelRef.current;
+    const shown =
+      current.kind === "rule" ? current.changes.map((c) => c.id) : [];
+    void rereadRuleStepUpAction({ token: current.token, shown })
+      .then((reread) => {
+        if (!reread.ok) return;
+        if (!reread.value) {
+          setNotFound(true);
+          return;
+        }
+        if (reread.value.kind === "redirect") {
+          window.location.assign(reread.value.href);
+          return;
+        }
+        applyReread(reread.value);
+      })
+      .catch(() => {
+        // Leave the page as it is; the server checks the hash when the person approves.
+      });
+  });
+
   useEffect(() => {
     // Isolated browsers can open the page with navigator.onLine already false.
     const disconnected = () => {
@@ -119,11 +141,18 @@ export function RequestStepUpClient({
     const connected = () => {
       setOffline(false);
     };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
     window.addEventListener("offline", disconnected);
     window.addEventListener("online", connected);
+    window.addEventListener("pageshow", restored);
+    window.addEventListener("lorebay:request-link-refresh", revalidate);
     return () => {
       window.removeEventListener("offline", disconnected);
       window.removeEventListener("online", connected);
+      window.removeEventListener("pageshow", restored);
+      window.removeEventListener("lorebay:request-link-refresh", revalidate);
     };
   }, []);
 
@@ -139,7 +168,7 @@ export function RequestStepUpClient({
 
   function applyReread(
     next: RequestStepUpModel,
-    pressedId: string,
+    pressedId?: string,
     pressed?: {
       detail?: string;
       messageKey?: RuleStepUpRefusal["messageKey"];

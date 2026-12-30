@@ -79,7 +79,16 @@
     "seeTheirs": "See theirs",
     "back": "Back",
     "noWidgets": "No widgets. Add one from the gallery.",
-    "widgets": "Widgets"
+    "widgets": "Widgets",
+    "readyMadeSets": "Ready-made sets",
+    "applySet": "Apply set",
+    "useSet": "Use",
+    "inUse": "In use",
+    "versions": "Versions",
+    "spacesCount": "{count, plural, one {# space} other {# spaces}}",
+    "setChanges": "{count, plural, one {# card changes.} other {# cards change.}}",
+    "moreCards": "{count, plural, one {# more card} other {# more cards}}",
+    "resetConfirm": "Reset cards to this set?"
   },
   "widgetGallery": {
     "suggested": "Suggested widget",

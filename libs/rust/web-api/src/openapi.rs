@@ -133,6 +133,7 @@ use crate::{
     knowledge::history,
     knowledge::erase,
     knowledge::erase_proposal,
+    knowledge::erase_version,
     knowledge::restore,
     knowledge::review_date,
     knowledge::rule,

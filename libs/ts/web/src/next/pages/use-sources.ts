@@ -31,6 +31,7 @@ export function useSources<Answers>(
 ): {
   answers: Partial<Answers>;
   unanswered: Partial<Record<keyof Answers & string, Unanswered>>;
+  revisions: Partial<Record<keyof Answers & string, number>>;
   refresh: () => void;
 } {
   const router = useRouter();
@@ -129,5 +130,11 @@ export function useSources<Answers>(
   const answers = Object.fromEntries(
     current.map(([source, { value }]) => [source, value]),
   ) as Partial<Answers>;
-  return { answers, unanswered, refresh };
+  const revisions = Object.fromEntries(
+    current.map(([source, { revision: answeredRevision }]) => [
+      source,
+      answeredRevision,
+    ]),
+  ) as Partial<Record<keyof Answers & string, number>>;
+  return { answers, unanswered, revisions, refresh };
 }

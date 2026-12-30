@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { refusalText } from "../../../../shell/action-result";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
-import { Provenance } from "./evidence";
+import { Provenance, RuleActionsMenu } from "./evidence";
 import { AccountPasswordField } from "../../../account/accounts/sign-up/account-parts";
 import { BackLink, Frame } from "./step-up-view";
 import type {
@@ -124,8 +124,23 @@ export function StepUpShell({
       title={title}
       headingId={headingId}
       subtitle={subtitle}
+      inFrame={kind === "rule"}
+      className={kind === "rule" ? ruleCss.rulePage : undefined}
       back={
-        <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
+        <BackLink
+          href={model.inboxHref}
+          onNavigate={navigation.onNavigate}
+          iconOnly={kind === "rule"}
+        />
+      }
+      topActions={
+        kind === "rule" ? (
+          <RuleActionsMenu
+            targetHref={model.target.href}
+            inboxHref={model.inboxHref}
+            navigation={navigation}
+          />
+        ) : undefined
       }
       who={
         <Provenance
@@ -136,6 +151,7 @@ export function StepUpShell({
             target: model.target,
           }}
           compactRule={kind === "rule"}
+          inboxHref={kind === "rule" ? model.inboxHref : undefined}
           showTargetKey={kind === "goal"}
           navigation={navigation}
         />
@@ -284,15 +300,17 @@ export function StepUpRefusal({
 
 export function StepUpPassword({
   value,
+  label,
   onChange,
 }: {
   value: string;
+  label?: string;
   onChange: (value: string) => void;
 }) {
   const t = useTranslations();
   return (
     <AccountPasswordField
-      label={t("web.stepUp.passwordLabel")}
+      label={label ?? t("web.stepUp.passwordLabel")}
       required
       autoComplete="current-password"
       value={value}

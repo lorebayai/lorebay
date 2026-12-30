@@ -153,7 +153,7 @@ export function KnowledgeReading({
     ? entry.putBack.change === "taken_back"
       ? t("web.library.reading.versionInForceAgain", {
           person: `\u2068${entry.putBack.name}\u2069`,
-          version: entry.putBack.version - 1,
+          version: entry.putBack.fromVersion,
           takenBack: entry.putBack.version,
         })
       : t("web.library.reading.restoredBy", {

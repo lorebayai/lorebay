@@ -352,7 +352,7 @@ async fn resolve_knowledge(
 ) -> Result<Value, ToolError> {
     let full = parts.join("/");
     let entry = resolve_knowledge_entry(state, caller, space_ref.slug, parts, &full).await?;
-    let kept = revision.is_none_or(|requested| knowledge_version_kept(&entry, requested));
+    let kept = knowledge_version_kept(state, caller, &entry, revision).await?;
     knowledge_link_value(
         &state.settings().web_base,
         space_ref.namespace,
