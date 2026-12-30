@@ -489,9 +489,4 @@
   min-block-size: var(--space-target-touch);
   margin-inline-start: calc(-1 * var(--space-sm));
   color: var(--color-on-surface);
-  transition: opacity var(--duration-settings-row-press);
-}
-
-.pane[data-phone] .back:active {
-  opacity: 0.6;
 }
