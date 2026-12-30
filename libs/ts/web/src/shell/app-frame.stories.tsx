@@ -25,7 +25,7 @@ import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, useSyncExternalStore } from "react";
 import { expect, waitFor, within } from "storybook/test";
-import { BookOpen, ListChecks, Target } from "lucide-react";
+import { Blocks, BookOpen, ListChecks, Target } from "lucide-react";
 import { routePath, type RouteId } from "../routes";
 import {
   arrangeFrame,
@@ -528,7 +528,6 @@ export const SearchRanked: Story = {
                 ...item,
                 description: undefined,
                 icon: Target,
-                trailing: "Customer research",
               })),
             },
           ]
@@ -537,7 +536,7 @@ export const SearchRanked: Story = {
     return (
       <AppFrame
         {...sharedFrame}
-        {...scopedStorySearch(sharedFrame)}
+        searchGroups={[]}
         initialPanel="search"
         initialSearch="launch"
         searchFound={found}
@@ -554,6 +553,45 @@ export const SearchRanked: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await expect(await page.findByText("Best match")).toBeVisible();
     await expect(await page.findByText("Also found")).toBeVisible();
+  },
+};
+export const SearchHostPageMatch: Story = {
+  name: "Search, host page match",
+  render: () => {
+    const found = [
+      {
+        id: "pages",
+        label: "Pages",
+        items: [
+          {
+            id: "host:reports:ops",
+            title: "Reports",
+            icon: Blocks,
+            trailing: "Ops & support",
+          },
+          {
+            id: "host:reports:current",
+            title: "Reports",
+            icon: Blocks,
+          },
+        ],
+      },
+    ];
+    return (
+      <AppFrame
+        {...sharedFrame}
+        searchGroups={[]}
+        initialPanel="search"
+        initialSearch="reports"
+        searchFound={found}
+        singleKeyShortcuts={false}
+        onSearchSelect={() => {}}
+        onNavigate={() => {}}
+        onSignOut={() => {}}
+      >
+        <PageHeader title="Customer research" />
+      </AppFrame>
+    );
   },
 };
 export const PhoneMoreSheet: Story = {

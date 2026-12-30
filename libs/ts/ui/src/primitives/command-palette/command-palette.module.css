@@ -499,12 +499,16 @@
   content: "";
   position: absolute;
   inset-block-end: 0;
-  inset-inline-start: calc(
-    var(--space-xs) + var(--space-control-md) + var(--space-sm)
-  );
+  inset-inline-start: var(--space-xs);
   inset-inline-end: var(--space-xs);
   block-size: var(--space-border);
   background: var(--color-outline-subtle);
+}
+
+.content[data-layout="phone"] .item:has(.iconTile)::after {
+  inset-inline-start: calc(
+    var(--space-xs) + var(--space-control-md) + var(--space-sm)
+  );
 }
 
 .content[data-layout="phone"] .list > div:last-child .item:last-child::after {
