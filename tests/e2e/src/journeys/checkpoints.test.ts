@@ -200,6 +200,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   if (live) {
     await test.step("two people follow the run live and see its next checkpoint", async () => {
       await taskPage.openLive(org.slug, space.slug, key);
+      await taskPage.chooseLiveView("Outline");
       await taskPage.expectLiveCheckpoint("Moved the reference");
       const viewer = await signIn(org, colleague);
       const watching = new TaskPage(
@@ -207,6 +208,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
         org.web ?? discovery.bases.web,
       );
       await watching.openLive(org.slug, space.slug, key);
+      await watching.chooseLiveView("Outline");
       if (test.needs("surface.presence")) {
         await watching.expectLooking(person.username);
         await taskPage.expectLooking(colleague.username);

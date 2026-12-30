@@ -1,89 +1,253 @@
-.tasks {
-  container: tasks-sheet / inline-size;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-inline-size: 0;
-  min-block-size: 0;
-}
-
-.boardLayout {
-  position: relative;
+.boardWrap {
   display: grid;
-  flex: 1;
-  align-items: start;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-lg);
+  gap: var(--space-md);
   min-inline-size: 0;
 }
 
-.boardLayout:not([data-phone]) {
-  flex-basis: 0;
-  align-items: stretch;
-  grid-template-rows: minmax(0, 1fr);
-  block-size: max(16rem, calc(100dvh - var(--tasks-board-top, 16rem) - 32px));
-  flex: none;
-}
-
-.boardLayout[data-open]:not([data-phone]) {
-  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
-  block-size: max(12.5rem, calc(100dvh - var(--tasks-board-top, 16rem) - 32px));
-}
-
-.boardLayout[data-open][data-phone] {
-  gap: 0;
-}
-
-.kanban {
-  --kanban-stage-height: 100%;
-
-  display: none;
+.columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-sm);
   min-inline-size: 0;
-  min-block-size: 0;
 }
 
-.shelves,
-.boardPane {
+.column {
+  display: grid;
+  gap: var(--space-xs);
   min-inline-size: 0;
-  min-block-size: 0;
+  min-block-size: 240px;
+  padding: var(--space-xs);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  align-content: start;
 }
 
-.boardLayout:not([data-phone]) :is(.shelves, .boardPane) {
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+.columnHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-2xs) var(--space-2xs) var(--space-3xs);
+  font: var(--type-label-sm);
+  font-weight: 600;
+  color: var(--color-on-surface);
 }
 
-@container tasks-sheet (inline-size < 22rem) {
-  .boardLayout[data-open]:not([data-phone]) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 8rem) auto;
-    block-size: auto;
-  }
-}
-
-@container tasks-sheet (inline-size >= 52.5rem) {
-  .boardLayout[data-open]:not([data-phone]) {
-    grid-template-columns: minmax(0, 1fr) min(
-        448px,
-        calc(100% - 484px - var(--space-lg))
-      );
-  }
-
-  .boardLayout:not([data-phone]) .kanban {
-    display: block;
-  }
-
-  .boardLayout:not([data-phone]) .shelves {
-    display: none;
-  }
-}
-
-.boardSort {
-  flex: none;
+.columnTitle {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.boardSort[data-phone] {
+.columnCards,
+.phoneCards {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.card {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  padding: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.card:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.cardTitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+  font: var(--type-body-sm);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.cardGoal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
+}
+
+.cardFoot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cardStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
+}
+
+.cardStatus[data-tone="danger"] {
+  color: var(--color-danger);
+}
+
+.statusDot {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface-subtle);
+}
+
+.statusDot[data-tone="attention"] {
+  background: var(--color-accent);
+}
+
+.statusWord {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardAge {
+  margin-inline-start: auto;
+  flex: none;
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
+  white-space: nowrap;
+}
+
+.phoneBoard {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.phoneTabs {
+  inline-size: 100%;
   min-block-size: var(--space-target-touch);
+}
+
+.phoneTabItem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2xs);
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-sm);
+  font: var(--type-label-sm);
+  white-space: nowrap;
+}
+
+.phoneTabCount {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.failedDot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-danger);
+}
+
+.desktopDone {
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  overflow: hidden;
+}
+
+.closedSection {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.closedRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-md);
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.phoneBoard .closedRow {
+  padding-inline: 0;
+}
+
+.closedCount {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.closedChevron {
+  flex: none;
+  margin-inline-start: auto;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  color: var(--color-on-surface-subtle);
+  transition: transform var(--duration-popover) var(--easing-out);
+}
+
+.closedChevron[data-open] {
+  transform: rotate(180deg);
+}
+
+.doneGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-xs);
+  padding: 0 var(--space-md) var(--space-md);
+}
+
+.phoneBoard .doneGrid {
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .closedChevron {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) :is(.card, .closedChevron) {
+  transition: none;
 }

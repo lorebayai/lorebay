@@ -23,7 +23,7 @@ export type EmptyStateProps = Omit<PartProps<"div">, "title"> & {
   reason?: EmptyStateReason;
   /** The first-use preview, including its own accessible label. */
   sample?: ReactNode;
-  sealPose?: "empty" | "error" | "approved";
+  sealPose?: "empty" | "error" | "approved" | "not-found";
   icon?: LucideIcon;
 };
 

@@ -22,16 +22,19 @@ function InteractiveDisplayMenu({
   defaultOpen = false,
   initialChanged = false,
   withAllParts = false,
+  withAlsoShow = false,
 }: {
   presentation?: "popover" | "sheet";
   defaultOpen?: boolean;
   initialChanged?: boolean;
   withAllParts?: boolean;
+  withAlsoShow?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [view, setView] = useState("list");
   const [group, setGroup] = useState("status");
   const [sort, setSort] = useState(initialChanged ? "role" : "name");
+  const [alsoShow, setAlsoShow] = useState("nothing");
   const [facts, setFacts] = useState<DisplayFact[]>([
     { id: "work", label: "Work", shown: initialChanged },
     { id: "former", label: "Former members", shown: false },
@@ -92,6 +95,19 @@ function InteractiveDisplayMenu({
           value: sort,
           onChange: setSort,
         }}
+        alsoShow={
+          withAlsoShow
+            ? {
+                options: [
+                  { id: "nothing", label: "Nothing" },
+                  { id: "goal", label: "Goal" },
+                  { id: "agent", label: "Agent’s name" },
+                ],
+                value: alsoShow,
+                onChange: setAlsoShow,
+              }
+            : undefined
+        }
         facts={facts}
         onFactChange={(id, shown) => {
           setFacts((current) =>
@@ -144,4 +160,13 @@ export const PhoneSheet: Story = {
   tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <InteractiveDisplayMenu presentation="sheet" defaultOpen />,
+};
+
+export const PhoneAlsoShow: Story = {
+  name: "Phone with Also show",
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <InteractiveDisplayMenu presentation="sheet" withAlsoShow defaultOpen />
+  ),
 };

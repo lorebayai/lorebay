@@ -1,11 +1,9 @@
 # Tasks list
 
-A space's tasks, grouped by whose move it is.
+A space's tasks in one calm sheet, showing what waits or went wrong first.
 
 Its states, in [the wireframes](wireframes.md):
 
 - [Tasks list](wireframes.md#tasks-list-1)
-- [Sub-tasks](wireframes.md#sub-tasks)
-- [Tasks list, empty](wireframes.md#tasks-list-empty)
-- [To review and Returned](wireframes.md#to-review-and-returned)
-- [More than twenty reviews](wireframes.md#more-than-twenty-reviews)
+- [Finished, not opened](wireframes.md#finished-not-opened)
+- [Empty, no match, and load error](wireframes.md#empty-no-match-and-load-error)
