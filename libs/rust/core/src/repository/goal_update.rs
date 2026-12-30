@@ -1,6 +1,8 @@
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -71,6 +73,17 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
 }
 
 impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
+    pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .order_by_asc(Column::GoalId)
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn for_periods(
         &self,
         (tenant, goal): (Uuid, Uuid),

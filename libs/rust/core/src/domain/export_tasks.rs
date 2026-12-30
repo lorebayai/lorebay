@@ -87,7 +87,7 @@ pub(super) async fn read_tasks(
     project_tasks(handle, state, (tenant, space, db_now), rows, next).await
 }
 
-async fn load_agents(
+pub(super) async fn load_agents(
     tx: &DatabaseTransaction,
     space: Uuid,
 ) -> Result<(HashMap<Uuid, String>, HashMap<Uuid, Uuid>)> {

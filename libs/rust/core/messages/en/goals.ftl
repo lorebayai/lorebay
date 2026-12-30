@@ -458,3 +458,41 @@ export-goal-findings = ## Findings
 export-goal-state = State: { $state }
 export-goal-terms = ## Terms v{ $version }
 export-goal-updates = ## Updates
+export-goal-agent-author = { $agent } (for { $person })
+export-goal-budget = Budget: { $amount } { $unit }
+export-goal-cadence = Update cadence: { $cadence }
+export-goal-check-kind =
+    { $kind ->
+        [pass_fail] Pass/fail
+        [target] Target
+        [judgment] Judgment
+       *[other] { $kind }
+    }
+export-goal-decider = Decider: { $person }
+export-goal-evidence-by = Evidence from { $agent }
+export-goal-evidence-file = Evidence file: { $path }
+export-goal-evidence-missing = Evidence file unavailable in the archive
+export-goal-evidence-needed = Evidence needed: { $words }
+export-goal-finished = Finished: { $at }
+export-goal-finished-by = Finished: { $at } by { $person }
+export-goal-former-agent = a former agent
+export-goal-gates = ### Ask-first gates
+export-goal-owner = Owner: { $person }
+export-goal-period = Period: { $period }
+export-goal-reading = Reading: { $value } { $unit }
+export-goal-target = { $name } must be { $direction } { $target } { $unit } (baseline { $baseline } { $unit })
+export-goal-terms-author = Set by { $person } at { $at }
+export-goal-update-done = The agent reported done.
+export-goal-update-health =
+    { $health ->
+        [on_track] On track
+        [at_risk] At risk
+        [off_track] Off track
+       *[other] { $health }
+    }
+export-goal-update-next = Next: { $text }
+export-goal-update-plan = Plan: { $text }
+export-goal-update-remaining = Remaining: { $text }
+export-goal-update-result = Result: { $key } v{ $version }
+export-goal-update-stopped = Stopped: { $text }
+export-goal-update-verified = Verified { $check }: { $text }

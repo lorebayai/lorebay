@@ -273,6 +273,18 @@ fn ranked(goal: Uuid, version: i64) -> SelectStatement {
 }
 
 impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
+    pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .order_by_asc(Column::GoalId)
+            .order_by_asc(Column::CheckId)
+            .order_by_asc(Column::WordingVersion)
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn history_through(
         &self,
         tenant: Uuid,

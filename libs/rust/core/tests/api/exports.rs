@@ -12,19 +12,19 @@ use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
     CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, Export,
     ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk, Goal, GoalDrop,
-    GoalHealthValue, GoalVerdict, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewFinding, NewGoalUpdate,
-    NewKnowledgeEntry, OrgRole, PersonDetails, PersonRequest, PersonRequestContent,
-    PersonRequestRejection, PersonRequestSource, PursuitTarget, RequestAnswer, RequestRead,
-    RequestWords, SpaceRole, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskTitle, TenantKind,
-    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding,
-    add_goal_update, add_person, add_space_member, answer_request, approve_person_request,
-    ask_question, change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry,
-    decline_task, decode_task_id, delete_knowledge_entry, drop_goal, export_location_owners,
-    export_purge_functions, finish_task, get_export, link_agent_file, plan_task, pursue_goal,
-    read_export_content, read_task, reject_person_request, remove_person, savable_exports_in,
-    set_goal, submit_person_requests,
+    GoalHealthValue, GoalUpdateVerification, GoalVerdict, KnowledgeProposal, KnowledgeTarget,
+    KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewFinding,
+    NewGoalUpdate, NewKnowledgeEntry, NewRoundUsed, NewTask, OrgRole, PersonDetails, PersonRequest,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PursuitTarget,
+    RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
+    accept_task, add_finding, add_goal_update, add_person, add_space_member, answer_request,
+    approve_person_request, ask_question, change_lapsed_claims, claim_task, create_export_in,
+    create_knowledge_entry, create_task, decline_task, decode_task_id, delete_knowledge_entry,
+    drop_goal, export_location_owners, export_purge_functions, finish_task, get_export,
+    link_agent_file, plan_task, pursue_goal, read_export_content, read_task, reject_person_request,
+    remove_person, savable_exports_in, set_goal, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -111,7 +111,7 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
         .run_write(async |write| set_goal(write, &owner, SPACE, goal_input()).await)
         .await
         .unwrap();
-    record_goal_evidence(&state, &owner, &store.fixture.agent, &active).await;
+    let task = record_goal_evidence(&state, &owner, &store.fixture.agent, &active).await;
     let mut input = goal_input();
     input.title = "Old launch plan".into();
     let old = state
@@ -134,12 +134,13 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
     let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
     let items = manifest["spaces"][0]["goals"].as_array().unwrap();
     assert_eq!(items.len(), 2);
-    for (goal, expected_state) in [(&active, "active"), (&old, "dropped")] {
+    for (goal, expected_state, work) in [(&active, "active", Some(&task)), (&old, "dropped", None)]
+    {
         let item = items
             .iter()
             .find(|item| item["id"] == goal.id.to_string())
             .unwrap();
-        assert_goal_files(&mut zip, item, goal, expected_state);
+        assert_goal_files(&mut zip, item, goal, expected_state, work);
     }
 }
 
@@ -148,6 +149,7 @@ fn assert_goal_files(
     item: &Value,
     goal: &Goal,
     expected_state: &str,
+    work: Option<&CreatedTask>,
 ) {
     assert_eq!(item["key"], goal.key);
     let data: Value =
@@ -166,19 +168,35 @@ fn assert_goal_files(
     assert!(markdown.contains(&goal.title));
     assert!(markdown.contains("The team can use the release"));
     assert!(markdown.contains("The release is usable"));
-    if expected_state == "active" {
+    assert!(markdown.contains("Owner: alice"));
+    assert_eq!(data["people"][0]["name"], "alice");
+    if let Some(task) = work {
         assert_eq!(
             data["findings"][0]["evidence_note"],
             "The rollout is incomplete"
         );
         assert_eq!(data["updates"][0]["headline"], "The rollout needs review");
+        assert_eq!(data["updates"][0]["agent_name"], "research");
+        assert_eq!(
+            data["updates"][0]["results"][0]["task"],
+            task.task_id.expose()
+        );
+        assert_eq!(data["updates"][0]["results"][0]["version"], 1);
         assert!(markdown.contains("The rollout is incomplete"));
         assert!(markdown.contains("The rollout needs review"));
+        assert!(markdown.contains("Off track · research (for alice)"));
+        assert!(markdown.contains("Verified C-1: Retested the rollout"));
+        assert!(markdown.contains(&format!("Result: {} v1", task.key)));
     }
 }
 
-async fn record_goal_evidence(state: &LibraryState, owner: &Caller, agent: &Caller, goal: &Goal) {
-    let target = PursuitTarget {
+async fn record_goal_evidence(
+    state: &LibraryState,
+    owner: &Caller,
+    agent: &Caller,
+    goal: &Goal,
+) -> CreatedTask {
+    let goal_target = PursuitTarget {
         path_space: Some(SPACE),
         goal_id: &goal.key,
     };
@@ -189,22 +207,59 @@ async fn record_goal_evidence(state: &LibraryState, owner: &Caller, agent: &Call
         ..NewFinding::default()
     };
     state
-        .run_write(async |write| add_finding(write, owner, target, "C-1", finding).await)
+        .run_write(async |write| add_finding(write, owner, goal_target, "C-1", finding).await)
         .await
         .unwrap();
     state
-        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .run_write(async |write| pursue_goal(write, agent, goal_target).await)
         .await
         .unwrap();
+    let task = deliver_goal_task(state, agent, goal).await;
     let update = NewGoalUpdate {
         headline: Some("The rollout needs review".into()),
         health: Some(GoalHealthValue::OffTrack),
+        results: vec![NewRoundUsed {
+            task: task.task_id.expose().to_owned(),
+            version: 1,
+        }],
+        verified: vec![GoalUpdateVerification {
+            check: "C-1".into(),
+            text: "Retested the rollout".into(),
+        }],
         ..NewGoalUpdate::default()
     };
     state
-        .run_write(async |write| add_goal_update(write, agent, target, update).await)
+        .run_write(async |write| add_goal_update(write, agent, goal_target, update).await)
         .await
         .unwrap();
+    task
+}
+
+async fn deliver_goal_task(state: &LibraryState, agent: &Caller, goal: &Goal) -> CreatedTask {
+    let input = NewTask::builder()
+        .title(TaskTitle::try_from("Prepare the launch".to_owned()).unwrap())
+        .goal(Some(goal.key.clone()))
+        .build();
+    let task = state
+        .run_write(async |write| create_task(write, agent, SPACE, input).await)
+        .await
+        .unwrap();
+    let input = TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Launch preparation delivered".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
+        ))
+        .build();
+    state
+        .run_write(async |write| finish_task(write, agent, target(&task), input).await)
+        .await
+        .unwrap();
+    task
 }
 
 #[tokio::test]

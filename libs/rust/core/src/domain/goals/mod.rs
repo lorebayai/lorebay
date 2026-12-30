@@ -127,6 +127,7 @@ mod update_reads;
 mod verifying;
 mod words;
 pub(in crate::domain) use update_reads::{load as load_goal_updates, missed_update_notes};
+pub(in crate::domain) use words::collect_text_ids;
 mod update_notice;
 mod update_types;
 mod updates;

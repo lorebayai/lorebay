@@ -59,7 +59,7 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
     Ok(people_with_former(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
 }
 
-fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
+pub(in crate::domain) fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
     match value {
         Value::Array(values) => {
             for value in values {
