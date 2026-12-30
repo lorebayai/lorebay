@@ -90,7 +90,12 @@ pub(super) fn format_suggestion(
         .and_then(|id| Uuid::parse_str(id).ok())
         .and_then(|id| lookups.goals.get(&id))
         .map_or_else(String::new, |goal| {
-            format!(" on {}", format_key(KeyKind::Goal, goal.number))
+            format!(
+                " on {} (goal ID: {}; suggestion ID: {})",
+                format_key(KeyKind::Goal, goal.number),
+                goal.id,
+                suggestion.id
+            )
         });
     let anchors = suggestion
         .on

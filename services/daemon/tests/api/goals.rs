@@ -454,7 +454,8 @@ async fn refuse_unknown_proposal_fields(server: &Server, person: &Value, key: &V
 
 #[tokio::test]
 async fn goal_suggestions_round_read_backs_and_plan_addresses_parity() {
-    let (server, person, agent) = setup().await;
+    let server = Server::configured(|config| config["release"]["short_links"] = json!(false)).await;
+    let (server, person, agent) = setup_on(server).await;
     let goal_id = seed_daemon_goal_for_suggestions(&server, &person, &agent).await;
 
     let sent_mcp = call(
@@ -493,6 +494,16 @@ async fn goal_suggestions_round_read_backs_and_plan_addresses_parity() {
         .collect();
     // The sending agent already received S-1 with suggest_goal's response.
     assert_eq!(keys, ["S-2"]);
+    let suggestion = arrived["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "suggestion")
+        .unwrap();
+    assert!(suggestion["short_link"].is_null());
+    let words = suggestion["words"].as_str().unwrap();
+    assert!(words.contains(&goal_id), "{words}");
+    assert!(words.contains(s2_id), "{words}");
 
     assert_daemon_goal_suggestion_cycle(&server, &person, &agent, &goal_id, (s1_id, s2_id)).await;
     server.stop().await;
