@@ -429,6 +429,21 @@ export const ConnectionCopyRefused: Story = {
   },
 };
 
+export const ClaudePromptCopyRefused: Story = {
+  ...ConnectClaude,
+  name: "Claude prompt copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy prompt" }),
+    );
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(joinTargets()[0]?.prompt ?? "");
+  },
+};
+
 function ThreeTools({
   offline = false,
   space,

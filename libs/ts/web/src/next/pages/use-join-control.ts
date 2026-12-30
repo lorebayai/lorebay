@@ -572,9 +572,6 @@ export function useJoinControl({
       onConnectStart,
       onAdmin,
       onCheck,
-      onOpenConnect: () => {
-        startPanel("connect", panelSpaceId);
-      },
       onViewChange: setView,
       server,
       onServerChange,

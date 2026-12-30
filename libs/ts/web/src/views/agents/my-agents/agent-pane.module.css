@@ -13,10 +13,9 @@
 .head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: center;
   gap: var(--space-xs);
-  padding: 14px var(--space-md);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-lg) var(--space-lg) 0;
 }
 
 .title {
@@ -53,7 +52,7 @@
 
 .desktopBody {
   min-block-size: 0;
-  padding: var(--space-md);
+  padding: var(--space-sm) var(--space-lg) var(--space-lg);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -82,14 +81,19 @@
   background: var(--color-surface);
 }
 
-.phonePane .head {
-  align-items: center;
-  padding-inline: max(var(--space-md), env(safe-area-inset-left))
-    max(var(--space-md), env(safe-area-inset-right));
+.phonePane[data-presentation="sheet"] {
+  --dialog-section-left: max(20px, env(safe-area-inset-left));
+  --dialog-section-right: max(20px, env(safe-area-inset-right));
 }
 
-.phonePane .head .title {
-  font: var(--type-headline-sm);
+.phonePane[data-presentation="sheet"] .head {
+  align-items: center;
+  padding: var(--space-xs) max(20px, env(safe-area-inset-right)) 0
+    max(20px, env(safe-area-inset-left));
+}
+
+.phonePane[data-presentation="sheet"] .phoneBody {
+  padding-block-start: var(--space-sm);
 }
 
 .title:focus {

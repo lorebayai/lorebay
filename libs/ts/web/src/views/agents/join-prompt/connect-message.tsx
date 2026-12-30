@@ -114,7 +114,12 @@ export function ConnectMessage({
       : t("web.connectAi.join.messagePasteHint", {
           tool: tool === "codex" ? "Codex" : "Claude Code",
         });
-  const hasOtherWays = Boolean(message || byHand || useAnotherServer);
+  const hasOtherWays = Boolean(
+    message ||
+    byHand ||
+    useAnotherServer ||
+    (!connected && tool === "antigravity"),
+  );
   return (
     <section className={styles.stack}>
       {!connected && (
@@ -159,13 +164,6 @@ export function ConnectMessage({
       ) : (
         <Spinner size="md" label={t("web.connectAi.status.gettingMessage")} />
       )}
-      {!connected && tool === "antigravity" && (
-        <ol className={styles.instructions}>
-          {messageSteps(t).map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      )}
       {status}
       {hasOtherWays && (
         <Disclosure open={otherOpen} onOpenChange={setOtherOpen}>
@@ -174,6 +172,13 @@ export function ConnectMessage({
           </DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.otherWays}>
+              {!connected && tool === "antigravity" && (
+                <ol className={styles.instructions}>
+                  {messageSteps(t).map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+              )}
               {message && (
                 <Disclosure open={whole} onOpenChange={setWhole}>
                   <DisclosureTrigger variant="detail" aria-controls={quote}>

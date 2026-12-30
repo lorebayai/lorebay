@@ -75,10 +75,11 @@
   --button-press-scale: 1;
 
   inline-size: 100%;
-  justify-items: center;
+  justify-content: center;
+  gap: var(--space-3xs);
   border-radius: var(--radius-md);
   color: var(--color-on-surface-muted);
-  font-weight: 500;
+  font: var(--type-label-button-touch);
   text-align: center;
 }
 
@@ -91,11 +92,12 @@
 
 .copyBox {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-sm);
+  gap: var(--space-xs) var(--space-sm);
   min-inline-size: 0;
-  padding: 0.45rem 0.5rem 0.45rem 0.9rem;
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-sm);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   overflow-wrap: anywhere;
@@ -103,9 +105,11 @@
 
 .copyBoxText {
   display: grid;
+  flex: 1 1 8rem;
   min-inline-size: 0;
   gap: 1px;
-  font: var(--type-body-md);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
 }
 
 .copyBoxText > small {
@@ -116,6 +120,16 @@
 .copyBoxButton.copyBoxButton {
   flex: none;
   background: var(--color-surface-raised);
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+.copyBoxButton[data-copy-state="idle"] [data-label]:not([data-label="idle"]),
+.copyBoxButton[data-copy-state="copied"]
+  [data-label]:not([data-label="copied"]),
+.copyBoxButton[data-copy-state="failed"]
+  [data-label]:not([data-label="failed"]) {
+  display: none;
 }
 
 .leftAction.leftAction {
@@ -231,7 +245,8 @@
   counter-increment: join-step;
   position: relative;
   padding-inline-start: 2.2rem;
-  font: var(--type-body-md);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
   line-height: 1.45;
   min-inline-size: 0;
 }
@@ -333,6 +348,7 @@
 
 .rowGroup {
   display: grid;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
   margin-block-end: var(--space-xs);
 }
@@ -368,7 +384,8 @@
 
 .rowLabel {
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
 }
 
 .rowPicker.rowPicker {
@@ -416,7 +433,8 @@
 .lead {
   margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
 }
 
 .srOnly {
