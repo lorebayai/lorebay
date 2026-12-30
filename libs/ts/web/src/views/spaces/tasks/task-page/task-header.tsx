@@ -197,7 +197,9 @@ export function PhoneTaskNotices({
           }}
         />
       )}
-      {!unavailable && <ReturnContext view={view} />}
+      {!unavailable && scene.status !== "returned" && (
+        <ReturnContext view={view} />
+      )}
       {showVersionError && versionPage?.error && (
         <OutcomeLine
           outcome={{ kind: "failed", message: versionPage.error }}

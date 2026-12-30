@@ -66,7 +66,9 @@ export function PriorVerdict({
               {provenance && <span>{provenance}</span>}
               {record.tag && <span>{record.tag}</span>}
               {reason && <span>{reason}</span>}
-              {record.reason && <q dir="auto">{record.reason}</q>}
+              {record.reason && record.reason !== record.relayQuote && (
+                <q dir="auto">{record.reason}</q>
+              )}
               {!record.review && <q dir="auto">{record.words}</q>}
               {record.relayQuote && (
                 <span>

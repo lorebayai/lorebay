@@ -5,7 +5,12 @@
 
 .verdictLine > span > button {
   max-inline-size: 65%;
-  vertical-align: bottom;
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.verdictLine > span > button > bdi {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
