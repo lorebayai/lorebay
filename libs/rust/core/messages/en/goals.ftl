@@ -318,6 +318,7 @@ goal-change-field-outcome = Outcome
 goal-change-field-constraints = Constraints
 goal-change-field-deadline = Deadline
 goal-change-field-cadence = Cadence
+goal-change-field-period = Period
 goal-change-field-budget = Budget
 goal-change-field-budget-words = Budget words
 goal-change-field-evidence = evidence
@@ -378,6 +379,8 @@ goal-health-ended = { $state ->
    *[dropped] Dropped
 }
 
+core-validation-failed-goal-drop-edit = A proposed drop can't be edited. Approve it or decline it.
+goal-edited-before-approving = Edited by { $owner } before approving
 goal-health-spend-ahead = { $spent }% of budget spent, { $time }% of time gone
 goal-health-no-check-passed = No check passed at { $share }% of time
 goal-health-failed-in-row = { $count } tasks in a row failed on { $check }
@@ -453,6 +456,35 @@ goal-history-finished = { $state ->
    *[dropped] Dropped by { $actor }: { $reason }
     }
 
+goal-standing-exclusive = Give a period instead of a deadline and cadence.
+goal-standing-fixed-period = A standing goal keeps its period. Drop it and set a new goal to change that period.
+goal-standing-finite-only = Only an active finite goal can be made standing.
+goal-standing-period = Give day, week, two_weeks or month.
+goal-standing-spend-period = Name a period that has begun.
+goal-standing-spend-amount = Give exactly one of period_amount and unsplit, at least zero.
+goal-standing-spend-finite = A finite goal does not take period spending.
+request-stale-goal-standing = { $goal } repeats now
+
+goal-standing-held = Held { $held } of { $total }
+goal-standing-label = { $period ->
+    [day] day { $number }
+    [week] wk { $number }
+    [month] month { $number }
+   *[other] period { $number }
+    }
+goal-standing-no-report = { $label } · no report run
+goal-standing-dates = { $label } · { $from }–{ $to }
+goal-standing-unsplit = { $amount } reported { $date } not split between { $from } and { $to }
+goal-standing-partial = spend partly reported
+goal-standing-burn = spend { $percent }% of { $period ->
+    [day] this day's
+    [week] this week's
+    [month] this month's
+   *[other] this period's
+    } pace
+
+goal-standing-result = Period ended · { $result }
+
 goal-offer-owner-only = Only the goal's owner or a space Owner or Admin may offer it.
 goal-offer-already-owner = That person already owns the goal.
 goal-offer-already-open = This goal already has an open ownership offer.
@@ -467,7 +499,9 @@ request-withdrawn-goal-offer-owner = The person offered { $goal } already owns i
 request-withdrawn-already-owns-goal = { $name } already owns the goal.
 goal-offer-cannot-withdraw = An ownership offer cannot be withdrawn as a request.
 goal-offer-words = { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-words-hidden = { $offerer } asks you to own { $goal }.
 goal-offer-withdrawn-words = { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-withdrawn-words-hidden = { $offerer } offered you ownership of { $goal }.
 goal-offer-decide-as-goal = Use the goal ownership decision to accept or decline this offer.
 goal-history-offered = { $offerer } offered ownership of the goal.
 goal-history-owner-changed = { $person } took over from { $previous }.

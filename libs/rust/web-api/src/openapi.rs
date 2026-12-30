@@ -9,7 +9,7 @@ use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 use crate::{
     comments, exports, feed, figures, files, goals, home, knowledge, namespaces, person_requests,
     personal_context, pins, search, seen_state, space_layouts, space_members, spaces, tasks,
-    view_choices,
+    view_choices, write_keys,
 };
 
 #[derive(OpenApi)]
@@ -28,6 +28,7 @@ use crate::{
     crate::person_requests_actions::hand_off,
     crate::person_requests_actions::hand_off_namespace,
     crate::person_requests_actions::not_me,
+    write_keys::outcome,
     comments::list,
     comments::add,
     comments::edit,
@@ -35,6 +36,7 @@ use crate::{
     comments::remove_text,
     comments::refuse_request,
     goals::writes::change,
+    goals::writes::make_standing,
     goals::writes::gates,
     goals::writes::drop,
     goals::writes::reopen,
@@ -55,6 +57,7 @@ use crate::{
     goals::set,
     goals::propose,
     goals::writes::approve,
+    goals::writes::edit_review,
     goals::writes::propose_change,
     goals::writes::decline,
     goals::list,
@@ -96,6 +99,9 @@ use crate::{
     tasks::list,
     tasks::list_namespace,
     tasks::suggest,
+    tasks::withdraw_suggestion,
+    tasks::address_suggestion,
+    tasks::decline_suggestion,
     tasks::create,
     tasks::read,
     tasks::read_by_id,
@@ -186,6 +192,7 @@ use crate::{
     files::storage,
     files::tasks,
     files::delete::delete,
+    files::trim::trim,
     files::link,
     files::start,
     files::upload,

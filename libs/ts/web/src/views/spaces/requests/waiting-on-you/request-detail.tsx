@@ -1113,6 +1113,7 @@ export function RequestDetail({
             </>
           ) : (
             <>
+              {request.movedReason && <Notice>{request.movedReason}</Notice>}
               {isQuestionCard && detailsDisclosure}
               {inlineDesktopQuestionActions && (
                 <div className={css.inlineQuestionActions}>
@@ -1187,6 +1188,7 @@ export function RequestDetail({
           >
             <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
           </Heading>
+          {request.movedReason && <Notice>{request.movedReason}</Notice>}
         </>
       )}
       {isQuestionCard && !closed && phone && isTrueAnswer && outcome && (

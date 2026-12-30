@@ -24,7 +24,7 @@ written.
   hold and status.
 - [Monitoring and operations](operations.md): logs, OpenTelemetry, readiness,
   jobs, shutdown and restore marks.
-- [Operator commands](operator.md): export one account and list operator acts.
+- [Operator commands](operator.md): export or close one account and manage operator acts.
 - [Security hardening](security.md): TLS, listeners, permissions, key rotation,
   limits and log redaction.
 - [Rules](rules.md): roles and permissions, task states, keys, references, and
@@ -34,8 +34,8 @@ written.
 - [MCP tool reference](reference/mcp.md): generated from the MCP tool catalog.
 - [Web API reference](reference/web-api.md): generated from OpenAPI route
   definitions.
-- [Connect agents](agents.md): one message into your agent's chat, consent,
-  the MCP address per namespace, join prompts and manual commands.
+- [Connect agents](connect-agents.md): one message into your agent's chat,
+  consent, the MCP address per namespace, join prompts and manual commands.
 - Web guide: not written yet. <!-- TODO(#358) -->
 - [Extending Lorebay](extending.md): ports, registries, hooks, capabilities,
   release gates and the reference host.

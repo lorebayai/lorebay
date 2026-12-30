@@ -1214,6 +1214,7 @@ export function waitingHoldAnswer(
     taskId: task.task_id,
     spaceId: task.space.id,
     requestVersion: decisionVersion(request, ["answer_request"]),
+    holdId: request.hold.id,
     optionId: request.hold.option.id,
     words: request.hold.option.label,
     date: day(request.hold.server_time, clock),

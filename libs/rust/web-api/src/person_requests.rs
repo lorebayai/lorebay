@@ -11,11 +11,11 @@ use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage, AppliedKnowledgeVersion,
     ApprovalEdit, ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
-    OnceOutcome, ProposalEditState, RequestDecision, RequestHold, RequestRead, RequestReceipts,
-    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
-    WriteOperation, Written, approval_words, approve_person_request_with_edit,
+    OnceOutcome, ProposalEditState, ProposalRelay, RequestDecision, RequestHold, RequestRead,
+    RequestReceipts, RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait,
+    WriteCall, WriteOperation, Written, approval_words, approve_person_request_with_edit,
     list_agent_waiting_requests, present_person_request, read_request_step_up,
-    record_step_up_opener, write_once, write_once_or_release,
+    record_step_up_opener, write_once, write_once_or_refuse, write_once_or_release_or_refuse,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -47,7 +47,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
 use crate::knowledge::method_refusal;
 use crate::messages;
 use crate::pagination::{api_page, page_options};
@@ -299,7 +299,10 @@ pub(crate) struct DecisionRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviseRequest {
+    #[serde(default)]
     proposal_id: String,
+    #[serde(flatten)]
+    goal: lorebay_core::ProposedGoalFields,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     path: Option<String>,
@@ -315,8 +318,11 @@ pub(crate) struct ReviseRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     rule: Option<bool>,
-    #[serde(default, deserialize_with = "present")]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(nullable = false)]
     rationale: Option<String>,
 }
@@ -383,6 +389,10 @@ pub(crate) struct RequestHandOffResponse {
     #[schema(required = true)]
     by: Option<PersonRequestPerson>,
     reason: String,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     at: ApiTime,
     #[schema(required = true)]
     not_me: Option<serde_json::Value>,
@@ -395,6 +405,18 @@ pub(crate) struct RequestHandOffResponse {
     reason = "each flag is an independent field of the answer"
 )]
 pub(crate) struct KnowledgeProposalResponse {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relayed: Option<ProposalRelay>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_code: Option<String>,
+    #[builder(default = serde_json::Map::new())]
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    channel_values: serde_json::Map<String, serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     erased: Option<KnowledgeProposalErasure>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -582,6 +604,8 @@ pub(crate) enum ControlWaitingResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingApprovalResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<Box<lorebay_core::EditReview>>,
     outcome: WriteOutcome,
     waiting_on: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -620,6 +644,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
     fn from(wait: StepUpWait) -> Self {
         Self {
             outcome: WriteOutcome::Waiting,
+            review: wait.review,
             waiting_on: wait.waiting_on,
             request_id: wait.request_id,
             proposal_id: wait.proposal_id,
@@ -683,6 +708,7 @@ pub(crate) enum RevisedResponse {
         outcome: WriteOutcome,
         #[serde(flatten)]
         request: Box<PersonRequestResponse>,
+        #[serde(skip_serializing_if = "String::is_empty")]
         proposal_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schema(nullable = false)]
@@ -698,6 +724,7 @@ pub(crate) enum RevisedResponse {
         outcome: WriteOutcome,
         say: String,
         address: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
         proposal_id: String,
     },
 }
@@ -991,6 +1018,8 @@ impl TryFrom<RequestHandOff> for RequestHandOffResponse {
             to: hand_off.to,
             by: hand_off.by,
             reason: hand_off.reason,
+            reason_code: hand_off.reason_code,
+            reason_values: hand_off.reason_values,
             at: api_time(hand_off.at)?,
             not_me: hand_off.not_me,
         })
@@ -1015,6 +1044,10 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
     fn try_from(proposal: KnowledgeProposal) -> Result<Self, Self::Error> {
         Ok(Self {
             erased: proposal.erased,
+            relayed: proposal.relayed,
+            channel: proposal.channel,
+            channel_code: proposal.channel_code,
+            channel_values: proposal.channel_values,
             id: proposal.id,
             action: proposal.action.into(),
             status: proposal.status.into(),
@@ -1269,9 +1302,9 @@ impl RevisedResponse {
     async fn replayed(
         state: &lorebay_core::LibraryState,
         caller: &lorebay_core::Caller,
+        request: PersonRequest,
         proposal_id: String,
     ) -> Result<Self, ApiProblem> {
-        let (request, _) = read_person_request_by_proposal_id(state, caller, &proposal_id).await?;
         let request = present_person_request(state, caller, request).await?;
         let settings = state.settings();
         Ok(match request {
@@ -1729,9 +1762,9 @@ pub(crate) async fn revisions<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; goal.gates_owner_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_out_of_date; knowledge.rules_limit_reached; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_out_of_date; knowledge.rules_limit_reached; goal.decider_not_allowed; request.already_decided; request.already_stale; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1749,6 +1782,7 @@ pub(crate) async fn revise<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ReviseRequest>,
 ) -> Result<(StatusCode, Json<RevisedResponse>), ApiProblem> {
+    let proposal_id = request.proposal_id.clone();
     let revision = request.clone().try_into()?;
     let operation = WriteOperation::RevisePersonRequest;
     let space = if key.is_some() {
@@ -1785,12 +1819,7 @@ pub(crate) async fn revise<S: WebApiState>(
     };
     let response = match write_once(state.library(), call, async |write| {
         let revised = revise_person_request(write, &caller, &space, &request_id, revision).await?;
-        let outcome = RecordedOutcome {
-            status: 201_u16,
-            result_ids: vec![Uuid::parse_str(&revised.proposal_id).map_err(anyhow::Error::from)?],
-            erasure_entry_id: None,
-        };
-        Ok::<_, ApiProblem>((revised, outcome))
+        revision_outcome(revised)
     })
     .await?
     {
@@ -1798,8 +1827,7 @@ pub(crate) async fn revise<S: WebApiState>(
             RevisedResponse::from_revised(state.library().settings(), revised)?
         }
         Written::Repeated(outcome) => {
-            RevisedResponse::replayed(state.library(), &caller, outcome.result_ids[0].to_string())
-                .await?
+            replay_revision(&state, &caller, outcome, proposal_id).await?
         }
     };
     Ok((StatusCode::CREATED, Json(response)))
@@ -1824,7 +1852,7 @@ pub(crate) async fn revise<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1865,7 +1893,14 @@ pub(crate) async fn approve<S: WebApiState>(
     let input = (request.hash, request.quote, edit);
     let has_edit = input.2.is_some();
     let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
-    let written = write_once_or_release(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_release_or_refuse(state.library(), call, refusal, async |write| {
         let outcome =
             approve_person_request_with_edit(write, &caller, &space, &path.proposal, input)
                 .await
@@ -1879,7 +1914,14 @@ pub(crate) async fn approve<S: WebApiState>(
         Ok(approve_once_outcome(proposal_uuid, outcome))
     })
     .await;
-    Box::pin(finish_approve(&state, &caller, &path.proposal, written)).await
+    Box::pin(finish_approve(
+        &state,
+        &caller,
+        &path.proposal,
+        keyed.as_ref(),
+        written,
+    ))
+    .await
 }
 
 fn approve_once_outcome(
@@ -1979,6 +2021,7 @@ async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
     proposal: &str,
+    keyed: Option<&lorebay_http::KeyedWrite>,
     written: Result<Written<ApproveResult>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
     let settings = state.library().settings();
@@ -1999,7 +2042,7 @@ async fn finish_approve<S: WebApiState>(
                 && let Some(reference) = &wait.request_id
                 && let Ok(request_id) = Uuid::parse_str(reference)
             {
-                record_step_up_opener(state.library(), caller, request_id, None).await?;
+                record_step_up_opener(state.library(), caller, request_id, None, None).await?;
             }
             return Ok((
                 StatusCode::ACCEPTED,
@@ -2013,10 +2056,14 @@ async fn finish_approve<S: WebApiState>(
             tool_name,
             problem,
         }) => {
-            record_step_up_opener(state.library(), caller, request_id, Some(&tool_name)).await?;
+            record_step_up_opener(state.library(), caller, request_id, Some(&tool_name), None)
+                .await?;
             return Err(problem);
         }
-        Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
+        Err(ProposalApproveExit::Problem(problem)) => {
+            keep_refusal(state.library(), caller, keyed, &problem).await;
+            return Err(problem);
+        }
     };
     if let DeclinedRequestResponse::Full { say, .. } = &mut response {
         *say = append_say(
@@ -2169,7 +2216,7 @@ impl From<anyhow::Error> for ApproveExit {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2214,7 +2261,14 @@ pub(crate) async fn decline<S: WebApiState>(
         operation: WriteOperation::RejectPersonRequest,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let request = reject_person_request(write, &caller, &space, &path.proposal, rejection)
             .await
             .map_err(ProposalApproveExit::from)?;
@@ -2233,6 +2287,7 @@ pub(crate) async fn decline<S: WebApiState>(
         &state,
         &caller,
         &path.proposal,
+        keyed.as_ref(),
         done_write(written),
     ))
     .await
@@ -2256,7 +2311,7 @@ pub(crate) async fn decline<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2298,7 +2353,14 @@ pub(crate) async fn dismiss<S: WebApiState>(
         operation: WriteOperation::DismissKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let request = lorebay_core::dismiss_person_request(write, &caller, &space, &path.proposal)
             .await
             .map_err(ProposalApproveExit::from)?;
@@ -2317,6 +2379,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
         &state,
         &caller,
         &path.proposal,
+        keyed.as_ref(),
         done_write(written),
     ))
     .await
@@ -2861,6 +2924,8 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
             )?)
         };
         Ok(Self {
+            goal: (request.proposal_id.is_empty() || !request.goal.is_empty())
+                .then_some(request.goal.clone()),
             proposal_id: request.proposal_id,
             changes,
             rationale: request.rationale,
@@ -2892,4 +2957,41 @@ impl RejectRequest {
             })
             .map_err(ApiProblem::from)
     }
+}
+
+fn revision_outcome(
+    revised: RevisedPersonRequest,
+) -> Result<(RevisedPersonRequest, RecordedOutcome), ApiProblem> {
+    let outcome = RecordedOutcome {
+        status: 201_u16,
+        result_ids: vec![
+            Uuid::parse_str(if revised.proposal_id.is_empty() {
+                &revised.person_request.details.id
+            } else {
+                &revised.proposal_id
+            })
+            .map_err(anyhow::Error::from)?,
+        ],
+        erasure_entry_id: None,
+    };
+    Ok::<_, ApiProblem>((revised, outcome))
+}
+
+async fn replay_revision<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    outcome: RecordedOutcome,
+    proposal_id: String,
+) -> Result<RevisedResponse, ApiProblem> {
+    let id = outcome.result_ids[0].to_string();
+    let request = if proposal_id.is_empty() {
+        lorebay_core::read_person_request_by_id(state.library(), caller, &id)
+            .await?
+            .0
+    } else {
+        read_person_request_by_proposal_id(state.library(), caller, &id)
+            .await?
+            .0
+    };
+    RevisedResponse::replayed(state.library(), caller, request, proposal_id).await
 }

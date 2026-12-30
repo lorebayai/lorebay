@@ -17,10 +17,10 @@ use super::confirm::{
 use super::confirmation::{self, Touched};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::DeciderRefusal;
 use super::pursuit::{PursuitTarget, apply_health, latest_row};
 use super::read::render;
 use super::write::enum_text;
+use super::{DeciderRefusal, GoalEdits};
 use super::{GoalError, GoalState, GoalWrite};
 use crate::EventKind;
 use crate::domain::agent_members::and_list;
@@ -44,7 +44,11 @@ use crate::{Caller, GOAL_APPROVED, GOAL_DECLINED, Write, WriteOperation};
 /// The exact proposal version the owner approves.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalApproval {
+    #[serde(flatten)]
+    #[builder(default = GoalEdits::default())]
+    pub edit: GoalEdits,
     #[serde(skip)]
     #[builder(default = false)]
     pub from_step_up_page: bool,
@@ -120,6 +124,7 @@ pub async fn decline_goal(
         )
     })?;
     let approval = GoalApproval {
+        edit: Default::default(),
         from_step_up_page: input.from_step_up_page,
         request: input.request,
         version,
@@ -210,37 +215,16 @@ async fn decide(
 async fn decide_locked(
     write: &mut Write<'_>,
     caller: &Caller,
-    (space, row): (AuthorizedSpace, space_goal::Model),
+    (space, mut row): (AuthorizedSpace, space_goal::Model),
     (mut input, decision): (GoalApproval, GoalDecision),
 ) -> Result<super::ConfirmGoalOutcome, GoalError> {
     super::confirm::require_decider(write.handle(), caller, decision.operation(), &space, &row)
         .await?;
     reject_person_quote(caller, input.quote.as_deref())?;
-    let request =
+    let mut request =
         lock_proposal_decision(write, caller, (&space, &row), (&input, &decision)).await?;
-    let target = RelayTarget::Goal {
-        goal: &row,
-        request: Some(&request),
-    };
-    let sign_in = relay_gate(
-        write,
-        caller,
-        target,
-        (input.quote.is_some(), decision.act()),
-    )
-    .await
-    .map_err(goal_relay_error)?;
-    if matches!(decision, GoalDecision::Approve) && caller.is_agent() {
-        kept_from_proposal_relay(write, caller, (&row, &request), sign_in.as_ref()).await?;
-    }
-    let relay = relay_words(
-        write,
-        caller,
-        target,
-        (sign_in, input.quote.take(), decision.act()),
-    )
-    .await
-    .map_err(goal_relay_error)?;
+    let relay =
+        prepare_proposal_relay(write, caller, (&row, &request), (&mut input, &decision)).await?;
     if request.status == "resolved" {
         return repeated(write, caller, row, &space)
             .await
@@ -256,6 +240,13 @@ async fn decide_locked(
         )
         .await;
     }
+    edit_new_proposal(
+        write,
+        caller,
+        (&space, &mut row, &mut request),
+        (&input, &decision),
+    )
+    .await?;
     commit_decision(
         write,
         caller,
@@ -265,6 +256,37 @@ async fn decide_locked(
     )
     .await
     .map(|goal| super::ConfirmGoalOutcome::Done(Box::new(goal)))
+}
+
+async fn prepare_proposal_relay(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, request): (&space_goal::Model, &space_person_request::Model),
+    (input, decision): (&mut GoalApproval, &GoalDecision),
+) -> Result<Option<RelayContext>, GoalError> {
+    let target = RelayTarget::Goal {
+        goal: row,
+        request: Some(request),
+    };
+    let sign_in = relay_gate(
+        write,
+        caller,
+        target,
+        (input.quote.is_some(), decision.act()),
+    )
+    .await
+    .map_err(goal_relay_error)?;
+    if matches!(decision, GoalDecision::Approve) && caller.is_agent() {
+        kept_from_proposal_relay(write, caller, (row, request), sign_in.as_ref()).await?;
+    }
+    relay_words(
+        write,
+        caller,
+        target,
+        (sign_in, input.quote.take(), decision.act()),
+    )
+    .await
+    .map_err(goal_relay_error)
 }
 
 async fn commit_decision(
@@ -288,6 +310,7 @@ async fn commit_decision(
         matches!(decision, GoalDecision::Approve),
     );
     let id = request.id;
+    let proposal_version = request.target_version;
     resolve(
         write,
         caller,
@@ -312,7 +335,7 @@ async fn commit_decision(
         &caller.tenant_id,
         (
             vec![object_refs("goal", row.id, Some(row.space_id))],
-            [("version".into(), json!(input.version))].into(),
+            [("version".into(), json!(proposal_version))].into(),
         ),
     );
     render(
@@ -614,15 +637,32 @@ async fn decide_change(
     (input, decision): (GoalApproval, GoalDecision),
     relay: Option<&RelayContext>,
 ) -> Result<super::ConfirmGoalOutcome, GoalError> {
-    let version = super::change_proposal::version(write.transaction(), &request).await?;
+    let mut request = request;
+    let mut version = super::change_proposal::version(write.transaction(), &request).await?;
     if goal.terms_version != version.base_terms_version {
         return Err(GoalError::ChangeStale {
             goal: goal_key(goal),
             current: goal.terms_version,
         });
     }
-    if let Some(wait) = change_step_up(write, caller, &request, (&input, &decision, relay)).await? {
+    let edited =
+        review_approval(write, caller, (space, goal, &request), (&input, &decision)).await?;
+    if let Some(wait) = change_step_up(
+        write,
+        caller,
+        &request,
+        (&input, &decision, relay),
+        edited.as_ref().map(|(_, r)| r),
+    )
+    .await?
+    {
         return Ok(super::ConfirmGoalOutcome::Waiting(wait));
+    }
+    if let Some((Some(draft), review)) = edited
+        && review.edit_hash.is_some()
+    {
+        edited_revision(write, caller, (space, goal), &mut request, &draft).await?;
+        version = super::change_proposal::version(write.transaction(), &request).await?;
     }
     let id = request.id;
     let approved = matches!(decision, GoalDecision::Approve);
@@ -664,7 +704,7 @@ async fn recheck_draft(
             lorebay_messages::message!(messages, "core-validation-failed-goal-keep-check"),
         ));
     }
-    let base = super::change::draft(write, goal).await?;
+    let base = super::change::draft(write.transaction(), goal).await?;
     let checks = draft
         .checks
         .iter()
@@ -749,12 +789,23 @@ async fn lock_proposal_decision(
         (input, decision.name(), decision.text()),
     )
     .await?;
-    if input.version != request.target_version {
+    if !decision_version(write, &request, input.version).await? {
         return Err(GoalError::ProposalVersionChanged {
             goal: goal_key(row),
             given: input.version,
             current: request.target_version,
         });
+    }
+    if request.status == "resolved"
+        && (input.edit.has_edits() || input.version != request.target_version)
+        && !super::edit_review::repeats_edits(
+            (write.transaction(), write.state(), caller),
+            (space, row, &request),
+            input,
+        )
+        .await?
+    {
+        return Err(decided(write, caller, &request).await?);
     }
     Ok(request)
 }
@@ -764,12 +815,18 @@ async fn change_step_up(
     caller: &Caller,
     request: &space_person_request::Model,
     (input, decision, relay): (&GoalApproval, &GoalDecision, Option<&RelayContext>),
+    review: Option<&super::EditReview>,
 ) -> Result<Option<crate::StepUpWait>, GoalError> {
     if matches!(decision, GoalDecision::Approve)
-        && request
-            .values
-            .as_ref()
-            .is_some_and(|v| v["requires_step_up"] == true)
+        && review.map_or_else(
+            || {
+                request
+                    .values
+                    .as_ref()
+                    .is_some_and(|v| v["requires_step_up"] == true)
+            },
+            |r| r.requires_step_up,
+        )
     {
         if caller.is_agent() {
             let detail = agent_only(
@@ -793,13 +850,18 @@ async fn change_step_up(
                     goal: None,
                     target: crate::StepUpTarget::GoalChange {
                         version: input.version,
+                        edit_hash: review.and_then(|r| r.edit_hash.as_deref()),
                     },
                 },
             )
             .await
             .map_err(goal_relay_error)?;
         if !spent {
-            let wait = change_wait(write, caller, request).await?;
+            let mut wait = change_wait(write, caller, request).await?;
+            wait.review = review
+                .filter(|r| r.edit_hash.is_some())
+                .cloned()
+                .map(Box::new);
             write.finish_without_record();
             return Ok(Some(wait));
         }
@@ -852,22 +914,140 @@ async fn apply_change(
         )
         .await?
     } else {
-        let mut draft: super::change::Draft =
-            serde_json::from_value(version.draft.ok_or(GoalError::NotFound)?)
-                .map_err(anyhow::Error::from)?;
-        recheck_draft(write, caller, space, (goal, &draft)).await?;
-        super::change::next_version(write, caller, goal, &mut draft).await?;
-        let mut facts = goal.clone();
-        facts.terms_version = draft.terms.version;
-        record_terms(write, &facts, answered).await?;
-        super::change::save_version(
-            write,
-            (caller, space),
-            goal.clone(),
-            draft,
-            WriteOperation::ApproveGoal,
-        )
-        .await?
+        save_approved_change(write, caller, (space, goal, answered), version).await?
     };
     Ok(saved)
+}
+
+async fn edited_revision(
+    write: &Write<'_>,
+    caller: &Caller,
+    (space, goal): (&AuthorizedSpace, &space_goal::Model),
+    request: &mut space_person_request::Model,
+    draft: &super::change::Draft,
+) -> Result<(), GoalError> {
+    let mut draft = draft.clone();
+    draft.terms.edited = true;
+    request.target_version += 1;
+    let rationale = request
+        .values
+        .as_ref()
+        .and_then(|v| v["rationale"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    super::revise::store(
+        write,
+        caller,
+        (goal, request),
+        (Some(&draft), None, &rationale),
+    )
+    .await?;
+    super::revise::refresh(write, caller, (space, goal), request, Some(&draft)).await
+}
+
+async fn save_approved_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, goal, answered): (
+        &AuthorizedSpace,
+        &space_goal::Model,
+        &space_person_request::Model,
+    ),
+    version: space_goal_proposal_version::Model,
+) -> Result<GoalWrite, GoalError> {
+    let mut draft: super::change::Draft =
+        serde_json::from_value(version.draft.ok_or(GoalError::NotFound)?)
+            .map_err(anyhow::Error::from)?;
+    recheck_draft(write, caller, space, (goal, &draft)).await?;
+    let edited = draft.terms.edited;
+    super::change::next_version(write, caller, goal, &mut draft).await?;
+    if edited {
+        let mut terms = draft.terms.clone().into_active_model();
+        terms.edited = Set(true);
+        GoalTermsRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(terms)
+            .await?;
+        draft.terms.edited = true;
+    }
+    let mut facts = goal.clone();
+    facts.terms_version = draft.terms.version;
+    record_terms(write, &facts, answered).await?;
+    super::change::save_version(
+        write,
+        (caller, space),
+        goal.clone(),
+        draft,
+        WriteOperation::ApproveGoal,
+    )
+    .await
+}
+
+async fn review_approval(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: (
+        &AuthorizedSpace,
+        &space_goal::Model,
+        &space_person_request::Model,
+    ),
+    (input, decision): (&GoalApproval, &GoalDecision),
+) -> Result<Option<(Option<super::change::Draft>, super::EditReview)>, GoalError> {
+    if matches!(decision, GoalDecision::Approve) && input.edit.has_edits() {
+        caller.person()?;
+        return super::edit_review::review_edits(
+            (write.transaction(), write.state(), caller),
+            target,
+            &input.edit,
+        )
+        .await
+        .map(Some);
+    }
+    Ok(None)
+}
+
+async fn edit_new_proposal(
+    write: &Write<'_>,
+    caller: &Caller,
+    (space, row, request): (
+        &AuthorizedSpace,
+        &mut space_goal::Model,
+        &mut space_person_request::Model,
+    ),
+    (input, decision): (&GoalApproval, &GoalDecision),
+) -> Result<(), GoalError> {
+    if let Some((Some(draft), review)) =
+        review_approval(write, caller, (space, row, request), (input, decision)).await?
+        && review.edit_hash.is_some()
+    {
+        *row = super::revise::save_proposed(write, caller, row, &draft).await?;
+        let saved = super::change::draft(write.transaction(), row).await?;
+        edited_revision(write, caller, (space, row), request, &saved).await?;
+    }
+    Ok(())
+}
+
+async fn decision_version(
+    write: &Write<'_>,
+    request: &space_person_request::Model,
+    given: i64,
+) -> Result<bool, GoalError> {
+    if given == request.target_version {
+        return Ok(true);
+    }
+    if given < 1
+        || request.status != "resolved"
+        || request.resolution_decision.as_deref() != Some("approve_goal")
+        || request.target_version.checked_sub(1) != Some(given)
+    {
+        return Ok(false);
+    }
+    let version = super::change_proposal::version(write.transaction(), request).await?;
+    Ok(version.author_agent_id.is_none()
+        && Some(version.author_person_id) == request.decided_by
+        && version
+            .draft
+            .as_ref()
+            .is_some_and(|d| d["terms"]["edited"] == true))
 }

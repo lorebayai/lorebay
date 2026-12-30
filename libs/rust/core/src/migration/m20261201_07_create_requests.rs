@@ -2301,7 +2301,6 @@ fn step_up_target_check() -> Cond {
             Cond::all()
                 .add(Expr::col(S::Decision).eq("approve"))
                 .add(Expr::col(S::ProposalId).is_null())
-                .add(Expr::col(S::ProposalHash).is_null())
                 .add(Expr::col(S::GoalVersion).gte(1)),
         )
 }
@@ -2339,6 +2338,7 @@ async fn create_request_opener(manager: &SchemaManager<'_>) -> Result<(), DbErr>
         .col(uuid(O::PersonId))
         .col(uuid(O::TenantId))
         .col(text_null(O::ToolName))
+        .col(json_binary_null(O::Edit))
         .col(timestamp_with_time_zone(O::SentAt))
         .primary_key(
             Index::create()

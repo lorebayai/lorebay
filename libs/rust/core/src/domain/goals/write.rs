@@ -24,7 +24,7 @@ use crate::{
     messages, open_space, reserve_link_token,
 };
 
-/// Sets a finite goal, holding its owner's effective membership through commit.
+/// Sets a goal, holding its owner's effective membership through commit.
 pub async fn set_goal(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -183,7 +183,12 @@ pub(super) async fn insert_goal(
             .await?),
             title: Set(input.title.clone()),
             state: Set(stored_state.clone()),
-            kind: Set("finite".into()),
+            kind: Set(if input.period.is_some() {
+                "standing"
+            } else {
+                "finite"
+            }
+            .into()),
             owner_person_id: Set(require_stored_id(caller.person_id())?),
             terms_version: Set(1),
             revision: Set(1),
@@ -233,9 +238,17 @@ pub(super) async fn insert_terms(
                     .and_then(|p| p.constraints.as_ref())
                     .map_or_else(|| quoted(text, caller), |t| t.marked(caller))
             })),
-            deadline: Set(Some(input.due.clone())),
-            period: Set(None),
-            cadence: Set(input.cadence.clone().unwrap_or_else(|| "weekly".into())),
+            deadline: Set(input.period.is_none().then(|| input.due.clone())),
+            period: Set(input.period.clone()),
+            cadence: Set(input
+                .period
+                .as_deref()
+                .map(super::standing::cadence)
+                .transpose()?
+                .map_or_else(
+                    || input.cadence.clone().unwrap_or_else(|| "weekly".into()),
+                    str::to_owned,
+                )),
             budget_amount: Set(budget.map(|b| b.amount)),
             budget_unit: Set(budget.map(|b| b.unit.clone())),
             budget_words: Set(budget_words(input, proposed, caller)),
@@ -243,6 +256,7 @@ pub(super) async fn insert_terms(
             reopened_from_achieved: Set(false),
             made_by_person_id: Set(require_stored_id(caller.person_id())?),
             decision_id: Set(None),
+            edited: Set(false),
             takes_back_decision_id: Set(None),
             made_channel: Set(channel(caller).into()),
             made_at: Set(now),

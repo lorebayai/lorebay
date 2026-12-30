@@ -57,6 +57,10 @@ pub(crate) fn findings_route<S: WebApiState>(inline_upload: u64) -> Router<S> {
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing",
+            post(writes::make_standing::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
             post(writes::block::<S>),
         )
@@ -82,6 +86,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
         .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
         .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
+            post(writes::edit_review::<S>),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
             get(history::history::<S>),
@@ -161,14 +169,14 @@ pub(crate) struct NamespacePath {
 pub(crate) struct GoalPath {
     /// The containing space, with its current slug.
     space: String,
-    /// The goal record at the selected terms version.
+    /// The goal at the selected proposal or terms version.
     goal: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalVersion {
-    /// An earlier terms version to read; omission reads the current version.
+    /// A proposal version while Proposed, otherwise a terms version; omission reads the current version.
     v: Option<i64>,
 }
 
@@ -203,7 +211,9 @@ pub(crate) struct SetRequest {
     /// The checks in their terms order.
     checks: Vec<CheckRequest>,
     /// The deadline in YYYY-MM-DD, judged against today in UTC.
-    due: String,
+    due: Option<String>,
+    /// Repeating day, week, two_weeks or month, in place of due and cadence.
+    period: Option<String>,
     /// The update interval; weekly when omitted at creation.
     cadence: Option<String>,
     /// The allowed amount with its unit and attributed words, or null.
@@ -292,7 +302,8 @@ impl From<SetRequest> for NewGoal {
             outcome: value.outcome,
             constraints: value.constraints,
             checks: value.checks.into_iter().map(Into::into).collect(),
-            due: value.due,
+            due: value.due.unwrap_or_default(),
+            period: value.period,
             cadence: value.cadence,
             budget: value.budget.map(Into::into),
             gates: value.gates.into_iter().map(Into::into).collect(),
@@ -490,7 +501,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space slug or ID"),
         ("goal" = String, Path, description = "The goal key or ID"),
-        ("v" = Option<i64>, Query, description = "An earlier terms version")),
+        ("v" = Option<i64>, Query, description = "A proposal version while Proposed, otherwise a terms version")),
     responses(
         (status = 200, body = GoalRead),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

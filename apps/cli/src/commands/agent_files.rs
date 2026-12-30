@@ -47,16 +47,16 @@ pub(super) async fn run(
             space,
             file,
             version,
+            superseded,
             reason,
             yes,
         } => {
-            delete(
-                store,
-                (space.as_deref(), &file),
-                (version, reason),
-                (mode, yes),
-            )
-            .await
+            if superseded {
+                return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
+            }
+            let file = file.ok_or_else(invalid_response)?;
+            let target = (space.as_deref(), file.as_str());
+            delete(store, target, (version, reason), (mode, yes)).await
         }
         AgentFileCommand::Download {
             space,
@@ -770,6 +770,16 @@ async fn locate(
             (Space::resolve(store, space, FILE_GROUP).await?, named.item)
         }
         _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP).await?,
+    };
+    let item = match item.split_once('/') {
+        Some((task, name)) => {
+            let task = records::canonical_key(task, 'T').ok_or_else(Failure::not_found)?;
+            if name.is_empty() || name.contains('\0') {
+                return Err(Failure::not_found());
+            }
+            exact_file_id_on_task(&space, &task, name).await?
+        }
+        None => item,
     };
     Ok((space, item, named.revision))
 }

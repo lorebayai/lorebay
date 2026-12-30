@@ -1,14 +1,19 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::ListenerKind;
 use crate::admission::capacity_warning;
-use crate::capacity::{DEFAULT_BODY_TIME, DEFAULT_CONNECTIONS_AT_ONCE, DEFAULT_READINESS_TIMEOUT};
+use crate::capacity::{
+    DEFAULT_ACCEPT_RETRY, DEFAULT_BODY_TIME, DEFAULT_CONNECTIONS_AT_ONCE, DEFAULT_READINESS_TIMEOUT,
+};
+use crate::observe::ActiveCount;
 use anyhow::Result;
 use axum::middleware::AddExtension;
 use axum::{Extension, Router};
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
+use opentelemetry::{KeyValue, global};
 use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, watch};
@@ -21,6 +26,8 @@ use typed_builder::TypedBuilder;
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ConnectionLimits {
+    #[builder(default = DEFAULT_ACCEPT_RETRY)]
+    pub accept_retry: Duration,
     #[builder(default = DEFAULT_CONNECTIONS_AT_ONCE)]
     pub total: usize,
     /// Reserved connections answer one health probe or busy refusal, then close.
@@ -49,11 +56,15 @@ pub async fn serve(
     listener: TcpListener,
     router: Router,
     mut stopped: watch::Receiver<bool>,
-    accept_retry: Duration,
+    kind: ListenerKind,
     limits: ConnectionLimits,
 ) -> Result<()> {
     let mut connections = JoinSet::new();
     let places = Arc::new(Semaphore::new(limits.total));
+    let active = global::meter("lorebay-http")
+        .i64_up_down_counter("lorebay.http.active_connections")
+        .with_unit("{connection}")
+        .build();
     loop {
         tokio::select! {
             biased;
@@ -78,14 +89,16 @@ pub async fn serve(
                         }
                         let connection_router = Extension(mode).layer(Extension(peer).layer(router.clone()));
                         let stopped = stopped.clone();
+                        let active = ActiveCount::new(active.clone(), vec![KeyValue::new("listener", kind.label())]);
                         connections.spawn(async move {
                             let _permit = permit;
+                            let _active = active;
                             serve_connection(stream, connection_router, stopped, (limits, mode)).await;
                         });
                     },
                     Err(error) => {
                         tracing::error!(%error, "could not accept HTTP connection");
-                        sleep(accept_retry).await;
+                        sleep(limits.accept_retry).await;
                     },
                 }
             },

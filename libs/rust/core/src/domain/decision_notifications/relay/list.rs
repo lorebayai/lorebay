@@ -16,6 +16,7 @@ use super::super::super::{
     person_request_list::build_request_relay,
     request_ask::invalid,
     request_decide::{decision_outcome, relay_outcome},
+    request_not_me::not_me_command,
     request_reads::waiting_notice,
     short_links::{request_short_link, short_link},
     space_access::check_active_person,
@@ -376,7 +377,7 @@ fn relayed_item(
     let not_me_command = not_me
         .as_ref()
         .filter(|_| person_read)
-        .and_then(|state| not_me_command(&targets.names.namespace, space, state));
+        .and_then(|state| not_me_command(row.tenant_id, space.id, state));
     RelayedDecisionItem {
         id: row.id,
         operation: row.operation.clone(),
@@ -551,36 +552,4 @@ fn relay_decision_outcome(
         _ => "Declined",
     }
     .into()
-}
-
-fn not_me_command(namespace: &str, space: &InboxSpace, state: &NotMe) -> Option<String> {
-    if state.state != "available" {
-        return None;
-    }
-    let (kind, id, flag, selector) = match state.operation.as_str() {
-        "not_me_request" => (
-            "request",
-            &state.request.as_ref()?.id,
-            "decision",
-            state.decision.clone()?,
-        ),
-        "not_me_task" => (
-            "task",
-            &state.task.as_ref()?.task_id,
-            "decision",
-            state.decision.clone()?,
-        ),
-        "not_me_knowledge" => {
-            let (flag, selector) = match &state.mark {
-                Some(mark) => ("mark", mark.clone()),
-                None => ("version", state.version?.to_string()),
-            };
-            ("knowledge", &state.entry.as_ref()?.id, flag, selector)
-        }
-        _ => return None,
-    };
-    Some(format!(
-        "lorebay {kind} not-me {id} --{flag} {selector} --space {namespace}/{}",
-        space.id
-    ))
 }

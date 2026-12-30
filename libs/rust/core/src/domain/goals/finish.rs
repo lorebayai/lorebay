@@ -188,7 +188,16 @@ pub(super) async fn end_goal(
     (ending, open): (Ending, Vec<space_task::Model>),
 ) -> Result<space_goal::Model, GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
-    let now = super::periods::close_time(write, row, health::now(write)?).await?;
+    let clock_now = health::now(write)?;
+    if row.kind == "standing" {
+        let rest = super::requests::rest_until(write.transaction(), &[row.id], clock_now)
+            .await?
+            .remove(&row.id);
+        while super::periods::advance(write, row, clock_now, rest).await? {
+            super::updates::capture_elapsed_period(write, row, clock_now).await?;
+        }
+    }
+    let now = super::periods::close_time(write, row, clock_now).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
     super::requests::close_for_ended_goal(write, caller, &updated).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {
@@ -503,7 +512,7 @@ pub(super) async fn reopen_locked(
         .lock_open_under_goal(row.id)
         .await?;
     super::change_proposal::lock_requests(write, row.id, None).await?;
-    let mut draft = draft(write, &row).await?;
+    let mut draft = draft(write.transaction(), &row).await?;
     next_version(write, caller, &row, &mut draft).await?;
     let now = health::now(write)?;
     let mut facts = row.clone();
