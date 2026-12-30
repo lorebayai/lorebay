@@ -92,7 +92,7 @@ pub struct NotMe {
     pub hold: Option<Box<RequestHold>>,
 }
 
-pub(super) fn not_me_command(namespace: &str, space: Uuid, state: &NotMe) -> Option<String> {
+pub(super) fn not_me_command(namespace: Uuid, space: Uuid, state: &NotMe) -> Option<String> {
     if state.state != "available" {
         return None;
     }

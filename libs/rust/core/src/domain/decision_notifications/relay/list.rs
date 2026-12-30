@@ -377,7 +377,7 @@ fn relayed_item(
     let not_me_command = not_me
         .as_ref()
         .filter(|_| person_read)
-        .and_then(|state| not_me_command(&targets.names.namespace, space.id, state));
+        .and_then(|state| not_me_command(row.tenant_id, space.id, state));
     RelayedDecisionItem {
         id: row.id,
         operation: row.operation.clone(),

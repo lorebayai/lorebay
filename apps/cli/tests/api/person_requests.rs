@@ -637,6 +637,52 @@ async fn request_show_names_the_agent_that_withdrew_its_request() {
 }
 
 #[tokio::test]
+async fn request_show_says_why_a_viewers_request_was_withdrawn() {
+    let (server, space) = knowledge_context().await;
+    contributor(&server, &space).await;
+    let agent = server.agent_as("Writer", SECOND_USERNAME).await;
+    let path = format!("{}/knowledge/propose", space_path(&space));
+    let pending = server
+        .json(
+            Method::POST,
+            &path,
+            json!({"proposals":[
+                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"Steps"}
+            ]}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let key = pending["requests"][0]["key"].as_str().unwrap();
+
+    let changed = server
+        .run(&[
+            "member",
+            "change",
+            SECOND_USERNAME,
+            "--space",
+            &space,
+            "--role",
+            "viewer",
+            "--yes",
+        ])
+        .await;
+    assert_success(&changed);
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains(&format!("Withdrawn by: {}\n", server.username)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("Reason: {SECOND_USERNAME} became a Viewer of ")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn request_withdraw_withdraws_own_request() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;

@@ -2120,6 +2120,10 @@ async fn refuses_erased_approval(f: &Fixture) {
     let resolution = before.details.resolution.as_ref().unwrap();
     assert!(resolution.relay.is_none());
     assert!(resolution.not_me.is_none());
+    assert_eq!(
+        resolution.channel_code,
+        approved.details.resolution.as_ref().unwrap().channel_code
+    );
     let error = state
         .run_write(async |write| {
             not_me_knowledge(

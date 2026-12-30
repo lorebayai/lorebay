@@ -2461,7 +2461,7 @@ impl RequestProjection<'_> {
                     self.knowledge_resolution_words(row, (outcome, bare))
                 }
             };
-        let channel = self.resolution_channel(row, relay)?;
+        let channel = self.resolution_channel(row)?;
         Ok(Some(RequestResolution {
             by: row
                 .decided_by
@@ -2609,12 +2609,11 @@ impl RequestProjection<'_> {
     fn resolution_channel(
         &self,
         row: &space_person_request::Model,
-        relay: Option<&relay::Model>,
     ) -> Result<Option<DecisionChannel>, PersonRequestError> {
         if row.decided_by.is_none() {
             return Ok(None);
         }
-        let Some(relay) = relay else {
+        let Some(relay) = row.decision_id.and_then(|id| self.relays.get(&id)) else {
             return Ok((row.kind != "knowledge"
                 || row.decided_channel.as_deref() != Some("relay"))
             .then(|| DecisionChannel::of_request(row)));
@@ -3020,7 +3019,7 @@ impl RequestProjection<'_> {
         let not_me = self.relay_not_me(row.id, relay.id);
         let command = not_me
             .as_ref()
-            .and_then(|state| not_me_command(&row.tenant_id.to_string(), child.space_id, state));
+            .and_then(|state| not_me_command(row.tenant_id, child.space_id, state));
         Ok(Some(
             ProposalRelay::builder()
                 .channel(channel.message().english())
