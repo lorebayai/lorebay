@@ -330,3 +330,11 @@ The task’s side column gives them the Connect your AI card.
 
 The connection card sits below the task facts, with the task’s address to
 open on a computer.
+
+## Replaced result with a review waiting
+
+The old request’s key and the newer result version sit in a stale notice above the task’s review. The new request’s key links to its own address.
+
+## Replaced result without a review waiting
+
+The stale notice names the old request and the newer result version when known. If no visible review is waiting, the notice ends there. A stale request whose result has no known replacement says it no longer applies. Any taken-back decision remains visible.

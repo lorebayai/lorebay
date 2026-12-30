@@ -1649,6 +1649,7 @@ export const reviewOptions = {
   "review-contributor": "Review · Contributor",
   "review-others-rule": "Review · another’s Rule change",
   "review-decided": "Review · decided elsewhere",
+  "review-withdrawn": "Withdrawn batch with a recorded decline",
   "review-mixed": "Review · partly stale, one declined",
   "review-taken-back": "Review · one approval taken back",
   "review-empty": "Review · nothing waiting",
@@ -1683,6 +1684,11 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-reversal-stale": reversalStale,
   "review-others-rule": othersRule,
   "review-decided": decided,
+  "review-withdrawn": {
+    ...crew,
+    condition: "decided",
+    withdrawal: { by: crew.agent, requestKey: crew.id },
+  },
   "review-mixed": mixed,
   "review-taken-back": {
     ...crew,
@@ -1704,6 +1710,14 @@ export function initialDecisions(state: string): Record<string, Decision> {
     };
   if (state === "review-mixed")
     return { "r34-name": { kind: "declined", reason: "Not needed" } };
+  if (state === "review-withdrawn")
+    return {
+      "r34-name": {
+        kind: "declined",
+        reason: "Not needed",
+        recordedBy: { reviewer: elenaReviewer, at: "Nov 25" },
+      },
+    };
   if (state === "review-taken-back")
     return Object.fromEntries(
       crew.changes.map(({ id }) => [id, { kind: "approved" }]),
