@@ -163,7 +163,7 @@ export default defineConfig([
   typescriptConfig(import.meta.dirname),
   reactHooks.configs.flat.recommended,
   {
-    files: ["stylelint.config.js"],
+    files: ["stylelint.config.js", "check-design-exceptions.mjs"],
     extends: [tseslint.configs.disableTypeChecked],
   },
   ...[

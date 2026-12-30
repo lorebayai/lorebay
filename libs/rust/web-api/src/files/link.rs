@@ -15,6 +15,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::report::LinkReportResponse;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -65,6 +66,9 @@ pub(crate) struct LinkRecordResponse {
     /// Present only when the person has left or was removed from the tenant.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     recorded_for_former: bool,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reports: Vec<LinkReportResponse>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -162,6 +166,11 @@ impl TryFrom<AgentFileLink> for LinkRecordResponse {
             recorded_for_person_id: link.recorded_for_person_id,
             recorded_for_name: link.recorded_for_name,
             recorded_for_former: link.recorded_for_former,
+            reports: link
+                .reports
+                .into_iter()
+                .map(LinkReportResponse::try_from)
+                .collect::<Result<Vec<_>, _>>()?,
         })
     }
 }

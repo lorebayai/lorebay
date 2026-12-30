@@ -43,3 +43,32 @@
 .files {
   min-inline-size: 0;
 }
+
+.verdictBlock {
+  display: grid;
+  gap: var(--space-xs);
+  justify-items: start;
+  padding-block-end: var(--space-sm);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.verdictHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.verdictText {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.readingJumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
