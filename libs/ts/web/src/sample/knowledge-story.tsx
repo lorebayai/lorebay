@@ -48,7 +48,7 @@ import {
   type ReviewProposal,
 } from "../views/spaces/knowledge/review/review-model";
 import { knowledgeSearchCharacters } from "../api/knowledge-search";
-import { useCommentsStory } from "./comments";
+import { commentExamples, useCommentsStory } from "./comments";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import { sharedFrame } from "./frame";
 import { searchSample } from "./knowledge-search";
@@ -286,12 +286,20 @@ function KnowledgeScenario({
   const levels = levelsAt(root, trail);
   const folder = levels.at(-1) ?? root;
   const entry = folder.entries.find(({ id }) => id === location.entryId);
+  const folderEntries = new Set(entriesIn(folder).map(({ id }) => id));
   const leftIn = (group: ReviewProposal["group"]) =>
     review.queue.flatMap((proposal) => {
       const count =
         fixture.canReview && proposal.group === group
           ? proposal.changes.filter(
-              (change) => !change.stale && !decisionFor(change, decisions),
+              (change) =>
+                !change.stale &&
+                !decisionFor(change, decisions) &&
+                (!trail.length ||
+                  (change.entryId && folderEntries.has(change.entryId)) ||
+                  trail.every(
+                    (segment, index) => segment === change.folderPath?.[index],
+                  )),
             ).length
           : 0;
       return count ? [{ proposal, count }] : [];
@@ -328,6 +336,7 @@ function KnowledgeScenario({
     1,
     commentRecord,
   );
+  const { record: entryDiscussion } = useCommentsStory("entry", "closed", 2, 2);
   const reader = proposalComments.viewer;
   const readsOnly = !proposalComments.canWriteInSpace;
   const routed = { ...baseFrame, ...routedFrame };
@@ -656,12 +665,14 @@ function KnowledgeScenario({
         onSingleKeyShortcutsChange={setShortcuts}
 
         scrollPhoneWorkspace={phone}
+        phonePage="full"
       >
         {surface === "review" ? (
           <ReviewView
             {...scopedNavigation}
             proposals={queue}
             decisions={decisions}
+            approveAll={state === "review-withdrawn" ? false : undefined}
             initial={target}
             otherWaits={review.others.map(({ hours }) => hours)}
             phone={phone}
@@ -717,9 +728,16 @@ function KnowledgeScenario({
             }}
             phone={phone}
             spacePageLayout
+            versionCount={2}
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
+            entryComments={
+              state === "reference" &&
+              location.entryId === commentExamples.entry.id
+                ? { entryId: commentExamples.entry.id, record: entryDiscussion }
+                : undefined
+            }
             own={
               state === "own"
                 ? { waiting: 1, redo: 0 }
@@ -759,6 +777,17 @@ function KnowledgeScenario({
               setQuery(cutQuery(typed));
             }}
             onReview={openReview}
+            changeLink={
+              fixture.canReview
+                ? {
+                    label: "Review",
+                    href: "#change",
+                    open: () => {
+                      openReview();
+                    },
+                  }
+                : undefined
+            }
             onHealth={() => {
               setSurface("health");
             }}

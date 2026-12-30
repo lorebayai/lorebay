@@ -701,6 +701,7 @@ function KnowledgeRecordStory({
   phone = false,
   handoff,
   entryId,
+  entryNotice,
   linkedLibrary: suppliedLibrary,
   routedFiles,
 }: {
@@ -708,6 +709,7 @@ function KnowledgeRecordStory({
 
   phone?: boolean;
   entryId?: string;
+  entryNotice?: React.ReactNode;
   linkedLibrary?: LinkedKnowledgeLibrary;
   routedFiles?: AttachmentFileSession;
   handoff?: {
@@ -2809,10 +2811,11 @@ function KnowledgeRecordStory({
           )}
           <KnowledgeView
             {...scopedNavigation}
+            spaceBanner={entryNotice}
             pin={pin}
             spacePageLayout
+            versionCount={versions[0]?.n}
             provenanceOpen={state === "provenance"}
-            entryEditDock={mode === "read" && !active.rule && !query}
             entryEditor={
               mode === "edit" ? (
                 inlineConfirmation ? (
@@ -2822,7 +2825,11 @@ function KnowledgeRecordStory({
                     {...scopedNavigation}
                     phone={phone}
                     formId={formId}
-
+                    hue={
+                      levelsAt(projected, draft.folderPath ?? location.path).at(
+                        -1,
+                      )?.hue
+                    }
                     spaceName={spaceName}
                     base={base}
                     draft={draft}
@@ -2932,13 +2939,10 @@ function KnowledgeRecordStory({
             spaceName={spaceName}
             waiting={waiting}
             changeLink={
-              viewer
+              viewer || contributor || addressedProposal?.group === "agents"
                 ? undefined
                 : {
-                    label:
-                      contributor || addressedProposal?.group === "agents"
-                        ? "See your change"
-                        : "Review",
+                    label: "Review",
                     href: "#change",
                     open: openReview,
                   }
@@ -3069,6 +3073,7 @@ function KnowledgeRecordStory({
 
       spacePageLayout
       scrollPhoneWorkspace
+      phonePage="full"
       phoneWorkspaceFooter={
         historyActions && (
           <EntryHistoryActions

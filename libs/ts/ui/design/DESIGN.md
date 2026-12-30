@@ -166,11 +166,13 @@ typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
+  page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-md: {fontFamily: Fraunces, fontSize: 22px, fontWeight: 600, lineHeight: 1.25, fontVariation: "'WONK' 0"}
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
+  member-name: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.5}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
   body-sm: {fontFamily: Instrument Sans, fontSize: 13px, fontWeight: 400, lineHeight: 1.45}
   body-xs: {fontFamily: Instrument Sans, fontSize: 12px, fontWeight: 400, lineHeight: 1.45}
@@ -226,6 +228,7 @@ spacing:
   breakpoint-sm: 640px
   breakpoint-md: 1024px
   breakpoint-lg: 1280px
+  breakpoint-xl: 1600px
 ---
 
 # Lorebay
@@ -321,9 +324,8 @@ page's question, never a row of numbers.
   a dialog); task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
   1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
-  lists; full width Files and Knowledge (reading prose ≤680px); 400px side panel always over the
-  page. List rows: 44px on desktop, 50px for People, and 56px for goals, spaces, rows with a button
-  and phone rows. Knowledge's
+  lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
+  desktop, 50px for People, and 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
   pages: centered seal, title, one line, one button — 112px in app, 184px outside when no record's
@@ -344,15 +346,18 @@ page's question, never a row of numbers.
   someone typed one. Clicks open the page (except Knowledge beside its column, Inbox beside its
   list, and pageless items like a person in the 400px panel).
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
-  Role) and Show (Email, Work, Former members, plus organization-only member fields). "You" labels
-  the reader in sort order. **Files** opens directly on its list. **Logs:** sentences under date
-  headings; Details inside the opened row holds keys.
+  Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
+  people ("You" marks the reader in name order, no bars). **Files** opens directly on its list (no card
+  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
 - **Knowledge:** raised sheet (32px sides, 24px under, 10px radius, `shadow-sheet`), colored head,
   column (Folders first with count after name, then Entries) and strips (≤2 named; middle folders
-  24px edges, name on hover/focus). Text ≤680px wide. Home/folders show one waiting line, then
+  24px edges, name on hover/focus). An opened pane uses one column with 32px
+  side gutters on a computer and 16px on a phone. At a pane width of 1000px,
+  the side gutters grow to 48px and a 304px side column holds the reading
+  controls. The pane centers its content above 1240px. Home/folders show one waiting line, then
   "Agents read most" (5 bars) and 14-day reads in folder colors.
 - **Limits:** name, `x of y`, bar (line under only when it costs or stops something). **Bars:** one
   part per check (8 periods for repeating goals); timeline bars show time only. **Results:** full
@@ -397,7 +402,9 @@ page's question, never a row of numbers.
   bottom, as wide as the screen (20px edge); question has title, one sentence naming losses, main
   button on top (48px), Cancel below, quiet line to second sheet (~20 words, no rows); lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
-  end), waiting first, main action full width above bar, rest in ⋯; white cards only for settings
+  end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
+  action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
+  only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
   approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
   "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
@@ -543,7 +550,7 @@ button labels only.
 - Fraunces appears in `display-lg`, `headline-lg` and `headline-md`. Enable
   optical sizing and use the variation of each type token.
 - Interface text is `body-md` (at least 14px). Long-form reading uses `body-lg`
-  (16px) in a column no wider than 680px in Knowledge.
+  (16px) in a narrow Knowledge pane and 18px in a wide pane.
 - Instrument Sans uses weights 400, 500 and 600 only.
 - All interface text is in sentence case. Capitals appear only in
   `mono-label`.
@@ -588,7 +595,7 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | List of people, agents, spaces or records | 880px, up to 1120px on wide pages |
   | Home and Space Overview | 1080px |
   | Tasks and Goals lists | Up to 1120px centered |
-  | Files and Knowledge (prose ≤680px) | Full width |
+  | Files and Knowledge | Full width |
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
@@ -971,7 +978,8 @@ here.
   sheet requires the full visible target, use `touch` for 44px or
   `page-action` for the responsive 40px and 48px size. Use the page-action
   size for More beside the named settings row action.
-- **Segmented control.** Page views are in the Display menu. Use a segmented
+- **Segmented control.** Page views are in the Display menu (on phones, the Goals
+  timeline keeps a full-width "List / Timeline" switch at the top). Use a segmented
   control for the Members "People N / Agents N" switch and for Reading and
   motion choices in Settings (intrinsic widths, `touch` size on phones).
 - **Outside the app (AuthPanel and FocusedPage).** Pages outside the app
@@ -1200,8 +1208,9 @@ here.
   or Idle) and Former members sit in Display. What waits on you stands above
   the list. Clicking an agent opens the 400px panel, whose name links to the
   agent's page when the reader may open it.
-- **People rows.** Face, name and role on one line, 50px on a computer and
-  56px on a phone, sorted by name or role.
+- **People rows.** Face, name and role on one line, sorted by name or role.
+  Desktop organization rows are 50px; space rows are 52px with inset
+  dividers. The phone row is 56px.
   "You" labels the reader in place and the arrow ends the row. Email, Work,
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
@@ -1246,10 +1255,19 @@ here.
   inline). CSV previews keep heading and row numbers in view. Image zoom stays
   over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
-  radius, `shadow-sheet`), colored head and folder strips (≤2 named; middle
-  folders are 24px edges with name on hover/focus). Home and folders show one
-  waiting line, then "Agents read most" (five bars) and 14-day reads in folder
-  colors. Text sits up to 680px wide.
+  radius, `shadow-sheet`), colored head and folder strips. On desktop, the
+  browsing, reading, and editing sheet ends 48px below its longest column,
+  is at least 480px tall, and scrolls with the page as it grows. Show Knowledge,
+  the immediate parent, and up to two preceding 24px edges with names on
+  hover and focus. On desktop folder pages, keep the Knowledge toolbar above
+  the sheet and put New folder in the cover's menu for editors. Home and
+  folders show a waiting line when there are changes the reader can review.
+  When read activity is available, "Agents read most" (five bars) and 14-day
+  reads follow in folder colors. Nested folders inherit their parent's color.
+  From a pane width of 1000px the figures sit side by side at equal width and
+  height. The cover and the rest of the pane share the same edges.
+  On phones, opening a folder or entry replaces the space tabs with the
+  current level's colored back header. The bottom bar remains available.
 - **Knowledge entry rows.** Two separate groups in the 276px column (320px
   from 1600px): Folders first (book mark, name, count right after name), then
   Entries (page mark, name). Never one mixed list. Rules first, then A–Z.
@@ -1261,9 +1279,16 @@ here.
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
   reason/whole entry sit behind the closed line under the buttons). Rule
   changes ask for a fresh sign-in.
+- **Waiting change.** While a change waits, a band in the folder's color,
+  mixed lightly into the sheet, stands above the Byline: the words, then a
+  primary Review at the end for a reader who may review. Review wraps under
+  the words when both don't fit on one line. A Rule's line stays before it.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
-  then 16px reading text up to 680px wide. Closed sections sit at the end
-  ("Links N", "Used by N tasks", "Versions N", "Details").
+  then 16px reading text and closed sections ("Links N", "Used by N tasks",
+  "Versions N", "Details"). At a pane width of 1000px, the prose grows to
+  18px with a 1.65 line height and a 740px measure. The sections move beside
+  it, with Contents first. Contents and Links stay open in that column.
+  The editor writes on the reading column.
 - **Object references.** Link the title with an `outline-strong` underline and
   use `primary` on fine-pointer hover. Keys and version numbers appear only in
   Details, and in Search when someone typed one. Unavailable and deleted
@@ -1448,9 +1473,12 @@ here.
   reference labels. A compact card can use Meter with the same table and a
   pace or limit tick.
 - **TimelineChart.** Show spans on aligned lanes with a labeled Today line
-  and weekly dates. Timeline bars show only time (no check state inside);
-  overdue spans extend to Today with a dashed outline and elapsed time in
-  words; repeating items show their period marks in an Ongoing group.
+  and weekly dates (`lanes`, `agenda`), or flat rows with a month header,
+  Today line, plain time bars (red when off track or late, dashed extension to
+  Today when late, period squares for repeating items, empty track for undated
+  items) and a stacked date-first phone list (`rows`, `dates`). Time tracks
+  keep `dir="ltr"` oldest left to newest right in every direction. Timeline
+  bars show only time (no check state inside).
 - **MapGraph.** Optional live-view representation inside Display. Connect the
   root, checks and tasks in three levels of cards, with a table twin.
 - **AgeHistogram.** Show elapsed waits in four buckets: today, 1–3 d, 4–7 d
@@ -1501,7 +1529,10 @@ here.
   facts.
 - **CheckPips.** One part per check (green passed, half green agent says it
   passes, red failed, gray open), with screen-reader text naming the counts.
-  Repeating goals show their last eight periods instead.
+  Repeating goals show their last eight periods instead. `CheckPipsBar` draws a
+  still full-width segmented bar (200px wide in desktop goal rows via
+  `check-pips-row-width`, full width on phone rows, 72px wide in desktop
+  timeline rows) with its own `role="img"` count label and no label when empty.
 - **CheckRow.** Show the check wording and dated provenance on the
   disclosure (the check key lives in Details). A target check's wording carries
   its target and baseline, and its provenance opens with a Target tag. A
@@ -1728,9 +1759,8 @@ here.
 - **DetailPage.** One centered 640px column for goals and tasks below 1000px
   (from 1000px, task pages pair a 740px main column with a 304px side column
   separated by a 64px gap and 1px hairline; Knowledge keeps its full-width
-  workspace with prose ≤680px). Put title, state and what waits first, then
-  closed sections with counts ("Activity 24") and "Details" for keys, exact
-  times and provenance.
+  workspace). Put title, state and what waits first, then closed sections with
+  counts ("Activity 24") and "Details" for keys, exact times and provenance.
 - **Settings layout.** One centered 640px column (widening to 880px from
   1000px of page width via container query; 1280px viewports keep 640px). A
   list in Settings can use the 880px column at every width, widening to 1120px
@@ -1791,8 +1821,12 @@ here.
   sheet from the bottom, as wide as the screen (20px edge), main button on top.
 - **CommandPalette.** Search is not a dialog in this rule: it is the one
   window of 640px over the page and scrim, opening and closing instantly with
-  recent visits before typing. On phones, search fills the screen with Cancel
-  beside the field.
+  "Opened lately" before typing (no heading when empty), and "Best match" then
+  "Also found" when matches arrive (preserving kind groups, folder paths,
+  archive tags, and per-kind "More" links). Keys show only when the query is
+  key-shaped. On phones, search fills the screen with a back arrow header and
+  no keyboard footer.
+  Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
 - **ConfirmDialog.** 460px (560px when reading more), one title (≤8 words),
   one sentence (≤20 words), at most three rows (access loss, lost work,
   costs, and server lines for removals or role changes always visible, never
@@ -1893,8 +1927,10 @@ here.
 - **Page states.** Empty, not found, no access, removed and failed pages
   stand centered with seal, title, one sentence and one button — 112px seal
   inside the app frame, 184px outside (including expired or invalid links).
-  "Not found" and "no access" share one message so nobody learns whether the
-  object exists.
+  "Not found" and "no access" share one message ("We can't open this page") so
+  nobody learns whether the object exists. "Removed" and "Opens only in your
+  agent" show only to people who may read the space. "This is for another
+  account" shows only for a browser-known wrong-account return.
 - **Empty lists and list errors.** Center the 112px seal, title, one sentence
   and one button on both desktop and phone; omit the page title when nothing is
   in it. Never place a seal beside data. When search or filters hide rows, keep
@@ -1939,8 +1975,9 @@ here.
   the text. Backspace beside a pill selects it first and removes it on the
   next press. The Post comment button and Command or Control with Enter
   post.
-- **Reading view.** 16px (`body-lg`) prose in a column up to 680px wide in
-  Knowledge (full width on phones). Entry links use a book chip; unresolved
+- **Reading view.** Knowledge reads at 16px in a narrow pane, including on
+  phones. From a pane width of 1000px it reads at 18px up to 740px wide,
+  with reading controls in the 304px side column. Entry links use a book chip; unresolved
   links are struck through and labeled "link broken". External links are
   underlined and open in a new tab with a hidden notice.
 - **Result reader.** Fills its page; files are named tabs (phone: `1 of 3`).
@@ -1953,10 +1990,13 @@ here.
 - **LinePicker.** Chooses consecutive lines of a text to share. Each line is
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
-- **Markdown editor.** Opens in place of the entry in the same frame, head and
-  width: title in the head, "Draft saved", ⋯, × and "Publish" (or "Send for
-  approval"). One required sentence line ("In one sentence"), icon tools and
-  text on one start edge; raw Markdown lives behind ⋯.
+- **Markdown editor.** The editor shares the reading frame and cover, with
+  the editable title in the cover. The required "In one sentence" field
+  and the expanding Markdown body align with the writing column.
+  The cover's options hold Preview, Kind, and available file and review
+  date actions. On a phone, formatting tools and the folder for an existing
+  entry are in the options too. "Publish" or "Send for approval" sits in the
+  cover on a computer and at the foot on a phone.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
   at most eight lines tall and scrolling past that. On a sunken host, mix 6%
@@ -2003,32 +2043,27 @@ here.
   scrolls by itself; on a phone, keep three tabs and "More" with no sideways
   tab scrolling.
 - **Link notice.** An address this server's web doesn't show keeps the
-  record header: title, then the kind's icon and one phrase for the kind
-  and its space (keys and exact version numbers live in Details). A pending
-  request carries the chip of the person it waits on beside the title, and
-  none once it's resolved or when it waits on no one. A namespace's address,
-  and a start page that is the notice, show the namespace's name over its
-  server's host, with no icon. When the object was removed, the link names an
-  earlier version, or the server says what happened, a neutral banner above
-  the header states it: a short statement, then who did it and when, or that
-  it is an earlier version. A CapabilityLine says "This isn’t on the web yet.",
-  and a block headed "Ask your agent:" holds one sentence to copy, "Show me
-  what’s at" and the address. When the clipboard refuses it, select it and
-  show the copy keys under it until it's copied. Someone who isn't in the
-  space reads "You’re not in this space yet." in place of both. An address
-  with no object is titled "This page isn’t on the web yet", which is the
-  whole message. A Settings page under another title, such as its name in the
-  menu, says "This page isn’t on the web yet." below it. A notice never shows
-  a command. Its one button is primary: "Open" and the space's name, or "Open
-  Inbox" outside a space, and none where that would open the same notice. On a
-  phone it spans the width. Outside the app frame, use the 412px frame with
-  no card; show the 184px seal centered only when the notice has no object
-  data (never beside a record's title or facts). The start page has no page
-  to go back to, so it opens the namespace by name, or offers Sign in when
-  there is none.
+  record title, kind icon and space (keys behind Details on phones), the
+  pending request's waiting person chip when unresolved, and the namespace host
+  where applicable. No tool name is named: the sentence reads "This <kind>
+  opens in your agent. Copy the prompt and paste it in its chat." (phone:
+  "Copy the prompt and paste it in its chat."), with the readable prompt
+  "Show me what's at <address>" and primary "Copy prompt" (selecting the text
+  on clipboard refusal). Someone who isn't in the space reads "You’re not in
+  this space yet." in place of both. An address with no object is titled
+  "This page isn’t on the web yet". A Settings page under another title says
+  "This page isn’t on the web yet." below it. A quiet second action links to
+  "Open <Space>" or "Open Inbox" when it doesn't point back to the same notice.
+  Outside the app frame, use the 412px frame with no card; show the 184px seal
+  centered only when the notice has no object data (never beside a record's
+  title or facts). The start page has no page to go back to, so it opens the
+  namespace by name, or offers Sign in when there is none.
 
 ```yaml
 components:
+  knowledge-pane: {width: 1240px}
+  knowledge-pane-reading: {width: 740px}
+  knowledge-pane-side: {width: 304px}
   home-page: {width: 81rem}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
@@ -2038,7 +2073,6 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
-  display-menu-popover: {width: 310px}
   queue-row-compact: {height: 56px, padding: 8px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
@@ -2517,6 +2551,8 @@ components:
   sort-control-reorder: {size: 200ms}
   display-menu: {width: 280px}
   space-member-row: {height: 50px}
+  space-member-row-inset: {height: 52px}
+  space-member-row-name: {typography: "{typography.member-name}"}
   space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
@@ -2739,7 +2775,7 @@ components:
   badge: {backgroundColor: "{colors.accent}", textColor: "{colors.on-accent}", typography: "{typography.label-sm}", rounded: "{rounded.full}", height: "{spacing.icon-md}"}
   badge-count: {typography: "{typography.label-badge}", padding: 6px}
   badge-sm: {height: 18px, padding: 5px, size: 0.6875rem}
-  badge-rail: {height: 17px, padding: 5px}
+  badge-rail: {height: 18px, padding: 5px}
   badge-phone: {height: "{spacing.icon-sm}", size: 0.625rem}
   badge-change: {backgroundColor: "{colors.primary}", size: "{spacing.xs}", height: 3px, width: 7px}
   badge-total: {textColor: "{colors.on-surface-muted}", typography: "{typography.mono-sm}"}
@@ -2941,6 +2977,7 @@ components:
   span-strip-failure: {size: "{rounded.md}"}
   span-strip-mark: {height: 14px, rounded: 3px}
   check-pips-compact: {width: 64px, height: 6px}
+  check-pips-row: {width: 200px}
   check-pips-short: {width: 20px, height: "{spacing.xs}"}
   check-pips-segment: {height: "{spacing.xs}", width: 3px, rounded: 3px}
   proposal-card-insertion: {rounded: 3px}
@@ -3012,6 +3049,9 @@ components:
   timeline-chart-dot: {size: 10px}
   timeline-chart-date: {typography: "{typography.mono-md}", size: 14px}
   timeline-chart-date-gap: {size: 3px}
+  timeline-chart-bar: {height: 18px}
+  timeline-chart-mini-bar: {width: 72px}
+  timeline-chart-rows-label: {width: 348px}
   dot-strip-word: {size: 15px}
   dot-strip-pitch: {width: 26px}
   dot-strip-compact: {width: 19px}
@@ -3051,16 +3091,16 @@ components:
   nav-item-current: {backgroundColor: "{colors.surface-hover}", textColor: "{colors.on-surface}"}
   top-bar: {backgroundColor: "{colors.surface}", height: 56px}
   app-shell: {rounded: 14px}
-  app-shell-rail: {width: 4.75rem}
-  app-shell-rail-item: {width: 4.25rem}
-  app-shell-rail-icon: {width: 42px, height: 34px}
-  app-shell-sidebar: {width: 232px}
+  app-shell-rail: {width: 4.5rem}
+  app-shell-rail-item: {width: 4rem}
+  app-shell-rail-icon: {width: 52px, height: 32px}
+  app-shell-sidebar: {width: 208px}
   app-shell-sidebar-narrow: {width: 200px}
   app-shell-phone: {rounded: 22px}
   app-shell-phone-header: {height: 60px}
   app-shell-phone-title: {size: 1.5rem}
-  app-shell-nav: {typography: "{typography.label-sm}", size: 0.6875rem}
-  app-shell-switcher-tile: {size: 28px, rounded: 8px}
+  app-shell-nav: {typography: "{typography.label-sm}", size: 0.75rem}
+  app-shell-switcher-tile: {size: 24px, rounded: 8px}
   app-shell-switcher-menu: {width: 236px}
   app-shell-switcher-row: {height: 38px}
   app-shell-sheet-tile: {size: 30px, rounded: 8px}
@@ -3318,9 +3358,10 @@ components:
   code-block-story-clock: {size: 14px}
   code-inline: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.on-surface}", typography: "{typography.mono-md}", rounded: "{rounded.sm}", padding: "{spacing.3xs}"}
   kbd: {backgroundColor: "{colors.surface}", textColor: "{colors.on-surface-muted}", typography: "{typography.mono-xs}", rounded: "{rounded.sm}", size: "{spacing.icon-md}", padding: 5px}
-  command-palette-top: {size: 84px}
-  command-palette-bar: {size: 52px}
+  command-palette-top: {size: 96px}
+  command-palette-bar: {size: 60px}
   command-palette-list: {size: 320px}
+  command-palette-width: {width: 640px}
   command-palette-row: {rounded: 8px}
   command-palette-selected: {backgroundColor: "{colors.button-hover}"}
   command-palette-search-icon: {size: 18px}

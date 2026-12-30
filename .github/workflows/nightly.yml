@@ -82,6 +82,15 @@ jobs:
       - name: Preview Seal
         if: ${{ !cancelled() && steps.seal-browsers.outcome == 'success' }}
         run: moon run root:previews-seal -- --output=test-results/previews-seal
+      - name: Check Generated Docs
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        env:
+          LOREBAY_BIN: target/debug/lorebay
+          LOREBAYD_BIN: target/journeys/debug/lorebayd
+          DUMP_REFERENCE_BIN: target/journeys/debug/dump-reference
+          DOCS_TARGET_DIR: target/journeys
+          DOCS_EXTRA_FEATURES: lorebay-messages/fixture-locale
+        run: bash ci/docs/check-all.sh
       - name: Upload Test Results
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7.0.2

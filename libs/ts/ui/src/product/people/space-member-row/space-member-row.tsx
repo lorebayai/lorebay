@@ -13,6 +13,7 @@ import styles from "./space-member-row.module.css";
 
 export type SpaceMemberRowGroupProps = {
   phone?: boolean;
+  inset?: boolean;
   children: ReactNode;
   className?: string;
   listLabel?: string;
@@ -20,6 +21,7 @@ export type SpaceMemberRowGroupProps = {
 
 export function SpaceMemberRowGroup({
   phone,
+  inset,
   children,
   className,
   listLabel,
@@ -29,6 +31,7 @@ export function SpaceMemberRowGroup({
     <Group
       className={cx(styles.group, className)}
       data-phone={phone || undefined}
+      data-inset={inset || undefined}
       role={listLabel === undefined ? undefined : "list"}
       aria-label={listLabel}
     >

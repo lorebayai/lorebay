@@ -38,6 +38,8 @@ use crate::{
     goals::writes::reopen,
     goals::writes::confirm,
     goals::writes::answer,
+    goals::writes::offer,
+    goals::writes::accept,
     goals::writes::block,
     goals::writes::not_yet,
     goals::writes::pursue,

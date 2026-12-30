@@ -126,7 +126,8 @@ export type Request = {
   note?: string;
   fold?: readonly Request[];
   askBefore?: string;
-  goalAction?: "confirm" | "ownership" | "provide" | "proposal";
+  goalAction?:
+    "confirm" | "ownership" | "provide" | "proposal" | "change" | "dismiss";
   achievementChecks?: readonly {
     key: string;
     wording: GoalText;
@@ -202,6 +203,15 @@ export type Outcome = {
 };
 
 export type HeldPick = { until: number };
+
+export type ClosedQuestionReason =
+  "withdrawn" | "stale" | "decided" | "no-access";
+
+/** Why an open question stopped accepting answers while on screen. */
+export type ClosedQuestion = {
+  reason: ClosedQuestionReason;
+  asker?: string;
+};
 
 export type Receipt = {
   words: ReactNode;
