@@ -15,7 +15,7 @@ use lorebay_core::{
     RequestReceipts, RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait,
     WriteCall, WriteOperation, Written, approval_words, approve_person_request_with_edit,
     list_agent_waiting_requests, present_person_request, read_request_step_up,
-    record_step_up_opener, write_once, write_once_or_release,
+    record_step_up_opener, write_once, write_once_or_refuse, write_once_or_release_or_refuse,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -47,7 +47,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
 use crate::knowledge::method_refusal;
 use crate::messages;
 use crate::pagination::{api_page, page_options};
@@ -1852,7 +1852,7 @@ pub(crate) async fn revise<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1893,7 +1893,14 @@ pub(crate) async fn approve<S: WebApiState>(
     let input = (request.hash, request.quote, edit);
     let has_edit = input.2.is_some();
     let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
-    let written = write_once_or_release(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_release_or_refuse(state.library(), call, refusal, async |write| {
         let outcome =
             approve_person_request_with_edit(write, &caller, &space, &path.proposal, input)
                 .await
@@ -1907,7 +1914,14 @@ pub(crate) async fn approve<S: WebApiState>(
         Ok(approve_once_outcome(proposal_uuid, outcome))
     })
     .await;
-    Box::pin(finish_approve(&state, &caller, &path.proposal, written)).await
+    Box::pin(finish_approve(
+        &state,
+        &caller,
+        &path.proposal,
+        keyed.as_ref(),
+        written,
+    ))
+    .await
 }
 
 fn approve_once_outcome(
@@ -2007,6 +2021,7 @@ async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
     proposal: &str,
+    keyed: Option<&lorebay_http::KeyedWrite>,
     written: Result<Written<ApproveResult>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
     let settings = state.library().settings();
@@ -2045,7 +2060,10 @@ async fn finish_approve<S: WebApiState>(
                 .await?;
             return Err(problem);
         }
-        Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
+        Err(ProposalApproveExit::Problem(problem)) => {
+            keep_refusal(state.library(), caller, keyed, &problem).await;
+            return Err(problem);
+        }
     };
     if let DeclinedRequestResponse::Full { say, .. } = &mut response {
         *say = append_say(
@@ -2198,7 +2216,7 @@ impl From<anyhow::Error> for ApproveExit {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2243,7 +2261,14 @@ pub(crate) async fn decline<S: WebApiState>(
         operation: WriteOperation::RejectPersonRequest,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let request = reject_person_request(write, &caller, &space, &path.proposal, rejection)
             .await
             .map_err(ProposalApproveExit::from)?;
@@ -2262,6 +2287,7 @@ pub(crate) async fn decline<S: WebApiState>(
         &state,
         &caller,
         &path.proposal,
+        keyed.as_ref(),
         done_write(written),
     ))
     .await
@@ -2285,7 +2311,7 @@ pub(crate) async fn decline<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2327,7 +2353,14 @@ pub(crate) async fn dismiss<S: WebApiState>(
         operation: WriteOperation::DismissKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |exit: &ProposalApproveExit| match exit {
+        ProposalApproveExit::Problem(problem) if records_refusal => {
+            recorded_refusal_status(problem)
+        }
+        _ => None,
+    };
+    let written = write_once_or_refuse(state.library(), call, refusal, async |write| {
         let request = lorebay_core::dismiss_person_request(write, &caller, &space, &path.proposal)
             .await
             .map_err(ProposalApproveExit::from)?;
@@ -2346,6 +2379,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
         &state,
         &caller,
         &path.proposal,
+        keyed.as_ref(),
         done_write(written),
     ))
     .await

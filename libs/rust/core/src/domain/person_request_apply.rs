@@ -1642,7 +1642,7 @@ async fn wait_for_rule_step_up(
 }
 
 async fn commit_edited_target(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     (stored, target, reviewed): (&proposal::Model, proposal::Model, &proposal::Model),
     entry: entry::Model,
@@ -1758,12 +1758,13 @@ async fn hold_or_clear_edit(
 }
 
 async fn save_edited_target(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     (stored, mut target, reviewed): (&proposal::Model, proposal::Model, &proposal::Model),
     entry: &entry::Model,
 ) -> Result<proposal::Model, PersonRequestError> {
     check_edit_limits(write, (reviewed, &target), entry).await?;
+    write.mark_mutated();
     KnowledgeProposalRevisionRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1849,6 +1850,7 @@ async fn try_spend_rule_step_up(
         )
         .await?
     {
+        write.mark_mutated();
         return Ok(None);
     }
     let waiting_on =

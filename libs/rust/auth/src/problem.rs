@@ -13,10 +13,10 @@ use lorebay_core::{
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiJson, ApiTime, CALLER_BROWSER_ONLY, IDEMPOTENCY_IN_PROGRESS,
-    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
-    ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED, browser_only_detail,
-    feature_unsupported, invalid_cursor, invalid_limit, prepend_problem_notice, server_internal,
-    server_timeout, validation_failed,
+    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_NOT_RECORDED, IdempotencyError,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED,
+    browser_only_detail, feature_unsupported, invalid_cursor, invalid_limit,
+    prepend_problem_notice, server_internal, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
@@ -55,6 +55,10 @@ impl AuthProblem {
 
     pub fn into_problem(self) -> Problem {
         self.inner.problem
+    }
+
+    pub(crate) fn problem(&self) -> &Problem {
+        &self.inner.problem
     }
 
     pub(crate) fn with_departure(mut self, sentence: &str) -> Self {
@@ -702,6 +706,7 @@ pub(crate) fn idempotency_problem(error: IdempotencyError) -> AuthProblem {
         IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
         IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
         IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+        IdempotencyError::NotRecorded => IDEMPOTENCY_NOT_RECORDED,
         error => return internal_problem(&error, "idempotency check failed").into(),
     };
     Problem::builder().code(code).detail(detail).build().into()

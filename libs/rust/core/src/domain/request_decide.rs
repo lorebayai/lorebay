@@ -97,6 +97,10 @@ pub struct RequestAnswer {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// The ID of the caller's held pick this call was made against; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub held: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -121,6 +125,10 @@ pub struct RequestDecline {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// The ID of the caller's held pick this call was made against; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub held: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -477,6 +485,7 @@ pub async fn decline_request(
             version: input.version,
             text: input.reason,
             quote: input.quote,
+            held: input.held,
             ..RequestAnswer::default()
         },
     )
@@ -502,6 +511,7 @@ pub async fn decline_request_in_namespace(
             version: input.version,
             text: input.reason,
             quote: input.quote,
+            held: input.held,
             ..RequestAnswer::default()
         },
     )
@@ -1053,6 +1063,7 @@ pub(super) fn settle_or_take_back_hold_with<'a>(
         hold.deadline_at = ends_at.fixed_offset();
         if hold.state != "held" {
             hold.updated_at = now.fixed_offset();
+            write.mark_mutated();
             RequestHoldRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -2201,6 +2212,11 @@ async fn decide(
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
+    if input.undo == Some(true) && row.status == "pending" {
+        validate_decider(write, caller, &row, operation).await?;
+        check_version(write, &row, input.version).await?;
+    }
+    check_active_pick_before_settle(write, caller, &row, &input).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {
         HoldAction::TakeBack
@@ -2225,6 +2241,7 @@ async fn decide(
     let health_changed = hold.is_some() || !repeated;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
+        check_held(caller, &row, hold.as_ref(), &input)?;
         check_version(write, &row, input.version).await?;
         Box::pin(act(
             write,
@@ -2392,6 +2409,7 @@ fn validate_answer_shape(
             message!(messages, "core-validation-failed-quote-not-relaying"),
         ));
     }
+    validate_held_field(input)?;
     if operation != WriteOperation::AnswerRequest {
         return Ok(());
     }
@@ -2418,6 +2436,26 @@ fn validate_answer_shape(
         return Err(invalid(
             "option",
             message!(messages, "core-validation-failed-one-answer"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_held_field(input: &RequestAnswer) -> Result<(), PersonRequestError> {
+    if input
+        .held
+        .as_deref()
+        .is_some_and(|id| stored_id(id).is_none())
+    {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    if input.hold == Some(true) && input.held.is_some() {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-hold-and-held"),
         ));
     }
     Ok(())
@@ -2586,6 +2624,108 @@ fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
         }
         _ => "Use approve_request or decline_request to decide an Approval.".to_owned(),
     })
+}
+
+async fn check_active_pick_before_settle(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    input: &RequestAnswer,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() || row.status != "pending" {
+        return Ok(());
+    }
+    let repo = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let Some(active) = repo.active(row.id).await? else {
+        return Ok(());
+    };
+    if active.kind != "pick" || Some(active.holder_person_id) != stored_id(caller.person_id()) {
+        return Ok(());
+    }
+    let db_now = write.pick_now().await?;
+    let Some(pick) = repo.resolve(vec![active.clone()], db_now).await?.pop() else {
+        return Ok(());
+    };
+    if pick.effective.expired_at().is_some()
+        || can_settle_hold_now(write, row, &pick).await?.is_some()
+    {
+        return Ok(());
+    }
+    let sent = input.held.as_deref().and_then(stored_id);
+    if input.undo == Some(true) && sent.is_none() {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    if sent != Some(active.id) {
+        return Err(held_changed_pick(row, &active));
+    }
+    Ok(())
+}
+
+fn check_held(
+    caller: &Caller,
+    row: &space_person_request::Model,
+    hold: Option<&space_request_hold::Model>,
+    input: &RequestAnswer,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() {
+        return Ok(());
+    }
+    let sent = input.held.as_deref().and_then(stored_id);
+    let own = hold.filter(|hold| {
+        hold.kind == "pick" && Some(hold.holder_person_id) == stored_id(caller.person_id())
+    });
+    if input.undo == Some(true) {
+        let Some(id) = sent else {
+            return Err(invalid(
+                "held",
+                message!(messages, "core-validation-failed-held-id"),
+            ));
+        };
+        return match own {
+            Some(hold) if hold.id == id && hold.state == "taken_back" => Ok(()),
+            Some(hold) if hold.id != id && matches!(hold.state.as_str(), "held" | "taken_back") => {
+                Err(held_changed_pick(row, hold))
+            }
+            _ => Err(held_changed_none(row)),
+        };
+    }
+    let current = own.filter(|hold| hold.state == "held");
+    if sent == current.map(|hold| hold.id) {
+        return Ok(());
+    }
+    Err(match current {
+        Some(hold) => held_changed_pick(row, hold),
+        None => held_changed_none(row),
+    })
+}
+
+fn held_changed_pick(
+    row: &space_person_request::Model,
+    hold: &space_request_hold::Model,
+) -> PersonRequestError {
+    let option = hold
+        .option_id
+        .and_then(|id| option_label(row, &id.to_string()))
+        .unwrap_or_default();
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-pick",
+        request = named_request(row, "the"),
+        option = Value::Text(option)
+    ))
+}
+
+fn held_changed_none(row: &space_person_request::Model) -> PersonRequestError {
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-none",
+        request = named_request(row, "the")
+    ))
 }
 
 async fn check_version(
