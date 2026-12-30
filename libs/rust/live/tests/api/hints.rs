@@ -238,7 +238,11 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 7], ScopeKinds
 }
 
 fn add_taken_back_event(events: &mut Vec<Event>, expected: &mut BTreeMap<Scope, BTreeSet<String>>) {
-    for kind in ["knowledge.taken_back", "knowledge.proposal_erased"] {
+    for kind in [
+        "knowledge.taken_back",
+        "knowledge.version_erased",
+        "knowledge.proposal_erased",
+    ] {
         let tenant = Uuid::now_v7();
         events.push(event(kind, Some(tenant), Utc::now()));
         expected.insert(

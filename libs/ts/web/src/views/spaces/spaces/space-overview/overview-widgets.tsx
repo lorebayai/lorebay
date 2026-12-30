@@ -1,5 +1,5 @@
 import { useTranslations } from "#translator";
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
 import {
@@ -9,7 +9,6 @@ import {
 } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
-import { CardTitle } from "@lorebay/ui/card";
 import { Deadlines, type DeadlineRecord } from "@lorebay/ui/deadlines";
 import { HomeGoals } from "@lorebay/ui/goals";
 import { KnowledgeOverviewSummary } from "@lorebay/ui/knowledge-health";
@@ -30,8 +29,7 @@ import {
 } from "@lorebay/ui/since-you-looked";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
-import { RequestAges } from "@lorebay/ui/waiting-on-people";
-import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
+import { Count, Rows } from "@lorebay/ui/widget-content";
 import { WidgetFrame, type WidgetFrameProps } from "@lorebay/ui/widget-frame";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import type { ChapterActor } from "@lorebay/ui/goal-history-list";
@@ -41,26 +39,13 @@ import { routePath, type RouteId } from "../../../../routes";
 import {
   allowedRouteHref,
   allowedSourceHref,
-  viewStateKey,
   followRouteLink,
   routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { peopleRequestHref } from "../../requests/waiting-on-people/waiting-on-people-view";
 import { requestTargetHref } from "../../requests/request-target";
-import {
-  needsStepUp,
-  type Outcome,
-  type Request,
-} from "../../requests/request";
-import {
-  matchedQuestion,
-  questionBinding,
-  type QuestionBinding,
-  type QuestionPick,
-} from "../../tasks/task-page/model";
-import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
-import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
+import { type Request } from "../../requests/request";
 import css from "../space-content.module.css";
 type SeeAllTarget =
   { href: string; onClick?: never } | { onClick: () => void; href?: never };
@@ -74,33 +59,6 @@ type SummaryRow = {
   open?: () => void;
   href?: string;
 };
-export type OverviewQuestionReceipt = {
-  subject: QuestionBinding;
-  outcome: Outcome;
-} & (
-  { state?: "held"; optionId: string } | { state: "settled"; optionId?: string }
-);
-export type OverviewAnswer = (
-  subject: QuestionBinding,
-  text: string,
-  optionId?: string,
-) => void | Promise<void>;
-export type OverviewUndo = (pick: QuestionPick) => void | Promise<void>;
-
-export function overviewQuestionSubject(
-  namespace: string,
-  spaceId: string,
-  request: Request,
-) {
-  return request.kind === "Question"
-    ? questionBinding(namespace, spaceId, spaceId, {
-        id: request.id,
-        version: request.submittedVersion,
-        wording: request.question,
-        options: request.options,
-      })
-    : undefined;
-}
 
 type Waiting = {
   type: "waiting";
@@ -135,12 +93,6 @@ type Waiting = {
   }[];
   actors: Readonly<Record<string, ChapterActor | undefined>>;
   shortcuts: boolean;
-  subject?: QuestionBinding;
-  decide?: OverviewAnswer;
-  held?: OverviewQuestionReceipt;
-  undo?: OverviewUndo;
-  openQuestion?: () => void;
-  hasReceipt: boolean;
 };
 export type OverviewBody =
   | {
@@ -149,6 +101,7 @@ export type OverviewBody =
       spaces: ComponentProps<typeof HomeGoals>["spaces"];
       day: string;
       create?: string;
+      listHref?: string;
       onCreate?: () => void;
       onOpen?: ComponentProps<typeof HomeGoals>["onOpen"];
       order?: "health" | "deadline";
@@ -260,6 +213,7 @@ export type OverviewWidget = {
   loading?: boolean;
   retry?: () => void;
   addToHome?: () => void;
+  headerNotice?: ReactNode;
 };
 
 type OverviewScope = {
@@ -269,7 +223,6 @@ type OverviewScope = {
   spaceId: string;
   canWrite: boolean;
   lead: boolean;
-  questionActions: ReturnType<typeof useQuestionAcceptance>;
 };
 
 function navigate(navigation: RouteNavigation, href: string) {
@@ -342,10 +295,12 @@ export function scopeOverviewWidget(
         const create = creationAllowed
           ? destination(body.create, "goals")
           : undefined;
+        const listHref = destination(body.listHref ?? body.create, "goals");
         const goalsCanOpen = routeIsVisible(navigation, "goal");
         return {
           ...body,
           create,
+          listHref,
           onCreate: creationAllowed ? body.onCreate : undefined,
           goals: body.goals
             .filter((goal) => goal.space === spaceId)
@@ -376,19 +331,6 @@ export function scopeOverviewWidget(
           requestTargetHref(base, navigation, question.target)
             ? question
             : undefined;
-        const subject =
-          currentQuestion &&
-          overviewQuestionSubject(params.namespace, spaceId, currentQuestion);
-        const held =
-          body.held &&
-          matchedQuestion(subject, body.held.subject, body.held.optionId)
-            ? body.held
-            : undefined;
-        const canAnswer =
-          canWrite &&
-          currentQuestion &&
-          subject &&
-          !needsStepUp(currentQuestion);
         const reviewHref =
           canWrite && reviewRequest?.target.spaceId === spaceId
             ? peopleRequestHref(base, navigation, reviewRequest)
@@ -396,9 +338,6 @@ export function scopeOverviewWidget(
         return {
           ...body,
           question: currentQuestion,
-          subject,
-          held,
-          hasReceipt: !!held,
           others: body.others.map((other) => {
             const { request } = other;
             if (request?.target.spaceId !== spaceId)
@@ -416,34 +355,6 @@ export function scopeOverviewWidget(
           reviewRequest:
             reviewRequest?.target.spaceId === spaceId
               ? reviewRequest
-              : undefined,
-          decide:
-            canAnswer && body.decide
-              ? (given, text, optionId) => {
-                  if (
-                    held ||
-                    !text.trim() ||
-                    !matchedQuestion(subject, given, optionId)
-                  )
-                    return;
-                  return scope.questionActions.answer(given, () =>
-                    body.decide?.(given, text, optionId),
-                  );
-                }
-              : undefined,
-          openQuestion: canAnswer ? body.openQuestion : undefined,
-          undo:
-            canAnswer && held && held.state !== "settled" && body.undo
-              ? (pick) => {
-                  if (
-                    pick.optionId !== held.optionId ||
-                    !matchedQuestion(subject, pick.subject, pick.optionId)
-                  )
-                    return;
-                  return scope.questionActions.undo(pick.subject, () =>
-                    body.undo?.(pick),
-                  );
-                }
               : undefined,
         };
       }
@@ -731,94 +642,16 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
     />
   );
 }
-const rowLimits = { S: 3, M: 5, L: 8, phone: 1 };
+const rowLimits = { S: 3, M: 3, L: 3, phone: 3 };
 
-function WaitingAges({ data }: { data: Waiting }) {
-  const format = useFormats();
-  const ageById = new Map(data.others.map(({ id, minutes }) => [id, minutes]));
-  for (const request of [data.question, data.reviewRequest]) {
-    if (request) ageById.set(request.id, request.minutes);
-  }
-  const ages = [...ageById.values()].filter(
-    (age): age is number => age !== undefined,
-  );
-  if (!data.waitCount || ages.length !== data.waitCount) return null;
-  return <RequestAges ages={ages} oldest={format.age(Math.max(...ages))} />;
-}
-
-function overviewAnswerKey({
-  id,
-  targetRequestId,
-  assignedTo,
-  kind,
-  submittedVersion,
-  question,
-  target,
-  options,
-}: Request) {
-  return viewStateKey(
-    id,
-    targetRequestId,
-    assignedTo,
-    kind,
-    submittedVersion,
-    target.spaceId,
-    target.section,
-    target.objectKey,
-    target.href,
-    question,
-    options &&
-      viewStateKey(
-        ...options.map(({ id, label, recommended }) =>
-          viewStateKey(id, label, recommended),
-        ),
-      ),
-  );
-}
-
-export { overviewAnswerKey };
-
-function WaitingOnPeople({
-  data,
-  phone,
-  size,
-  navigation,
-}: {
-  data: Waiting;
-  phone: boolean;
-  size: WidgetFrameProps["size"];
-  navigation: RouteNavigation;
-}) {
+function WaitingOnPeople({ data }: { data: Waiting }) {
   const t = useTranslations();
   const format = useFormats();
-  const {
-    waitCount,
-    ownCount,
-    verbCounts,
-    blockingCount,
-    oldestWait,
-    reader,
-    readerId,
-    others,
-    question,
-    reviewRequest,
-    reviewHref,
-    actors,
-    shortcuts,
-    decide,
-    subject,
-    held,
-    undo,
-    openQuestion,
-  } = data;
+  const { waitCount, ownCount, reader, readerId, others } = data;
   const isReader = ({ who, whoId }: Waiting["others"][number]) =>
     readerId === undefined && whoId === undefined
       ? who === reader
       : readerId !== undefined && whoId === readerId;
-  const actorOf = (askerId: string | undefined, asker: string) => {
-    if (askerId !== undefined) return actors[askerId];
-    return readerId === undefined ? actors[asker] : undefined;
-  };
   const people = new Map<string, { who: string; count: number }>();
   for (const other of others) {
     if (isReader(other)) continue;
@@ -826,219 +659,49 @@ function WaitingOnPeople({
     const count = (people.get(key)?.count ?? 0) + 1;
     people.set(key, { who: other.who, count });
   }
-  const visible = [...others]
-    .sort(
-      (a, b) =>
-        Number(isReader(b)) - Number(isReader(a)) ||
-        (data.order === "person"
-          ? format.compare(a.who, b.who) ||
-            format.compare(a.whoId ?? "", b.whoId ?? "")
-          : 0) ||
-        (b.minutes ?? 0) - (a.minutes ?? 0) ||
-        Number(b.preview) - Number(a.preview),
-    )
-    .filter(({ id }) => id !== question?.id && id !== reviewRequest?.id)
-    .slice(
-      0,
-      Math.max(
-        0,
-        rowLimits[size ?? "M"] -
-          Number(Boolean(question)) -
-          Number(Boolean(reviewHref)),
-      ),
-    );
-  return waitCount || data.hasReceipt ? (
+  const peopleRows = [
+    ...(ownCount > 0
+      ? [{ key: "you", name: reader, count: ownCount, self: true }]
+      : []),
+    ...Array.from(people)
+      .sort(([, a], [, b]) => format.compare(a.who, b.who))
+      .map(([key, { who, count }]) => ({
+        key,
+        name: who,
+        count,
+        self: false,
+      })),
+  ].slice(0, 4);
+  return waitCount ? (
     <div className={css.question}>
-      {!phone && waitCount > 0 && <RequestCounts counts={verbCounts} />}
       {waitCount > 0 && (
         <p className={css.actor}>
-          {phone && (
-            <span>
-              {t("web.spaceOverview.overview.waitingCount", {
-                number: waitCount,
-                count: format.number(waitCount),
-              })}
-              {" · "}
-            </span>
-          )}
-          <span>
-            <bdi>
-              {t("web.spaceOverview.overview.blockingCount", {
-                number: blockingCount,
-                count: format.number(blockingCount),
-              })}
-            </bdi>
-            {oldestWait && (
-              <>
-                {" "}
-                ·{" "}
-                <bdi>
-                  {t("web.spaceOverview.overview.oldestWait", {
-                    age: oldestWait,
-                  })}
-                </bdi>
-              </>
-            )}
-          </span>
-          {!phone && size !== "S" && (
-            <>
-              {ownCount > 0 && (
-                <span className={css.actor}>
-                  <PersonFace name={reader} />{" "}
-                  {t("web.spaceOverview.overview.onYouCount", {
-                    number: ownCount,
-                    count: format.number(ownCount),
-                  })}
-                </span>
-              )}
-              {Array.from(people)
-                .sort(([, a], [, b]) => format.compare(a.who, b.who))
-                .slice(0, ownCount > 0 ? 4 : 5)
-                .map(([key, { who, count }]) => (
-                  <span key={key} className={css.actor}>
-                    <PersonFace name={who} />{" "}
-                    <span>
-                      {t.rich("web.spaceOverview.overview.onPersonCount", {
-                        number: count,
-                        count: format.number(count),
-                        who,
-                        bdi: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                    </span>
-                  </span>
-                ))}
-            </>
-          )}
+          <strong>
+            {t("web.spaceOverview.overview.waitingCount", {
+              number: waitCount,
+              count: format.number(waitCount),
+            })}
+          </strong>
         </p>
       )}
-      {question && (
-        <>
-          <p className={css.spread}>
-            <span>
-              {t.rich("web.spaceOverview.overview.asks", {
-                person: () => (
-                  <Identity
-                    actor={actorOf(question.askerId, question.asker)}
-                    name={question.asker}
-                  />
-                ),
-              })}
-            </span>
-            <span>
-              <bdi>{question.age}</bdi>
-            </span>
-          </p>
-          <CardTitle level={3} variant="question">
-            {question.question}
-          </CardTitle>
-          {(decide || held) &&
-            (phone && !held ? (
-              openQuestion && (
-                <Button
-                  variant="secondary"
-                  size="page-action"
-                  onClick={openQuestion}
-                >
-                  {t("web.spaceOverview.overview.answer")}
-                </Button>
-              )
-            ) : decide && subject ? (
-              <InlineDecision
-                key={overviewAnswerKey(question)}
-                navigation={navigation}
-                request={question}
-                phone={phone}
-                shortcuts={shortcuts}
-                onDecision={(_verb, text, _pointer, details) =>
-                  decide(subject, text, details?.pickedOptionId)
-                }
-                held={held?.outcome}
-                onUndo={
-                  held && held.state !== "settled" && undo
-                    ? () => {
-                        void undo(held);
-                      }
-                    : undefined
-                }
-                chatHint={data.chatHint}
-              />
-            ) : held ? (
-              <p role="status">
-                {held.outcome.message ??
-                  `${held.outcome.verb} ${held.outcome.answer}`}
-              </p>
-            ) : null)}
-        </>
-      )}
-      {!phone && reviewRequest && reviewHref && (
-        <Button
-          variant="ghost"
-          size="page-action"
-          trailingIcon={ChevronRight}
-          render={<a href={reviewHref} />}
-          onClick={(event) => {
-            followRouteLink(event, reviewHref, navigation.onNavigate);
-          }}
-        >
+      {peopleRows.map(({ key, name, count, self }) => (
+        <p key={key} className={css.actor}>
+          <PersonFace name={name} />{" "}
           <span>
-            {t.rich("web.spaceOverview.overview.reviewItem", {
-              person: () => (
-                <Identity
-                  actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
-                  name={reviewRequest.asker}
-                />
-              ),
-              title: reviewRequest.target.title,
-              age: reviewRequest.age,
-              bdi: (chunks) => <bdi>{chunks}</bdi>,
-            })}
+            {self
+              ? t("web.spaceOverview.overview.onYouCount", {
+                  number: count,
+                  count: format.number(count),
+                })
+              : t.rich("web.spaceOverview.overview.onPersonCount", {
+                  number: count,
+                  count: format.number(count),
+                  who: name,
+                  bdi: (chunks) => <bdi>{chunks}</bdi>,
+                })}
           </span>
-        </Button>
-      )}
-      {!phone &&
-        size !== "S" &&
-        visible.map((other) => {
-          const { id, agent, q, who, age, request, href } = other;
-          const row = (
-            <>
-              <span className={css.actor}>
-                <Identity
-                  actor={actorOf(request?.askerId, agent)}
-                  name={agent}
-                />
-                <span>
-                  <bdi>{q}</bdi> ·{" "}
-                  {isReader(other)
-                    ? t("web.spaceOverview.overview.forYou")
-                    : t.rich("web.spaceOverview.overview.forWho", {
-                        who,
-                        bdi: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                </span>
-              </span>
-              <span>
-                <bdi>{age}</bdi>
-              </span>
-            </>
-          );
-          return href ? (
-            <a
-              className={[css.spread, css.waitingRow].join(" ")}
-              key={id}
-              href={href}
-              onClick={(event) => {
-                followRouteLink(event, href, navigation.onNavigate);
-              }}
-            >
-              {row}
-            </a>
-          ) : (
-            <div className={css.spread} key={id}>
-              {row}
-            </div>
-          );
-        })}
-      {size === "L" && <WaitingAges data={data} />}
+        </p>
+      ))}
     </div>
   ) : (
     <p className={css.actor}>
@@ -1068,40 +731,61 @@ export function OverviewWidgetBody({
   switch (data.type) {
     case "goals":
       return data.goals.length ? (
-        <HomeGoals
-          variant="check-progress"
-          detail={size === "M" || size === "L"}
-          phone={phone}
-          day={data.day}
-          limit={full ? data.goals.length : rowLimits[size]}
-          history={size === "L"}
-          spaces={data.spaces}
-          goals={[...data.goals].sort((a, b) => {
-            const rank: Readonly<Record<string, number>> = {
-              off: 0,
-              blocked: 1,
-              risk: 2,
-              missing: 3,
-              on: 4,
-              unrated: 4,
-              noagent: 4,
-              proposed: 5,
-            };
-            const health = (state: string) => rank[state] ?? 4;
-            if (data.order === "deadline") {
-              if (!a.due && !b.due) return 0;
-              return (
-                ((a.due ?? "9999") < (b.due ?? "9999")
-                  ? -1
-                  : (a.due ?? "9999") > (b.due ?? "9999")
-                    ? 1
-                    : 0) || health(a.state) - health(b.state)
-              );
-            }
-            return health(a.state) - health(b.state);
-          })}
-          onOpen={data.onOpen}
-        />
+        <>
+          <HomeGoals
+            variant="check-progress"
+            detail={size === "M" || size === "L"}
+            phone={phone}
+            day={data.day}
+            limit={full ? data.goals.length : rowLimits[size]}
+            history={size === "L"}
+            spaces={data.spaces}
+            goals={[...data.goals].sort((a, b) => {
+              const rank: Readonly<Record<string, number>> = {
+                off: 0,
+                blocked: 1,
+                risk: 2,
+                missing: 3,
+                on: 4,
+                unrated: 4,
+                noagent: 4,
+                proposed: 5,
+              };
+              const health = (state: string) => rank[state] ?? 4;
+              if (data.order === "deadline") {
+                if (!a.due && !b.due) return 0;
+                return (
+                  ((a.due ?? "9999") < (b.due ?? "9999")
+                    ? -1
+                    : (a.due ?? "9999") > (b.due ?? "9999")
+                      ? 1
+                      : 0) || health(a.state) - health(b.state)
+                );
+              }
+              return health(a.state) - health(b.state);
+            })}
+            onOpen={data.onOpen}
+          />
+          {!full &&
+            data.goals.length > rowLimits[size] &&
+            (data.listHref ?? data.create) && (
+              <Button
+                variant="ghost"
+                size="page-action"
+                trailingIcon={ChevronRight}
+                render={<a href={data.listHref ?? data.create} />}
+                onClick={(event) => {
+                  const target = data.listHref ?? data.create;
+                  if (target)
+                    followRouteLink(event, target, navigation.onNavigate);
+                }}
+              >
+                {t("web.spaceOverview.overview.seeAllGoalsCount", {
+                  count: data.goals.length,
+                })}
+              </Button>
+            )}
+        </>
       ) : (
         <div className={css.spread}>
           {t("web.spaceOverview.overview.noGoals")}{" "}
@@ -1124,14 +808,7 @@ export function OverviewWidgetBody({
         </div>
       );
     case "waiting":
-      return (
-        <WaitingOnPeople
-          data={data}
-          phone={phone}
-          size={size}
-          navigation={navigation}
-        />
-      );
+      return <WaitingOnPeople data={data} />;
     case "agents":
       return (
         <AtWorkNow
@@ -1145,6 +822,7 @@ export function OverviewWidgetBody({
       return (
         <ReturnedAndFailed
           {...data.data}
+          full={full}
           size={phone ? "phone" : "L"}
           headingLevel={2}
           aria-label={t("web.spaceOverview.overview.returnedAndFailedDetails")}
@@ -1216,6 +894,8 @@ export function OverviewWidgetBody({
         <AgentSpend
           {...data.data}
           size={phone ? "phone" : "M"}
+          full={full}
+          seeAll={full ? undefined : data.data.seeAll}
           showLastReported
           headingLevel={2}
           onNavigateAgent={(href, event) => {
@@ -1240,16 +920,11 @@ export function OverviewWidgetFrame({
 }) {
   const t = useTranslations();
   const [goalOrder, setGoalOrder] = useState<"health" | "deadline">("health");
-  const [waitingOrder, setWaitingOrder] = useState<"yours-first" | "person">(
-    "yours-first",
-  );
   const original = widget.content;
   const data =
     original.type === "goals"
       ? { ...original, order: original.order ?? goalOrder }
-      : original.type === "waiting"
-        ? { ...original, order: original.order ?? waitingOrder }
-        : original;
+      : original;
   const order =
     data.type === "goals"
       ? {
@@ -1270,26 +945,7 @@ export function OverviewWidgetFrame({
             data.onOrderChange?.(value);
           },
         }
-      : data.type === "waiting"
-        ? {
-            value: data.order,
-            options: [
-              {
-                value: "yours-first",
-                label: t("web.spaceOverview.overview.sortYoursFirst"),
-              },
-              {
-                value: "person",
-                label: t("web.spaceOverview.overview.sortByPerson"),
-              },
-            ],
-            onChange: (value: string) => {
-              if (value !== "yours-first" && value !== "person") return;
-              setWaitingOrder(value);
-              data.onOrderChange?.(value);
-            },
-          }
-        : undefined;
+      : undefined;
   const menu =
     widget.addToHome || order
       ? { onAddToHome: widget.addToHome, order }
@@ -1347,6 +1003,7 @@ export function OverviewWidgetFrame({
       <AtWorkNow
         {...frame}
         {...data.data}
+        headerNotice={preview ? undefined : widget.headerNotice}
         state={pending}
         onOpen={preview ? undefined : data.data.onOpen}
         menu={preview ? { disabled: true } : menu}
@@ -1358,6 +1015,7 @@ export function OverviewWidgetFrame({
       <ReturnedAndFailed
         {...frame}
         {...data.data}
+        onTitleOpen={title}
         state={pending}
         menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}

@@ -812,28 +812,16 @@ fn knowledge_version() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeVersion::AppliedBy))
         .col(uuid_null(SpaceKnowledgeVersion::PersonRequestId))
         .col(timestamp_with_time_zone(SpaceKnowledgeVersion::CreatedAt))
+        .col(uuid_null(SpaceKnowledgeVersion::ErasedBy))
+        .col(timestamp_with_time_zone_null(
+            SpaceKnowledgeVersion::ErasedAt,
+        ))
         .index(
             Index::create()
                 .name("space_knowledge_version_knowledge_version")
                 .unique()
                 .col(SpaceKnowledgeVersion::KnowledgeId)
                 .col(SpaceKnowledgeVersion::Version),
-        )
-        .check(Expr::col(SpaceKnowledgeVersion::Kind).is_in(["content", "deletion"]))
-        .check(
-            Cond::any()
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("content"))
-                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_not_null())
-                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_not_null()),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("deletion"))
-                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_null())
-                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_null()),
-                ),
         )
         .to_owned();
     knowledge_version_foreign_keys(&mut table);
@@ -876,6 +864,41 @@ fn knowledge_version_foreign_keys(table: &mut TableCreateStatement) {
 }
 
 fn knowledge_version_checks(table: &mut TableCreateStatement) {
+    table
+        .check(Expr::col(SpaceKnowledgeVersion::Kind).is_in(["content", "deletion"]))
+        .check(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("content"))
+                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("deletion"))
+                        .add(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("content"))
+                        .add(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_null()),
+                ),
+        )
+        .check(
+            Expr::col(SpaceKnowledgeVersion::ErasedBy)
+                .is_null()
+                .eq(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_null()),
+        );
+    knowledge_version_copy_checks(table);
+}
+
+fn knowledge_version_copy_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "space_knowledge_version_takes_back_check",

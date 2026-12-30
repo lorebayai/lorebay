@@ -232,6 +232,28 @@ async fn assert_missing(server: &Server, owner: &Value, path: &str) {
 }
 
 #[tokio::test]
+async fn erase_knowledge_version_route_returns_previous_version() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    super::helpers::change(&server, &owner, &path, json!({"content":"Revised"})).await;
+    let response = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &format!("{path}/versions/2"),
+        confirmed("Guide"),
+    )
+    .await;
+    let after = read(&server, &owner, &path).await;
+    assert_eq!(after["version"], 1);
+    assert_eq!(response.status(), StatusCode::OK);
+    let history = read(&server, &owner, &format!("{path}/history")).await;
+    assert!(history["items"][0]["erased"]["by"]["name"].is_string());
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn erase_proposal_route_keeps_decision_and_returns_erasure() {
     let (server, owner) = setup().await;
     let pending = proposals::submit(&server, &owner, proposals::creation("Private draft")).await;

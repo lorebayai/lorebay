@@ -2827,6 +2827,7 @@ function KnowledgeWorkspace({
                 webBase={webBase}
                 entry={resolved.entry}
                 versions={resolved.versions}
+                currentVersion={resolved.currentVersion}
                 selected={resolved.selected}
                 phone={phone}
                 canRestore={canWrite}

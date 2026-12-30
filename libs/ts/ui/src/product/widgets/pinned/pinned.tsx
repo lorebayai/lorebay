@@ -127,7 +127,7 @@ export type PinnedProps = Omit<
   onUnpin?: (pin: UnavailablePin) => false | (() => PinMutationResult);
 };
 
-const limits = { S: 3, M: 5, L: 8, phone: 8 };
+const limits = { S: 3, M: 3, L: 3, phone: 3 };
 
 function Actor({ actor }: { actor: PinnedActor }) {
   const first = actor.name.trim().split(/\s+/u)[0] ?? "";

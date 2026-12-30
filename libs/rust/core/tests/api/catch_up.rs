@@ -86,6 +86,7 @@ async fn check_purge(fixture: &Fixture) {
     let bus = Arc::new(Hints::default());
     let consumer = change_index_consumer(bus.clone(), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
+    assert_eq!(handler.versions("knowledge.version_erased"), None);
     let mut approval = knowledge.clone();
     approval.kind = "knowledge.approved".into();
     approval.metadata.extend([
