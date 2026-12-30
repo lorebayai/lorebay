@@ -43,7 +43,11 @@ import {
   type SpaceOverviewViewProps,
 } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import type { OverviewQuestionReceipt } from "../../views/spaces/spaces/space-overview/overview-widgets";
-import { overviewWidgetCode, homeWidgets, type OverviewSource } from "../../widgets";
+import {
+  overviewWidgetCode,
+  homeWidgets,
+  type OverviewSource,
+} from "../../widgets";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { addHomeWidgetAction } from "../actions/home";
 import { answerRequestAction } from "../actions/request";
@@ -445,7 +449,9 @@ export function OverviewClient(props: OverviewClientProps) {
         setReceipt(
           result.ok
             ? t("web.spaceOverview.overview.addedToHome", { widget: title })
-            : t("web.spaceOverview.overview.addToHomeFailed", { widget: title }),
+            : t("web.spaceOverview.overview.addToHomeFailed", {
+                widget: title,
+              }),
         );
       });
     };
@@ -773,17 +779,14 @@ export function OverviewClient(props: OverviewClientProps) {
                 ),
                 actor: leadWaiting.request.askerId ? (
                   <>
-                    <AgentMark
-                      size="sm"
-                      {...spaceActor(leadWaiting.request.asker)}
-                    />
+                    <AgentMark {...spaceActor(leadWaiting.request.asker)} />
                     <span>
                       {leadWaiting.request.askerLabel ??
                         leadWaiting.request.asker}
                     </span>
                   </>
                 ) : (
-                  leadWaiting.request.askerLabel ?? leadWaiting.request.asker
+                  (leadWaiting.request.askerLabel ?? leadWaiting.request.asker)
                 ),
                 inLayout: waitingCardVisible,
                 open: waitingOpen,
@@ -811,9 +814,8 @@ export function OverviewClient(props: OverviewClientProps) {
                           optionId,
                           outcome: {
                             verb: "Answered",
-                            text,
-                            age: "",
-                            detail: result.value.say,
+                            answer: text,
+                            message: result.value.say,
                           },
                         }
                       : {
@@ -821,9 +823,8 @@ export function OverviewClient(props: OverviewClientProps) {
                           state: "settled",
                           outcome: {
                             verb: "Answered",
-                            text,
-                            age: "",
-                            detail: result.value.say,
+                            answer: text,
+                            message: result.value.say,
                           },
                         },
                   );
