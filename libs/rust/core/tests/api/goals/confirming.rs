@@ -425,7 +425,7 @@ async fn claimed_pass_waits_until_owner_checks_it() {
 pub(super) struct RelayTeam {
     pub(super) state: LibraryState,
     pub(super) clock: Arc<StepClock>,
-    resolver: Arc<TestCallerResolver>,
+    pub(super) resolver: Arc<TestCallerResolver>,
     pub(super) sam: Caller,
     pub(super) quill: Caller,
     pub(super) juno: Caller,
