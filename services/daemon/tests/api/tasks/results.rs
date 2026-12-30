@@ -9,9 +9,10 @@ use uuid::Uuid;
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
-    Server, agents_path, assert_problem, authorize_for, call, call_error, create_space,
-    demote_space_owners, list_page, login, named_agent_id, namespace_path, namespace_space_path,
-    request, task_key, without_marks,
+    DEVICE_A, Server, agents_path, assert_problem, authorize_for, call, call_error,
+    create_password_session_ok, create_space, demote_space_owners, list_page, login,
+    named_agent_id, namespace_path, namespace_space_path, request, task_key, web_page,
+    without_marks,
 };
 use crate::space_members;
 
@@ -34,8 +35,11 @@ async fn read_task_reports_agent_availability_after_disconnect() {
         json!({"state":"done","result":{"headline":"Report checked"}}),
     )
     .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
     let key = task["key"].as_str().unwrap();
-    assert_eq!(read(&server, &person, key).await["agent_active"], true);
+    let task_path = format!("{}/{key}", tasks_path());
+    let active = web_page(&server, &browser, &task_path, &[]).await;
+    assert_eq!(active["agent_active"], true);
     let id = named_agent_id(&server, &agent).await;
     let path = format!("{}/{id}/disconnect", agents_path());
     let disconnected = idempotency::send(
@@ -46,7 +50,7 @@ async fn read_task_reports_agent_availability_after_disconnect() {
     )
     .await;
     assert_eq!(disconnected.status(), StatusCode::OK);
-    let task = read(&server, &person, key).await;
+    let task = web_page(&server, &browser, &task_path, &[]).await;
     assert_eq!(task["agent_active"], false);
     assert_eq!(task["sponsor_can_rework"], true);
     server.stop().await;
