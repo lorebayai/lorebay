@@ -191,6 +191,15 @@ pub async fn assert_task_opened(server: &Server, space: &str, expected: &Value, 
     let schemeless = address.trim_start_matches("http://").to_owned();
     let lowercase = format!("{base}/t-1");
     let reference = format!("team/{space}#T-1");
+    let short = expected["short_link"].as_str().unwrap();
+    let short_dot = format!("{short}.");
+    let short_comma = format!("{short},");
+    let short_paren = format!("{short})");
+    let short_upper = short.rsplit_once('/').map_or_else(
+        || short.to_owned(),
+        |(head, token)| format!("{head}/{}", token.to_ascii_uppercase()),
+    );
+    let short_fragment = format!("{short}#top");
     for arguments in [
         vec!["open", &address],
         vec!["open", &live],
@@ -200,6 +209,11 @@ pub async fn assert_task_opened(server: &Server, space: &str, expected: &Value, 
         vec!["open", &lowercase],
         vec!["open", "#T-1", "--space", space],
         vec!["open", &reference],
+        vec!["open", &short_dot],
+        vec!["open", &short_comma],
+        vec!["open", &short_paren],
+        vec!["open", &short_upper],
+        vec!["open", &short_fragment],
     ] {
         let read = server.run(&output_args("json", &arguments)).await;
         assert_success(&read);

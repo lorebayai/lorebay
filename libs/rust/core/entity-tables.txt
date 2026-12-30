@@ -96,3 +96,5 @@ space_view_choice
 space_goal_period
 space_goal_update
 space_goal_update_result
+space_member_suggestion
+space_member_suggestion_anchor

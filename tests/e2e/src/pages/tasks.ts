@@ -82,56 +82,12 @@ export class TaskPage {
     await this.expectAt(expected);
   }
 
-  async openPanel(key: string, title: string): Promise<Locator> {
-    const row = this.page.getByRole("link", { name: new RegExp(title) });
-    await row.focus();
-    await row.press("Enter");
-    const panel = this.page.getByRole("complementary", { name: `Task ${key}` });
-    await expect(panel).toBeVisible();
-    return panel;
-  }
-
-  async closePanel(panel?: Locator, expected?: string): Promise<void> {
-    if (panel) {
-      await this.page.keyboard.press("Escape");
-      await expect(panel).toBeHidden();
-      if (expected !== undefined) await this.expectAt(expected);
-      return;
-    }
-    await this.panel().getByRole("button", { name: /Close/u }).click();
-    await expect(this.panel()).toHaveCount(0);
-  }
-
   async openList(namespace: string, space: string): Promise<void> {
     const address = at(
       this.web,
       `${encodeURIComponent(namespace)}/${encodeURIComponent(space)}/tasks`,
     );
     await this.page.goto(address.href);
-  }
-
-  async expectGroupCount(title: string, count: number): Promise<void> {
-    await expect(
-      this.page.getByRole("heading", {
-        name: new RegExp(`^${title}\\s*${String(count)}(?:\\s|$)`, "u"),
-      }),
-    ).toBeVisible();
-  }
-
-  async openTaskFromList(title: string): Promise<void> {
-    await this.page
-      .getByRole("link", { name: new RegExp(title, "u") })
-      .first()
-      .click();
-    await expect(this.panel()).toBeVisible();
-  }
-
-  panel(): Locator {
-    return this.page.getByRole("complementary");
-  }
-
-  reviewDock(scope: Locator = this.panel()): Locator {
-    return scope.locator("[data-review-open]").locator("..");
   }
 
   async openTested(scope: Page | Locator = this.page): Promise<Locator> {

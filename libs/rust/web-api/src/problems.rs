@@ -156,6 +156,13 @@ pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
     title: "Task canceled",
     exit_code: 1,
 };
+pub(crate) const SUGGESTION_TOO_MANY: ErrorCode = ErrorCode {
+    code: "suggestion.too_many",
+    status: 429,
+    title: "Too many suggestions",
+    exit_code: 1,
+};
+
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,
@@ -1116,3 +1123,31 @@ const GOAL_DECIDER_NOT_ALLOWED: ErrorCode = ErrorCode {
     title: "Decider not allowed",
     exit_code: 1,
 };
+
+impl From<lorebay_core::SuggestionError> for ApiProblem {
+    fn from(error: lorebay_core::SuggestionError) -> Self {
+        use lorebay_core::SuggestionError;
+        match error {
+            SuggestionError::Task(error) => error.into(),
+            SuggestionError::Access(error) => error.into(),
+            SuggestionError::Caller(error) => error.into(),
+            error @ SuggestionError::TooMany { retry_at, .. } => {
+                let mut problem = Problem::builder()
+                    .code(SUGGESTION_TOO_MANY)
+                    .detail(error.message())
+                    .build();
+                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
+                    "retry_at".into(),
+                    serde_json::json!(retry_at),
+                )])) {
+                    problem.members = members;
+                }
+                problem.into()
+            }
+            error @ SuggestionError::Unsupported => {
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
+            }
+            error => Self::internal(&error),
+        }
+    }
+}
