@@ -485,6 +485,7 @@ mod inbox_tasks;
 pub(crate) mod key;
 mod knowledge;
 mod knowledge_erase;
+mod knowledge_erase_version;
 mod knowledge_erasure;
 mod knowledge_error;
 mod knowledge_flags;

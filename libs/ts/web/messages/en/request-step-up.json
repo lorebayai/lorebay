@@ -6,7 +6,7 @@
     "groupLabel": "{question} {name}",
     "claim": "{name}’s claim",
     "approve": "Approve",
-    "approveWithPassword": "Approve with your password",
+    "yourPassword": "Your password",
     "decline": "Decline",
     "declineTitle": "Decline this Rule?",
     "dismiss": "Dismiss",

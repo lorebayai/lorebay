@@ -78,7 +78,6 @@ export function waitingFigure(ages: readonly number[]): OverviewWidget {
         requests.map(({ asker }) => [asker, spaceActor(asker)]),
       ),
       shortcuts: false,
-      hasReceipt: false,
     },
   };
 }

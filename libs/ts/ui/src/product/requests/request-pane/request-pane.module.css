@@ -225,7 +225,7 @@
   block-size: auto;
   min-block-size: var(--request-pane-action-phone-height);
   padding-block: var(--space-xs);
-  font: var(--type-label-lg, var(--type-label-md));
+  font: var(--type-label-md);
   text-align: center;
   white-space: normal;
 }

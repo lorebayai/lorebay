@@ -16,7 +16,7 @@ import {
   SelectValue as UiSelectValue,
   type SelectProps as UiSelectProps,
 } from "@ui-sdk/react/select";
-import { Check, ChevronsUpDown, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronsUpDown, Search } from "lucide-react";
 import {
   createContext,
   type ComponentProps,
@@ -124,7 +124,10 @@ export function SelectTrigger({
       {(state) => (
         <>
           {typeof children === "function" ? children(state) : children}
-          <Icon icon={ChevronsUpDown} className={styles.chevron} />
+          <Icon
+            icon={variant === "row" ? ChevronDown : ChevronsUpDown}
+            className={styles.chevron}
+          />
         </>
       )}
     </UiSelectTrigger>

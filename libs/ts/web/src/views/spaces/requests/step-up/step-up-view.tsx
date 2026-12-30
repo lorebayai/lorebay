@@ -13,6 +13,7 @@ import {
 } from "@lorebay/ui/read-first";
 import { Card } from "@lorebay/ui/card";
 import { FocusedPage } from "@lorebay/ui/focused-page";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Logo } from "@lorebay/ui/logo";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
@@ -160,7 +161,11 @@ export function Frame({
   status,
   back,
   who,
+  topActions,
   closing,
+  inFrame = false,
+  hideHeader = false,
+  className,
   children,
 }: {
   title: string;
@@ -171,15 +176,27 @@ export function Frame({
   back?: ReactNode;
   /** Who asks, above the title. */
   who?: ReactNode;
+  /** Trailing action in the phone header when framed. */
+  topActions?: ReactNode;
   closing?: ReactNode;
+  /** Draws the card inside the app frame, centered in the free height. */
+  inFrame?: boolean;
+  /** Omits the back link and wordmark bar above the card. */
+  hideHeader?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <FocusedPage
-      fullScreen
+      className={className}
+      fullScreen={!inFrame}
+      align={inFrame ? "center" : undefined}
       appearance="sheet"
-      brand={<Logo size="lg" />}
-      back={back}
+      data-phone-header={inFrame ? "" : undefined}
+      data-phone-no-dock={inFrame ? "" : undefined}
+      data-phone-bleed={inFrame ? "" : undefined}
+      brand={hideHeader ? undefined : inFrame ? topActions : <Logo size="lg" />}
+      back={hideHeader ? undefined : back}
       trust={who}
       title={
         <h1
@@ -204,11 +221,13 @@ export function BackLink({
   href,
   onNavigate,
   task,
+  iconOnly = false,
 }: {
   href?: string;
   onNavigate?: (href: string) => void;
   /** A task's own pane goes back to the task, not to the Inbox. */
   task?: { label: string; onBack: () => void };
+  iconOnly?: boolean;
 }) {
   const t = useTranslations();
   const look = {
@@ -224,6 +243,18 @@ export function BackLink({
       </Button>
     );
   if (!href) return null;
+  if (iconOnly)
+    return (
+      <IconButton
+        icon={ArrowLeft}
+        label={t("web.requestReview.shared.backToInbox")}
+        size="sm"
+        onClick={() => {
+          if (onNavigate) onNavigate(href);
+          else window.location.assign(href);
+        }}
+      />
+    );
   return (
     <Button
       {...look}
@@ -963,6 +994,7 @@ function RelayScreen({
                       bareName={relay.agent.bareName}
                       harness={relay.agent.harness}
                       tone={relay.agent.tone}
+                      badge="corner"
                     />
                   ),
                 })}

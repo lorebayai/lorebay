@@ -267,7 +267,7 @@
   --answer-options-active-height: var(--answer-options-row-phone-height);
   --answer-options-active-padding: var(--answer-options-row-phone-padding);
   --answer-options-active-gap: var(--space-sm);
-  --answer-options-active-type: var(--type-label-lg, var(--type-label-md));
+  --answer-options-active-type: var(--type-label-md);
 }
 
 @media (width <= 640px) {
@@ -275,7 +275,7 @@
     --answer-options-active-height: var(--answer-options-row-phone-height);
     --answer-options-active-padding: var(--answer-options-row-phone-padding);
     --answer-options-active-gap: var(--space-sm);
-    --answer-options-active-type: var(--type-label-lg, var(--type-label-md));
+    --answer-options-active-type: var(--type-label-md);
   }
 }
 

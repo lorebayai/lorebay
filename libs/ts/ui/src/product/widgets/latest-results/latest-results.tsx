@@ -44,7 +44,7 @@ import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import styles from "./latest-results.module.css";
 
 const orderValues = ["newest-delivered", "for-me-first", "by-space"] as const;
-export const latestResultsSizeLimits = { S: 3, M: 5, L: 8, phone: 5 };
+export const latestResultsSizeLimits = { S: 2, M: 2, L: 2, phone: 2 };
 const dayMs = 86_400_000;
 const isolate = (text: string) => `\u2068${text}\u2069`;
 
