@@ -772,7 +772,7 @@ impl crate::GoalError {
                 problem
             }
             Self::RoundFinding { index, source } => round_finding_problem(*index, source)?,
-            Self::Suggestion(error) => return suggestion_problem(error),
+            Self::Suggestion(error) => return error.problem(),
             _ => {
                 let (code, status, title) = self.conflict()?;
                 refusal(code, status, title, 1, self.message())
@@ -877,65 +877,68 @@ fn round_finding_problem(index: usize, source: &crate::GoalError) -> Option<Prob
     Some(problem)
 }
 
-fn suggestion_problem(error: &SuggestionError) -> Option<Problem> {
-    match error {
-        SuggestionError::Access(TaskAccessError::Space(error)) => error.problem(),
-        SuggestionError::Access(TaskAccessError::PermissionRequired) => {
-            SpaceAccessError::PermissionRequired.problem()
-        }
-        SuggestionError::Access(TaskAccessError::NotFound) | SuggestionError::NotFound => Some(
-            refusal("not_found.generic", 404, "Not found", 4, error.message()),
-        ),
-        SuggestionError::AlreadyPickedUp(_) => Some(refusal(
-            "suggestion.already_picked_up",
-            409,
-            "Suggestion already picked up",
-            1,
-            error.message(),
-        )),
-        SuggestionError::Caller(error) => Some(error.problem()),
-        SuggestionError::Goal(error) => error.problem(),
-        SuggestionError::NotRecipient(_) => Some(refusal(
-            "suggestion.not_recipient",
-            403,
-            "Not the suggestion's recipient",
-            1,
-            error.message(),
-        )),
-        SuggestionError::StateInvalid(_) => Some(refusal(
-            "suggestion.state_invalid",
-            409,
-            "Wrong suggestion state",
-            1,
-            error.message(),
-        )),
-        SuggestionError::Task(TaskError::Goal(error)) => error.problem(),
-        SuggestionError::Task(TaskError::Validation {
-            field,
-            code,
-            detail,
-        }) => Some(join_validation(field, code, detail.clone())),
-        SuggestionError::TooMany { retry_at, .. } => {
-            let mut problem = refusal(
-                "suggestion.too_many",
-                429,
-                "Too many suggestions",
-                1,
-                error.message(),
-            );
-            if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
-                "retry_at".into(),
-                json!(retry_at),
-            )])) {
-                problem.members = members;
+impl SuggestionError {
+    /// Maps suggestion refusals while leaving internal failures to the Host.
+    pub fn problem(&self) -> Option<Problem> {
+        match self {
+            SuggestionError::Access(TaskAccessError::Space(error)) => error.problem(),
+            SuggestionError::Access(TaskAccessError::PermissionRequired) => {
+                SpaceAccessError::PermissionRequired.problem()
             }
-            Some(problem)
+            SuggestionError::Access(TaskAccessError::NotFound) | SuggestionError::NotFound => Some(
+                refusal("not_found.generic", 404, "Not found", 4, self.message()),
+            ),
+            SuggestionError::AlreadyPickedUp(_) => Some(refusal(
+                "suggestion.already_picked_up",
+                409,
+                "Suggestion already picked up",
+                1,
+                self.message(),
+            )),
+            SuggestionError::Caller(error) => Some(error.problem()),
+            SuggestionError::Goal(error) => error.problem(),
+            SuggestionError::NotRecipient(_) => Some(refusal(
+                "suggestion.not_recipient",
+                403,
+                "Not the suggestion's recipient",
+                1,
+                self.message(),
+            )),
+            SuggestionError::StateInvalid(_) => Some(refusal(
+                "suggestion.state_invalid",
+                409,
+                "Wrong suggestion state",
+                1,
+                self.message(),
+            )),
+            SuggestionError::Task(TaskError::Goal(error)) => error.problem(),
+            SuggestionError::Task(TaskError::Validation {
+                field,
+                code,
+                detail,
+            }) => Some(join_validation(field, code, detail.clone())),
+            SuggestionError::TooMany { retry_at, .. } => {
+                let mut problem = refusal(
+                    "suggestion.too_many",
+                    429,
+                    "Too many suggestions",
+                    1,
+                    self.message(),
+                );
+                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
+                    "retry_at".into(),
+                    json!(retry_at),
+                )])) {
+                    problem.members = members;
+                }
+                Some(problem)
+            }
+            SuggestionError::Unsupported => Some(lorebay_http::feature_unsupported("suggestions")),
+            SuggestionError::Access(_)
+            | SuggestionError::Database(_)
+            | SuggestionError::Internal(_)
+            | SuggestionError::Task(_) => None,
         }
-        SuggestionError::Unsupported => Some(lorebay_http::feature_unsupported("suggestions")),
-        SuggestionError::Access(_)
-        | SuggestionError::Database(_)
-        | SuggestionError::Internal(_)
-        | SuggestionError::Task(_) => None,
     }
 }
 

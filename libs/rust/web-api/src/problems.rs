@@ -162,31 +162,6 @@ pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
     title: "Task canceled",
     exit_code: 1,
 };
-pub(crate) const SUGGESTION_ALREADY_PICKED_UP: ErrorCode = ErrorCode {
-    code: "suggestion.already_picked_up",
-    status: 409,
-    title: "Suggestion already picked up",
-    exit_code: 1,
-};
-pub(crate) const SUGGESTION_NOT_RECIPIENT: ErrorCode = ErrorCode {
-    code: "suggestion.not_recipient",
-    status: 403,
-    title: "Not the suggestion's recipient",
-    exit_code: 1,
-};
-pub(crate) const SUGGESTION_STATE_INVALID: ErrorCode = ErrorCode {
-    code: "suggestion.state_invalid",
-    status: 409,
-    title: "Wrong suggestion state",
-    exit_code: 1,
-};
-pub(crate) const SUGGESTION_TOO_MANY: ErrorCode = ErrorCode {
-    code: "suggestion.too_many",
-    status: 429,
-    title: "Too many suggestions",
-    exit_code: 1,
-};
-
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,
@@ -1146,29 +1121,9 @@ impl From<lorebay_core::SuggestionError> for ApiProblem {
             SuggestionError::Task(error) => error.into(),
             SuggestionError::Access(error) => error.into(),
             SuggestionError::Caller(error) => error.into(),
-            SuggestionError::AlreadyPickedUp(detail) => {
-                Self::new(SUGGESTION_ALREADY_PICKED_UP, detail)
-            }
-            SuggestionError::NotFound => Self::not_found(),
-            SuggestionError::NotRecipient(detail) => Self::new(SUGGESTION_NOT_RECIPIENT, detail),
-            SuggestionError::StateInvalid(detail) => Self::new(SUGGESTION_STATE_INVALID, detail),
-            error @ SuggestionError::TooMany { retry_at, .. } => {
-                let mut problem = Problem::builder()
-                    .code(SUGGESTION_TOO_MANY)
-                    .detail(error.message())
-                    .build();
-                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
-                    "retry_at".into(),
-                    serde_json::json!(retry_at),
-                )])) {
-                    problem.members = members;
-                }
-                problem.into()
-            }
-            error @ SuggestionError::Unsupported => {
-                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
-            }
-            error => Self::internal(&error),
+            _ => error
+                .problem()
+                .map_or_else(|| Self::internal(&error), Into::into),
         }
     }
 }
