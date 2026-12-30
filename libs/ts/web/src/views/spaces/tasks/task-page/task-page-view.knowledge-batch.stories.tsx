@@ -203,7 +203,7 @@ export const DeclineReasonKeptWhenWithdrawn: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const drawer = within(await page.findByRole("dialog"));
     const declineButtons = await drawer.findAllByRole("button", {
-      name: "Decline…",
+      name: "Decline",
     });
     const first = declineButtons[0];
     if (!first) throw new Error("No Decline button found");
@@ -218,7 +218,7 @@ export const DeclineReasonKeptWhenWithdrawn: Story = {
     await expect(drawer.getByText(reasonWords)).toBeVisible();
     await expect(drawer.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(
-      drawer.queryByRole("button", { name: "Decline change" }),
+      drawer.queryByRole("button", { name: "Decline" }),
     ).not.toBeInTheDocument();
     await userEvent.click(drawer.getByRole("button", { name: "Dismiss" }));
     await waitFor(async () => {

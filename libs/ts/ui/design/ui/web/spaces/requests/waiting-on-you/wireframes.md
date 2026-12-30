@@ -4,21 +4,31 @@ The Waiting on you screen's text wireframes, one state per heading. [Requests sc
 
 ## Waiting on you, the Inbox's default tab
 
-The Inbox's default tab at `/inbox?namespace=acme`. Blocking requests
-lead, and only the tab counts what waits. Filters and the order show once
-what waits takes more than one page, or while the address holds a filter. Selecting
-a row opens its decision with the target in view. The asker's recommended
-answer comes first and is filled. A pick stays in view with Undo for ten
-seconds, including after reloading, and records when that time passes.
-Goal kinds and You can also decide sit in the same list, and the pane's ⋯
-offers Hand off… and Answer later… where the request allows them. A
-question asked with no task or goal shows its space alone, with no target
-link, and its row names its asker. An Approval to erase an entry links the
-entry by its key and path beside its space.
-
-The chat hint sits under the question or approval actions when the request
-waits on the reader and they have a chat for it. The hint clears during Undo,
-in a receipt and while the request management form is open.
+The Inbox's default tab at `/inbox?namespace=acme`. Title, tabs, and `Display`
+sit on one line on a computer (`Display` is in `⋯` on a phone and always shows
+while something waits). Requests holding up work lead, and only the tab counts
+what waits. A Display menu holds filters, the order (`default`, `oldest`,
+`space`, `kind`), and show switches (`Name of the space`, `Kind of request`,
+`Age`) saved per organization and person. Selecting a row opens its decision
+card with a top line (`1 of 9`, Previous, Next, `⋯`), then a single 520px
+column with one left edge: 44px tile with tool corner mark beside
+`<agent> asks` and the space, the question (26px, 22px over 80 characters),
+closed `See details` (holding kind, Holding up work, task key/name,
+provenance, `ifNoAnswer`, and `meanwhile`), and the answers. Up to four
+supplied answers show at once, with any supplied recommendation first and
+filled using the agent's short name; more expand in place under "Show N more
+answers", and "Write another answer" opens the editor with Cancel and Send.
+Number keys 1–4 are opt-in and follow the reader's `single_key_shortcuts`
+setting on every page. After answering, a green band shows the choice, "You
+answered", and Undo for ten seconds (pinned beside long labels), followed by
+full-width "Next". On a phone, the top bar shows back arrow, `1 of 9`, and
+`⋯`; the question sits in the middle; the foot pins the recommended answer,
+"More answers" (bottom sheet with "Write another answer" at foot), and "See
+details". Goal kinds and You can also decide sit in the same list, and `⋯`
+offers Hand off… and Answer later… where the request allows them. A question
+asked with no task or goal shows its space alone, with no target link, and its
+row names its asker. An Approval to erase an entry links the entry by its key
+and path beside its space.
 
 When the kind of an Approval says nothing is left to change, the person who
 decides it reads that sentence above the actions.
@@ -27,9 +37,10 @@ When an open request moved from another waiter, one quiet inline notice under
 the question says who it moved from or by and why (marking former members).
 
 The empty heading reads `Nothing is waiting on you in <name>.` with the
-current namespace's name. An open request for an agent to join that the reader
-can't answer ends with `Waiting on <person>.`, and the empty heading beside it
-reads the same.
+current namespace's name, centered with a 112px seal, one line, and one button
+(tabs stay, Display hides). An open request for an agent to join that the
+reader can't answer ends with `Waiting on <person>.`, and the empty heading
+beside it reads the same.
 
 Stories in Storybook
 
@@ -127,9 +138,10 @@ the row for ten seconds; on a phone it sits in the opened record.
 With no matching relayed decisions, the band shows "Nothing was recorded in
 your name in <name>." (with Clear filter when a filter is set).
 
-On a phone, each row shows its ask in full without ellipsis, puts its kind
-before the words for screen readers, and shows its asker, target and age on
-one wrapping line with no Undo button.
+On a phone, each row uses the same compact single-line layout as Waiting
+(32px tile with tool mark, truncated title, wait once over a day, chevron) with
+no Undo button, while keeping the full asker name in its accessible label and
+showing Display-selected facts on a compact second line.
 
 Stories in Storybook
 
@@ -155,10 +167,9 @@ Stories in Storybook
 
 The tab opens with New for you: the finished results the reader hasn't
 opened, newest first, each task once, in the All tab's row form. The heading
-says how many there are. It shows the newest three; with more, "Show all N",
-under them, opens the rest in place, and they stay open until the page is
-loaded again. With more than three, a phone shows two where a third would
-leave the first waiting item off the first screen. A row opens its task and
+says how many there are. It shows the newest three on a computer with a quiet
+"Show all N" link, and the newest two on a phone with a quiet "N more" link,
+opening the rest in place until the page is loaded again. A row opens its task and
 leaves once opened. A result whose review waits on the reader stays with what
 waits instead. With nothing new there is no heading. With the rest open, Load
 more finished tasks, under the rows, adds the next page while there is one.

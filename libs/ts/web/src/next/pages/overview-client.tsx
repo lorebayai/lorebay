@@ -266,7 +266,6 @@ function atWorkData(
     ),
     viewer,
     atLeast: tasks && !tasks.complete,
-    counts: tasks?.counts,
     orders: ["group" as const],
   };
 }

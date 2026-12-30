@@ -219,7 +219,8 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                                 Condition::any()
                                     .add(Column::Kind.ne("cancellation"))
                                     .add(Column::SourceId.is_null()),
-                            ),
+                            )
+                            .add(Column::Kind.ne("link_reported")),
                     )
                     .add(
                         Condition::all()
@@ -507,6 +508,32 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn delete_unacknowledged_link_reports(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+        file_id: Uuid,
+        actor_person_id: Option<Uuid>,
+    ) -> Result<(), DbErr> {
+        let mut scope = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(Column::AgentId.eq(agent_id))
+            .add(Column::Route.eq("agent"))
+            .add(Column::Kind.eq("link_reported"))
+            .add(Column::SourceId.is_not_null())
+            .add(Column::SourceId.eq(file_id))
+            .add(Column::Acknowledged.eq(false));
+        if let Some(person_id) = actor_person_id {
+            scope = scope.add(Column::ActorPersonId.eq(person_id));
+        }
+        self.lock_matching(scope.clone()).await?;
+        Entity::delete_many()
+            .filter(scope)
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete_for_space(&self, tenant: Uuid, id: Uuid) -> Result<(), DbErr> {
         let scope = Condition::all()
             .add(Column::TenantId.eq(tenant))
@@ -620,6 +647,11 @@ fn pending_archive_scope(key: AckSessionKey<'_>) -> Condition {
                 .add(
                     Condition::all()
                         .add(Column::Kind.eq("cancellation"))
+                        .add(Column::SourceId.is_not_null()),
+                )
+                .add(
+                    Condition::all()
+                        .add(Column::Kind.eq("link_reported"))
                         .add(Column::SourceId.is_not_null()),
                 )
                 .add(archive_answers(key)),

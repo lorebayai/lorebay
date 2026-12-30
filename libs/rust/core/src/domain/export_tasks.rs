@@ -15,6 +15,7 @@ use super::agent_names::former_person_name;
 use super::export_build::{ExportPerson, build_export_people, exportable, load_export_people};
 use super::key::{KeyKind, format_key};
 use super::live_database_now;
+use super::people::PeopleFlags;
 use super::person_request_list::effective_requests;
 use super::request_reads::RequestRead;
 use super::space_hold::HoldEpisodes;
@@ -491,11 +492,7 @@ impl TaskResults {
         row: task::Model,
         checkpoints: Vec<Checkpoint>,
         last_call: Option<DateTimeWithTimeZone>,
-        (context, people_map, agents): (
-            &TaskContext<'_>,
-            &HashMap<String, (String, bool)>,
-            &HashMap<Uuid, String>,
-        ),
+        (context, people_map, agents): (&TaskContext<'_>, &PeopleFlags, &HashMap<Uuid, String>),
     ) -> Result<ExportTask> {
         let rows = self.rows.remove(&row.id).unwrap_or_default();
         let open_result = self.requests.remove(&row.id);

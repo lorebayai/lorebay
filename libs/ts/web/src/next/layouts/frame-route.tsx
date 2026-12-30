@@ -1324,7 +1324,13 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
-    phonePage: match?.id === "task" ? "full" : undefined,
+    phonePage:
+      match?.id === "task" ||
+      match?.id === "task_live" ||
+      match?.id === "goal_live" ||
+      match?.id === "goal_history"
+        ? "full"
+        : undefined,
     scrollPhoneWorkspace: true,
     onCreateSpace: canCreateSpace
       ? () => {

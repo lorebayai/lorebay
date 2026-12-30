@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::file_scopes;
 use super::agent_files::{file_display_name, file_person_names};
 use super::agent_names::{agent_names_for_reader, former_person_name};
@@ -901,6 +902,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
     )
     .await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
+    let reports = LinkReports::load(connection, &files).await?;
     let owned_agents;
     let agents = if files
         .iter()
@@ -923,6 +925,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
             let id = file.id;
             let mut summary = file_deliverable(version, file, number, agents, (&people, settings))?;
             turned_down.mark(id, &mut summary.file);
+            reports.mark(id, &mut summary.file);
             map.entry(*result_id)
                 .or_default()
                 .push(ResultDeliverable::File(Box::new(summary)));
@@ -960,6 +963,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
             .await?;
     let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
+    let reports = LinkReports::load(connection, &files).await?;
     let by_people = load_deliverable_people(connection, tenant_id, &rows, export).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
     let mut map = HashMap::<_, Vec<_>>::new();
@@ -985,6 +989,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 let mut summary =
                     file_deliverable(version, file, number, agents, (&people, settings))?;
                 turned_down.mark(file_id, &mut summary.file);
+                reports.mark(file_id, &mut summary.file);
                 ResultDeliverable::File(Box::new(summary))
             }
         } else {
@@ -1093,6 +1098,28 @@ async fn snapshot_tombstones<'a>(
     FileVisibility::load_covered(connection, scopes).await
 }
 
+fn apply_deleted_version_values(
+    version_row: &space_agent_file_version::Model,
+    people: &HashMap<String, (String, bool)>,
+    values: &mut Map<String, Value>,
+    line_values: &mut Map<String, Value>,
+) {
+    if let Some(by_id) = version_row.deleted_by {
+        values.insert("by_id".into(), Value::String(by_id.to_string()));
+        if let Some((by, former)) = people.get(&by_id.to_string()) {
+            values.insert("by".into(), Value::String(by.clone()));
+            if *former {
+                values.insert("by_former".into(), Value::Bool(true));
+            }
+            line_values.insert("by".into(), Value::String(former_person_name(by, *former)));
+        }
+    }
+    if let Some(reason) = &version_row.delete_reason {
+        values.insert("reason".into(), Value::String(reason.clone()));
+        line_values.insert("reason".into(), Value::String(reason.clone()));
+    }
+}
+
 fn covered_deliverable(
     row: &space_task_result_deliverable::Model,
     tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
@@ -1111,20 +1138,7 @@ fn covered_deliverable(
     let mut line_values = values.clone();
     let name = if code == FILE_GONE_DELETED {
         if let Some(row) = version_row {
-            if let Some(by_id) = row.deleted_by {
-                values.insert("by_id".into(), Value::String(by_id.to_string()));
-                if let Some((by, former)) = people.get(&by_id.to_string()) {
-                    values.insert("by".into(), Value::String(by.clone()));
-                    if *former {
-                        values.insert("by_former".into(), Value::Bool(true));
-                    }
-                    line_values.insert("by".into(), Value::String(former_person_name(by, *former)));
-                }
-            }
-            if let Some(reason) = &row.delete_reason {
-                values.insert("reason".into(), Value::String(reason.clone()));
-                line_values.insert("reason".into(), Value::String(reason.clone()));
-            }
+            apply_deleted_version_values(row, people, &mut values, &mut line_values);
         }
         file_display_name(file)
     } else {

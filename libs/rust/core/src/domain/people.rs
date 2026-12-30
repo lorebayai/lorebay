@@ -15,6 +15,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
+
+/// Maps a person ID string to `(display_name, former)`.
+pub(super) type PeopleFlags = HashMap<String, (String, bool)>;
 use crate::entity::space_person;
 use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;

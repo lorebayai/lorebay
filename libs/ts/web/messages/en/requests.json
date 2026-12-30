@@ -8,7 +8,7 @@
   "decisionView": {
     "reviewTested": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
     "filesWithHiddenText": "{countNumber, plural, one {{count} file has hidden text.} other {{count} files have hidden text.}}",
-    "acceptVersion": "Accept version {version}",
+    "acceptVersion": "Looks good",
     "askBeforeGate": "{hasKey, select, yes {<key></key> · } other {}}<strong>Ask before:</strong> <q><g></g></q>",
     "checksLabel": "Checks",
     "evidenceLabel": "Evidence",
@@ -16,19 +16,19 @@
     "someChecksPass": "{totalNumber, plural, other {{passed} of {total} checks pass}}",
     "dueDate": "Due {date}",
     "checkConfirmedBy": "<checker>{by}</checker> checked this · {when} · <proof></proof>",
-    "confirmAchieved": "Confirm achieved",
-    "notYetEllipsis": "Not yet…",
+    "confirmAchieved": "Confirm",
+    "notYetEllipsis": "Not yet",
     "whatRemains": "What remains?",
     "askerNextCall": "{asker} gets your words at its next call.",
     "keepGoalOpen": "Keep goal open",
     "accept": "Accept",
     "decline": "Decline",
-    "approveProposal": "Approve proposal",
-    "declineEllipsis": "Decline…",
+    "approveProposal": "Approve",
+    "declineEllipsis": "Decline",
     "whyDecline": "Why decline?",
-    "declineProposal": "Decline proposal",
-    "approveChange": "Approve change",
-    "declineChange": "Decline change",
+    "declineProposal": "Decline",
+    "approveChange": "Approve",
+    "declineChange": "Decline",
     "approveAmountPayee": "Approve {amount} to {payee}",
     "approveAmount": "Approve {amount}",
     "approvePayee": "Approve to {payee}",
@@ -72,9 +72,9 @@
     "duplicateOfTarget": "Duplicate of {target}"
   },
   "resultVerdict": {
-    "acceptResult": "Accept result",
-    "requestChangesEllipsis": "Ask for changes…",
-    "declineEllipsis": "Decline…",
+    "acceptResult": "Looks good",
+    "requestChangesEllipsis": "Ask for changes",
+    "declineEllipsis": "Decline",
     "whyRequestChanges": "Why are you asking for changes?",
     "whatShouldChange": "What should change?",
     "ownWordsPlaceholder": "Say it in your own words",
@@ -84,7 +84,7 @@
     "whyDeclineResult": "Why are you declining this result?",
     "whyDecline": "Why decline?",
     "duplicateTaskPlaceholder": "Which task? Enter its task key",
-    "declineResult": "Decline result",
+    "declineResult": "Decline",
     "addReasonToDecline": "Add a reason to decline"
   },
   "resultCard": {
@@ -110,13 +110,13 @@
     "nextChange": "Next change"
   },
   "inlineDecision": {
-    "writeOwnAnswer": "Write my own answer",
-    "sendAnswer": "Send answer",
+    "writeOwnAnswer": "Write another answer",
+    "sendAnswer": "Send",
     "undo": "Undo",
     "sendFailed": "Couldn’t send your decision. Try again."
   },
   "goalConfirmation": {
-    "title": "Confirm achieved",
+    "title": "Confirm",
     "backToInbox": "Back to Inbox",
     "tryAgain": "Try again",
     "remainingToCheck": "{countNumber, plural, other {{count} to check}}",
@@ -128,6 +128,19 @@
   },
   "requestDetail": {
     "reconnectToSend": "Reconnect to send",
+    "previousRequest": "Previous request",
+    "nextRequest": "Next request",
+    "position": "{index} of {total}",
+    "moreActions": "More actions",
+    "dismissQuestion": "Dismiss",
+    "seeDetails": "See details",
+    "asks": "{name} asks",
+    "asked": "{name} asked",
+    "youAnswered": "You answered",
+    "next": "Next",
+    "nextQuestion": "Next question",
+    "backToList": "Back to the list",
+    "blocksSuffix": "{space}, holds up work",
     "answerReceipt": "Answer receipt",
     "answered": "Answered",
     "pickedUp": "Picked up",
@@ -188,7 +201,6 @@
     "unavailable": "{brand} couldn’t record that decision. Try again."
   },
   "taskFinished": "Task finished",
-  "dismissQuestion": "Dismiss",
   "read": {
     "unavailable": "{brand} couldn’t load this request. Try again."
   },

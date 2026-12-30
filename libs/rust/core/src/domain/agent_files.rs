@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
@@ -18,7 +19,7 @@ use super::agent_names::{agent_name, agent_names_for_caller};
 use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
-use super::people::people_with_former;
+use super::people::{PeopleFlags, people_with_former};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::require_stored_id;
@@ -83,6 +84,8 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
+    NotLinkFile,
+    #[error("{}", self.message().english())]
     NotTaskFile,
     #[error("{}", self.message().english())]
     NotUploaded,
@@ -125,7 +128,7 @@ pub enum AgentFileError {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVersionState {
     /// The work was canceled. Answered only; never stored.
@@ -314,7 +317,7 @@ impl AgentFile {
     fn stored_from_row(
         model: agent_file::Model,
         stored: &version::Model,
-        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, (String, bool)>),
+        (agents, people): (&HashMap<Uuid, String>, &PeopleFlags),
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let file_name = model
@@ -422,6 +425,7 @@ impl AgentFileError {
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::InvalidVersion(_)
             | Self::NotCheckFile
+            | Self::NotLinkFile
             | Self::NotTaskFile
             | Self::RemovePreview { .. } => "validation.failed",
             Self::PartChanged { .. } => "file.part_changed",
@@ -480,6 +484,7 @@ impl AgentFileError {
                 message!(messages, "core-validation-failed-file-remove-preview")
             }
             Self::NotFound => message!(messages, "agent-file-not-found"),
+            Self::NotLinkFile => message!(messages, "file-link-required"),
             Self::NotTaskFile => message!(messages, "file-restore-task-file"),
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),

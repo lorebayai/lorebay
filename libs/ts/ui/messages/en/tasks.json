@@ -2,6 +2,7 @@
   "chapterSpine": {
     "mark": "{state, select, closed {Closed} live {Live} failed {Stopped} other {Ended}}",
     "now": "Now",
+    "failed": "Failed",
     "showEarlier": "{count, plural, one {+ # earlier} other {+ # earlier}}",
     "hideEarlier": "{count, plural, one {Hide # earlier} other {Hide # earlier}}",
     "closedCount": "{count, plural, one {# closed} other {# closed}}",

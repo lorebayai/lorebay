@@ -18,7 +18,7 @@ use super::agent_names::{
 use super::export_build::load_export_people;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key, parse_key};
-use super::people::people_with_former;
+use super::people::{PeopleFlags, people_with_former};
 use super::short_links::{LinkKind, short_link};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
@@ -624,7 +624,7 @@ fn prior_item_state(
     item_row: &item::Model,
     result_row: &result::Model,
     outcome_rows: &[outcome::Model],
-    (agents, people): (&HashMap<Uuid, String>, &HashMap<String, (String, bool)>),
+    (agents, people): (&HashMap<Uuid, String>, &PeopleFlags),
 ) -> Result<(VerifiedItemState, i64, i64), TaskError> {
     let existing_for_item: Vec<&outcome::Model> = outcome_rows
         .iter()
@@ -667,11 +667,7 @@ fn find_built_item(
     result_row: &result::Model,
     all_items: Vec<item::Model>,
     all_outcomes: Vec<outcome::Model>,
-    (agents, people, item_id): (
-        &HashMap<Uuid, String>,
-        &HashMap<String, (String, bool)>,
-        &str,
-    ),
+    (agents, people, item_id): (&HashMap<Uuid, String>, &PeopleFlags, &str),
 ) -> Result<(VerifiedItem, String), TaskError> {
     let built = build_verified_map(
         from_ref(result_row),

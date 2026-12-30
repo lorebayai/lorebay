@@ -15,6 +15,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
@@ -76,10 +77,11 @@ use crate::entity::{
 use crate::operation::{OperationAccess, boxed, object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
-    AgentArrivalRepository, AgentFileRepository, AgentFileVersionRepository, CheckpointRepository,
-    CommentRepository, CommentTargetRepository, GoalFilter, GoalRepository, NamespaceTaskAfter,
-    NamespaceTaskQuery, PersonRequestRepository, RequestAssignmentRepository, SpaceRepository,
-    TaskListFilter, TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository,
+    AgentFileVersionRepository, CheckpointRepository, CommentRepository, CommentTargetRepository,
+    GoalFilter, GoalRepository, NamespaceTaskAfter, NamespaceTaskQuery, PersonRequestRepository,
+    RequestAssignmentRepository, SpaceRepository, TaskListFilter, TaskRepository,
+    TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
@@ -1162,24 +1164,22 @@ pub async fn add_checkpoint(
         .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
         .await??;
     caller.agent()?;
-    let (mut task, goal) = super::task_access::check_task_spend(
+    let (mut task, goal) = super::task_access::check_task_with_goal(
         write.access(),
         caller,
         target.check(TaskAction::AppendCheckpoint),
-        input.spend.as_ref(),
+        &[],
     )
     .await?;
+    if input.spend.is_some() {
+        super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
+            .await?;
+    }
     super::task_leases::renew(write, caller, &mut task).await?;
     let key = format_key(KeyKind::Task, task.number);
     let spend = input.spend.clone();
     let transaction = write.transaction();
-    let next_count = task
-        .checkpoint_count
-        .checked_add(1)
-        .ok_or_else(|| DbErr::Type("Checkpoint count exhausted".into()))?;
-    let chapter = next_count
-        .checked_add(1)
-        .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
+    let (next_count, chapter) = checkpoint_numbers(task.checkpoint_count)?;
     let mut sanitizer = TextSanitizer::new();
     let limits = &write.state().settings().core.texts;
     let input = clean_checkpoint(input, &key, &mut sanitizer, limits)?;
@@ -1199,15 +1199,14 @@ pub async fn add_checkpoint(
         ),
     )
     .await?;
-    if let Some(spend) = spend {
-        let source = SpendSource::Checkpoint(checkpoint.id);
-        record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
-    }
+    let source = SpendSource::Checkpoint(checkpoint.id);
+    let pending = record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
     } else {
         task
     };
+    super::goals::finish_task_spend(write, caller, goal.as_ref(), pending).await?;
     let marks = (write.state(), caller);
     let mut added = checkpoint_added(marks, write.handle(), &task, checkpoint.clone()).await?;
     added.removed = sanitizer.into_removals();
@@ -1293,8 +1292,15 @@ pub async fn change_task(
         )
         .await?
     } else {
-        let task = check_task(write.access(), caller, target.check(action)).await?;
-        (task, GoalLocks::default())
+        let (task, current) =
+            check_task_with_goal(write.access(), caller, target.check(action), &[]).await?;
+        (
+            task,
+            GoalLocks {
+                current,
+                target: None,
+            },
+        )
     };
     if action == TaskAction::File {
         super::task_leases::check_live_claim(write, caller, &mut task).await?;
@@ -1305,9 +1311,11 @@ pub async fn change_task(
     let (changed, removed) =
         apply_task_changes(write, caller, (&task, &goals), changes, action).await?;
     if changed == task {
+        super::goals::refresh_task_goals(write, from_ref(&task)).await?;
         write.finish_without_record();
         return task_write_response(write, caller, task, removed).await;
     }
+    let old_goal = task.goal_id;
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1321,6 +1329,11 @@ pub async fn change_task(
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
+    super::goals::refresh_goals(
+        write,
+        &old_goal.into_iter().chain(task.goal_id).collect::<Vec<_>>(),
+    )
+    .await?;
     task_write_response(write, caller, task, removed).await
 }
 
@@ -1625,6 +1638,17 @@ async fn delete_task_source(
         .await?;
     let files_repo = AgentFileRepository::builder().connection(tx).build();
     files_repo.lock_for_task(task_id).await?;
+    let file_ids: Vec<Uuid> = files_repo
+        .completed(&task_id.to_string())
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    AgentFileReportRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_for_files(deletion.tenant_id, &file_ids)
+        .await?;
     delete_results_for_task(tx, task_id, stored_time(deletion.at_millis)?).await?;
     let versions = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -1978,7 +2002,7 @@ async fn resolve_start_goal(
     let Some(goal) = GoalRepository::builder()
         .connection(transaction)
         .build()
-        .share_in_space(space.id, reference)
+        .lock_in_space(space.id, reference)
         .await?
     else {
         return Err(missing_goal_validation(&space.name, reference));
@@ -2279,12 +2303,8 @@ async fn create_new_task(
         reserve_link_token(write.transaction(), LinkKind::Task, core.short_link_tries).await?;
     let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
-    let (title, brief) = clean_text(
-        (content.title, content.brief),
-        number,
-        &mut sanitizer,
-        &core.texts,
-    )?;
+    let text = (content.title, content.brief);
+    let (title, brief) = clean_text(text, number, &mut sanitizer, &core.texts)?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
@@ -2307,6 +2327,7 @@ async fn create_new_task(
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );
+    super::goals::refresh_task_goals(write, from_ref(&task)).await?;
     let parent = visible_created_parent(write, caller, creation.parent()).await?;
     let mut created = CreatedTask::from_model(
         (task, parent, goal.map(TaskGoal::from)),
@@ -2846,14 +2867,13 @@ async fn add_plan_flag(
     Ok(())
 }
 
+type PeopleWithFormer<'a> = (&'a HashMap<String, String>, &'a HashSet<String>);
+
 async fn complete_read(
     (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
     tx: &DatabaseTransaction,
     read: &mut TaskRead,
-    (holding, people): (
-        Vec<space_person_request::Model>,
-        (&HashMap<String, String>, &HashSet<String>),
-    ),
+    (holding, people): (Vec<space_person_request::Model>, PeopleWithFormer<'_>),
 ) -> Result<(), TaskError> {
     read.waiting_requests = waiting_request_records(holding, people, state.settings())?;
     if let Some(words) = task_request_words((state, tx), caller).await? {
@@ -2888,7 +2908,7 @@ async fn populate_full_task_review(
     (open_result, planner_person_id, people): (
         Option<space_person_request::Model>,
         Option<Uuid>,
-        (&HashMap<String, String>, &HashSet<String>),
+        PeopleWithFormer<'_>,
     ),
 ) -> Result<(), TaskError> {
     if task.result_version <= 0 {
@@ -2926,7 +2946,7 @@ async fn populate_done_task_review(
         &space_task_result::Model,
         Option<space_person_request::Model>,
         Option<Uuid>,
-        (&HashMap<String, String>, &HashSet<String>),
+        PeopleWithFormer<'_>,
     ),
 ) -> Result<(), TaskError> {
     let verdict_rows = TaskVerdictRepository::builder()
@@ -3279,6 +3299,7 @@ async fn completed_agent_files(
     let versions = FileVisibility::load(transaction, &rows).await?;
     let people = file_person_names(transaction, &caller.tenant_id, &rows, versions.rows()).await?;
     let turned_down = TurnedDown::load(transaction, &rows).await?;
+    let reports = LinkReports::load(transaction, &rows).await?;
     rows.into_iter()
         .filter(|row| versions.visible(row))
         .map(|row| {
@@ -3286,6 +3307,7 @@ async fn completed_agent_files(
             let version = versions.version(id);
             let mut file = AgentFile::from_row(row, version, &names, &people, settings)?;
             turned_down.mark(id, &mut file);
+            reports.mark(id, &mut file);
             Ok(file)
         })
         .collect()
@@ -3701,6 +3723,62 @@ pub(super) async fn waiting_holding_for(
     Ok(waiting_holding)
 }
 
+pub(super) async fn open_requests_for_web_tasks(
+    handle: OperationHandle<'_>,
+    records: &[task::Model],
+    db_now: chrono::DateTime<chrono::Utc>,
+    prefer_reader: Option<Uuid>,
+) -> Result<HashMap<Uuid, space_person_request::Model>, TaskError> {
+    let open_ids: Vec<_> = records
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.state.as_str(),
+                "planned" | "working" | "waiting" | "failed"
+            )
+        })
+        .map(|row| row.id)
+        .collect();
+    if open_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .effective_open_for_tasks_with_waits_on(&open_ids, db_now)
+        .await?;
+    let mut picked: HashMap<Uuid, space_person_request::Model> = HashMap::new();
+    for row in rows {
+        let Some(task_id) = row.from_task_id else {
+            continue;
+        };
+        let replace = match picked.get(&task_id) {
+            None => true,
+            Some(current) => web_request_precedes(&row, current, prefer_reader),
+        };
+        if replace {
+            picked.insert(task_id, row);
+        }
+    }
+    Ok(picked)
+}
+
+fn web_request_precedes(
+    candidate: &space_person_request::Model,
+    current: &space_person_request::Model,
+    prefer_reader: Option<Uuid>,
+) -> bool {
+    let is_mine = |row: &space_person_request::Model| {
+        prefer_reader.is_some() && row.waits_on == prefer_reader
+    };
+    let key =
+        |row: &space_person_request::Model| (!is_mine(row), !row.blocking, row.created_at, row.id);
+    if is_mine(candidate) && is_mine(current) {
+        return (candidate.created_at, candidate.id) < (current.created_at, current.id);
+    }
+    key(candidate) < key(current)
+}
+
 pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     (state, caller): (&LibraryState, &Caller),
@@ -3901,4 +3979,14 @@ pub(super) async fn settle_task_requests(
         .by_id(&task.id.to_string())
         .await?
         .ok_or(TaskError::NotFound)
+}
+
+fn checkpoint_numbers(count: i64) -> Result<(i64, i64), DbErr> {
+    let next = count
+        .checked_add(1)
+        .ok_or_else(|| DbErr::Type("Checkpoint count exhausted".into()))?;
+    let chapter = next
+        .checked_add(1)
+        .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
+    Ok((next, chapter))
 }

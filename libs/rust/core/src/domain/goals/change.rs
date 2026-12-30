@@ -145,12 +145,21 @@ pub(super) async fn lock_owned_goal(
         .await??;
     let mut authorized =
         check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
-    let row = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_in_space(authorized.space.id, goal)
-        .await?
-        .ok_or(GoalError::NotFound)?;
+    let row = if operation == WriteOperation::DropGoal {
+        crate::repository::MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&authorized.space.id.to_string())
+            .await?;
+        super::finish::lock_ending_goal(write, authorized.space.id, goal).await?
+    } else {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_in_space(authorized.space.id, goal)
+            .await?
+            .ok_or(GoalError::NotFound)?
+    };
     require_owner(write.handle(), caller, &row).await?;
     super::periods::hold_after_close(write, &[row.id]).await?;
     authorized.space = open_space(

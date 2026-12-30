@@ -521,7 +521,12 @@ export function InboxStory({
       ? "loading"
       : state === "older-error"
         ? "error"
-        : emptyCard || state === "first-run" || state === "one-question"
+        : emptyCard ||
+            state === "empty" ||
+            state === "empty-resolved" ||
+            state === "first-run" ||
+            state === "one-question" ||
+            state === "two-questions"
           ? "done"
           : "idle",
   );

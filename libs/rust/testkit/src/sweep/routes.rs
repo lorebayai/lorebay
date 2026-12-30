@@ -298,6 +298,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/tasks",
+    ),
+    (
+        "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
     ),
     (
@@ -314,7 +318,15 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/report",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/withdraw-report",
     ),
     (
         "DELETE",

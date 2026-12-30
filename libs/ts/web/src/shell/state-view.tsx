@@ -20,7 +20,7 @@ export function PageListState({
   line: ReactNode;
   action?: { label: ReactNode } & ({ onClick: () => void } | { href: string });
   actionContent?: ReactNode;
-  pose?: "empty" | "error";
+  pose?: "empty" | "error" | "approved";
 }) {
   return (
     <EmptyState
@@ -141,9 +141,11 @@ export function SignedOutDraft({ href }: { href: string }) {
 
 export function NoListMatches({
   onClear,
+  action,
   message,
 }: {
   onClear?: () => void;
+  action?: ReactNode;
   message?: string;
 }) {
   const t = useTranslations();
@@ -152,15 +154,15 @@ export function NoListMatches({
       <span role="status" dir="auto">
         {message ?? t("web.shell.stateView.noMatches")}
       </span>
-      {onClear && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className={css.clear}
-          onClick={onClear}
-        >
-          {t("web.shell.stateView.clear")}
-        </Button>
+      {(onClear || action) && (
+        <div className={css.noMatchesActions}>
+          {onClear && (
+            <Button variant="ghost" size="sm" onClick={onClear}>
+              {t("web.shell.stateView.clear")}
+            </Button>
+          )}
+          {action}
+        </div>
       )}
     </div>
   );
