@@ -1600,8 +1600,7 @@ async fn assert_takeover_holder_declines_second(
     assert!(cp_done.next.is_none(), "{:?}", cp_done.next);
     assert_finished_takeover_refuses_prior_agent(
         state,
-        previous_agent,
-        holder_agent,
+        (previous_agent, holder_agent),
         task,
         s2,
         &cp_done.checkpoint.id,
@@ -1611,8 +1610,7 @@ async fn assert_takeover_holder_declines_second(
 
 async fn assert_finished_takeover_refuses_prior_agent(
     state: &LibraryState,
-    previous_agent: &Caller,
-    holder_agent: &Caller,
+    (previous_agent, holder_agent): (&Caller, &Caller),
     task: &CreatedTask,
     s2: &Suggestion,
     cp_id: &str,
