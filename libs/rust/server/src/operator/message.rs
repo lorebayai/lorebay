@@ -265,8 +265,7 @@ fn paragraphs(body: &str) -> Vec<Message> {
     for line in body.lines() {
         if line.trim().is_empty() {
             if !paragraph.is_empty() {
-                // The shared plain-text layout joins body lines with one newline.
-                paragraphs.push(operator_text(format!("{}\n", take(&mut paragraph))));
+                paragraphs.push(operator_text(take(&mut paragraph)));
             }
         } else {
             if !paragraph.is_empty() {

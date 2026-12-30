@@ -1,6 +1,6 @@
 {{ data.title|plain(data.locale) }}
 {% for line in data.rendered.body_lines(data.locale) %}
-{{ line|plain(data.locale) }}{%- endfor %}
+{{ line|plain(data.locale) }}{% if data.body_paragraphs && !loop.last %}{{ "\n" }}{% endif %}{%- endfor %}
 {% for section in data.sections %}{% if let Some(heading) = section.heading %}
 {{ heading|plain(data.locale) }}
 {%- endif %}{% for row in section.rows %}

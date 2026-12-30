@@ -107,6 +107,7 @@ pub fn render_host_mail(
     let context = EmailContext {
         home: Some(web_base.clone()),
         title: mail.title.as_ref(),
+        body_paragraphs: matches!(mail.footer, HostFooter::OperatorMessage),
         ..EmailContext::default()
     };
     render_email(envelope, &text, &footer, &context, locale)

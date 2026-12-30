@@ -306,7 +306,7 @@ fn body_file(fixture: &Fixture) -> Result<PathBuf> {
     let path = fixture.directory.path().join("notice.txt");
     fs::write(
         &path,
-        "A planned maintenance window starts this evening.\n\nSave your work before signing out.\n",
+        "A planned maintenance window starts this evening.\nStatus: <scheduled> & confirmed.\n\nSave your work before signing out.\n",
     )?;
     Ok(path)
 }
@@ -379,9 +379,17 @@ fn assert_message_mail(stub: &MailStub) -> Result<()> {
             Some("help@example.com")
         );
         let text = mail.text.as_deref().context("missing plain text")?;
-        assert!(text.contains("this evening.\n\nSave your work"), "{text}");
+        assert!(
+            text.contains("this evening.\nStatus: <scheduled> & confirmed.\n\nSave your work"),
+            "{text}"
+        );
         assert!(text.contains("always sends messages from the server's operator"));
         let html = mail.html.as_deref().context("missing HTML")?;
+        assert!(html.contains("this evening.<br>"), "{html}");
+        assert!(
+            html.contains("&lt;scheduled&gt; &amp; confirmed."),
+            "{html}"
+        );
         let between = html
             .split_once("this evening.")
             .context("first paragraph missing")?
