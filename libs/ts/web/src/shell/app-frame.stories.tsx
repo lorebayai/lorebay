@@ -285,12 +285,12 @@ export const SpaceActions: Story = {
   play: async (context) => {
     await openSwitcher(context);
     const page = within(context.canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("menuitem", { name: "Copy prompt" }),
-    ).toBeVisible();
-    await expect(
-      await page.findByRole("menuitem", { name: "Leave" }),
-    ).toBeVisible();
+    const copy = await page.findByRole("menuitem", { name: "Copy prompt" });
+    const leave = await page.findByRole("menuitem", { name: "Leave" });
+    await waitFor(async () => {
+      await expect(copy).toBeVisible();
+      await expect(leave).toBeVisible();
+    });
   },
 };
 
