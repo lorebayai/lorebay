@@ -236,7 +236,7 @@ const baseVariants = {
     ...returning,
     viewer: "Elena Ortiz",
     agentGone: true,
-    nextAttemptPrompt: returning.ask.prompt.text,
+    nextAttemptPrompt: `${returning.ask.prompt.text} Reason: ${secondReturn.words}`,
     ask: undefined,
   },
   "changes-agent-gone": { ...scenes.review, agentGone: true },

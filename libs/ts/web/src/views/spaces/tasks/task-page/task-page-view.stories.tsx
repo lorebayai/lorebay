@@ -17,8 +17,6 @@ import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { sampleReader } from "../../../../sample/story-account";
 import { SpaceStoryDestination } from "../../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../../sample/story-session";
-import { requiredFixture } from "../../../../sample/required-fixture";
-import { TasksListStory } from "../../../../sample/tasks-list-story";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   refuseClipboard,
@@ -1919,27 +1917,13 @@ export const StopTaskPromptCopyRefused: Story = {
 
 export const ReturnedTaskPromptCopyRefused: Story = {
   name: "Returned task next-attempt prompt copy refused",
-  render: () => <TasksListStory state="returned-sponsor" />,
+  args: { state: "returned-agent-gone" },
   beforeEach: refuseClipboard,
-  async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    const task = within(
-      requiredFixture(
-        (
-          await page.findByText("Link to the Crew plan sheet before sharing.", {
-            exact: true,
-          })
-        ).closest("article") ?? undefined,
-        "Selected task record",
-      ),
-    );
-    await userEvent.click(
-      task.getByRole("button", { name: /Copy a prompt for/u }),
-    );
-    await expect(
-      await task.findByLabelText("Next-attempt prompt to copy by hand"),
-    ).toHaveTextContent(/Take the next attempt on Webinar follow-up draft/u);
-  },
+  play: copyTaskPrompt(
+    "Copy prompt",
+    "Next-attempt prompt to copy by hand",
+    /Take the next attempt on T-19:.*Reason: Link the plan sheet/u,
+  ),
 };
 
 const crewTask = routePath("task", {
@@ -3923,8 +3907,9 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       <ReviewFormsLoseAccessStory phone={phone} loseAccess={loseAccess} />,
     );
     const page = within(canvasElement.ownerDocument.body);
-    const submit = await page.findByRole("button", { name: "Ask for changes" });
-    const sheet = within(submit.closest("[role='dialog']") ?? canvasElement);
+    const sheet = within(
+      await page.findByRole("dialog", { name: "Ask for changes" }),
+    );
     const changeBox = await sheet.findByRole("textbox", {
       name: "What should change?",
     });
