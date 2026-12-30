@@ -207,19 +207,35 @@ function TaskRoadStory({
         <>
           {requestBar}
           <GoalOutline
-            task={{
-              order,
-              onOrderChange: setOrder,
-              chapters,
-              active: chapterId,
-              atEarlier: false,
-              phone,
-              shelf,
-              current: current(false),
-              renderChapter: detail,
-              tally: () => checkpoint.tally,
-              onChapter: setChapter,
-            }}
+            label="Task outline"
+            phone={phone}
+            order={{ value: order, onChange: setOrder }}
+            now={(() => {
+              const latest = chapters.at(-1);
+              return latest && !terminal
+                ? {
+                    id: latest.id,
+                    title: latest.name,
+                    age: latest.dates,
+                    body: current(false),
+                  }
+                : undefined;
+            })()}
+            done={(order === "oldest"
+              ? chapters.slice(0, -1)
+              : chapters.slice(0, -1).toReversed()
+            ).map((chapter) => ({
+              id: chapter.id,
+              title: chapter.name,
+              age: chapter.dates,
+              failed: chapter.hasFailure,
+              open: chapterId === chapter.id,
+              onOpenChange: (next) => {
+                setChapter(next ? chapter.id : undefined);
+              },
+              body: chapterId === chapter.id ? detail(chapter) : null,
+            }))}
+            folds={shelf}
           />
         </>
       ) : (

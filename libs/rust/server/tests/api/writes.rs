@@ -57,6 +57,21 @@ mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
 
+pub(super) fn approval_decisions() -> Vec<KindDecision> {
+    vec![
+        KindDecision {
+            operation: KindOperation::Approve,
+            label: message!(messages, "ref-approve"),
+            required_parts: Vec::new(),
+        },
+        KindDecision {
+            operation: KindOperation::Decline,
+            label: message!(messages, "ref-decline"),
+            required_parts: Vec::new(),
+        },
+    ]
+}
+
 pub(super) struct TestHostJoinKind(pub(super) Mutex<Option<String>>);
 
 impl HostRequestKind for TestHostJoinKind {
@@ -69,18 +84,7 @@ impl HostRequestKind for TestHostJoinKind {
     }
 
     fn decisions(&self) -> Vec<KindDecision> {
-        vec![
-            KindDecision {
-                operation: KindOperation::Approve,
-                label: message!(messages, "ref-approve"),
-                required_parts: Vec::new(),
-            },
-            KindDecision {
-                operation: KindOperation::Decline,
-                label: message!(messages, "ref-decline"),
-                required_parts: Vec::new(),
-            },
-        ]
+        approval_decisions()
     }
 
     fn route<'a>(

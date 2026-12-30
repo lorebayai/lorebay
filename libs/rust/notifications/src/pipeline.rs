@@ -52,6 +52,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "email-sending-mode-and-immediate-waiting-email",
     "erasure-tombstones-and-purges",
     "export-ready-email",
+    "files-link-reported-updates",
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
     "goal-ready-to-confirm-updates",

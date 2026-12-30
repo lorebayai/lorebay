@@ -9,16 +9,16 @@ use lorebay_core::{
     AgentMembershipError, AllowAll, Allowance, ApprovalValue, ApproveRequestOutcome, AskApproval,
     AskHostRequest, AskQuestionOption, AskedRequest, CallContext, CallTarget, Caller, CallerError,
     CallerPolicy, CreatedTask, DecisionRequiredParts, ExportScope, HostReason, HostRequestKind,
-    HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindDetails, KindOperation,
-    KindReadAsk, LibraryState, OrgRole, PageOptions, PersonRequestError, PersonRequestFilters,
-    PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
-    RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole,
-    StoredReason, TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member,
-    answer_request, approve_request, approve_request_in_namespace, ask_approval, ask_request,
-    decline_request, end_agent_work, list_arrivals, list_person_requests, list_waiting_requests,
-    load_agent_list_facts, lock_tenant_for_person_change, preview_agent_departure,
-    preview_person_departure, read_person_request, read_person_request_by_id, remove_agent,
-    withdraw_host_request, withdraw_person_request,
+    HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindDetails, KindFreshSignIn,
+    KindOperation, KindReadAsk, LibraryState, OrgRole, PageOptions, PersonRequestError,
+    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal,
+    RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
+    RouteAsk, SpaceRole, StoredReason, TaskTextError, WaitingRequestFilters, Write, WriteOperation,
+    add_space_member, answer_request, approve_request, approve_request_in_namespace, ask_approval,
+    ask_request, decline_request, end_agent_work, list_arrivals, list_person_requests,
+    list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
+    preview_agent_departure, preview_person_departure, read_person_request,
+    read_person_request_by_id, remove_agent, withdraw_host_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -49,6 +49,7 @@ struct HostKind {
     people: bool,
     pause: Option<Arc<Gate>>,
     lifts: bool,
+    fresh: bool,
 }
 
 impl HostKind {
@@ -59,6 +60,7 @@ impl HostKind {
             people: false,
             pause: None,
             lifts: false,
+            fresh: false,
         }
     }
 }
@@ -78,6 +80,23 @@ impl HostRequestKind for HostKind {
     }
     fn lifts_hold(&self) -> bool {
         self.lifts
+    }
+    fn approval_fresh_sign_in<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<KindFreshSignIn>>> {
+        Box::pin(async move {
+            let target = decision
+                .target
+                .map_or_else(String::new, |target| target.title.clone());
+            Ok(self.fresh.then(|| {
+                KindFreshSignIn::builder()
+                    .step("test-fresh-step")
+                    .target(target)
+                    .build()
+            }))
+        })
     }
     fn details<'a>(
         &'a self,
@@ -1024,7 +1043,11 @@ async fn policy_refuses(fixture: &Fixture) -> anyhow::Result<()> {
         caller_policy: Some(Arc::new(RefuseKind)),
         ..Gates::default()
     };
-    let (state, counts) = registered_with(fixture, RequestForm::Approval, gates);
+    let kind = HostKind {
+        fresh: true,
+        ..HostKind::new(RequestForm::Approval)
+    };
+    let (state, counts) = registered_kind(fixture, kind, gates);
     let request = input(&fixture.person, RequestForm::Approval);
     let id = ask(&state, &fixture.agent, request)
         .await?

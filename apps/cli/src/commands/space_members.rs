@@ -243,6 +243,10 @@ fn print_list(preview: &Value, (mode, yes): (OutputMode, bool), agent_verb: &str
                 item["recipient"]["name"].as_str().unwrap_or_default(),
                 item["recipient"]["username"].as_str().unwrap_or_default()
             )
+        } else if item["kind"] == "withdrawn_requests" {
+            let count = item["count"].as_u64().unwrap_or_default();
+            let noun = if count == 1 { "request" } else { "requests" };
+            format!("{count} {noun} withdrawn.")
         } else {
             item.to_string()
         };

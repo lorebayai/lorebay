@@ -241,7 +241,7 @@ test("web/spaces/knowledge: Keep a decline reason when archive withdraws the cha
   for (const field of fields) await expectReadOnlyDraft(field, words);
   for (const surface of [owner.page, focused]) {
     await expect(
-      surface.getByRole("button", { name: "Decline change", exact: true }),
+      surface.getByRole("button", { name: "Decline", exact: true }),
     ).toBeDisabled();
     await surface.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(

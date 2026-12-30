@@ -390,20 +390,30 @@ export const Parts: Story = {
 export const Outline: Story = {
   render: function Render() {
     const phone = useMedia("(max-width: 640px)");
+    const chapters: readonly Chapter[] = scene.chapters;
+    const current = chapters.find((chapter) => chapter.live);
+    const done = chapters.filter((chapter) => !chapter.live).toReversed();
     return (
       <GoalOutline
-        atEarlier={false}
-        scene={scene}
-        actor={actor}
-        actorByName={(name) => ({ name })}
+        label="Goal outline"
         phone={phone}
-        open={fn()}
-        renderNow={(chapter) => (
-          <NowChapterCard title={chapter.name} outline>
-            <TaskRow thing={task} outline onClick={fn()} />
-          </NowChapterCard>
-        )}
-        renderChapter={(chapter) => <p>{chapter.dates}</p>}
+        now={
+          current
+            ? {
+                id: current.id,
+                title: current.name,
+                age: current.dates,
+                body: <TaskRow thing={task} outline onClick={fn()} />,
+              }
+            : undefined
+        }
+        done={done.map((chapter) => ({
+          id: chapter.id,
+          title: chapter.name,
+          age: chapter.dates,
+          failed: chapter.hasFailure || (chapter.tasksFailed ?? 0) > 0,
+          body: <p>{chapter.dates}</p>,
+        }))}
       />
     );
   },
