@@ -43,7 +43,7 @@ links, see [Rules](../rules.md).
 | [`change_task`](#change_task) | Write (destructive) | `task_id` | Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. |
 | [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task for the same sponsor. |
 | [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal achieved on your person's word, by goal_id. |
-| [`correct_suggestion`](#correct_suggestion) | Write | `suggestion_id`, `words` | Send a correcting follow-up suggestion referencing an earlier picked-up or read-back suggestion by suggestion_id. |
+| [`correct_suggestion`](#correct_suggestion) | Write | `suggestion_id`, `words` | Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. |
 | [`create_space`](#create_space) | Write | `name` | Create a new space for your person and start working in it. |
 | [`create_task`](#create_task) | Write | `title`, `parent` | Plan a child task under parent, the ID of a Working task you hold. |
 | [`decline_goal`](#decline_goal) | Write | `goal_id`, `reason` | Relay your person's decline of a goal proposal or ownership offer by goal_id, reason and quote. |
@@ -288,7 +288,7 @@ Record your cumulative spend on a goal you pursue or hold work under. Give amoun
 
 **Annotations:** Write
 
-Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, or by a plan revision ID or D-<n> round decision of its goal, by suggestion_id and by. Read the suggestion back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Addressed receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, or by a plan revision ID or D-<n> round decision of its goal, by suggestion_id and by. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Addressed receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -530,7 +530,7 @@ Confirm an active finite goal achieved on your person's word, by goal_id. First 
 
 **Annotations:** Write
 
-Send a correcting follow-up suggestion referencing an earlier picked-up or read-back suggestion by suggestion_id. Words take 1 to 2000 characters. Returns the new suggestion, author and dated Sent receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. Words take 1 to 2000 characters. Returns the new suggestion, author and dated Sent receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -621,7 +621,7 @@ Record your person's own no to an Approval that asks them, or dismiss a Question
 
 **Annotations:** Write
 
-Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. Read the suggestion back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Declined receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Declined receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1337,7 +1337,7 @@ Start working on an active goal by goal_id; one agent pursues a goal at a time. 
 
 **Annotations:** Write
 
-Restate a picked-up suggestion in one line (1 to 2000 characters) before acting on or answering it, by suggestion_id. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with your read-back. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Restate a picked-up suggestion in one line (1 to 2000 characters) before acting on or answering it, by suggestion_id. Goal suggestions and the current pursuing agent only. Returns outcome done and the suggestion with your read-back. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

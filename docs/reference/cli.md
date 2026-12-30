@@ -533,6 +533,18 @@ Usage: `lorebay goal accept [OPTIONS] <GOAL>`
 | `--request <REQUEST>` | No |  |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal address`
+
+Mark a picked-up goal suggestion addressed by a plan revision ID or D-`<n>` round decision
+
+Usage: `lorebay goal address [OPTIONS] --by <BY> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--by <BY>` | Yes | Plan revision ID or D-`<n>` round decision key |
+
 ### `lorebay goal answer`
 
 Answer a blocked goal as its named person
@@ -658,6 +670,18 @@ Usage: `lorebay goal confirm [OPTIONS] <GOAL>`
 | `--no-wait` | No | Print the step-up link without waiting |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal correct`
+
+Send a correcting follow-up to an unanswered, read-back goal suggestion
+
+Usage: `lorebay goal correct [OPTIONS] <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--words <WORDS>` | No | Correction words; omit to read standard input |
+
 ### `lorebay goal dead-ends`
 
 Read a part of the goal's dead ends
@@ -684,41 +708,6 @@ Usage: `lorebay goal decline [OPTIONS] --reason <REASON> <GOAL>`
 | `--reason <REASON>` | Yes |  |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
-### `lorebay goal done-condition`
-
-Read the goal's current done condition
-
-Usage: `lorebay goal done-condition [OPTIONS] <GOAL>`
-
-| Argument or flag | Required | Description |
-| --- | --- | --- |
-| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
-| `--space <SPACE>` | No | Space containing the goal |
-
-### `lorebay goal address`
-
-Mark a picked-up goal suggestion addressed by a plan revision ID or D-`<n>` round decision
-
-Usage: `lorebay goal address [OPTIONS] --by <BY> <SUGGESTION>`
-
-| Argument or flag | Required | Description |
-| --- | --- | --- |
-| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
-| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
-| `--by <BY>` | Yes | Plan revision ID or D-`<n>` round decision key |
-
-### `lorebay goal correct`
-
-Send a correcting follow-up to an earlier picked-up or read-back suggestion
-
-Usage: `lorebay goal correct [OPTIONS] <SUGGESTION>`
-
-| Argument or flag | Required | Description |
-| --- | --- | --- |
-| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
-| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
-| `--words <WORDS>` | No | Correction words; omit to read standard input |
-
 ### `lorebay goal decline-suggestion`
 
 Decline a picked-up goal suggestion with a reason
@@ -730,6 +719,17 @@ Usage: `lorebay goal decline-suggestion [OPTIONS] --reason <REASON> <SUGGESTION>
 | `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--reason <REASON>` | Yes | Why the suggestion was not taken up |
+
+### `lorebay goal done-condition`
+
+Read the goal's current done condition
+
+Usage: `lorebay goal done-condition [OPTIONS] <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
 
 ### `lorebay goal drop`
 
@@ -890,18 +890,6 @@ Usage: `lorebay goal pursue [OPTIONS] <GOAL>`
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
 
-### `lorebay goal release`
-
-Take the pursuing agent off a goal
-
-Usage: `lorebay goal release [OPTIONS] --reason <REASON> <GOAL>`
-
-| Argument or flag | Required | Description |
-| --- | --- | --- |
-| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
-| `--space <SPACE>` | No | Space containing the goal |
-| `--reason <REASON>` | Yes | Why the agent stops |
-
 ### `lorebay goal read-back`
 
 Restate a picked-up suggestion in one line before acting on or answering it
@@ -913,6 +901,18 @@ Usage: `lorebay goal read-back [OPTIONS] --as <AS_LINE> <SUGGESTION>`
 | `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--as <AS_LINE>` | Yes | One-line restatement |
+
+### `lorebay goal release`
+
+Take the pursuing agent off a goal
+
+Usage: `lorebay goal release [OPTIONS] --reason <REASON> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--reason <REASON>` | Yes | Why the agent stops |
 
 ### `lorebay goal reopen`
 
