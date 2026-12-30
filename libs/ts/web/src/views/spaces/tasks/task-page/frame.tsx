@@ -208,7 +208,7 @@ export function TaskStatus({
 }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
-  const long = scene.why.length > 160;
+  const long = !verdict && scene.why.length > 160;
   const line = useRef<HTMLDivElement>(null);
   const before = useRef({ scopeKey, why: scene.why, height: 0 });
 
@@ -254,16 +254,17 @@ export function TaskStatus({
         word={scene.word}
         tone={tints[scene.tone] ?? "quiet"}
         reason={
-          <span className={css.reasonWrap}>
+          <span className={verdict ? css.verdictLine : undefined}>
             <span
               className={css.why}
               data-clamped={(long && !open) || undefined}
             >
-              {scene.statusBy ? (
-                <Who name={scene.statusBy} words={verdict ?? scene.why} />
-              ) : (
-                scene.why
-              )}
+              {verdict ??
+                (scene.statusBy ? (
+                  <Who name={scene.statusBy} words={scene.why} />
+                ) : (
+                  scene.why
+                ))}
             </span>
             {long && (
               <button

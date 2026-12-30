@@ -306,17 +306,23 @@ export function waitingItems(
     reader?: string;
     inboxHref: (requestId: string) => string;
     clock: number;
-    locale: string;
-    timeZone: string;
+    project: (record: NonNullable<SpaceRequestSummary["record"]>) => {
+      question: string;
+      blocking?: boolean;
+    };
   },
 ): WaitingMemberItem[] {
-  const { reader, inboxHref, clock, locale, timeZone } = options;
+  const { reader, inboxHref, clock, project } = options;
   if (!reader || !requests?.length) return [];
   const seen = new Set<string>();
-  const agentIndexByAsker = new Map<string, number>();
   const items: { askedMs: number; item: WaitingMemberItem }[] = [];
   for (const request of requests) {
-    if (seen.has(request.id) || !waitsOnReader(request, reader)) continue;
+    if (
+      seen.has(request.id) ||
+      (request.state && request.state !== "open") ||
+      !waitsOnReader(request, reader)
+    )
+      continue;
     seen.add(request.id);
     const asker = request.asker;
     const isAgent =
@@ -324,7 +330,6 @@ export function waitingItems(
       (!asker && request.requester_agent_id !== null);
     const askerId = asker?.id ?? request.requester_agent_id ?? request.id;
     const name = asker?.name || request.id;
-    const since = waitSince(request.asked_at, clock, locale, timeZone);
     const parsedMs = Date.parse(request.asked_at);
     const askedMs = Number.isFinite(parsedMs) ? parsedMs : clock;
     const entry = {
@@ -339,20 +344,10 @@ export function waitingItems(
             ? (asker.vendor?.code ?? asker.vendor?.name)
             : undefined,
         href: inboxHref(request.id),
-        ...(since ? { since } : {}),
+        blocking: request.blocking,
+        ...(request.record && project(request.record)),
       },
     };
-    if (isAgent) {
-      const existing = agentIndexByAsker.get(askerId);
-      if (existing !== undefined) {
-        const current = items[existing];
-        if (current && askedMs < current.askedMs) {
-          items[existing] = entry;
-        }
-        continue;
-      }
-      agentIndexByAsker.set(askerId, items.length);
-    }
     items.push(entry);
   }
   items.sort((a, b) => a.askedMs - b.askedMs);
