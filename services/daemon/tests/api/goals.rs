@@ -986,7 +986,8 @@ async fn goal_suggestions_round_read_backs_and_plan_addresses_parity() {
         .filter(|item| item["kind"] == "suggestion")
         .map(|item| item["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["S-1", "S-2"]);
+    // The sending agent already received S-1 with suggest_goal's response.
+    assert_eq!(keys, ["S-2"]);
 
     assert_daemon_goal_suggestion_cycle(&server, &person, &agent, &goal_id, (s1_id, s2_id)).await;
     server.stop().await;
