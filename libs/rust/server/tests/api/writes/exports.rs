@@ -66,19 +66,19 @@ async fn export_router(fixture: &mut Fixture) -> (Router, AuthState, String) {
         .unwrap();
     let auth = receive.await.unwrap();
     let token = crate::helpers::sign_in_with(&auth, "alice").await.unwrap();
+    expect_json(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Export"})),
+        (Some(token.as_str()), None),
+        StatusCode::CREATED,
+    )
+    .await;
     (router, auth, token)
 }
 
 async fn fresh_export(router: &Router, auth: &AuthState, token: &str, base: &str) -> Value {
     let key = Uuid::now_v7().to_string();
-    expect_json(
-        router,
-        (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Export"})),
-        (Some(token), None),
-        StatusCode::CREATED,
-    )
-    .await;
     let body = json!({"space":"export"});
     let auth_key = (Some(token), Some(key.as_str()));
     let problem = expect_json(
