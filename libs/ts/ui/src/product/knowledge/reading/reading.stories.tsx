@@ -41,7 +41,7 @@ const body =
 
 const args: ReadingProps = {
   id: "crew-plan-limits",
-  hue: "pricing",
+  hue: "contracts",
   summary: entry.title,
   body,
   byline: {
