@@ -11,7 +11,7 @@ async fn running_export_advises_polling_until_it_fails() {
     let (router, auth, token) = export_router(&mut fixture).await;
     let base = "/api/v1/namespaces/team/exports";
     let created = fresh_export(&router, &auth, &token, base).await;
-    let export = &created["result"];
+    let export = &created;
     assert_eq!(export["state"], "running", "{created}");
     assert_eq!(export["interval"], 2);
     let id = Uuid::parse_str(export["id"].as_str().unwrap()).unwrap();
