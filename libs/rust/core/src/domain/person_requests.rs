@@ -1319,13 +1319,17 @@ async fn prepare_batch(
     })
 }
 
+fn parent_space(parent: &person_request::Model) -> Result<Uuid, PersonRequestError> {
+    Ok(parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?)
+}
+
 async fn reserve_parent_number(
     write: &Write<'_>,
     parent: &mut person_request::Model,
 ) -> Result<(bool, i64), PersonRequestError> {
-    let parent_space_id = parent
-        .space_id
-        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+    let parent_space_id = parent_space(parent)?;
     let opened = parent.number == Some(0);
     // The existing counter allocator reserves each parent number before its child identities.
     if opened {
@@ -1710,9 +1714,7 @@ async fn proposed_model(
         erased_by: None,
         erased_at: None,
         tenant_id: parent.tenant_id,
-        space_id: parent
-            .space_id
-            .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?,
+        space_id: parent_space(parent)?,
         request_id: parent.id,
         action: action.to_owned(),
         knowledge_id: entry.id,
@@ -1880,9 +1882,7 @@ async fn proposal_content(
 ) -> Result<(&'static str, entry::Model, super::KnowledgeChanges), PersonRequestError> {
     match content {
         PersonRequestContent::Create { entry: input, .. } => {
-            let space_id = parent
-                .space_id
-                .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+            let space_id = parent_space(parent)?;
             ensure_path_available(transaction, &space_id.to_string(), &input.path, None).await?;
             let derived = stored_derived_display_name(
                 &input.path,
