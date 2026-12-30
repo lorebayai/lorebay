@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use lorebay_messages::{Message, Value, message};
 use lorebay_problem::Problem;
 use sea_orm::DbErr;
@@ -293,6 +294,8 @@ pub enum PersonRequestError {
     InvalidProposal,
     #[error("{}", self.message().english())]
     InvalidReason(Option<crate::OverLimit>),
+    #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
     #[error(transparent)]
     Knowledge(KnowledgeError),
     #[error("{}", self.message().english())]
@@ -371,6 +374,7 @@ pub enum PersonRequestError {
 impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KeywordTooLong(_) => "request.invalid_query",
             Self::ConfirmRequired { .. } => "validation.failed",
             Self::LeavePreviewChanged { .. } | Self::PreviewChanged { .. } => {
                 "request.preview_changed"
@@ -426,6 +430,7 @@ impl PersonRequestError {
     )]
     pub fn message(&self) -> Message {
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Access(error) => error.message(),
             Self::AgentFile(error) => error.message(),
             Self::AlreadyDecided(detail)

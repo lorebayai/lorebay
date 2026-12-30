@@ -52,6 +52,11 @@ impl LocalKeyFile {
         self
     }
 
+    /// Reads or creates the key file with no time limit.
+    pub async fn open(&self) -> Result<(), KeyProviderError> {
+        self.masters().await.map(|_| ())
+    }
+
     async fn masters(&self) -> Result<&MasterFile, KeyProviderError> {
         self.masters
             .get_or_try_init(|| async {

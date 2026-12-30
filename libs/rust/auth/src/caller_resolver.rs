@@ -171,6 +171,13 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
             )
             .server_words(parts.get::<ServerWords>().unwrap_or_default())
             .limits(identity.settings.clone())
+            .cut_label(
+                parts
+                    .get::<lorebay_core::Settings>()
+                    .unwrap_or_default()
+                    .texts
+                    .cut_label,
+            )
             .fresh_settings(
                 parts
                     .get::<Settings>()
@@ -433,6 +440,7 @@ struct SignInResolver {
     clock: Arc<dyn Clock>,
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
+    cut_label: usize,
     fresh_settings: Option<(Settings, HashKey, Arc<Catalogs>)>,
     /// The idle limits, from `Identity`.
     limits: Arc<Settings>,
@@ -559,6 +567,7 @@ impl CallerResolver for SignInResolver {
                 limits: &self.limits,
                 clock: self.clock.as_ref(),
                 catalogs,
+                cut_label: self.cut_label,
             };
             let caller = FreshCaller {
                 account_id,

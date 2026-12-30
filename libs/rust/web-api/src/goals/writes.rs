@@ -44,11 +44,11 @@ const RELEASE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}
 pub(crate) struct ChangeRequest {
     /// The current terms version against which this change was made.
     version: i64,
-    /// The new title, at most 200 characters; cannot be null.
+    /// The new title, at most 200 characters by default; a server may set another; cannot be null.
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     title: Option<String>,
-    /// The new outcome, at most 2,000 characters; cannot be null.
+    /// The new outcome, at most 2,000 characters by default; a server may set another; cannot be null.
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     outcome: Option<String>,
@@ -80,7 +80,7 @@ pub(crate) struct ChangeRequest {
 pub(crate) struct CheckChangeRequest {
     /// A current check key or ID; omission adds a new check.
     check: Option<String>,
-    /// New check words, at most 2,000 characters.
+    /// New check words, at most 2,000 characters by default; a server may set another.
     wording: Option<String>,
     /// Omission preserves the evidence requirement; null or empty text clears it.
     #[serde(default, deserialize_with = "present")]
@@ -111,7 +111,7 @@ pub(crate) struct GateChangesRequest {
 pub(crate) struct GateEditRequest {
     /// The current gate's UUID or one-based position.
     gate: String,
-    /// New gate wording, at most 2,000 characters.
+    /// New gate wording, at most 2,000 characters by default; a server may set another.
     wording: Option<String>,
     /// The new deciding person's ID or username.
     person: Option<String>,
@@ -121,7 +121,7 @@ pub(crate) struct GateEditRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DropRequest {
-    /// A nonempty, one-line reason of at most 2,000 characters.
+    /// A nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
     reason: String,
     /// True confirms dropping; omission returns an empty preview without changes.
     #[serde(default)]
@@ -158,7 +158,7 @@ pub(crate) struct GoalNotYetRequest {
     /// The goal revision the caller read; a goal changed since is refused.
     #[builder(default = None)]
     revision: Option<i64>,
-    /// A nonempty, one-line reason of at most 2,000 characters.
+    /// A nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
     reason: String,
     /// The owner's own words, when an agent relays a Not yet answer.
     quote: Option<String>,
@@ -168,7 +168,7 @@ pub(crate) struct GoalNotYetRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReleaseRequest {
-    /// Why the agent stops: a nonempty, one-line reason of at most 2,000 characters.
+    /// Why the agent stops: a nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
     reason: String,
 }
 
@@ -1192,8 +1192,8 @@ const BIND_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bi
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BindRequest {
-    /// A nonblank goal mode on one line, at most 200 characters.
-    #[schema(min_length = 1, max_length = 200)]
+    /// A nonblank goal mode on one line, at most 200 characters by default; a server may set another.
+    #[schema(min_length = 1)]
     goal_mode: String,
 }
 

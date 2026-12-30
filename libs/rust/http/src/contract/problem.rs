@@ -18,7 +18,7 @@ use lorebay_types::{
 };
 use typed_builder::TypedBuilder;
 
-use crate::{Config, HttpLimits, RequestLanguage, messages};
+use crate::{Config, HttpLimits, LargeBodies, RequestLanguage, messages};
 
 /// The caller did not present a valid credential.
 pub const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
@@ -184,6 +184,9 @@ pub struct ProblemSettings {
     /// The numbers each request is answered under.
     #[builder(default = HttpLimits::default())]
     pub limits: HttpLimits,
+    /// Shared accounting for request bodies across listeners.
+    #[builder(default = None)]
+    pub large_bodies: Option<LargeBodies>,
 }
 
 impl ProblemSettings {
@@ -451,6 +454,9 @@ async fn answer_problems(
     request
         .extensions_mut()
         .get_or_insert_with(|| settings.limits);
+    if let Some(large) = &settings.large_bodies {
+        request.extensions_mut().insert(large.clone());
+    }
     render_problem(next.run(request).await, &settings, language)
 }
 
