@@ -13,7 +13,7 @@ use crate::domain::task_outline::changes::{
 use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
 use crate::events::Event;
-use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
+use crate::repository::{PersonRequestRepository, RESULT_BATCH, TaskRepository, TaskResultRepository};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -23,6 +23,7 @@ struct Changes {
     rounds_at: BTreeSet<i64>,
     boundaries: BTreeSet<i64>,
     tasks: BTreeSet<Uuid>,
+    renamed_tasks: BTreeSet<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -118,6 +119,11 @@ impl Changes {
             self.ids.insert(task);
             self.ids.extend(sources.tasks.get(&task));
             self.tasks.insert(task);
+            if request.is_none()
+                && matches!(event.operation.as_str(), "ChangeTask" | "FinishTask")
+            {
+                self.renamed_tasks.insert(task);
+            }
         }
         Ok(())
     }
@@ -177,6 +183,22 @@ pub(super) async fn select(
         e.refs.space_id == Some(read.goal.space_id) && !OUTSIDE_OUTLINE.contains(&e.kind.as_str())
     }) {
         changes.event(event, read.goal.id, &sources, (chapters, records, objects))?;
+    }
+    if !changes.renamed_tasks.is_empty() {
+        let task_ids = changes.renamed_tasks.iter().copied().collect::<Vec<_>>();
+        let requests = PersonRequestRepository::builder()
+            .connection(read.cursor.handle.transaction())
+            .build();
+        for chunk in task_ids.chunks(RESULT_BATCH) {
+            let rows = requests
+                .for_tasks(read.goal.tenant_id, chunk)
+                .await?;
+            changes.ids.extend(
+                rows.into_iter()
+                    .filter(|r| matches!(r.kind.as_str(), "question" | "approval" | "result"))
+                    .map(|r| r.id),
+            );
+        }
     }
     changes.ids.extend(
         TaskResultRepository::builder()

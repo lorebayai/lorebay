@@ -8,9 +8,9 @@ use lorebay_core::{
     NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed, NotePassageInput, OpenNoteInput,
     PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode,
     TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, accept_goal, answer_goal, answer_request,
-    ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal, finish_task,
-    get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
+    TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
+    answer_request, ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal,
+    finish_task, get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
     read_person_request, report_agent_file, start_agent_file_store,
 };
 use serde_json::json;
@@ -700,6 +700,61 @@ async fn outline_hides_result_files_and_resets_since_when_file_read_is_refused()
         .await
         .unwrap_err();
         assert!(matches!(reset, GoalError::Validation { field, .. } if field == "since"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_changes_refresh_task_requests_when_task_is_renamed() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "Original task").await;
+        let question: AskQuestion = serde_json::from_value(json!({
+            "to": t.sam.person_id(), "question": "Which region?", "task_id": task.task_id.expose()
+        }))
+        .unwrap();
+        let request = t
+            .state
+            .run_write(async |w| ask_question(w, &t.quill, SPACE, question).await)
+            .await
+            .unwrap()
+            .request;
+        let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let rename = TaskChanges::builder()
+            .title(Some(TaskTitle::try_from("Renamed task".to_owned()).unwrap()))
+            .build();
+        t.state
+            .run_write(async |w| change_task(w, &t.quill, target(&task), rename).await)
+            .await
+            .unwrap();
+        let delta = wait_for_outline("renamed task in outline", async || {
+            let page = outline(
+                &t.state,
+                &t.sam,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(before.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            page.objects
+                .iter()
+                .any(|o| matches!(&o.content, Content::Task(t) if t.title == "Renamed task"))
+                .then_some(page)
+        })
+        .await;
+        assert!(delta.objects.iter().any(|o| {
+            matches!(
+                &o.content,
+                Content::Request(r)
+                    if r.details.id == request.details.id
+                        && r.details.target.as_ref().is_some_and(|t| t.title == "Renamed task")
+            )
+        }));
     })
     .await;
 }
