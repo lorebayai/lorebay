@@ -1697,7 +1697,7 @@ fn folded_request_text(model: &ActiveModel) -> String {
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);
     match model.kind.try_as_ref().map(String::as_str) {
-        Some("question" | "blocked_goal" | "ownership") => {
+        Some("question" | "blocked_goal") => {
             fields.extend(
                 [
                     &model.prompt,

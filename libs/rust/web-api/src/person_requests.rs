@@ -383,6 +383,10 @@ pub(crate) struct RequestHandOffResponse {
     #[schema(required = true)]
     by: Option<PersonRequestPerson>,
     reason: String,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     at: ApiTime,
     #[schema(required = true)]
     not_me: Option<serde_json::Value>,
@@ -1003,6 +1007,8 @@ impl TryFrom<RequestHandOff> for RequestHandOffResponse {
             to: hand_off.to,
             by: hand_off.by,
             reason: hand_off.reason,
+            reason_code: hand_off.reason_code,
+            reason_values: hand_off.reason_values,
             at: api_time(hand_off.at)?,
             not_me: hand_off.not_me,
         })

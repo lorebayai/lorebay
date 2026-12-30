@@ -1226,6 +1226,66 @@ async fn shared_channel_request_decisions_return_generic_refusals() {
 }
 
 #[tokio::test]
+async fn request_show_prints_readable_reason_for_passed_request() {
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna"]).await;
+    let space = create(&server, "Team").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                "anna",
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    let agent = server.agent("Launch agent").await;
+    let people = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    let anna_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "anna")
+        .unwrap()["id"]
+        .clone();
+    let asked = server
+        .json(
+            Method::POST,
+            &format!("{}/requests/ask", space_path(&space)),
+            json!({"question": "Ship on Friday?", "to": anna_id}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    server.enable_username_changes().await;
+    assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
+    let key = asked["key"].as_str().unwrap();
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8(shown.stdout).unwrap();
+    assert!(
+        text.contains(&format!(
+            "Assignment: anna · former member -> {}: they were removed from the org at ",
+            server.username
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("person_removed"), "{text}");
+}
+
+#[tokio::test]
 async fn decline_accepts_duplicate_short_link() {
     let (server, space) = knowledge_context().await;
     let existing = create_entry(&server, &space, "docs.old/setup.md", "Old", "Body").await;

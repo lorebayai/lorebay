@@ -709,9 +709,7 @@ async function resolveEntryAddress(
       call(readKnowledge, { ...scope, entry: entryPath, r: requestedVersion }),
       call(readKnowledge, { ...scope, entry: entryPath }),
     ]);
-    const moved =
-      requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
-      latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
+    const moved = latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
     if (moved && !isPageRead(await headers())) {
       return movedRedirect(latestEntry);
     }
@@ -743,7 +741,9 @@ async function resolveEntryAddress(
       projectEntry(
         t,
         locale,
-        viewing === latest ? latestEntry : requestedEntry,
+        viewing === latest
+          ? latestEntry
+          : { ...requestedEntry, path: latestEntry.path },
         timeZone,
       ),
     );
