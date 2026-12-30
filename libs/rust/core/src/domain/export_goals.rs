@@ -14,8 +14,8 @@ use super::export_tasks::load_agents;
 use super::goals::collect_text_ids;
 use super::key::{KeyKind, format_key};
 use crate::entity::{
-    space_goal as goal, space_goal_finding as finding, space_goal_term_check as check,
-    space_goal_terms as terms, space_goal_update as update,
+    space_goal as goal, space_goal_finding as finding, space_goal_spend_report as spend_report,
+    space_goal_term_check as check, space_goal_terms as terms, space_goal_update as update,
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository,
@@ -29,8 +29,11 @@ macro_rules! msg {
     };
 }
 
+mod plans;
 mod rounds;
+mod spend;
 
+use plans::ExportPlan;
 use rounds::ExportRound;
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -39,7 +42,9 @@ struct GoalHistory {
     terms: Vec<terms::Model>,
     checks: BTreeMap<i64, Vec<check::Model>>,
     findings: Vec<finding::Model>,
+    plans: Vec<ExportPlan>,
     rounds: Vec<ExportRound>,
+    spend: Vec<spend_report::Model>,
     updates: Vec<update::Model>,
     people: Vec<Uuid>,
 }
@@ -51,8 +56,18 @@ pub(super) struct GoalExportBatch {
     check_keys: HashMap<Uuid, String>,
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
+    tasks: HashMap<Uuid, TaskRef>,
     results: HashMap<Uuid, Vec<UpdateResult>>,
     evidence: HashMap<Uuid, BTreeMap<u64, String>>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskRef {
+    task: String,
+    key: String,
+    task_id: Uuid,
+    brief: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -97,13 +112,14 @@ impl GoalExportBatch {
             .into_iter()
             .map(|row| (row.id, format_key(KeyKind::Check, row.number)))
             .collect();
-        let results = update_results(tx, (tenant, space), &history).await?;
+        let (tasks, results) = load_tasks_and_results(tx, (tenant, space), &history).await?;
         let evidence = evidence_paths(&history, file_paths);
         Ok(Self {
             history,
             check_keys,
             people,
             agents,
+            tasks,
             results,
             evidence,
         })
@@ -126,7 +142,9 @@ impl GoalExportBatch {
             versions.push(terms_data(version, wordings, &self.check_keys));
         }
         self.write_findings(&mut markdown, &history.findings)?;
+        self.write_plans(&mut markdown, &history.plans)?;
         self.write_rounds(&mut markdown, &history.rounds)?;
+        self.write_spend_reports(&mut markdown, &history.spend, &history.rounds)?;
         self.write_updates(&mut markdown, &history.updates)?;
         let people = build_export_people(
             history
@@ -138,17 +156,21 @@ impl GoalExportBatch {
             "goal": goal_data(row, key),
             "terms": versions,
             "findings": history.findings.iter().map(|row| self.finding_data(row)).collect::<Vec<_>>(),
+            "plans": history.plans.iter().map(|row| self.plan_data(row)).collect::<Vec<_>>(),
             "rounds": history.rounds.iter().map(|row| self.round_data(row)).collect::<Vec<_>>(),
+            "spend_reports": history.spend.iter().map(|row| self.spend_data(row)).collect::<Vec<_>>(),
             "updates": history.updates.iter().map(|row| self.update_data(row)).collect::<Vec<_>>(),
             "people": people,
         });
-        let tasks = history
-            .updates
-            .iter()
-            .filter_map(|row| self.results.get(&row.id))
-            .flatten()
-            .map(|result| result.task_id)
-            .collect();
+        let mut tasks = plans::referenced_tasks(&history.plans, &self.tasks);
+        tasks.extend(
+            history
+                .updates
+                .iter()
+                .filter_map(|row| self.results.get(&row.id))
+                .flatten()
+                .map(|result| result.task_id),
+        );
         Ok((serde_json::to_vec_pretty(&data)?, markdown, tasks))
     }
 
@@ -228,12 +250,22 @@ async fn load_history(
     {
         history.entry(row.goal_id).or_default().updates.push(row);
     }
+    for plan in plans::load(tx, tenant, goals).await? {
+        history
+            .entry(plan.row.goal_id)
+            .or_default()
+            .plans
+            .push(plan);
+    }
     for round in rounds::load(tx, tenant, goals).await? {
         history
             .entry(round.row.goal_id)
             .or_default()
             .rounds
             .push(round);
+    }
+    for row in spend::load(tx, tenant, goals).await? {
+        history.entry(row.goal_id).or_default().spend.push(row);
     }
     Ok(history)
 }
@@ -266,7 +298,15 @@ fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
                 .filter_map(|check| check.decider_person_id),
         )
         .chain(history.findings.iter().map(|finding| finding.person_id))
+        .chain(history.plans.iter().map(|plan| plan.row.person_id))
+        .chain(
+            history
+                .plans
+                .iter()
+                .flat_map(|plan| plan.contents.person_ids()),
+        )
         .chain(history.rounds.iter().map(|round| round.row.person_id))
+        .chain(history.spend.iter().map(|row| row.sponsor_person_id))
         .chain(
             history
                 .updates
@@ -276,11 +316,11 @@ fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
         .collect()
 }
 
-async fn update_results(
+async fn load_tasks_and_results(
     tx: &DatabaseTransaction,
     (tenant, space): (Uuid, Uuid),
     history: &HashMap<Uuid, GoalHistory>,
-) -> Result<HashMap<Uuid, Vec<UpdateResult>>> {
+) -> Result<(HashMap<Uuid, TaskRef>, HashMap<Uuid, Vec<UpdateResult>>)> {
     let updates: Vec<_> = history
         .values()
         .flat_map(|goal| &goal.updates)
@@ -291,25 +331,45 @@ async fn update_results(
         .build()
         .for_updates(&updates)
         .await?;
-    let tasks = live_tasks(tx, links.iter().map(|link| link.task_id)).await?;
+    let plan_task_ids = history
+        .values()
+        .flat_map(|goal| &goal.plans)
+        .flat_map(|plan| plan.contents.task_ids());
+    let tasks = live_tasks(
+        tx,
+        links.iter().map(|link| link.task_id).chain(plan_task_ids),
+    )
+    .await?;
+    let task_refs: HashMap<_, _> = tasks
+        .into_values()
+        .filter(|task| task.tenant_id == tenant && task.space_id == space)
+        .map(|task| {
+            (
+                task.id,
+                TaskRef {
+                    task: encode_task_id(task.random_id),
+                    key: format_key(KeyKind::Task, task.number),
+                    task_id: task.id,
+                    brief: task.brief,
+                },
+            )
+        })
+        .collect();
     let mut results = HashMap::<_, Vec<_>>::new();
     for link in links {
-        if let Some(task) = tasks.get(&link.task_id)
-            && task.tenant_id == tenant
-            && task.space_id == space
-        {
+        if let Some(task) = task_refs.get(&link.task_id) {
             results
                 .entry(link.update_id)
                 .or_default()
                 .push(UpdateResult {
-                    task: encode_task_id(task.random_id),
-                    key: format_key(KeyKind::Task, task.number),
+                    task: task.task.clone(),
+                    key: task.key.clone(),
                     version: link.version,
-                    task_id: task.id,
+                    task_id: task.task_id,
                 });
         }
     }
-    Ok(results)
+    Ok((task_refs, results))
 }
 
 fn evidence_paths(

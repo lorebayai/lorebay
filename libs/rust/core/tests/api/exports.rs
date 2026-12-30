@@ -14,18 +14,19 @@ use lorebay_core::{
     ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk, Goal, GoalDrop,
     GoalHealthValue, GoalUpdateVerification, GoalVerdict, KnowledgeProposal, KnowledgeTarget,
     KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewFinding,
-    NewGoalUpdate, NewKnowledgeEntry, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
-    NewTask, OrgRole, PersonDetails, PersonRequest, PersonRequestContent, PersonRequestRejection,
-    PersonRequestSource, PursuitTarget, RequestAnswer, RequestRead, RequestWords, SpaceRole,
-    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome,
-    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update,
-    add_person, add_round, add_space_member, answer_request, approve_person_request, ask_question,
-    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, create_task,
-    decline_task, decode_task_id, delete_knowledge_entry, drop_goal, export_location_owners,
+    NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
+    NewRoundFinding, NewRoundFound, NewRoundUsed, NewTask, OrgRole, PersonDetails, PersonRequest,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PursuitTarget,
+    RequestAnswer, RequestRead, RequestWords, SpaceRole, SpendInput, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
+    accept_task, add_finding, add_goal_update, add_person, add_round, add_space_member,
+    add_spend_report, answer_request, approve_person_request, ask_question, change_lapsed_claims,
+    claim_task, create_export_in, create_knowledge_entry, create_task, decline_task,
+    decode_task_id, delete_knowledge_entry, drop_goal, export_location_owners,
     export_purge_functions, finish_task, get_export, link_agent_file, plan_task, pursue_goal,
-    read_export_content, read_task, reject_person_request, remove_person, savable_exports_in,
-    set_goal, submit_person_requests,
+    read_export_content, read_plan_revision, read_task, reject_person_request, remove_person,
+    revise_plan, savable_exports_in, set_goal, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -173,7 +174,9 @@ fn assert_goal_files(
     assert!(markdown.contains("Owner: alice"));
     assert_eq!(data["people"][0]["name"], "alice");
     if let Some(task) = work {
+        assert_goal_plans(&data, &markdown);
         assert_goal_rounds(&data, &markdown);
+        assert_goal_spend(&data, &markdown);
         assert_eq!(
             data["findings"][0]["evidence_note"],
             "The rollout is incomplete"
@@ -191,9 +194,76 @@ fn assert_goal_files(
         assert!(markdown.contains("Verified C-1: Retested the rollout"));
         assert!(markdown.contains(&format!("Result: {} v1", task.key)));
     } else {
+        assert_eq!(data["plans"], json!([]));
+        assert!(!markdown.contains("## Plans"));
         assert_eq!(data["rounds"], json!([]));
         assert!(!markdown.contains("## Rounds"));
+        assert_eq!(data["spend_reports"], json!([]));
+        assert!(!markdown.contains("## Spending reports"));
     }
+}
+
+fn assert_goal_plans(data: &Value, markdown: &str) {
+    let plans = data["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 2);
+    let rev1 = &plans[0];
+    assert_eq!(rev1["number"], 1);
+    assert_eq!(rev1["base"], 0);
+    assert_eq!(rev1["reason"], "Initial rollout plan");
+    assert_eq!(rev1["round_cap"], 4);
+    assert_eq!(rev1["agent_name"], "research");
+    assert_eq!(rev1["milestones"][0]["number"], 1);
+    assert_eq!(rev1["milestones"][0]["name"], "Prepare rollout");
+    assert_eq!(rev1["milestones"][0]["checks"][0]["key"], "C-1");
+    assert_eq!(rev1["items"].as_array().unwrap().len(), 2);
+    assert_eq!(rev1["items"][0]["position"], 0);
+    assert_eq!(rev1["items"][0]["milestone_number"], 1);
+    assert_eq!(rev1["items"][0]["brief"], "Check the first region.");
+    assert_eq!(rev1["items"][0]["checks"][0]["key"], "C-1");
+    assert_eq!(rev1["items"][0]["checks"][0]["verifies"], false);
+    assert_eq!(rev1["items"][1]["position"], 1);
+    assert_eq!(rev1["items"][1]["checks"][0]["verifies"], true);
+    let dropped_key = rev1["items"][1]["key"].as_str().unwrap();
+    let rev2 = &plans[1];
+    assert_eq!(rev2["number"], 2);
+    assert_eq!(rev2["base"], 1);
+    assert_eq!(rev2["reason"], "Drop redundant check");
+    assert_eq!(rev2["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rev2["drops"][0]["key"], dropped_key);
+    assert_eq!(rev2["drops"][0]["outcome"], "canceled");
+    let first = markdown.find("### Plan rev 1 · ").unwrap();
+    let second = markdown.find("### Plan rev 2 · ").unwrap();
+    let body = &markdown[first..second];
+    for line in [
+        "research (for alice) · Base rev 0",
+        "Round cap: 4",
+        "Reason: Initial rollout plan",
+        "M1 · Prepare rollout (Serves: C-1)",
+        "Check the first region.",
+        "Serves: C-1",
+        "Verifies: C-1",
+    ] {
+        assert!(body.contains(line), "plan rev 1 is missing {line:?}");
+    }
+    assert!(markdown[second..].contains(&format!("{dropped_key} · Canceled")));
+}
+
+fn assert_goal_spend(data: &Value, markdown: &str) {
+    let reports = data["spend_reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0]["amount"], 12.5);
+    assert_eq!(reports[0]["unit"], "USD");
+    assert_eq!(reports[0]["basis"], "metered");
+    assert_eq!(reports[0]["agent_name"], "research");
+    assert_eq!(reports[0]["round_id"], data["rounds"][0]["id"]);
+    assert_eq!(reports[1]["amount"], 20.0);
+    assert_eq!(reports[1]["unit"], "USD");
+    assert_eq!(reports[1]["basis"], "estimated");
+    assert_eq!(reports[1]["round_id"], Value::Null);
+    assert!(markdown.contains("## Spending reports"));
+    assert!(markdown.contains("12.5 USD (Metered)"));
+    assert!(markdown.contains("Round 1"));
+    assert!(markdown.contains("20 USD (Estimated)"));
 }
 
 fn assert_goal_rounds(data: &Value, markdown: &str) {
@@ -272,7 +342,18 @@ async fn record_goal_evidence(
         .run_write(async |write| pursue_goal(write, agent, goal_target).await)
         .await
         .unwrap();
+    record_goal_plans(state, agent, goal_target).await;
     record_goal_rounds(state, agent, goal_target).await;
+    let spend = SpendInput::builder()
+        .amount(Some(20.0))
+        .unit(Some("USD".into()))
+        .basis(Some("estimated".into()))
+        .as_of(Some(Utc::now().to_rfc3339()))
+        .build();
+    state
+        .run_write(async |write| add_spend_report(write, agent, goal_target, spend).await)
+        .await
+        .unwrap();
     let task = deliver_goal_task(state, agent, goal).await;
     let update = NewGoalUpdate {
         headline: Some("The rollout needs review".into()),
@@ -294,10 +375,73 @@ async fn record_goal_evidence(
     task
 }
 
+async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
+    let rev1 = NewPlanRevision {
+        base: 0,
+        reason: "Initial rollout plan".into(),
+        round_cap: Some(4),
+        milestones: vec![NewPlanMilestone {
+            key: None,
+            name: "Prepare rollout".into(),
+            serves: vec!["C-1".into()],
+        }],
+        items: vec![
+            NewPlanItem::builder()
+                .title(Some("Check region".into()))
+                .brief(Some("Check the first region.".into()))
+                .milestone(Some("#1".into()))
+                .serves(vec!["C-1".into()])
+                .build(),
+            NewPlanItem::builder()
+                .title(Some("Verify region".into()))
+                .brief(Some("Verify the first region.".into()))
+                .verifies(vec!["C-1".into()])
+                .blocked_by(vec!["#1".into()])
+                .build(),
+        ],
+    };
+    let (goal_id, plan_id) = state
+        .run_write(async |write| revise_plan(write, agent, target, rev1).await)
+        .await
+        .unwrap();
+    let recorded = read_plan_revision(state, agent, &goal_id.to_string(), plan_id)
+        .await
+        .unwrap();
+    let kept = recorded.plan.items[0].key.clone();
+    let rev2 = NewPlanRevision {
+        base: 1,
+        reason: "Drop redundant check".into(),
+        round_cap: Some(4),
+        milestones: vec![NewPlanMilestone {
+            key: Some("M1".into()),
+            name: "Prepare rollout".into(),
+            serves: vec!["C-1".into()],
+        }],
+        items: vec![
+            NewPlanItem::builder()
+                .task(Some(kept))
+                .milestone(Some("M1".into()))
+                .serves(vec!["C-1".into()])
+                .build(),
+        ],
+    };
+    state
+        .run_write(async |write| revise_plan(write, agent, target, rev2).await)
+        .await
+        .unwrap();
+}
+
 async fn record_goal_rounds(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
+    let spend = SpendInput::builder()
+        .amount(Some(12.5))
+        .unit(Some("USD".into()))
+        .basis(Some("metered".into()))
+        .as_of(Some((Utc::now() - TimeDelta::minutes(5)).to_rfc3339()))
+        .build();
     let round = NewRound::builder()
         .headline("Checked the rollout")
         .plan_read_back(Some("Review each region".into()))
+        .spend(Some(spend))
         .found(vec![
             NewRoundFound::builder()
                 .words("The first region is ready")

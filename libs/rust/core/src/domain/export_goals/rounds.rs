@@ -5,6 +5,7 @@ use anyhow::Result;
 use lorebay_messages::{Value as MsgValue, message};
 use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::GoalExportBatch;
@@ -18,15 +19,20 @@ use crate::repository::{
     GoalRoundDecisionRepository, GoalRoundFoundRepository, GoalRoundRepository,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct ExportRound {
     pub(super) row: round::Model,
+    #[builder(default = RoundContents::default())]
     contents: RoundContents,
 }
 
-#[derive(Clone, Debug, Default)]
-struct RoundContents {
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct RoundContents {
+    #[builder(default = Vec::new())]
     found: Vec<found::Model>,
+    #[builder(default = Vec::new())]
     decisions: Vec<decision::Model>,
 }
 

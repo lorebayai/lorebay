@@ -505,6 +505,25 @@ export-goal-former-agent = a former agent
 export-goal-gates = ### Ask-first gates
 export-goal-owner = Owner: { $person }
 export-goal-period = Period: { $period }
+export-goal-plan = Plan rev { $number }
+export-goal-plan-base = Base rev { $base }
+export-goal-plan-drop-outcome =
+    { $outcome ->
+        [canceled] Canceled
+        [left_out] Left out
+       *[other] { $outcome }
+    }
+export-goal-plan-drops = #### Dropped items
+export-goal-plan-follows-up = Follows up { $key }
+export-goal-plan-for = For { $person }
+export-goal-plan-items = #### Items
+export-goal-plan-milestone = M{ $number }
+export-goal-plan-milestones = #### Milestones
+export-goal-plan-reason = Reason: { $text }
+export-goal-plan-round-cap = Round cap: { $cap }
+export-goal-plan-serves = Serves: { $checks }
+export-goal-plan-verifies = Verifies: { $checks }
+export-goal-plans = ## Plans
 export-goal-reading = Reading: { $value } { $unit }
 export-goal-round = Round { $number }
 export-goal-round-decisions = #### Decisions
@@ -512,6 +531,18 @@ export-goal-round-evidence = Evidence: { $link }
 export-goal-round-found = #### Discoveries
 export-goal-round-plan = Plan read-back: { $text }
 export-goal-rounds = ## Rounds
+export-goal-spend = ## Spending reports
+export-goal-spend-basis =
+    { $basis ->
+        [metered] Metered
+        [estimated] Estimated
+        [subscription_share] Subscription share
+       *[other] { $basis }
+    }
+export-goal-spend-checkpoint = Checkpoint: { $id }
+export-goal-spend-entry = { $amount } { $unit } ({ $basis }) · as of { $as_of } · { $author }
+export-goal-spend-recorded = Recorded: { $at }
+export-goal-spend-round-id = Round { $id }
 export-goal-target = { $name } must be { $direction } { $target } { $unit } (baseline { $baseline } { $unit })
 export-goal-terms-author = Set by { $person } at { $at }
 export-goal-update-done = The agent reported done.
