@@ -955,6 +955,13 @@ export default function FrameRoute({
             })
           : [];
       const accessChanged = kind === "access" || openingFailed;
+      if (
+        match?.id === "request_link" &&
+        (kind === "access" || hint.kind === "scope_lost")
+      ) {
+        window.location.reload();
+        return;
+      }
       const recheckNamespace =
         accessChanged ||
         resync ||
@@ -1027,12 +1034,7 @@ export default function FrameRoute({
       void askServer(url)
         .then(async (response) => {
           if (!stillActive()) return;
-          if (!response) {
-            if (accessChanged && match?.id === "request_link") {
-              window.dispatchEvent(new Event("lorebay:request-link-refresh"));
-            }
-            return;
-          }
+          if (!response) return;
           if (response.status === 404) {
             liveOutline.session?.stop();
             leaveLostNamespace();

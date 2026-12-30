@@ -140,8 +140,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: max(12px, env(safe-area-inset-top))
-      max(20px, env(safe-area-inset-right)) 0
+    min-block-size: calc(52px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(20px, env(safe-area-inset-right)) 0
       max(20px, env(safe-area-inset-left));
     border-block-end: 0;
   }

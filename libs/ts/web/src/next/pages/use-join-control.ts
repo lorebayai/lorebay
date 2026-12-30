@@ -35,9 +35,13 @@ function strictPluginTool(signIn: {
   vendor: { code: string | null };
   tool: { software_id: string | null };
 }): PluginTool | undefined {
-  const code = signIn.vendor.code ?? signIn.tool.software_id;
-  if (code === "claude-code" || code === "codex") return code;
-  return undefined;
+  const softwareId = signIn.tool.software_id;
+  if (softwareId) {
+    return softwareId === "claude-code" || softwareId === "codex"
+      ? softwareId
+      : undefined;
+  }
+  return signIn.vendor.code === "codex" ? "codex" : undefined;
 }
 import {
   joinTool,

@@ -106,6 +106,10 @@
   font-family: var(--font-instrument-sans);
 }
 
+.phonePane.phonePane[data-presentation="dialog"] .phoneBody {
+  padding-block-start: 17px;
+}
+
 .phonePane.phonePane[data-presentation="sheet"] .phoneBody {
   padding-inline: max(20px, env(safe-area-inset-left))
     max(20px, env(safe-area-inset-right));

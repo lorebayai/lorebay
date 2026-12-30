@@ -58,13 +58,13 @@
 
 .prompt {
   margin: 0;
-  padding: 14px var(--space-md);
+  padding: 14px 18px;
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--color-surface-sunken);
   font: var(--type-label-button-touch);
   font-weight: 400;
-  line-height: 1.48;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
@@ -380,9 +380,13 @@
   display: grid;
   grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-sm);
+  column-gap: var(--space-sm);
   min-block-size: var(--space-target-touch);
   padding-block: 0;
+}
+
+.rowField[data-phone] {
+  min-block-size: 46px;
 }
 
 .rowField + .rowField {
@@ -444,6 +448,12 @@
   font-weight: 400;
 }
 
+.stack[data-phone] .lead {
+  margin-block-end: var(--space-sm);
+  font: var(--type-body-lg);
+  font-weight: 400;
+}
+
 .joinedCard.joinedCard {
   display: grid;
   gap: var(--space-md);
@@ -454,7 +464,7 @@
 .joinedHead {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: 18px;
   min-inline-size: 0;
 }
 
@@ -472,6 +482,17 @@
 .joinedPlugin .pluginRow {
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
   padding-block-end: var(--space-md);
+}
+
+.joinedPlugin .pluginMeta > strong {
+  font: var(--type-label-button-touch);
+  font-weight: 500;
+}
+
+@container (width > 420px) {
+  .joinedPlugin {
+    padding-block-end: var(--space-sm);
+  }
 }
 
 .joinedPlugin button[data-size="sm"],

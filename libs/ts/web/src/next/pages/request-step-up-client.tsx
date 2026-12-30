@@ -82,7 +82,6 @@ export function RequestStepUpClient({
   const [notFound, setNotFound] = useState(false);
   const [offline, setOffline] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const [rereadFailed, setRereadFailed] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
   const approveKeys = useRef(new Map<string, string>());
@@ -117,10 +116,7 @@ export function RequestStepUpClient({
       current.kind === "rule" ? current.changes.map((c) => c.id) : [];
     void rereadRuleStepUpAction({ token: current.token, shown })
       .then((reread) => {
-        if (!reread.ok) {
-          setRereadFailed(true);
-          return;
-        }
+        if (!reread.ok) return;
         if (!reread.value) {
           setNotFound(true);
           return;
@@ -129,11 +125,10 @@ export function RequestStepUpClient({
           window.location.assign(reread.value.href);
           return;
         }
-        setRereadFailed(false);
         applyReread(reread.value);
       })
       .catch(() => {
-        setRereadFailed(true);
+        // Leave the page as it is; the server checks the hash when the person approves.
       });
   });
 
@@ -876,19 +871,6 @@ export function RequestStepUpClient({
 
   if (notFound) {
     return <AddressStateView state="unknown" outside="decision" />;
-  }
-
-  if (rereadFailed) {
-    return (
-      <AddressStateView
-        state="error"
-        outside="decision"
-        onRetry={() => {
-          setRereadFailed(false);
-          window.dispatchEvent(new Event("lorebay:request-link-refresh"));
-        }}
-      />
-    );
   }
 
   if (!ready) return null;
