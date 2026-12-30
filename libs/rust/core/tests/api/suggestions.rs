@@ -1532,6 +1532,10 @@ async fn assert_takeover_holder_answers(
         .await
         .unwrap_err();
     assert_eq!(displaced.code(), "suggestion.not_recipient");
+    assert!(
+        displaced.to_string().contains("now with Second agent"),
+        "{displaced}"
+    );
 
     let addressed = state
         .run_write(async |write| {
@@ -1550,11 +1554,12 @@ async fn assert_takeover_holder_answers(
         .expect_full()
         .clone();
     assert_eq!(addressed.receipts.last().unwrap().kind, "addressed");
-    assert_takeover_holder_declines_second(state, holder_agent, task, s2).await;
+    assert_takeover_holder_declines_second(state, previous_agent, holder_agent, task, s2).await;
 }
 
 async fn assert_takeover_holder_declines_second(
     state: &LibraryState,
+    previous_agent: &Caller,
     holder_agent: &Caller,
     task: &CreatedTask,
     s2: &Suggestion,
@@ -1593,4 +1598,57 @@ async fn assert_takeover_holder_declines_second(
     assert_eq!(declined.receipts.last().unwrap().kind, "declined");
     let cp_done = append(state, holder_agent, task, "All prior suggestions handled").await;
     assert!(cp_done.next.is_none(), "{:?}", cp_done.next);
+    assert_finished_takeover_refuses_prior_agent(
+        state,
+        previous_agent,
+        holder_agent,
+        task,
+        s2,
+        &cp_done.checkpoint.id,
+    )
+    .await;
+}
+
+async fn assert_finished_takeover_refuses_prior_agent(
+    state: &LibraryState,
+    previous_agent: &Caller,
+    holder_agent: &Caller,
+    task: &CreatedTask,
+    s2: &Suggestion,
+    cp_id: &str,
+) {
+    let finish = TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Finished after takeover".into()))
+                    .build(),
+            )
+            .unwrap(),
+        ))
+        .build();
+    state
+        .run_write(async |write| finish_task(write, holder_agent, target(task), finish).await)
+        .await
+        .unwrap();
+    let displaced = state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                previous_agent,
+                suggestion_target(&s2.id),
+                AddressSuggestionInput::builder()
+                    .by(cp_id.to_owned())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(displaced.code(), "suggestion.not_recipient");
+    assert!(
+        displaced.to_string().contains("now with Second agent"),
+        "{displaced}"
+    );
 }

@@ -473,9 +473,8 @@ async fn require_suggestion_recipient(
             suggestion = Value::Text(format_key(KeyKind::Suggestion, row.number))
         )));
     }
-    let takeover_holder = task.holder.filter(|id| Some(*id) != row.recipient_agent_id);
-    let lookup_id = takeover_holder.or(owner_agent);
-    let agent = match lookup_id {
+    let takeover = owner_agent.is_some() && owner_agent != row.recipient_agent_id;
+    let agent = match owner_agent {
         Some(id) => agent_names_for_caller(tx, from_ref(&row.space_id), caller)
             .await?
             .remove(&id)
@@ -483,7 +482,7 @@ async fn require_suggestion_recipient(
         None => message!(messages, "core-suggestion-default-agent").english(),
     };
     let suggestion = Value::Text(format_key(KeyKind::Suggestion, row.number));
-    let detail = if takeover_holder.is_some() {
+    let detail = if takeover {
         message!(
             messages,
             "core-suggestion-not-recipient-holder",
