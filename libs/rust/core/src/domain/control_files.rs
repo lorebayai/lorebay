@@ -162,10 +162,12 @@ impl ControlOperation for DeleteFile {
                     .running(space)
                     .await?
                 {
-                    return Err(AgentFileError::TrimRunning {
-                        space: trim_space_name(tx, space).await?,
-                    }
-                    .into());
+                    return Ok(Verdict::Refused(
+                        AgentFileError::TrimRunning {
+                            space: trim_space_name(tx, space).await?,
+                        }
+                        .into(),
+                    ));
                 }
                 return Ok(Verdict::Ready(None));
             }

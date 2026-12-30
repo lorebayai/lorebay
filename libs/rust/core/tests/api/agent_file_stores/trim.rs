@@ -3,11 +3,13 @@ use std::time::SystemTime;
 
 use lorebay_core::{
     AgentFileError, Caller, FileAt, FileDetailBody, FileTrimStart, FileVersionDeletion,
-    GoalVerdict, LibraryState, NewFinding, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE,
-    TrimPlan, TrimRun, WriteOperation, add_finding, add_pin, approve_request_in_namespace,
-    ask_control_operation, claim_file_trim, delete_file_version, plan_file_trim, pursue_goal,
+    GoalVerdict, LibraryState, NewFinding, PageOptions, PersonRequestError, PersonRequestFilters,
+    PersonRequestStatus, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE, TrimPlan, TrimRun,
+    WriteOperation, add_finding, add_pin, approve_request_in_namespace, ask_control_operation,
+    claim_file_trim, delete_file_version, list_person_requests, plan_file_trim, pursue_goal,
     read_space_file_detail, set_goal, start_file_trim, step_file_trim,
 };
+use lorebay_http::PageSizes;
 use sea_orm::DbBackend;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -401,6 +403,67 @@ async fn trim_step_waits_for_concurrent_demotion() {
         assert!(matches!(
             version(&state, &caller, &file.key, 2).await,
             FileDetailBody::Live(_)
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pending_trim_approval_lists_while_another_trim_runs() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let mut settings = Settings::default();
+        settings.files.trim.batch = 1;
+        let state = state(
+            f,
+            Gates {
+                core: Some(settings),
+                ..Default::default()
+            },
+        );
+        let caller = lead(f);
+        versions(store, "draft.bin", 3).await;
+        let plan = plan(&state, &caller).await;
+        let input: lorebay_core::AskControlOperation = serde_json::from_value(json!({
+            "operation": "delete_file",
+            "arguments": {"superseded": true, "reason": "Agent trim"}
+        }))
+        .unwrap();
+        let asked = state
+            .run_write(async |write| {
+                ask_control_operation(write, &f.agent, Some(SPACE), input).await
+            })
+            .await
+            .unwrap();
+        let started = start(&state, &caller, &plan).await.unwrap();
+        assert_eq!(started.state, "running");
+
+        let filters = PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None).unwrap();
+        let page = PageOptions::new(None, None, PageSizes::default()).unwrap();
+        let listed = list_person_requests(&state, &caller, SPACE, page, filters)
+            .await
+            .unwrap();
+        assert_eq!(listed.items.len(), 1);
+        assert_eq!(listed.items[0].id, asked.request.details.id);
+        assert!(listed.items[0].already_holds.is_none());
+
+        let approval = state
+            .run_write(async |write| {
+                approve_request_in_namespace(
+                    write,
+                    &browser(&caller),
+                    &asked.request.details.id,
+                    Default::default(),
+                )
+                .await
+            })
+            .await;
+        assert!(matches!(
+            approval,
+            Err(PersonRequestError::AgentFile(
+                AgentFileError::TrimRunning { .. }
+            ))
         ));
     })
     .await;
