@@ -1210,7 +1210,8 @@ function FileRecordStory({
 
       spacePageLayout
       scrollPhoneWorkspace
-      hideDesktopHeader={unavailable}
+      hideDesktopHeader={!allFiles || unavailable}
+      phonePage={allFiles || unavailable ? undefined : "full"}
       onNavigate={navigate}
       {...spaceMenu.frame(fileFrame.spaces, navigate)}
       onSignOut={
@@ -1397,10 +1398,10 @@ function FileRecordStory({
                     : current.reporters.filter(({ id }) => id !== pinReader.id),
                   reportedOn: reported
                     ? current.live
-                      ? "Nov 23 and 24, and today"
+                      ? "Nov 23, Nov 24, today"
                       : "today"
                     : current.live
-                      ? "Nov 23 and 24"
+                      ? "Nov 23, Nov 24"
                       : undefined,
                 },
               };

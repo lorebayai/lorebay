@@ -516,6 +516,11 @@ impl<'a> View<'a> {
         let from = context.name_value(self.request.passed_from)?;
         let place = self.place.clone();
         Some(match fields.text(CAUSE)? {
+            "goal_accepted" => message!(
+                messages,
+                "notifications-request-passed-goal-owner",
+                from = from
+            ),
             "role_changed" => message!(
                 messages,
                 "notifications-request-passed-role",

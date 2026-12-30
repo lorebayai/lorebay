@@ -2,20 +2,39 @@
 
 import { useTranslations } from "#translator";
 import { ChevronDown } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
+import { useFormats } from "../../../format";
 import styles from "./reading.module.css";
 
 export function ReadingFold({
   title,
   children,
+  open,
+  alwaysOpen,
 }: {
   title: string;
   children: ReactNode;
+  open?: boolean;
+  alwaysOpen?: boolean;
 }) {
+  if (alwaysOpen) {
+    return (
+      <section className={styles.readingFold} data-always-open="">
+        <h3>{title}</h3>
+        {children}
+      </section>
+    );
+  }
+
   return (
-    <details className={styles.readingFold}>
+    <details open={open} className={styles.readingFold}>
       <summary>
         {title} <Icon icon={ChevronDown} size="sm" />
       </summary>
@@ -30,20 +49,25 @@ interface Section {
 }
 
 export function Contents({
-  children,
+  body,
+  markdown,
   entryId,
   phone,
+  wide,
 }: {
-  children: ReactNode;
+  body: RefObject<HTMLDivElement | null>;
+  markdown: string;
   entryId: string;
   phone?: boolean;
+  wide: boolean;
 }) {
   const t = useTranslations();
+  const { number } = useFormats();
   const beginningLabel = t("ui.knowledge.reading.beginning");
   const continueLabel = t("ui.knowledge.reading.continueReading");
   const endLabel = t("ui.knowledge.reading.end");
-  const body = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<readonly Section[]>([]);
+  const [current, setCurrent] = useState<HTMLElement>();
 
   useLayoutEffect(() => {
     const element = body.current;
@@ -92,19 +116,35 @@ export function Contents({
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [entryId, children, beginningLabel, continueLabel, endLabel]);
+  }, [body, entryId, markdown, beginningLabel, continueLabel, endLabel]);
 
   return (
-    <div className={styles.article}>
-      {!!sections.length && (
-        <ReadingFold key={entryId} title={t("ui.knowledge.reading.contents")}>
-          <ol className={styles.contents}>
+    sections.length > 0 && (
+      <div className={styles.contentsSection} data-wide={wide || undefined}>
+        <ReadingFold
+          key={entryId}
+          alwaysOpen={wide}
+          title={
+            wide
+              ? t("ui.knowledge.reading.contents")
+              : t("ui.knowledge.reading.contentsCount", {
+                  count: number(sections.length),
+                })
+          }
+        >
+          <ul className={styles.contents}>
             {sections.map(({ target, label }, index) => (
               <li key={index}>
                 <Button
                   variant="ghost"
                   size={phone ? "touch" : "md"}
+                  aria-current={
+                    (current ?? sections[0]?.target) === target
+                      ? "location"
+                      : undefined
+                  }
                   onClick={() => {
+                    setCurrent(target);
                     target.tabIndex = -1;
                     target.focus({ preventScroll: true });
                     target.scrollIntoView({ block: "start" });
@@ -114,12 +154,9 @@ export function Contents({
                 </Button>
               </li>
             ))}
-          </ol>
+          </ul>
         </ReadingFold>
-      )}
-      <div ref={body} className={styles.body}>
-        {children}
       </div>
-    </div>
+    )
   );
 }

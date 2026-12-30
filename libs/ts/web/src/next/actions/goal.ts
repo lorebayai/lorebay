@@ -190,7 +190,11 @@ export async function notYetGoalAction(
       reviewedGoalRevision,
       checks,
     );
-    const res = await call(notYetGoal, body, { idempotencyKey });
+    const res = await call(
+      notYetGoal,
+      { ...body, revision: reviewedGoalRevision },
+      { idempotencyKey },
+    );
     if (res.outcome !== "done")
       throw problem(
         409,

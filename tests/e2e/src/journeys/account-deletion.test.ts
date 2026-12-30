@@ -4,6 +4,7 @@ import { expect, test, type Session } from "../fixtures";
 import {
   addDatabasePerson,
   asPerson,
+  expectProfileUnreleased,
   needsAll,
   needsWithRefusals,
   personAt,
@@ -14,11 +15,10 @@ import { expectGenericPage } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
 import { loginOf, type Org } from "../target";
 
+const handOffSurfaces = ["web", "step_up", "short_links", "account_deletion"];
 const handOffNeeds = [
-  "surface.web",
-  "surface.step_up",
-  "surface.short_links",
-  "surface.account_deletion",
+  ...handOffSurfaces.map((surface) => `surface.${surface}` as const),
+  "surface.profile",
 ] as const;
 
 async function deletionLink(session: Session): Promise<string> {
@@ -36,14 +36,21 @@ async function checkDeletionUnavailable(
   ) => Promise<Session>,
 ) {
   const session = await signIn(org, personAt(org, 0));
-  const refused = await session.cli.run("account", "delete");
-  expect(refused.exitCode).toBe(7);
-  expect(refused.problem?.code).toBe("server.feature_unsupported");
-  const response = await asPerson(discovery, session, "v1/me/account", {
-    method: "DELETE",
-  });
-  await response.body?.cancel();
-  expect(response.status).toBe(501);
+  if (
+    !handOffSurfaces.every((surface) => discovery.surfaces.includes(surface))
+  ) {
+    const refused = await session.cli.run("account", "delete");
+    expect(refused.exitCode).toBe(7);
+    expect(refused.problem?.code).toBe("server.feature_unsupported");
+    const response = await asPerson(discovery, session, "v1/me/account", {
+      method: "DELETE",
+    });
+    await response.body?.cancel();
+    expect(response.status).toBe(501);
+  }
+  if (!discovery.surfaces.includes("profile")) {
+    await expectProfileUnreleased(discovery, session);
+  }
 }
 
 test("web/account/accounts: delete from the CLI through the step-up page", async ({
@@ -79,10 +86,12 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   const view = new AccountDeletionPage(session.page);
   const link = await deletionLink(session);
   await view.open(link);
-  await expect(session.page.getByText(/\d+ personal spaces?/u)).toBeVisible();
+  await view.expectSummary();
+  await session.page.getByRole("button", { name: "Show 1 more" }).click();
+  await expect(session.page.getByText("Also ends")).toBeVisible();
   await expect(
-    session.page.getByRole("heading", { name: /^Stops in /u }),
-  ).toContainText(org.name);
+    session.page.locator("li").filter({ hasText: "CLI sign-ins" }),
+  ).toContainText("1");
   await view.confirm("another-person");
   await view.expectRefusal(`Type ${person.username} to delete your account.`);
   expect((await session.cli.run("profile", "show")).exitCode).toBe(0);
@@ -131,7 +140,7 @@ test("web/account/accounts: CLI deletion shows the server's refusal", async ({
   );
   await expect(
     session.page.getByRole("button", {
-      name: "Delete my account",
+      name: "Delete account",
       exact: true,
     }),
   ).toHaveCount(0);
@@ -172,6 +181,6 @@ test("web/account/accounts: unknown and another person's deletion links stay pri
     personAt(org, 1).password,
   );
   await expect(
-    page.getByRole("heading", { name: "Delete your account", exact: true }),
+    page.getByRole("heading", { name: "Delete your account?", exact: true }),
   ).toBeVisible();
 });

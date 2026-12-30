@@ -176,6 +176,12 @@ async fn review_task(
     key
 }
 
+async fn ask(public: SocketAddr, space: &str, agent: &str, body: Value) -> String {
+    let path = format!("/api{SPACES}/{space}/requests/ask");
+    let created = json_call(public, ("POST", &path), agent, body, 201).await;
+    created["id"].as_str().unwrap().to_owned()
+}
+
 async fn collect_group_order(
     world: &World,
     space: &str,
@@ -207,81 +213,62 @@ async fn collect_group_order(
     keys
 }
 
-#[tokio::test]
-async fn web_task_list_pages_stable_groups_with_exact_counts() {
-    let world = World::start(Vec::new()).await;
-    let (space, agent) = world.create_space("Work", &[], "Harbor").await;
-    let ids = world.member_ids(&space).await;
-    let alice = ids["alice"].as_str();
-
-    let (w1, w1_id) = new_task_pair(world.public, &space, &agent, json!({"title": "Parent"})).await;
-
+async fn seed_stable_groups(
+    world: &World,
+    space: &str,
+    agent: &str,
+    alice: &str,
+) -> BTreeMap<&'static str, Vec<String>> {
+    let (w1, w1_id) = new_task_pair(world.public, space, agent, json!({"title": "Parent"})).await;
     let mut waiting = Vec::new();
     for title in ["Wait 1", "Wait 2", "Wait 3"] {
-        waiting.push(review_task(world.public, &space, &agent, alice, title).await);
+        waiting.push(review_task(world.public, space, agent, alice, title).await);
     }
-
-    let fail1 = new_task(world.public, &space, &agent, json!({"title": "Fail 1"})).await;
-    finish_task(
-        world.public,
-        &space,
-        &agent,
-        &fail1,
-        json!({"state": "failed", "reason": "Broke"}),
-    )
-    .await;
-    let fail2 = new_task(world.public, &space, &agent, json!({"title": "Fail 2"})).await;
-    finish_task(
-        world.public,
-        &space,
-        &agent,
-        &fail2,
-        json!({"state": "failed", "reason": "Again"}),
-    )
-    .await;
-    let ret = review_task(world.public, &space, &agent, alice, "Returned").await;
+    let fail1 = new_task(world.public, space, agent, json!({"title": "Fail 1"})).await;
+    let fail_body = json!({"state": "failed", "reason": "Broke"});
+    finish_task(world.public, space, agent, &fail1, fail_body).await;
+    let fail2 = new_task(world.public, space, agent, json!({"title": "Fail 2"})).await;
+    let fail2_body = json!({"state": "failed", "reason": "Again"});
+    finish_task(world.public, space, agent, &fail2, fail2_body).await;
+    let ret = review_task(world.public, space, agent, alice, "Returned").await;
     let ret_path = format!("{SPACES}/{space}/tasks/{ret}/return");
+    let ret_body = json!({"version": 1, "reason": "Needs detail"});
     json_call(
         world.internal,
         ("POST", &ret_path),
         &world.alice,
-        json!({"version": 1, "reason": "Needs detail"}),
+        ret_body,
         200,
     )
     .await;
-
     let mut planned = Vec::new();
     for title in ["Plan 1", "Plan 2", "Plan 3"] {
         let body = json!({"title": title, "parent": w1_id, "blocked_by": []});
-        planned.push(new_task(world.public, &space, &agent, body).await);
+        planned.push(new_task(world.public, space, agent, body).await);
     }
-
     let mut done = Vec::new();
     for title in ["Done 1", "Done 2", "Done 3"] {
-        let key = new_task(world.public, &space, &agent, json!({"title": title})).await;
+        let key = new_task(world.public, space, agent, json!({"title": title})).await;
         let body = json!({"state": "done", "result": {"headline": title}});
-        finish_task(world.public, &space, &agent, &key, body).await;
+        finish_task(world.public, space, agent, &key, body).await;
         done.push(key);
     }
     done.reverse();
-
-    let expected = BTreeMap::from([
+    BTreeMap::from([
         ("waiting_on_you", waiting),
         ("needs_a_look", vec![fail1, fail2, ret]),
         ("working", vec![w1]),
         ("planned", planned),
         ("done", done),
-    ]);
+    ])
+}
 
-    let path = format!("{SPACES}/{space}/tasks?limit=2");
-    let first = json_call(
-        world.internal,
-        ("GET", &path),
-        &world.alice,
-        Value::Null,
-        200,
-    )
-    .await;
+async fn assert_group_pages(
+    world: &World,
+    space: &str,
+    first: &Value,
+    expected: &BTreeMap<&'static str, Vec<String>>,
+) {
     let groups = first["groups"].as_array().unwrap();
     let names: Vec<_> = groups
         .iter()
@@ -301,25 +288,32 @@ async fn web_task_list_pages_stable_groups_with_exact_counts() {
         } else {
             assert!(entry.get("has_failed").is_none(), "{entry}");
         }
-        let got = collect_group_order(
-            &world,
-            &space,
-            (group, &first, entry["next_cursor"].as_str()),
-        )
-        .await;
+        let got =
+            collect_group_order(world, space, (group, first, entry["next_cursor"].as_str())).await;
         let unique: BTreeSet<_> = got.iter().collect();
         assert_eq!(unique.len(), got.len(), "duplicate in {group}: {got:?}");
         assert_eq!(&got, want, "order mismatch in {group}");
     }
+}
+
+#[tokio::test]
+async fn web_task_list_pages_stable_groups_with_exact_counts() {
+    let world = World::start(Vec::new()).await;
+    let (space, agent) = world.create_space("Work", &[], "Harbor").await;
+    let ids = world.member_ids(&space).await;
+    let expected = seed_stable_groups(&world, &space, &agent, ids["alice"].as_str()).await;
+    let path = format!("{SPACES}/{space}/tasks?limit=2");
+    let first = json_call(
+        world.internal,
+        ("GET", &path),
+        &world.alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_group_pages(&world, &space, &first, &expected).await;
     world.stop().await;
 }
-
-async fn ask(public: SocketAddr, space: &str, agent: &str, body: Value) -> String {
-    let path = format!("/api{SPACES}/{space}/requests/ask");
-    let created = json_call(public, ("POST", &path), agent, body, 201).await;
-    created["id"].as_str().unwrap().to_owned()
-}
-
 #[tokio::test]
 async fn web_task_list_prefers_readers_own_request_behind_older_one() {
     let world = World::start(Vec::new()).await;

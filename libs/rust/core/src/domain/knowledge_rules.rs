@@ -11,7 +11,7 @@ use super::key::{KeyKind, format_key};
 use super::knowledge::{
     BatchTasks, SpaceWriteLock, append_version, check_version, display_name_or_derived,
     knowledge_write_space_with_lock, latest, lock_swept_entry, locked_entry, locked_target,
-    named_entry, next_version,
+    named_entry, next_version, require_live_entry,
 };
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::{HoldAction, settle_held_voids};
@@ -198,14 +198,22 @@ async fn lock_rule_target(
     space: &str,
     (target, rule, lock): (&KnowledgeTarget, bool, SpaceWriteLock),
 ) -> Result<(String, SpaceRole, space_knowledge::Model), KnowledgeError> {
-    knowledge_write_space_with_lock(write, caller, space, lock, async |transaction, id, role| {
-        // Only a direct Rule turn-on reaches the pending batches.
-        if !rule || role == SpaceRole::Contributor {
-            return locked_entry(transaction, id, target).await;
-        }
-        lock_swept_entry(transaction, id, target, BatchTasks::Held).await
-    })
-    .await
+    let (space, role, entry) = knowledge_write_space_with_lock(
+        write,
+        caller,
+        space,
+        lock,
+        async |transaction, id, role| {
+            // Only a direct Rule turn-on reaches the pending batches.
+            if !rule || role == SpaceRole::Contributor {
+                return locked_entry(transaction, id, target).await;
+            }
+            lock_swept_entry(transaction, id, target, BatchTasks::Held).await
+        },
+    )
+    .await?;
+    let entry = require_live_entry(write, caller, entry).await?;
+    Ok((space, role, entry))
 }
 
 /// Rebuilds a completed Rule write from the entry and usage currently visible to its caller.

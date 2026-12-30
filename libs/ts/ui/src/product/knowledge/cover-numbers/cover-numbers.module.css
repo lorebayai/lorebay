@@ -59,3 +59,42 @@
     inline-size: var(--space-3xl);
   }
 }
+.daily {
+  display: grid;
+  gap: var(--space-xs);
+  align-content: start;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.daily figcaption {
+  font: var(--type-headline-sm);
+}
+
+.dailyPlot {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: var(--space-xs);
+  block-size: 112px;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.dailyPlot > div {
+  display: flex;
+  flex-direction: column-reverse;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  overflow: clip;
+}
+
+.dailyPlot i {
+  background: var(--cover);
+  box-shadow: inset 0 0 0 var(--space-border)
+    light-dark(transparent, var(--color-outline-subtle));
+}
+
+.dailyRange {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}

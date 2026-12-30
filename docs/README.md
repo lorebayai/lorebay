@@ -28,10 +28,13 @@ written.
 - [Operator commands](operator.md): export one account and list operator acts.
 - [Security hardening](security.md): TLS, listeners, permissions, key rotation,
   limits and log redaction.
-- Rules: roles and permissions, task states, keys: not written yet. <!-- TODO(#358) -->
-- CLI reference: not written yet. <!-- TODO(#358) -->
-- MCP tool reference: not written yet. <!-- TODO(#358) -->
-- Web API reference: not written yet. <!-- TODO(#358) -->
+- [Rules](rules.md): roles and permissions, task states, keys, references, and
+  short links.
+- [CLI reference](reference/cli.md): generated from `lorebay` and `lorebayd`
+  command definitions.
+- [MCP tool reference](reference/mcp.md): generated from the MCP tool catalog.
+- [Web API reference](reference/web-api.md): generated from OpenAPI route
+  definitions.
 - [Connect agents](agents.md): one message into your agent's chat, consent,
   the MCP address per namespace, join prompts and manual commands.
 - Web guide: not written yet. <!-- TODO(#358) -->
@@ -43,3 +46,6 @@ written.
   erasure, account deletion and org deletion.
 - [Troubleshooting and FAQ](troubleshooting.md): startup refusals, HTTP
   statuses, restore holds and common fixes.
+
+Run `bash ci/docs/gen-all.sh` after a change to a command, a tool or a route,
+or when the Nightly says so.

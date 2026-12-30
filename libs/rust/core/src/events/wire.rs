@@ -6,7 +6,7 @@ use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -51,6 +51,17 @@ enum Source<'a> {
     // A work transition's event, with the names it carries.
     Transition(&'a BTreeMap<Uuid, FactName>),
 }
+
+/// Records the first delivery of a member's suggestion.
+pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
+    name: "suggestion.picked_up",
+    version: 1,
+};
+/// Records a member sending a suggestion to a task's agent.
+pub const SUGGESTION_SENT: EventKind = EventKind {
+    name: "suggestion.sent",
+    version: 1,
+};
 
 /// Records goal.terms_changed.
 pub const GOAL_TERMS_CHANGED: EventKind = EventKind {
@@ -150,6 +161,16 @@ pub const GOAL_APPROVED: EventKind = EventKind {
 /// The owner declined a proposed goal.
 pub const GOAL_DECLINED: EventKind = EventKind {
     name: "goal.declined",
+    version: 1,
+};
+/// A declined ownership offer tells its offerer and the goal's current owner.
+pub const GOAL_OFFER_DECLINED: EventKind = EventKind {
+    name: "goal.offer_declined",
+    version: 1,
+};
+/// A goal is offered without transferring ownership until acceptance.
+pub const GOAL_OFFERED: EventKind = EventKind {
+    name: "goal.offered",
     version: 1,
 };
 /// A goal passed to its next eligible owner.
@@ -630,6 +651,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
+    GOAL_OFFER_DECLINED,
+    GOAL_OFFERED,
     GOAL_OWNER_CHANGED,
     GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
@@ -696,6 +719,8 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SUGGESTION_PICKED_UP,
+    SUGGESTION_SENT,
     SPACE_ARCHIVED,
     SPACE_DELETED,
     SPACE_HOLD_CHANGED,
@@ -751,6 +776,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
+        WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
+        WriteOperation::SuggestTask => "SuggestTask",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -768,6 +795,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
         WriteOperation::AnswerGoal => "AnswerGoal",
+        WriteOperation::AcceptGoal => "AcceptGoal",
+        WriteOperation::OfferGoal => "OfferGoal",
         WriteOperation::BlockGoal => "BlockGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -928,6 +957,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
         WriteOperation::RecordKnowledgeReads => None,
+        WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
+        WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
@@ -940,6 +971,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AcceptGoal => None,
+        WriteOperation::OfferGoal => Some(GOAL_OFFERED),
         WriteOperation::AnswerGoal => Some(EventKind {
             name: "goal.unblocked",
             version: 1,
@@ -1214,6 +1247,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -1335,6 +1370,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
         | WriteOperation::RecordKnowledgeReads
+        | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::SuggestTask
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -1433,6 +1470,7 @@ async fn complete(
         | FILE_REPORTED
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
+        | GOAL_OFFER_DECLINED
         | GOAL_READY_TO_CONFIRM
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
@@ -1443,8 +1481,8 @@ async fn complete(
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(members, record.operation, kind, event)
         }
-        MEMBER_ADDED | MEMBER_REMOVED => {
-            complete_member_event(kind, event, record.operation, roles);
+        MEMBER_ADDED | MEMBER_LEFT | MEMBER_REMOVED => {
+            member_change_moment(event, kind, record.operation, roles);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -1458,27 +1496,22 @@ async fn complete(
         }
         REQUEST_PASSED_ON => take_passed_on_request(event),
         // A role change or departure passes on goals nobody chose to hand over.
-        GOAL_OWNER_CHANGED if is_departure_owner_change(event) => take_owner(event),
-        PERSON_ADDED => {
-            person_moment(transaction, event).await?;
-            Ok(())
-        }
-        PERSON_REMOVED => {
-            let left = person_moment(transaction, event).await?;
-            event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
-            Ok(())
-        }
+        GOAL_OWNER_CHANGED if is_automatic_goal_transfer(event) => take_owner(event),
+        PERSON_ADDED | PERSON_REMOVED => person_change_moment(transaction, kind, event).await,
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
 }
 
-fn complete_member_event(
-    kind: EventKind,
+fn member_change_moment(
     event: &mut Event,
+    kind: EventKind,
     operation: WriteOperation,
     roles: &Roles,
 ) {
+    if kind == MEMBER_LEFT && operation != WriteOperation::RemovePerson {
+        return;
+    }
     if kind == MEMBER_ADDED
         && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
     {
@@ -1487,11 +1520,23 @@ fn complete_member_event(
     member_moment(event, operation);
 }
 
-fn is_departure_owner_change(event: &Event) -> bool {
+fn is_automatic_goal_transfer(event: &Event) -> bool {
     matches!(
         event.metadata.get("cause").and_then(Value::as_str),
         Some("role_changed" | "member_left" | "person_left" | "person_removed")
     )
+}
+
+async fn person_change_moment(
+    transaction: &DatabaseTransaction,
+    kind: EventKind,
+    event: &mut Event,
+) -> Result<()> {
+    let left = person_moment(transaction, event).await?;
+    if kind == PERSON_REMOVED {
+        event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
+    }
+    Ok(())
 }
 
 fn take_passed_on_request(event: &mut Event) -> Result<()> {
@@ -1639,10 +1684,10 @@ fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
     (record.kind == PERSON).then_some((event.refs.space_id?, record.id))
 }
 
-/// Makes a person member the moment's recipient; an agent member has none.
+/// Makes a person member the moment's recipient; an org departure notifies goal and request recipients.
 fn member_moment(event: &mut Event, operation: WriteOperation) {
-    // An organization departure already has its own recipient moment.
     if operation == WriteOperation::RemovePerson {
+        event.recipients = departure_recipients(&event.metadata);
         return;
     }
     event.recipients = event
@@ -1652,6 +1697,27 @@ fn member_moment(event: &mut Event, operation: WriteOperation) {
         .filter(|record| record.kind == PERSON)
         .map(|record| record.id)
         .collect();
+}
+
+fn departure_recipients(metadata: &Map<String, Value>) -> Vec<Uuid> {
+    let mut recipients = Vec::new();
+    let items = ["passed_requests", "passed_goals"]
+        .into_iter()
+        .filter_map(|key| metadata.get(key).and_then(Value::as_array))
+        .flatten();
+    for item in items {
+        let Some(id) = item
+            .get("to")
+            .and_then(Value::as_str)
+            .and_then(|text| Uuid::parse_str(text).ok())
+        else {
+            continue;
+        };
+        if !recipients.contains(&id) {
+            recipients.push(id);
+        }
+    }
+    recipients
 }
 
 /// Makes the person the moment's recipient. Answers whether the person left.
