@@ -276,12 +276,13 @@ export function FocusedRequestClient({
         tracked?.status === "pending" &&
         model.status !== "pending" &&
         model.request.kind === "Question" &&
-        !busy &&
-        acceptedSend !== model.id &&
-        !optimisticOutcome &&
-        !hold &&
-        !heldNotes.lost.has(model.id) &&
-        heldNotes.notes[model.id] !== "unknown"
+        (model.status === "withdrawn" ||
+          (!busy &&
+            acceptedSend !== model.id &&
+            !optimisticOutcome &&
+            !hold &&
+            !heldNotes.lost.has(model.id) &&
+            heldNotes.notes[model.id] !== "unknown"))
       ) {
         setClosedCard(
           closedCardFor(

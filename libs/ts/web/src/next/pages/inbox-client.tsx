@@ -838,6 +838,9 @@ export function InboxClient({
         source: selected,
       });
     setClosedCard(closedCardFor(selected.row.id, "no-access"));
+    setFailedWrites((previous) =>
+      previous.filter((item) => item.accepted.row !== selected.row.id),
+    );
   }
   if (
     lostSelectedSpace &&
@@ -961,7 +964,14 @@ export function InboxClient({
       source: item,
     });
     setClosedCard(closedCardFor(id, reason, asker));
-    if (reason === "no-access") evictRow(id, true);
+    if (reason === "no-access") {
+      for (const entry of acceptedWrites.current)
+        if (entry.row === id) acceptedWrites.current.delete(entry);
+      setFailedWrites((previous) =>
+        previous.filter((item) => item.accepted.row !== id),
+      );
+      evictRow(id, true);
+    }
   }
   const pinClosedCard = useEffectEvent(pinClosed);
 
@@ -985,20 +995,8 @@ export function InboxClient({
 
   useEffect(() => {
     if (closedCard?.reason !== "no-access") return;
-    const item = selectedRef.current;
-    if (item && itemId(item) === closedCard.id) {
-      select((before) =>
-        before?.position.id === closedCard.id
-          ? before
-          : {
-              position: {
-                id: closedCard.id,
-                section: latest.current.filters.tab === "all" ? "all" : "queue",
-              },
-              source: item,
-            },
-      );
-    }
+    for (const entry of acceptedWrites.current)
+      if (entry.row === closedCard.id) acceptedWrites.current.delete(entry);
     evictRecord(closedCard.id, true);
   }, [closedCard?.id, closedCard?.reason]);
 
@@ -3071,7 +3069,11 @@ export function InboxClient({
   const writeRetries = failedWrites
     .filter((failure) => failure !== failedGoal && failure !== failedReversal)
     // No retry until a read says whether the answer arrived.
-    .filter(({ accepted }) => heldNotes.notes[accepted.row] !== "unknown")
+    .filter(
+      ({ accepted }) =>
+        heldNotes.notes[accepted.row] !== "unknown" &&
+        !(closedCard?.reason === "no-access" && closedCard.id === accepted.row),
+    )
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,

@@ -337,7 +337,7 @@ export function FocusedRequestView({
         open={open}
         title={heading}
         keyLabel={noAccess ? undefined : request.targetRequestId}
-        back={back?.label}
+        back={noAccess ? undefined : back?.label}
         onClose={onClose ?? noop}
         bodyRef={answerScope}
         finalFocus={finalFocus}
@@ -364,7 +364,9 @@ export function FocusedRequestView({
               }}
             >
               <Icon icon={ArrowLeft} size="sm" />
-              <span>{back.label}</span>
+              <span>
+                {noAccess ? t("web.focusedRequest.focused.back") : back.label}
+              </span>
             </Link>
           ) : (
             <span />

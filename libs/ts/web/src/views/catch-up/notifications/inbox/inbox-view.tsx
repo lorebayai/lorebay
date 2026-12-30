@@ -1760,7 +1760,6 @@ function InboxContent(projection: InboxViewProps) {
       text.trim() &&
       !openIds.has(requestId) &&
       paneRequestId !== requestId &&
-      !(view.closed?.id === requestId && view.closed.reason === "no-access") &&
       !view.lostReplies?.has(requestId) &&
       !(proposalId
         ? sent && sendOpen(requestId, proposalId)
