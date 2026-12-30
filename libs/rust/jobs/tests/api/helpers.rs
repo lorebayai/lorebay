@@ -10,7 +10,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobContext, JobLeases, PostgresLeases, ProcessRole, RunMode,
     RunnerSettings, every, migrations,
 };
-use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate};
 use lorebay_types::Secret;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
@@ -121,9 +121,11 @@ pub fn backend() -> Backend {
 }
 
 pub async fn test_database() -> Result<TestDatabase> {
+    static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+    static SQLITE: SqliteTemplate = SqliteTemplate::new();
     let (url, guard) = match backend() {
         Backend::Postgres => {
-            let database = postgres().await?;
+            let database = POSTGRES.copy(migrate_schema).await?;
             (
                 database.url(),
                 DatabaseGuard::Postgres {
@@ -132,7 +134,9 @@ pub async fn test_database() -> Result<TestDatabase> {
             )
         }
         Backend::Sqlite => {
-            let file = sqlite()?;
+            let file = SQLITE
+                .copy(async |path| migrate_schema(&format!("sqlite://{}", path.display())).await)
+                .await?;
             (
                 format!("sqlite://{}", file.path().display()),
                 DatabaseGuard::Sqlite { _file: file },
@@ -142,7 +146,6 @@ pub async fn test_database() -> Result<TestDatabase> {
     let url = Secret::from(url);
     let options = DatabaseOptions::from_url(url.clone())?;
     let admin = options.connect_for_migrations().await?;
-    Migrator::up(&admin, None).await?;
     let database = Database::connect(&options).await?;
     Ok(TestDatabase {
         database,
@@ -150,6 +153,15 @@ pub async fn test_database() -> Result<TestDatabase> {
         url,
         _guard: guard,
     })
+}
+
+async fn migrate_schema(url: &str) -> Result<()> {
+    let options = DatabaseOptions::from_url(Secret::from(url.to_owned()))?;
+    let admin = options.connect_for_migrations().await?;
+    let migrated = Migrator::up(&admin, None).await;
+    admin.close().await?;
+    migrated?;
+    Ok(())
 }
 
 pub async fn eventually(limit: Duration, condition: impl Fn() -> bool) -> Result<(), Elapsed> {
