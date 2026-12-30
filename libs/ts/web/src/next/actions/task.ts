@@ -25,6 +25,7 @@ import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
 import {
   AccountStoreUnreachable,
@@ -357,7 +358,10 @@ export async function reportTaskUploadAction(
   const { accountId, idempotencyKey, ...target } = checked.data;
   return runTaskUploadAction(async () => {
     await checkUploadAccess(accountId);
-    const answer = await call(reportUpload, target, { idempotencyKey });
+    const answer = await call(reportUpload, target, {
+      idempotencyKey,
+      timeoutMs: getConfig().api.uploadReportTimeoutMs,
+    });
     if (
       answer.namespace_id !== target.namespace ||
       answer.space_id !== target.space ||

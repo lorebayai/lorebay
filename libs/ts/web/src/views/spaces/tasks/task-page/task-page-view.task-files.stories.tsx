@@ -23,6 +23,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   taskUploadAddOnly,
   taskUploadFailed,
+  taskUploadReportUnknown,
   taskUploadSecretRefusal,
   taskUploadRenamed,
   taskUploadSending,
@@ -186,6 +187,19 @@ export const AddFileFailed: Story = {
 export const AddFileFailedPhone: Story = {
   name: "Add a file · Connection failure on a phone",
   args: { state: "working", phone: true, adding: taskUploadFailed },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: openFilesTab,
+};
+
+export const AddFileReportUnknown: Story = {
+  name: "Add a file · Unknown outcome",
+  args: { state: "working", adding: taskUploadReportUnknown },
+  play: openFilesTab,
+};
+
+export const AddFileReportUnknownPhone: Story = {
+  name: "Add a file · Unknown outcome on a phone",
+  args: { state: "working", phone: true, adding: taskUploadReportUnknown },
   globals: { viewport: { value: "phone", isRotated: false } },
   play: openFilesTab,
 };
