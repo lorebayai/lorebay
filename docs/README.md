@@ -46,3 +46,6 @@ written.
   erasure, account deletion and org deletion.
 - [Troubleshooting and FAQ](troubleshooting.md): startup refusals, HTTP
   statuses, restore holds and common fixes.
+
+Run `bash ci/docs/gen-all.sh` after a change to a command, a tool or a route,
+or when the Nightly says so.

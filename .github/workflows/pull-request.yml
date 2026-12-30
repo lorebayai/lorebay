@@ -242,14 +242,8 @@ jobs:
         env:
           PART: ${{ matrix.shard }}
         run: python3 -B .moon/integration-batch.py integration "$PART" --affected --check >> "$GITHUB_OUTPUT"
-      - name: Check Docs Changes
-        id: docs
-        if: matrix.shard == 'cli'
-        env:
-          DOCS_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: bash ci/docs/check-affected.sh >> "$GITHUB_OUTPUT"
       - name: Setup Rust
-        if: steps.tests.outputs.affected == 'true' || steps.docs.outputs.affected == 'true'
+        if: steps.tests.outputs.affected == 'true'
         uses: $/.github/actions/setup-rust
       - name: Setup Docker Buildx
         if: matrix.shard == 'renderer' && steps.tests.outputs.affected == 'true'
@@ -266,15 +260,6 @@ jobs:
       - name: Run CLI Tests
         if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
         run: cargo test --package lorebay-cli --bins --locked
-      - name: Build CLI Binary
-        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.docs.outputs.affected == 'true' && steps.tests.outputs.affected != 'true' }}
-        run: cargo build --locked --package lorebay-cli --bin lorebay
-      - name: Build Reference Binaries
-        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.docs.outputs.affected == 'true' }}
-        run: cargo build --locked --package lorebay-daemon --package lorebay-server --features lorebay-server/sqlite --bin lorebayd --bin dump-reference
-      - name: Check Generated Docs
-        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.docs.outputs.affected == 'true' }}
-        run: bash ci/docs/check-all.sh
 
   integration-postgres-shard:
     name: integration-postgres (${{ matrix.shard }})

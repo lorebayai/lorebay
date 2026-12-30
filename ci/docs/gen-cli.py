@@ -310,7 +310,7 @@ def main() -> int:
     if "--check" in sys.argv[1:]:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
         if current != content:
-            print(f"{OUT.relative_to(ROOT)} is stale; run bash ci/docs/gen-cli.sh", file=sys.stderr)
+            print(f"{OUT.relative_to(ROOT)} is stale; run bash ci/docs/gen-all.sh", file=sys.stderr)
             return 1
         return 0
     OUT.parent.mkdir(parents=True, exist_ok=True)
