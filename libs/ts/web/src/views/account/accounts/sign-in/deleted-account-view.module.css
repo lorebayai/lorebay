@@ -1,4 +1,4 @@
-.page [data-slot="focused-page-brand"] svg {
+.page [data-slot="focused-page-brand"] img {
   block-size: 34px;
   inline-size: auto;
 }
@@ -10,8 +10,9 @@
 }
 
 @container (width <= 640px) {
-  .page [data-slot="focused-page-layout"] {
-    padding-inline: 20px;
+  .page.page[data-bare][data-full-screen] [data-slot="focused-page-layout"] {
+    padding-inline: max(20px, env(safe-area-inset-left))
+      max(20px, env(safe-area-inset-right));
   }
 }
 

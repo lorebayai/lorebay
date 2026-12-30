@@ -233,9 +233,11 @@
 .answers {
   display: grid;
   gap: var(--space-xs);
+  inline-size: 100%;
   max-inline-size: 32rem;
+  margin-inline: auto;
   padding-block: var(--space-sm) var(--space-md);
-  padding-inline: var(--row-text-inset) var(--space-sm);
+  padding-inline: var(--space-md);
 }
 
 .failedRecovery {
