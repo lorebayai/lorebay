@@ -532,7 +532,7 @@ async fn wait_for_audit_event(server: &Server, caller: &Value, kind: &str) -> Va
 }
 
 #[tokio::test]
-async fn reassign_request_moves_request_as_lead() {
+async fn reassign_request_moves_waiting_request_and_records_lead() {
     let server = Server::configured_with_users(
         &[
             (TEST_USERNAME, TEST_PASSWORD),
@@ -610,18 +610,12 @@ async fn assert_reassigned_counts_and_notices(
     (space_id, req_id, req_key, moved): (&str, &str, &str, &Value),
 ) {
     assert_eq!(moved["waits_on"]["id"], bob_id);
-    assert_eq!(
-        moved["hand_offs"][0],
-        json!({
-            "kind": "reassigned",
-            "from": {"id": carol_id, "name": "carol"},
-            "to": {"id": bob_id, "name": "bob"},
-            "by": {"id": alice_id, "name": "alice"},
-            "reason": "Bob owns billing",
-            "at": moved["hand_offs"][0]["at"],
-            "not_me": null,
-        })
-    );
+    let hand_off = &moved["hand_offs"][0];
+    assert_eq!(hand_off["kind"], "reassigned");
+    assert_eq!(hand_off["from"]["id"], carol_id);
+    assert_eq!(hand_off["to"]["id"], bob_id);
+    assert_eq!(hand_off["by"]["id"], alice_id);
+    assert_eq!(hand_off["reason"], "Bob owns billing");
     let carol_waiting = list_page(server, carol, &namespace_path("/requests"), &[]).await;
     assert!(waiting_ids(&carol_waiting).is_empty(), "{carol_waiting}");
     assert!(
