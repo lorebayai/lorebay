@@ -183,13 +183,13 @@ Usage: `lorebay file compare [OPTIONS] <FILE> <FROM> <TO>`
 
 Permanently delete one file version, with a reason
 
-Usage: `lorebay file delete [OPTIONS] --version <VERSION> --reason <REASON> <FILE>`
+Usage: `lorebay file delete [OPTIONS] --reason <REASON> <FILE>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<FILE>` | Yes | File key, ID, name, address or short link |
 | `--space <SPACE>` | No | Space containing the file |
-| `--version <VERSION>` | Yes |  |
+| `--version <VERSION>` | No | Version to delete (required unless the file link names ?v=) |
 | `--reason <REASON>` | Yes |  |
 | `--yes` | No | Confirm after printing the deletion preview |
 
@@ -216,7 +216,7 @@ Usage: `lorebay file list [OPTIONS]`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
-| `--task <TASK>` | No | Show only the files of one task, by key or ID |
+| `--task <TASK>` | No | Show only the files of one task, by key, ID, address or short link |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
 
 ### `lorebay file remove`
@@ -235,13 +235,13 @@ Usage: `lorebay file remove [OPTIONS] <FILE>`
 
 Copy a version of a Done task's file as its new latest version
 
-Usage: `lorebay file restore [OPTIONS] --version <N> <FILE>`
+Usage: `lorebay file restore [OPTIONS] <FILE>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<FILE>` | Yes | File key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the file |
-| `--version <N>` | Yes |  |
+| `--version <N>` | No | Version to restore (required unless the file link names ?v=) |
 
 ### `lorebay file search`
 
@@ -955,7 +955,7 @@ Conditional requirements: `--duplicate-of` requires `--reason` and is required w
 | `<PROPOSAL>` | Yes | Proposal UUID |
 | `--space <SPACE>` | No | Space containing the proposal |
 | `--reason <REASON>` | No | Reason code for declining the proposal [possible values: duplicate, not_needed, not_true, wrong_place] |
-| `--duplicate-of <DUPLICATE_OF>` | No | Duplicate entry key, ID or path |
+| `--duplicate-of <DUPLICATE_OF>` | No | Duplicate entry key, ID, path, address or short link |
 | `--text <TEXT>` | No | Optional words about the decline |
 | `--hash <HASH>` | Yes | Proposal hash you read |
 
@@ -1463,7 +1463,7 @@ Usage: `lorebay request decline [OPTIONS] <REQUEST>`
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the request |
 | `--reason <REASON>` | No | Reason for declining the request (optional for Approvals) |
-| `--duplicate-of <DUPLICATE_OF>` | No | Duplicate entry for a Knowledge decline |
+| `--duplicate-of <DUPLICATE_OF>` | No | Duplicate entry for a Knowledge decline, by key, ID, path, address or short link |
 | `--text <TEXT>` | No | Optional words for a Knowledge decline |
 
 ### `lorebay request delete`
@@ -1965,7 +1965,7 @@ Conditional requirement: `--of` is required when `--reason duplicate`.
 | `--space <SPACE>` | No | Space containing the task |
 | `--version <VERSION>` | Yes | Result version you read, such as v1 or 1 |
 | `--reason <REASON>` | Yes | Reason for declining the task [possible values: duplicate, not_needed, wrong_approach] |
-| `--of <OF>` | No | Duplicate task key or ID in the same space |
+| `--of <OF>` | No | Duplicate task key, ID, address or short link in the same space |
 | `--after <AFTER>` | No | Latest review revision you read (defaults to 0) [default: 0] |
 
 ### `lorebay task finish`
