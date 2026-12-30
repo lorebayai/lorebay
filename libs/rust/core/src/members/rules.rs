@@ -2407,10 +2407,16 @@ pub(super) async fn removal_preview_with_targets(
     )
     .await?;
     let now = write.pick_now().await?;
+    let readable = crate::departure_work_readable(write, tenant, Some(caller), &[space])
+        .await
+        .map_err(anyhow::Error::from)?;
     let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
         write,
         &caller.tenant_id,
-        (&target.account_id.to_string(), Some(caller)),
+        (
+            &target.account_id.to_string(),
+            readable.get(&space).copied().unwrap_or_default(),
+        ),
         (target.space_id, plan.membership),
         now,
     )

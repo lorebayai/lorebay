@@ -3185,7 +3185,7 @@ async fn readable_work_spaces(
 pub(crate) async fn preview_sponsored_agent_departures(
     write: &Write<'_>,
     tenant: &str,
-    (person, reader): (&str, Option<&Caller>),
+    (person, readable): (&str, ReadableDepartureWork),
     (space, membership): (Uuid, AgentMembershipEffect),
     now: DateTime<Utc>,
 ) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
@@ -3217,14 +3217,13 @@ pub(crate) async fn preview_sponsored_agent_departures(
     .map_err(anyhow::Error::from)?;
     let mut previews = agent_removal_previews(&members);
     let tasks = departure_task_agents(&rows, &agents);
-    let (read_tasks, read_requests) = departure_work_readable(write, tenant, reader, space).await?;
-    preview_departure_tasks(&rows, &tasks, &mut previews, read_tasks);
+    preview_departure_tasks(&rows, &tasks, &mut previews, readable.tasks);
     count_departure_requests(
         transaction,
         &rows,
         &withdrawn,
         &tasks,
-        (&mut previews, read_requests),
+        (&mut previews, readable.requests),
     )
     .await?;
     let mut previews = previews.into_values().collect::<Vec<_>>();
@@ -3232,17 +3231,30 @@ pub(crate) async fn preview_sponsored_agent_departures(
     Ok((previews, withdrawn))
 }
 
-async fn departure_work_readable(
+#[derive(Clone, Copy, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ReadableDepartureWork {
+    pub(crate) tasks: bool,
+    pub(crate) requests: bool,
+}
+
+pub(crate) async fn departure_work_readable(
     write: &Write<'_>,
     tenant: &str,
     reader: Option<&Caller>,
-    space: Uuid,
-) -> Result<(bool, bool), AgentMembershipError> {
+    spaces: &[Uuid],
+) -> Result<BTreeMap<Uuid, ReadableDepartureWork>, AgentMembershipError> {
     let Some(reader) = reader.filter(|reader| reader.tenant_id == tenant) else {
-        return Ok((false, false));
+        return Ok(BTreeMap::new());
     };
+    let spaces = spaces
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     let roles =
-        super::space_access::readable_space_roles(write.transaction(), reader, &[space]).await?;
+        super::space_access::readable_space_roles(write.transaction(), reader, &spaces).await?;
     let (tasks, requests, _) = readable_work_spaces(
         write.state(),
         write.transaction(),
@@ -3250,8 +3262,19 @@ async fn departure_work_readable(
         &roles.keys().copied().collect::<Vec<_>>(),
     )
     .await?;
-    let space = space.to_string();
-    Ok((tasks.contains(&space), requests.contains(&space)))
+    Ok(roles
+        .into_keys()
+        .map(|space| {
+            let id = space.to_string();
+            (
+                space,
+                ReadableDepartureWork {
+                    tasks: tasks.contains(&id),
+                    requests: requests.contains(&id),
+                },
+            )
+        })
+        .collect())
 }
 
 fn preview_departure_tasks(

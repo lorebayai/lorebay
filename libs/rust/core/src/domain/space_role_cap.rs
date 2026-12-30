@@ -7,7 +7,10 @@ use serde_json::json;
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::agent_departure::{agent_removal_previews, end_sponsored_work_in_spaces};
+use super::agent_departure::{
+    ReadableDepartureWork, agent_removal_previews, departure_work_readable,
+    end_sponsored_work_in_spaces,
+};
 use super::preview_passing_goals;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
 use super::space_state::{SpaceEntry, open_locked_space};
@@ -408,6 +411,17 @@ async fn preview_change(
 ) -> Result<SpaceRoleCapPreview, SpaceRoleCapError> {
     // Goals come before agents' work, so a list takes its locks in the write's order.
     let mut goals = preview_cap_goals(write, tenant, person.id, change).await?;
+    let viewer_spaces = change
+        .spaces
+        .iter()
+        .filter(|space| {
+            space.lowered() && !space.archived && space.roles.authorized() == SpaceRole::Viewer
+        })
+        .map(|space| space.member.space_id)
+        .collect::<Vec<_>>();
+    let readable = departure_work_readable(write, tenant, reader, &viewer_spaces)
+        .await
+        .map_err(anyhow::Error::from)?;
     let now = write.pick_now().await?;
     let mut spaces = Vec::new();
     let person_id = person.id.to_string();
@@ -421,7 +435,12 @@ async fn preview_change(
             let space_goals = goals.remove(&space_id).unwrap_or_default();
             preview_lowered_space(
                 write,
-                (tenant, &person_id, person.id, reader),
+                (
+                    tenant,
+                    &person_id,
+                    person.id,
+                    readable.get(&space_id).copied().unwrap_or_default(),
+                ),
                 space,
                 (&change.people, space_goals),
                 now,
@@ -442,7 +461,7 @@ async fn preview_change(
 
 async fn preview_lowered_space(
     write: &Write<'_>,
-    (tenant, person_id, person, reader): (&str, &str, Uuid, Option<&crate::Caller>),
+    (tenant, person_id, person, readable): (&str, &str, Uuid, ReadableDepartureWork),
     space: &ChangedSpace,
     (people, goals): (&[space_person::Model], Vec<PassingGoalPreview>),
     now: chrono::DateTime<chrono::Utc>,
@@ -453,7 +472,7 @@ async fn preview_lowered_space(
         preview_sponsored_agent_departures(
             write,
             tenant,
-            (person_id, reader),
+            (person_id, readable),
             (space_id, AgentMembershipEffect::Keep),
             now,
         )
