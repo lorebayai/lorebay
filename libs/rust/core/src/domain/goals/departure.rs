@@ -9,7 +9,7 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::request_routing::{PlannedRoster, preview_recipients};
 use crate::domain::stored::stored_time;
 use crate::entity::{member, space_goal};
-use crate::members::goal_departure_roster;
+use crate::members::{goal_departure_roster, goal_departure_roster_in};
 use crate::operation::object_refs;
 use crate::repository::GoalRepository;
 use crate::{GOAL_OWNER_CHANGED, PassingGoalPreview, SpaceAccessError, Write, WriteOperation};
@@ -38,7 +38,14 @@ pub(crate) async fn pass_ineligible_goals_with_targets(
     (person, departing): (Uuid, Option<Uuid>),
     (cause, removing_lead, targets): (&str, Option<Uuid>, &BTreeMap<Uuid, Uuid>),
 ) -> Result<Vec<(Uuid, Uuid, String, Uuid)>, SpaceAccessError> {
-    let roster = goal_departure_roster(write, tenant, spaces, (departing, None)).await?;
+    let roster = goal_departure_roster(
+        write.state(),
+        write.transaction(),
+        tenant,
+        spaces,
+        (departing, None),
+    )
+    .await?;
     let eligible: HashSet<_> = roster
         .iter()
         .filter(|member| member.account_id == person && member.role != "viewer")
@@ -130,7 +137,7 @@ pub(crate) async fn preview_passing_goals_with_targets(
 ) -> Result<Vec<PassingGoalPreview>, SpaceAccessError> {
     let transaction = write.transaction();
     let planned = (None, Some((person, change)));
-    let roster = goal_departure_roster(write, tenant, &[space], planned).await?;
+    let roster = goal_departure_roster_in(write, tenant, &[space], planned).await?;
     if roster
         .iter()
         .any(|member| member.account_id == person && member.role != "viewer")

@@ -192,6 +192,24 @@ enum LockMode {
 }
 
 pub(crate) async fn goal_departure_roster(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    spaces: &[Uuid],
+    (departing, planned): (Option<Uuid>, Option<(Uuid, PlannedRoster<'_>)>),
+) -> Result<Vec<member::Model>, SpaceAccessError> {
+    goal_departure_roster_inner(
+        state,
+        transaction,
+        (tenant, spaces),
+        (departing, planned),
+        LockMode::ForWrite,
+    )
+    .await
+}
+
+/// `goal_departure_roster`, taking no locks when the write is a preview.
+pub(crate) async fn goal_departure_roster_in(
     write: &Write<'_>,
     tenant: &str,
     spaces: &[Uuid],

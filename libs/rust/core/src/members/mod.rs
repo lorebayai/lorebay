@@ -91,6 +91,7 @@ mod setup_link;
 
 mod departure;
 pub(crate) use departure::{
-    assign_owners, depart_memberships, goal_departure_roster, successor_people,
+    assign_owners, depart_memberships, goal_departure_roster, goal_departure_roster_in,
+    successor_people,
 };
 pub(crate) use person_roles::{PersonMemberRoles, parse_role};
