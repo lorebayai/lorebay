@@ -47,4 +47,5 @@ core-validation-failed-held-id = [qaa] Provide a hold UUID.
 request-held-changed =
     .title = [qaa] Held answer changed
 request-held-changed-pick = [qaa] Nothing was changed. Another answer is held on { $request }: '{ $option }'.
+request-held-changed-not-me = [qaa] Nothing was changed. A Not me decision is already held on { $request }.
 request-held-changed-none = [qaa] Nothing was changed. The answer this was made against is no longer held on { $request }.

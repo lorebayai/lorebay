@@ -273,6 +273,7 @@ request-version-changed-answer = Nothing was recorded. { $request } is at v{ $la
 request-held-changed =
     .title = Held answer changed
 request-held-changed-pick = Nothing was changed. Another answer is held on { $request }: '{ $option }'.
+request-held-changed-not-me = Nothing was changed. A Not me decision is already held on { $request }.
 request-held-changed-none = Nothing was changed. The answer this was made against is no longer held on { $request }.
 
 core-validation-failed-kind-goal-proposal = Use goal approve or goal decline with the proposal version to decide a goal proposal.

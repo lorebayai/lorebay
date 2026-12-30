@@ -1016,6 +1016,12 @@ pub async fn not_me_request(
         .map(parse_decision_id)
         .transpose()?;
     let observed = not_me_parent(write, caller, target).await?;
+    if !caller.is_agent() && step != NotMeStep::Undo && decision.is_none() {
+        return Err(super::request_ask::invalid(
+            "decision",
+            message!(messages, "core-validation-failed-decision-id"),
+        ));
+    }
     let relay = match decision {
         Some(decision) => relay_for_void(write, caller, &observed, decision).await?,
         None if step == NotMeStep::Undo => latest_hold_relay(write, caller, &observed).await?,
@@ -1186,6 +1192,12 @@ async fn settle_for_not_me(
     (decision, step, held): (Uuid, NotMeStep, Option<&str>),
 ) -> Result<Option<space_request_hold::Model>, PersonRequestError> {
     let sent = held.and_then(stored_id);
+    if !caller.is_agent() && step == NotMeStep::Undo && sent.is_none() {
+        return Err(super::request_ask::invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
     let person = stored_id(caller.person_id());
     let repo = RequestHoldRepository::builder()
         .connection(write.transaction())
@@ -1240,13 +1252,17 @@ async fn check_settled_not_me_hold(
         return Ok(());
     }
     match step {
-        NotMeStep::Hold if own && settled.state == "held" => Err(held_changed_none(row)),
-        NotMeStep::Void if own && settled.state == "held" => Err(held_changed_none(row)),
+        NotMeStep::Hold if own && settled.state == "held" => Err(held_changed_not_me(row)),
+        NotMeStep::Void if own && settled.state == "held" => Err(held_changed_not_me(row)),
         NotMeStep::Void
             if sent
                 .is_some_and(|id| !(own && settled.id == id && settled.state == "taken_back")) =>
         {
-            Err(held_changed_none(row))
+            Err(if own && settled.state == "held" {
+                held_changed_not_me(row)
+            } else {
+                held_changed_none(row)
+            })
         }
         NotMeStep::Undo
             if sent
@@ -1258,7 +1274,11 @@ async fn check_settled_not_me_hold(
             {
                 return Ok(());
             }
-            Err(held_changed_none(row))
+            Err(if own && settled.state == "held" {
+                held_changed_not_me(row)
+            } else {
+                held_changed_none(row)
+            })
         }
         _ => Ok(()),
     }
@@ -1282,6 +1302,14 @@ async fn has_settled_not_me_hold(
                 && hold.state == "settled"
                 && Some(hold.holder_person_id) == person
         }))
+}
+
+fn held_changed_not_me(row: &request::Model) -> PersonRequestError {
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-not-me",
+        request = named_request(row, "the")
+    ))
 }
 
 fn held_changed_none(row: &request::Model) -> PersonRequestError {
@@ -1913,7 +1941,7 @@ pub(super) async fn locked_relay(
     request: Uuid,
     observed: &relay::Model,
 ) -> Result<relay::Model, PersonRequestError> {
-    RequestRelayRepository::builder()
+    let relay = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
         .locked(request, observed.id)
@@ -1921,9 +1949,15 @@ pub(super) async fn locked_relay(
         .filter(|row| {
             row.person_id == observed.person_id
                 && Some(row.person_id) == stored_id(caller.person_id())
-                && row.voided_at.is_none()
         })
-        .ok_or(PersonRequestError::NotFound)
+        .ok_or(PersonRequestError::NotFound)?;
+    if relay.voided_at.is_some() {
+        return Err(PersonRequestError::AlreadyDecided(message!(
+            messages,
+            "request-already-decided"
+        )));
+    }
+    Ok(relay)
 }
 
 /// What a decision is called where Not me names it.

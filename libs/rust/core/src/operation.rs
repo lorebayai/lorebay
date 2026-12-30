@@ -2812,6 +2812,14 @@ impl<'a> Write<'a> {
         self.begin(None)
     }
 
+    pub(crate) fn is_clean_refusal(&self) -> bool {
+        self.operations == 1
+            && self.records.is_empty()
+            && self.erasure_records.is_empty()
+            && self.created_spaces.is_empty()
+            && self.created_tenants.is_empty()
+    }
+
     pub(crate) fn begin_server_operation_as(
         &mut self,
         operation: WriteOperation,

@@ -226,6 +226,25 @@ impl FreshRun {
         Ok(())
     }
 
+    /// Converts a claimed run to a terminal refusal in the write's transaction, keeping the claim.
+    pub async fn record_refusal_status(
+        self,
+        transaction: &DatabaseTransaction,
+        status: u16,
+    ) -> Result<(), IdempotencyError> {
+        let status = i16::try_from(status).map_err(|error| DbErr::Type(error.to_string()))?;
+        ActiveModel {
+            id: Set(self.run_id),
+            mode: Set(Mode::Refused.to_value()),
+            status: Set(Some(status)),
+            result_ids: Set(Some(ids_json(&[])?)),
+            ..Default::default()
+        }
+        .update(transaction)
+        .await?;
+        Ok(())
+    }
+
     /// Deletes an unfinished claim so a waiting link does not pin the key.
     pub async fn release(self, transaction: &DatabaseTransaction) -> Result<(), IdempotencyError> {
         Entity::delete_by_id(self.run_id).exec(transaction).await?;
@@ -327,7 +346,6 @@ pub async fn close_key(
     }
     match first.status {
         None => Err(IdempotencyError::InProgress),
-        Some(status) if status == WAITING_STATUS => Ok(KeyFate::NotReceived),
         Some(status) if status >= CLIENT_ERROR_STATUS => Ok(KeyFate::Refused),
         Some(_) => Ok(KeyFate::Accepted(first.erasure_entry_id)),
     }
@@ -431,7 +449,6 @@ const BULK_MODE: &str = "bulk";
 const CLOSED_METHOD: &str = "CLOSE";
 const CLOSED_ROUTE: &str = "/write-keys/outcome";
 const CLOSED_STATUS: i16 = 409;
-const WAITING_STATUS: i16 = 202;
 const CLIENT_ERROR_STATUS: i16 = 400;
 const LOCK_TIMEOUT: &str = "lock_timeout";
 const LOCK_NOT_AVAILABLE: &str = "55P03";

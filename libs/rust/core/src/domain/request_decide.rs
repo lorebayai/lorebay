@@ -2143,6 +2143,7 @@ async fn decide(
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
+    check_active_pick_before_settle(write, caller, &row, &input).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {
         HoldAction::TakeBack
@@ -2544,6 +2545,46 @@ fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
     })
 }
 
+async fn check_active_pick_before_settle(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    input: &RequestAnswer,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() || row.status != "pending" {
+        return Ok(());
+    }
+    let repo = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let Some(active) = repo.active(row.id).await? else {
+        return Ok(());
+    };
+    if active.kind != "pick" || Some(active.holder_person_id) != stored_id(caller.person_id()) {
+        return Ok(());
+    }
+    let db_now = write.pick_now().await?;
+    let Some(pick) = repo.resolve(vec![active.clone()], db_now).await?.pop() else {
+        return Ok(());
+    };
+    if pick.effective.expired_at().is_some()
+        || can_settle_hold_now(write, row, &pick).await?.is_some()
+    {
+        return Ok(());
+    }
+    let sent = input.held.as_deref().and_then(stored_id);
+    if input.undo == Some(true) && sent.is_none() {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    if sent != Some(active.id) {
+        return Err(held_changed_pick(row, &active));
+    }
+    Ok(())
+}
+
 fn check_held(
     caller: &Caller,
     row: &space_person_request::Model,
@@ -2559,7 +2600,10 @@ fn check_held(
     });
     if input.undo == Some(true) {
         let Some(id) = sent else {
-            return Ok(());
+            return Err(invalid(
+                "held",
+                message!(messages, "core-validation-failed-held-id"),
+            ));
         };
         return match own {
             Some(hold) if hold.id == id && hold.state == "taken_back" => Ok(()),
