@@ -15,6 +15,7 @@ import { AddressStateView } from "../../../../shell/not-found/address-state-view
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { isTextRead, ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { TaskFold } from "../tasks-list/task-fold";
 import { FactList } from "@lorebay/ui/fact-list";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
@@ -43,33 +44,46 @@ import { CompactVerdictEffect, Foot, ReviewEvidence } from "./decision";
 import { CancelTaskDialog } from "./decision-dialogs";
 import { MissingTask, useServerMarkup } from "./edges";
 import { LoadingTask } from "./task-loading";
-import { TaskActors, TaskNavigation } from "./frame";
+import { TaskActors, TaskNavigation, Mark } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
 import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
-import { Header, PhoneHeaderRow } from "./task-header";
+import { Header, PhoneHeaderRow, PhoneTaskNotices } from "./task-header";
 import {
+  approvalReadKey,
+  ApprovalReceipt,
+  QuestionFallback,
   ReadOnlyRequestDrafts,
+  ReadOnlyTaskRequestDetail,
+  TaskApprovalEvidence,
+  TaskQuestionAnswerStatus,
   TaskRequestPager,
 } from "./task-request-controls";
+import { PhoneAskHeader, PhoneTaskScreen } from "./phone-task-screen";
 import {
   AcceptanceAuthorityNotice,
   AskSponsor,
   currentAction,
   decisionReceipt,
   DeliveredActs,
+  DesktopQuestionCard,
   NoReviewerNotice,
+  PhoneDecisionSheet,
   readOnlyRequest,
   WaitingDock,
   ReviewDock,
   ReviewStrip,
   Side,
 } from "./task-waiting";
+import { usePressHold } from "../../requests/use-press-hold";
+import { isAskForReader } from "./model";
 import { ReviewSheet } from "./review-sheet";
 import { ReadOnlyCheckDrafts } from "./tested-popover";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
+import { isWaitingResultReview } from "./result-page";
+import { SeeDetailsLine } from "./task-sheet";
 import { isResultPage, showsReviewDock } from "./review-bar";
 import {
   useTask,
@@ -240,7 +254,9 @@ function TaskPage({
     const target =
       root?.querySelector<HTMLElement>(
         "[data-result-version]:not([disabled])",
-      ) ?? root?.querySelector<HTMLElement>("[data-task-status]");
+      ) ??
+      root?.querySelector<HTMLElement>("[data-task-status]") ??
+      root?.querySelector<HTMLElement>("[data-task-heading]");
     target?.focus({ preventScroll: true });
   }, [versionPage?.loading, versionPage?.unavailable, versionPage?.error]);
   const foot = useRef<HTMLDivElement>(null);
@@ -249,6 +265,34 @@ function TaskPage({
   });
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
+  const phoneFull = phone && !phoneSheet && !view.onCloseFocus;
+  const [declineSheet, setDeclineSheet] = useState(false);
+  const approvalTooSoon = usePressHold(view.decisionAsk?.id ?? "");
+  const phoneQuestionUndoRef = useRef<HTMLButtonElement>(null);
+  const phoneQuestionReceiptRef = useRef<HTMLSpanElement>(null);
+  const phoneQuestionOptionsRef = useRef<HTMLDivElement>(null);
+  const phoneQuestionShouldFocus = useRef(false);
+  useEffect(() => {
+    if (!phoneQuestionShouldFocus.current || view.requestPending) return;
+    phoneQuestionShouldFocus.current = false;
+    if (view.requestError && !view.answerRecord) return;
+    if (view.answerRecord) {
+      if (view.undoable && phoneQuestionUndoRef.current) {
+        phoneQuestionUndoRef.current.focus({ preventScroll: true });
+      } else {
+        phoneQuestionReceiptRef.current?.focus({ preventScroll: true });
+      }
+    } else {
+      phoneQuestionOptionsRef.current
+        ?.querySelector("button")
+        ?.focus({ preventScroll: true });
+    }
+  }, [
+    view.answerRecord,
+    view.undoable,
+    view.requestError,
+    view.requestPending,
+  ]);
   const [manualReturn, setManualReturn] = useState<string>();
   const [manualReturnAttempt, setManualReturnAttempt] = useState(0);
   const [wide, setWide] = useState(false);
@@ -256,12 +300,17 @@ function TaskPage({
 
   useLayoutEffect(() => {
     if (wasFocused.current && !view.stepUp) {
-      const selector = phone
-        ? "[data-decision-dock-button]"
-        : "[data-approval-approve]:not([disabled])";
       const target =
-        page.current?.querySelector<HTMLElement>(selector) ??
-        page.current?.querySelector<HTMLElement>("[data-task-status]");
+        page.current?.querySelector<HTMLElement>(
+          "[data-approval-approve]:not([disabled])",
+        ) ??
+        (phone
+          ? page.current?.querySelector<HTMLElement>(
+              "[data-decision-dock-button]",
+            )
+          : null) ??
+        page.current?.querySelector<HTMLElement>("[data-task-status]") ??
+        page.current?.querySelector<HTMLElement>("[data-task-heading]");
       target?.focus({ preventScroll: true });
     }
     wasFocused.current = view.stepUp;
@@ -355,16 +404,18 @@ function TaskPage({
     if (!view.decidedNow) return;
     const target =
       page.current?.querySelector<HTMLElement>("[data-decision-receipt]") ??
-      page.current?.querySelector<HTMLElement>("[data-task-status]");
+      page.current?.querySelector<HTMLElement>("[data-task-status]") ??
+      page.current?.querySelector<HTMLElement>("[data-task-heading]");
     target?.focus({ preventScroll: true });
   }, [view.decidedNow, view.verdict]);
 
   useEffect(() => {
     if (!view.reviewer && !view.cancelReason) return;
     const frame = requestAnimationFrame(() =>
-      page.current
-        ?.querySelector<HTMLElement>("[data-task-status]")
-        ?.focus({ preventScroll: true }),
+      (
+        page.current?.querySelector<HTMLElement>("[data-task-status]") ??
+        page.current?.querySelector<HTMLElement>("[data-task-heading]")
+      )?.focus({ preventScroll: true }),
     );
     return () => {
       cancelAnimationFrame(frame);
@@ -394,14 +445,18 @@ function TaskPage({
         className={panel ? css.panelBody : css.page}
         data-single=""
         data-phone={phone || undefined}
-        data-page-column={view.layout === "page" ? "wide" : undefined}
+        data-page-column={view.layout === "page" ? "task-result" : undefined}
       >
         <PhoneHeaderRow view={view} />
-        <Header
-          view={view}
-          level={view.layout === "page" ? 1 : 2}
-          onRetryVersion={retryVersion}
-        />
+        {phoneFull ? (
+          <PhoneTaskNotices view={view} onRetryVersion={retryVersion} />
+        ) : (
+          <Header
+            view={view}
+            level={view.layout === "page" ? 1 : 2}
+            onRetryVersion={retryVersion}
+          />
+        )}
         {phone && (
           <Button
             className={css.versionRetry}
@@ -432,7 +487,16 @@ function TaskPage({
       {view.notMeError}
     </Notice>
   );
-  const action = currentAction(view, t);
+  const handleDecisionOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setDeclineSheet(false);
+    view.openDecision(nextOpen);
+  };
+  const action = currentAction(view, t, {
+    initialDeclining: declineSheet,
+    onLeave: () => {
+      handleDecisionOpenChange(false);
+    },
+  });
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const readOnlyWaiting = !receipt ? readOnlyRequest(view, t) : undefined;
   const readOnlyPanelWaiting =
@@ -442,9 +506,22 @@ function TaskPage({
       ? readOnlyWaiting
       : undefined;
   const waiting = action ?? readOnlyWaiting;
+  const safeRequestPager = view.requestPager
+    ? {
+        ...view.requestPager,
+        onPrevious: () => {
+          setDeclineSheet(false);
+          view.requestPager?.onPrevious();
+        },
+        onNext: () => {
+          setDeclineSheet(false);
+          view.requestPager?.onNext();
+        },
+      }
+    : undefined;
   const pager =
-    waiting && view.requestPager ? (
-      <TaskRequestPager {...view.requestPager} phone={phone} />
+    waiting && safeRequestPager ? (
+      <TaskRequestPager {...safeRequestPager} phone={phone} />
     ) : undefined;
   const retry = scene.kind === "failed" &&
     view.content.failed &&
@@ -819,15 +896,24 @@ function TaskPage({
       view.canDecideResult &&
       view.decisionAsk?.kind === "verdict" &&
       !view.compareOpen;
-    const pinnedActions = panelReview ? undefined : !view.historyRequest &&
-      (view.decisionAsk ||
-        receipt ||
-        view.taskConflictNotice ||
-        Boolean(readOnlyPanelWaiting)) ? (
-      <Foot view={view} />
-    ) : (
-      retry
-    );
+    const panelFailedCard =
+      scene.kind === "failed" &&
+      Boolean(view.content.failed?.failure) &&
+      view.decisionAsk?.kind === "prompt" &&
+      Boolean(view.decisionAsk.prompt);
+    const pinnedActions =
+      panelReview ||
+      (panelFailedCard &&
+        !receipt &&
+        !view.taskConflictNotice) ? undefined : !view.historyRequest &&
+        (view.decisionAsk ||
+          receipt ||
+          view.taskConflictNotice ||
+          Boolean(readOnlyPanelWaiting)) ? (
+        <Foot view={view} />
+      ) : (
+        retry
+      );
     return (
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />
@@ -887,6 +973,12 @@ function TaskPage({
   const hasOfferFollowup =
     !view.historyRequest &&
     Boolean(props.offerConnect || (props.claimOffer && !claimDock));
+  const desktopQuestionWaiting =
+    !phone &&
+    !view.historyRequest &&
+    scene.kind === "now" &&
+    view.decisionAsk?.kind === "answer" &&
+    !hasOfferFollowup;
   const desktopFailedCard =
     !phone &&
     scene.kind === "failed" &&
@@ -894,10 +986,332 @@ function TaskPage({
     view.decisionAsk?.kind === "prompt" &&
     Boolean(view.decisionAsk.prompt) &&
     !hasOfferFollowup;
+  const phoneQuestion =
+    phoneFull && !view.historyRequest && view.decisionAsk?.kind === "answer";
+  const phoneApproval =
+    phoneFull && !view.historyRequest && view.decisionAsk?.kind === "approval";
+  const phoneReadOnlyAsk =
+    phoneFull &&
+    !view.historyRequest &&
+    !view.decisionAsk &&
+    !receipt &&
+    (scene.ask?.kind === "answer" || scene.ask?.kind === "approval");
+  const phoneReviewWaiting =
+    phoneFull &&
+    !view.historyRequest &&
+    isWaitingResultReview(view) &&
+    (result || delivered);
+  const phoneNoDock = phoneQuestion || phoneApproval || phoneReviewWaiting;
+  const phoneDecisionBody = (() => {
+    if (phoneQuestion && view.decisionAsk) {
+      const ask = view.decisionAsk;
+      const options = ask.options ?? [];
+      const recommended = options.find((opt) => opt.recommended);
+      const firstOption = recommended ?? options[0];
+      const secondOption =
+        ask.optionOnly && options.length === 2
+          ? options.find((opt) => opt.id !== firstOption?.id)
+          : undefined;
+      const busy = view.requestPending || view.answerNote?.kind === "unknown";
+      return (
+        <PhoneTaskScreen
+          align="start"
+          center={
+            <div className={css.phoneAsk}>
+              {safeRequestPager && (
+                <TaskRequestPager {...safeRequestPager} phone />
+              )}
+              <PhoneAskHeader
+                name={ask.who}
+                bareName={ask.bareName}
+                harness={ask.harness}
+                title={t("web.tasks.taskPage.phoneAsks", {
+                  who: ask.name ?? ask.who,
+                })}
+                subtitle={
+                  ask.blocking !== false
+                    ? t("web.tasks.taskPage.phoneSpaceHoldsUp", {
+                        space: scene.spaceName ?? scene.space,
+                      })
+                    : (scene.spaceName ?? scene.space)
+                }
+              />
+              <h2 className={css.phoneQuestion}>{ask.title}</h2>
+              {ask.note && (
+                <p className={css.phoneNote} dir="auto">
+                  {ask.note}
+                </p>
+              )}
+              <QuestionFallback ask={ask} />
+              <OutcomeLine
+                outcome={
+                  view.requestError
+                    ? {
+                        kind: view.requestOutcomeKind ?? "refused",
+                        message: view.requestError,
+                      }
+                    : undefined
+                }
+              />
+              <OutcomeLine outcome={view.answerNote} />
+            </div>
+          }
+          foot={
+            <>
+              <div
+                ref={phoneQuestionOptionsRef}
+                className={css.phoneFootActions}
+              >
+                {view.answerRecord ? (
+                  <TaskQuestionAnswerStatus
+                    view={view}
+                    ask={ask}
+                    undoRef={phoneQuestionUndoRef}
+                    receiptRef={phoneQuestionReceiptRef}
+                    onUndoStart={() => {
+                      phoneQuestionShouldFocus.current = true;
+                    }}
+                  />
+                ) : options.length > 0 && firstOption ? (
+                  <>
+                    {recommended && (
+                      <span className={css.phoneRecommends}>
+                        <Mark
+                          name={ask.who}
+                          bareName={ask.bareName}
+                          harness={ask.harness}
+                          size="sm"
+                        />
+                        <span>
+                          {t("web.tasks.taskPage.phoneRecommends", {
+                            who: ask.name ?? ask.who,
+                          })}
+                        </span>
+                      </span>
+                    )}
+                    <Button
+                      variant="primary"
+                      size="touch"
+                      disabled={busy}
+                      onClick={() => {
+                        if (busy) return;
+                        phoneQuestionShouldFocus.current = true;
+                        view.answer(ask, {
+                          optionId: firstOption.id,
+                          hold: true,
+                        });
+                      }}
+                    >
+                      {firstOption.label}
+                    </Button>
+                    {secondOption ? (
+                      <Button
+                        variant="secondary"
+                        size="touch"
+                        disabled={busy}
+                        onClick={() => {
+                          if (busy) return;
+                          phoneQuestionShouldFocus.current = true;
+                          view.answer(ask, {
+                            optionId: secondOption.id,
+                            hold: true,
+                          });
+                        }}
+                      >
+                        {secondOption.label}
+                      </Button>
+                    ) : options.length > 1 || !ask.optionOnly ? (
+                      <Button
+                        variant="secondary"
+                        size="touch"
+                        onClick={() => {
+                          handleDecisionOpenChange(true);
+                        }}
+                      >
+                        {t("web.tasks.taskPage.moreAnswers")}
+                      </Button>
+                    ) : null}
+                  </>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="touch"
+                    disabled={busy}
+                    onClick={() => {
+                      handleDecisionOpenChange(true);
+                    }}
+                  >
+                    {ask.act}
+                  </Button>
+                )}
+              </div>
+              <SeeDetailsLine view={view} />
+            </>
+          }
+        />
+      );
+    }
+    if (phoneApproval && view.decisionAsk?.approval) {
+      const ask = view.decisionAsk;
+      const approval = view.decisionAsk.approval;
+      const readKey = approvalReadKey(view, ask);
+      const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
+      const busy = view.requestPending;
+      const subline = [approval.payee, approval.period]
+        .filter(Boolean)
+        .join(" · ");
+      const hasFigure = Boolean(approval.amount && !approval.values?.length);
+      return (
+        <PhoneTaskScreen
+          align="start"
+          center={
+            <div className={css.phoneAsk}>
+              {safeRequestPager && (
+                <TaskRequestPager {...safeRequestPager} phone />
+              )}
+              <PhoneAskHeader
+                name={ask.who}
+                bareName={ask.bareName}
+                harness={ask.harness}
+                title={t("web.tasks.taskPage.phoneAsksForApproval", {
+                  who: ask.name ?? ask.who,
+                })}
+                subtitle={scene.spaceName ?? scene.space}
+              />
+              <h2 className={css.phoneQuestion}>{ask.title}</h2>
+              {hasFigure ? (
+                <div className={css.phoneFigure}>
+                  <span className={css.phoneAmount}>{approval.amount}</span>
+                  {subline && (
+                    <span className={css.phoneFigureSub}>{subline}</span>
+                  )}
+                </div>
+              ) : (
+                <TaskApprovalEvidence
+                  approval={approval}
+                  meanwhile={ask.meanwhile}
+                />
+              )}
+              {hasFigure &&
+                (approval.effect || approval.gate || ask.meanwhile) && (
+                  <p className={css.phoneEffect}>
+                    {approval.effect}
+                    {approval.gate && <span>{approval.gate}</span>}
+                    {ask.meanwhile && <span>{ask.meanwhile}</span>}
+                  </p>
+                )}
+              <TextEnd textKey={readKey} />
+              <OutcomeLine
+                outcome={
+                  view.requestError
+                    ? {
+                        kind: view.requestOutcomeKind ?? "refused",
+                        message: view.requestError,
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          }
+          foot={
+            <>
+              {view.answerRecord ? (
+                <ApprovalReceipt view={view} ask={ask} />
+              ) : (
+                <>
+                  {eligible && (
+                    <ReadFirstButton
+                      textKey={readKey}
+                      variant="primary"
+                      size="touch"
+                      data-approval-approve=""
+                      data-main-action=""
+                      disabled={busy}
+                      onClick={(event) => {
+                        if (
+                          busy ||
+                          !isTextRead(readKey) ||
+                          approvalTooSoon(event.detail > 0)
+                        )
+                          return;
+                        if (view.canApprovePayment)
+                          view.decidePayment("approve_request");
+                        else view.setStepUp(true);
+                      }}
+                    >
+                      {t("web.tasks.taskPage.approveAct")}
+                    </ReadFirstButton>
+                  )}
+                  {view.canDeclinePayment && (
+                    <Button
+                      variant="secondary"
+                      size="touch"
+                      disabled={busy}
+                      onClick={() => {
+                        setDeclineSheet(true);
+                        view.openDecision(true);
+                      }}
+                    >
+                      {t("web.tasks.taskReview.declineAction")}
+                    </Button>
+                  )}
+                </>
+              )}
+              <SeeDetailsLine view={view} />
+            </>
+          }
+        />
+      );
+    }
+    if (phoneReadOnlyAsk && scene.ask) {
+      const ask = scene.ask;
+      const forReader = isAskForReader(ask, scene.viewer);
+      const first = ask.answerer?.split(" ")[0];
+      const whoLine = forReader
+        ? view.availability === "read-only"
+          ? t("web.tasks.taskPage.readOnly")
+          : t("web.tasks.taskPage.viewOnly")
+        : first
+          ? t("web.tasks.taskReview.waitingOnPerson", { name: first })
+          : t("web.tasks.taskPage.waitingForDecision");
+      return (
+        <PhoneTaskScreen
+          align="start"
+          center={
+            <div className={css.phoneAsk}>
+              {safeRequestPager && (
+                <TaskRequestPager {...safeRequestPager} phone />
+              )}
+              <PhoneAskHeader
+                name={ask.who}
+                bareName={ask.bareName}
+                harness={ask.harness}
+                title={ask.name ?? ask.who}
+                subtitle={whoLine}
+              />
+              <h2 className={css.phoneQuestion}>{ask.title}</h2>
+              <ReadOnlyTaskRequestDetail
+                ask={ask}
+                unavailableReason={view.unavailableReason}
+                availability={view.availability}
+                age={ask.age}
+              />
+            </div>
+          }
+          foot={<SeeDetailsLine view={view} />}
+        />
+      );
+    }
+    return null;
+  })();
   const content = (
     <>
       <PhoneHeaderRow view={view} />
-      <Header view={view} />
+      {phoneFull ? (
+        <PhoneTaskNotices view={view} onRetryVersion={retryVersion} />
+      ) : (
+        <Header view={view} />
+      )}
       {props.spaceBanner}
       {notMeNotice}
       <ReadOnlyRequestDrafts view={view} />
@@ -924,60 +1338,76 @@ function TaskPage({
                 })}
           </Button>
         )}
-      {phoneFactsFirst && !view.historyRequest && phoneFacts}
-      <div className={css.bodyGrid}>
-        {!phone &&
-          resultPage &&
-          !(wide && !view.historyRequest && !view.compareOpen) && (
-            <ReviewStrip
+      {!phoneFull && phoneFactsFirst && !view.historyRequest && phoneFacts}
+      {phoneDecisionBody ?? (
+        <div className={css.bodyGrid}>
+          {!phone &&
+            resultPage &&
+            !(wide && !view.historyRequest && !view.compareOpen) && (
+              <ReviewStrip
+                view={view}
+                action={waiting}
+                receipt={receipt}
+                pager={pager}
+                retry={retry}
+              />
+            )}
+          {!phone &&
+            !resultPage &&
+            !desktopFailedCard &&
+            !desktopQuestionWaiting &&
+            !view.historyRequest && (
+              <Side
+                view={view}
+                action={waiting}
+                receipt={receipt}
+                pager={pager}
+                retry={
+                  <>
+                    {retry}
+                    {offerFollowup}
+                  </>
+                }
+              />
+            )}
+          <div className={css.main}>
+            {desktopQuestionWaiting && (
+              <DesktopQuestionCard view={view} pager={pager} />
+            )}
+            <TaskBody
               view={view}
-              action={waiting}
-              receipt={receipt}
-              pager={pager}
+              compact={view.layout === "panel"}
+              wide={wide}
+              phoneFull={phoneFull}
+              questionWaiting={desktopQuestionWaiting}
+              claimOffer={props.claimOffer}
+              offerConnect={props.offerConnect}
               retry={retry}
-            />
-          )}
-        {!phone &&
-          !resultPage &&
-          !desktopFailedCard &&
-          !view.historyRequest && (
-            <Side
-              view={view}
-              action={waiting}
-              receipt={receipt}
-              pager={pager}
-              retry={
-                <>
-                  {retry}
-                  {offerFollowup}
-                </>
+              strip={
+                !phone && resultPage ? (
+                  <ReviewStrip
+                    view={view}
+                    action={waiting}
+                    receipt={receipt}
+                    pager={pager}
+                    retry={retry}
+                  />
+                ) : undefined
               }
             />
-          )}
-        <div className={css.main}>
-          <TaskBody
-            view={view}
-            compact={view.layout === "panel"}
-            wide={wide}
-            strip={
-              !phone && resultPage ? (
-                <ReviewStrip
-                  view={view}
-                  action={waiting}
-                  receipt={receipt}
-                  pager={pager}
-                  retry={retry}
-                />
-              ) : undefined
-            }
-          />
+          </div>
         </div>
-      </div>
-      {phone && !phoneFactsFirst && !view.historyRequest && phoneFacts}
+      )}
+      {!phoneFull &&
+        phone &&
+        !phoneFactsFirst &&
+        !view.historyRequest &&
+        phoneFacts}
     </>
   );
-  const reviewDock = reviewDockActive ? <ReviewDock view={view} /> : null;
-  const dock = phone && !view.historyRequest && !reviewDock && (
+  const reviewDock =
+    reviewDockActive && phoneSheet ? <ReviewDock view={view} /> : null;
+  const dock = phoneSheet && !view.historyRequest && !reviewDock && (
     <WaitingDock
       view={view}
       action={waiting ?? claimDock}
@@ -986,9 +1416,19 @@ function TaskPage({
       receipt={receipt}
     />
   );
+  const phoneSheetNode =
+    phoneFull && !view.historyRequest && (waiting || receipt) ? (
+      <PhoneDecisionSheet
+        view={view}
+        action={waiting}
+        receipt={receipt}
+        pager={pager}
+        onOpenChange={handleDecisionOpenChange}
+      />
+    ) : null;
   const additionalActions = (
     <>
-      {phone && retry}
+      {phone && !phoneFull && retry}
       {phone && view.taskConflictNotice && (
         <OutcomeLine
           outcome={{
@@ -1003,6 +1443,7 @@ function TaskPage({
         </div>
       )}
       {phone &&
+        !phoneFull &&
         view.tight &&
         !resultPage &&
         (action ||
@@ -1020,6 +1461,7 @@ function TaskPage({
       ref={page}
       className={css.page}
       data-task-view=""
+      data-phone-no-dock={phoneNoDock || undefined}
       data-review-dock={reviewDockActive || undefined}
       data-server-markup={serverMarkup || undefined}
       data-phone-header-pending={serverMarkup || undefined}
@@ -1033,8 +1475,8 @@ function TaskPage({
       data-page-column={
         view.layout === "page"
           ? result || (resultPage && !phone)
-            ? "wide"
-            : "record"
+            ? "task-result"
+            : "task"
           : undefined
       }
       data-verdict-focus={Boolean(view.onCloseFocus) || undefined}
@@ -1056,9 +1498,32 @@ function TaskPage({
           {additionalActions}
         </>
       )}
+      {phoneSheetNode}
       {cancel}
       <ReviewSheet view={view} />
-      {phone && <DetailsDrawer view={view} />}
+      {phone && (
+        <DetailsDrawer
+          view={view}
+          extra={
+            !view.historyRequest && (
+              <>
+                {urgentFacts.length > 0 && (
+                  <Facts
+                    view={{
+                      ...view,
+                      scene: {
+                        ...view.scene,
+                        facts: urgentFacts,
+                      },
+                    }}
+                  />
+                )}
+                {offerFollowup}
+              </>
+            )
+          }
+        />
+      )}
     </article>
   );
 }

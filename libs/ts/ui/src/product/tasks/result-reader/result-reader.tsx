@@ -46,7 +46,7 @@ export interface ReadingPlace {
 export interface ReviewReading {
   /** The file the review opens in. */
   fileId: string;
-  /** Every asked passage in document order; the first in `fileId` opens the review. */
+  /** Every asked passage in document order. */
   places: readonly ReadingPlace[];
 }
 
@@ -64,6 +64,8 @@ export interface ResultReaderProps {
   reading?: ReviewReading;
   /** Draws the Changes and Whole file switch above the text. */
   modeControl?: boolean;
+  /** Hides the "Read from the start" action inside a clipped phone preview. */
+  hideStartButton?: boolean;
   mode?: ReadingMode;
   onModeChange?: (mode: ReadingMode) => void;
   onWhenAppeared?: (blockId: string) => void;
@@ -270,6 +272,7 @@ export function ResultReader({
   documents,
   reading,
   modeControl = true,
+  hideStartButton = false,
   mode: controlledMode,
   onModeChange,
   onWhenAppeared,
@@ -308,16 +311,12 @@ export function ResultReader({
     reading?.places.filter((place) => place.fileId === doc?.id) ?? [];
   const asked = (blockId: string) =>
     places.findIndex((place) => place.blockId === blockId);
-  const openingPlace =
-    doc?.id === request?.id && request?.place
-      ? request.place
-      : places[0]?.blockId;
   const requestedPlace = doc?.id === request?.id ? request?.place : undefined;
   const fromStart =
     beginning?.token === request?.token &&
     beginning?.fileId === doc?.id &&
     beginning?.mode === mode;
-  const start = !changes && !fromStart ? openingPlace : undefined;
+  const start = !changes && !fromStart ? requestedPlace : undefined;
 
   function numberOf(blockId: string) {
     const index = reading?.places.findIndex(
@@ -414,7 +413,7 @@ export function ResultReader({
           {t("ui.tasks.resultReader.unchanged", { version: version - 1 })}
         </p>
       )}
-      {start && (
+      {start && !hideStartButton && (
         <div className={css.documentActions}>
           <Button
             size={phone ? "touch" : "lg"}

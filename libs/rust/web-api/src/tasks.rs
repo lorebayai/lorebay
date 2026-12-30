@@ -41,6 +41,9 @@ use lorebay_core::{
     return_task as core_return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
+    ActorChannel, WebTaskGroup, WebTaskGroupQuery, WebTaskGroups, list_web_task_groups,
+};
+use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
 };
 use lorebay_http::WriteOutcome;
@@ -1189,6 +1192,11 @@ pub(crate) struct TaskGroupResponse {
     /// The next page of this group, or null at the end.
     #[schema(required = true)]
     next_cursor: Option<String>,
+    /// Whether `needs_a_look` includes at least one failed task matching the filters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    #[builder(default = None)]
+    has_failed: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1260,6 +1268,7 @@ pub(crate) struct ClaimTaskRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
+    suggestions: Vec<RequestRead<lorebay_core::Suggestion>>,
     waiting_requests: Vec<RequestRead<TaskWaitingRequestResponse>>,
     /// True for the sponsor when the task's agent signs in only for private chats.
     #[builder(default = None)]
@@ -2191,40 +2200,60 @@ impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
     }
 }
 
+fn parse_list_filters(
+    query: ListTasksQuery,
+) -> Result<(TaskFilters, Option<String>, bool), ApiProblem> {
+    let state = query
+        .state
+        .as_deref()
+        .map(TaskState::try_from)
+        .transpose()?;
+    let keyword = query
+        .keyword
+        .map(TaskKeyword::try_from)
+        .transpose()
+        .map_err(|error| text_problem("keyword", error))?;
+    let filters = TaskFilters::builder()
+        .person(query.person)
+        .agent(query.agent)
+        .goal(query.goal)
+        .state(state)
+        .own(query.own)
+        .claimable(query.claimable)
+        .keyword(keyword)
+        .build();
+    filters.validate()?;
+    Ok((filters, query.group, query.without_prompt))
+}
+
 impl TryFrom<ListTasksQuery> for TaskGroupQuery {
     type Error = ApiProblem;
 
     fn try_from(query: ListTasksQuery) -> Result<Self, Self::Error> {
-        let state = query
-            .state
+        let (filters, raw_group, without_prompt) = parse_list_filters(query)?;
+        let group = raw_group.as_deref().map(TaskGroup::try_from).transpose()?;
+        Ok(Self {
+            filters,
+            group,
+            without_prompt,
+        })
+    }
+}
+
+impl TryFrom<ListTasksQuery> for WebTaskGroupQuery {
+    type Error = ApiProblem;
+
+    fn try_from(query: ListTasksQuery) -> Result<Self, Self::Error> {
+        let (filters, raw_group, without_prompt) = parse_list_filters(query)?;
+        let group = raw_group
             .as_deref()
-            .map(TaskState::try_from)
+            .map(WebTaskGroup::try_from)
             .transpose()?;
-        let keyword = query
-            .keyword
-            .map(TaskKeyword::try_from)
-            .transpose()
-            .map_err(|error| text_problem("keyword", error))?;
-        let filters = TaskFilters::builder()
-            .person(query.person)
-            .agent(query.agent)
-            .goal(query.goal)
-            .state(state)
-            .own(query.own)
-            .claimable(query.claimable)
-            .keyword(keyword)
-            .build();
-        filters.validate()?;
-        let group = query
-            .group
-            .as_deref()
-            .map(TaskGroup::try_from)
-            .transpose()?;
-        Ok(Self::builder()
-            .filters(filters)
-            .group(group)
-            .without_prompt(query.without_prompt)
-            .build())
+        Ok(Self {
+            filters,
+            group,
+            without_prompt,
+        })
     }
 }
 
@@ -2391,23 +2420,15 @@ impl TryFrom<TaskGroups> for TaskGroupsResponse {
     type Error = ApiProblem;
 
     fn try_from(page: TaskGroups) -> Result<Self, Self::Error> {
-        Ok(Self::builder()
-            .space(page.space.map(Into::into))
-            .items(
-                page.items
-                    .into_iter()
-                    .map(SpaceTaskSummaryResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-            .next_cursor(page.next_cursor)
-            .groups(page.groups.map(|groups| {
-                groups
-                    .into_iter()
-                    .map(TaskGroupResponse::from)
-                    .collect::<Vec<_>>()
-            }))
-            .prompt(page.prompt.map(TaskListPromptResponse::from))
-            .build())
+        let groups = page
+            .groups
+            .map(|gs| gs.into_iter().map(TaskGroupResponse::from).collect());
+        let items = page
+            .items
+            .into_iter()
+            .map(SpaceTaskSummaryResponse::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        build_groups_response(page.space, items, groups, page.next_cursor, page.prompt)
     }
 }
 
@@ -2419,6 +2440,53 @@ impl From<TaskGroupPage> for TaskGroupResponse {
             .next_cursor(page.next_cursor)
             .build()
     }
+}
+
+impl TryFrom<WebTaskGroups> for TaskGroupsResponse {
+    type Error = ApiProblem;
+
+    fn try_from(page: WebTaskGroups) -> Result<Self, Self::Error> {
+        let groups = page.groups.map(|gs| {
+            gs.into_iter()
+                .map(|g| {
+                    TaskGroupResponse::builder()
+                        .group(g.group.as_str())
+                        .count(g.count)
+                        .next_cursor(g.next_cursor)
+                        .has_failed(g.has_failed)
+                        .build()
+                })
+                .collect()
+        });
+        let items = page
+            .items
+            .into_iter()
+            .map(|item| {
+                Ok::<_, ApiProblem>(SpaceTaskSummaryResponse {
+                    group: Some(item.group.as_str()),
+                    state_changed_at: api_time(item.summary.state_changed_at)?,
+                    summary: item.summary.try_into()?,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        build_groups_response(page.space, items, groups, page.next_cursor, page.prompt)
+    }
+}
+
+fn build_groups_response(
+    space: Option<SpaceIdentity>,
+    items: Vec<SpaceTaskSummaryResponse>,
+    groups: Option<Vec<TaskGroupResponse>>,
+    next_cursor: Option<String>,
+    prompt: Option<TaskListPrompt>,
+) -> Result<TaskGroupsResponse, ApiProblem> {
+    Ok(TaskGroupsResponse::builder()
+        .space(space.map(Into::into))
+        .items(items)
+        .next_cursor(next_cursor)
+        .groups(groups)
+        .prompt(prompt.map(TaskListPromptResponse::from))
+        .build())
 }
 
 impl From<SpaceIdentity> for TaskSpaceResponse {
@@ -2545,6 +2613,7 @@ impl TryFrom<TaskRead> for TaskResponse {
         let (state_changed_agent_vendor, state_changed_agent_sponsor) =
             mark_fields(task.state_changed_agent_mark.clone());
         Ok(Self::builder()
+            .suggestions(read.suggestions)
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(waiting_responses(read.waiting_requests))
             .offer(read.offer.map(|offer| offer.map(TaskOfferResponse::from)))
@@ -2835,20 +2904,36 @@ pub(crate) async fn list<S: WebApiState>(
         .page_size(u64::from(page.limit_or(tool)))
         .cursor(page.cursor().map(str::to_owned))
         .build();
-    let mut page = list_task_groups(
-        state.library(),
-        &caller,
-        &path.space,
-        options,
-        query.try_into()?,
-    )
-    .await?;
-    let space = page
-        .space
+    let (mut response, page_space, mut prompt) =
+        if !caller.is_agent() && caller.channel == Some(ActorChannel::Web) {
+            let page = list_web_task_groups(
+                state.library(),
+                &caller,
+                &path.space,
+                options,
+                query.try_into()?,
+            )
+            .await?;
+            let (s, p) = (page.space.clone(), page.prompt.clone());
+            (TaskGroupsResponse::try_from(page)?, s, p)
+        } else {
+            let page = list_task_groups(
+                state.library(),
+                &caller,
+                &path.space,
+                options,
+                query.try_into()?,
+            )
+            .await?;
+            let (s, p) = (page.space.clone(), page.prompt.clone());
+            (TaskGroupsResponse::try_from(page)?, s, p)
+        };
+    let space = page_space
         .as_ref()
         .map_or(path.space.as_str(), |space| space.id.as_str());
-    fill_connect_prompt(&state, &caller, space, &mut page.prompt).await?;
-    Ok(Json(page.try_into()?))
+    fill_connect_prompt(&state, &caller, space, &mut prompt).await?;
+    response.prompt = prompt.map(TaskListPromptResponse::from);
+    Ok(Json(response))
 }
 
 async fn fill_connect_prompt<S: WebApiState>(
@@ -3814,6 +3899,7 @@ fn read_arguments<S: WebApiState>(
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .merge(suggestion_routes::<S>())
         .route("/namespaces/{namespace}/tasks", get(list_namespace::<S>))
         .route("/namespaces/{namespace}/tasks/{task}", get(read_by_id::<S>))
         .route(
@@ -4876,4 +4962,92 @@ pub(crate) async fn resolve_task_write<S: WebApiState>(
         task_record(&task)?,
     ];
     Ok((read.space.id, task, ids))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions", operation_id = "suggest_task",
+    params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path)),
+    request_body = lorebay_core::SuggestTaskInput,
+    responses((status = 201, body = WriteResult<lorebay_core::Suggestion>), (status = 403, description = "access.role_not_allowed; request.relay_not_allowed"), (status = 409, description = "task.state_invalid"), (status = 422, description = "validation.failed"), (status = 429, description = "suggestion.too_many"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn suggest<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::SuggestTaskInput>,
+) -> Result<(StatusCode, Json<WriteResult<lorebay_core::Suggestion>>), ApiProblem> {
+    if !state
+        .library()
+        .settings()
+        .released
+        .contains(lorebay_core::SUGGESTIONS_SURFACE)
+    {
+        return Err(lorebay_core::SuggestionError::Unsupported.into());
+    }
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let keyed = keyed_write(
+        &caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
+            ids,
+        ),
+        Some(&input),
+    )?;
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::SuggestTask,
+        target: target.into(),
+    };
+    let suggestion = match write_once(state.library(), call, async |write| {
+        let sent = lorebay_core::suggest_task(write, &caller, target, input).await?;
+        let outcome = RecordedOutcome {
+            status: 201,
+            result_ids: vec![Uuid::parse_str(&sent.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((sent, outcome))
+    })
+    .await?
+    {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => {
+            repeated_suggestion(state.library(), &caller, &path, &outcome).await?
+        }
+    };
+    Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
+}
+
+fn suggestion_routes<S: WebApiState>() -> Router<S> {
+    Router::new().route(
+        "/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
+        post(suggest::<S>),
+    )
+}
+
+async fn repeated_suggestion(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    path: &TaskPath,
+    outcome: &RecordedOutcome,
+) -> Result<lorebay_core::Suggestion, ApiProblem> {
+    let read = read_task(state, caller, &path.space, path.task.expose(), None).await?;
+    read.suggestions
+        .into_iter()
+        .filter_map(|item| match item {
+            RequestRead::Full(sent) => Some(sent),
+            RequestRead::Waiting { .. } => None,
+        })
+        .find(|sent| {
+            outcome
+                .result_ids
+                .first()
+                .is_some_and(|id| id.to_string() == sent.id)
+        })
+        .ok_or_else(ApiProblem::not_found)
 }

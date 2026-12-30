@@ -88,6 +88,24 @@ export type DeletionRequestGroup = {
   recipient?: { id: string; username: string; name: string } | null;
 };
 
+export type DeletionPassingGoal = {
+  spaceId: string;
+  spaceName: string;
+  goalId: string;
+  key: string;
+  title: string;
+  recipient: { id: string; username: string; name: string };
+};
+
+export type DeletionSpaceOwner = {
+  spaceId: string;
+  spaceName: string;
+  private: boolean;
+  gainsAccess: boolean;
+  gainingOwnerIds: readonly string[];
+  owners: readonly { id: string; username: string; name: string }[];
+};
+
 export type DeleteAccount = {
   accountId: string;
   confirmation: string;
@@ -110,6 +128,8 @@ export type DeleteAccount = {
     staysAsFormerMember?: boolean;
     passingRequests?: readonly DeletionRequestGroup[];
     withdrawnRequests?: readonly DeletionRequestGroup[];
+    passingGoals?: readonly DeletionPassingGoal[];
+    spaceOwners?: readonly DeletionSpaceOwner[];
     agents: readonly {
       id: string;
       name: string;

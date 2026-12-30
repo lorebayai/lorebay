@@ -47,7 +47,8 @@ import {
   type Decisions,
   type ReviewProposal,
 } from "../views/spaces/knowledge/review/review-model";
-import { useCommentsStory } from "./comments";
+import { knowledgeSearchCharacters } from "../api/knowledge-search";
+import { commentExamples, useCommentsStory } from "./comments";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import { sharedFrame } from "./frame";
 import { searchSample } from "./knowledge-search";
@@ -85,6 +86,10 @@ const libraryEdges = new Set([
   "offline",
   "readonly",
 ]);
+
+function cutQuery(text: string) {
+  return Array.from(text).slice(0, knowledgeSearchCharacters).join("");
+}
 
 function updateEntries(
   folder: Folder,
@@ -183,7 +188,7 @@ function KnowledgeScenario({
   const [location, setLocation] = useState<Location>(
     linkedLibrary?.location ?? fixture.initial,
   );
-  const [query, setQuery] = useState(fixture.initialQuery);
+  const [query, setQuery] = useState(() => cutQuery(fixture.initialQuery));
   const [edge, setEdge] = useState(state);
   const [personalContext] = useState(() =>
     samplePersonalContext(personalContextState),
@@ -281,12 +286,20 @@ function KnowledgeScenario({
   const levels = levelsAt(root, trail);
   const folder = levels.at(-1) ?? root;
   const entry = folder.entries.find(({ id }) => id === location.entryId);
+  const folderEntries = new Set(entriesIn(folder).map(({ id }) => id));
   const leftIn = (group: ReviewProposal["group"]) =>
     review.queue.flatMap((proposal) => {
       const count =
         fixture.canReview && proposal.group === group
           ? proposal.changes.filter(
-              (change) => !change.stale && !decisionFor(change, decisions),
+              (change) =>
+                !change.stale &&
+                !decisionFor(change, decisions) &&
+                (!trail.length ||
+                  (change.entryId && folderEntries.has(change.entryId)) ||
+                  trail.every(
+                    (segment, index) => segment === change.folderPath?.[index],
+                  )),
             ).length
           : 0;
       return count ? [{ proposal, count }] : [];
@@ -323,6 +336,7 @@ function KnowledgeScenario({
     1,
     commentRecord,
   );
+  const { record: entryDiscussion } = useCommentsStory("entry", "closed", 2, 2);
   const reader = proposalComments.viewer;
   const readsOnly = !proposalComments.canWriteInSpace;
   const routed = { ...baseFrame, ...routedFrame };
@@ -407,6 +421,10 @@ function KnowledgeScenario({
   }
 
   function changeLocation(next: Location) {
+    if (next.entryHref) {
+      navigate(next.entryHref);
+      return;
+    }
     setLocation(next);
     setSurface("browse");
     setQuery("");
@@ -579,7 +597,7 @@ function KnowledgeScenario({
         return;
       }
       changeLocation({ ...location, order: knownOrder });
-      setQuery(search);
+      setQuery(cutQuery(search));
       return;
     }
     onAction(href);
@@ -647,6 +665,7 @@ function KnowledgeScenario({
         onSingleKeyShortcutsChange={setShortcuts}
 
         scrollPhoneWorkspace={phone}
+        phonePage="full"
       >
         {surface === "review" ? (
           <ReviewView
@@ -708,9 +727,16 @@ function KnowledgeScenario({
             }}
             phone={phone}
             spacePageLayout
+            versionCount={2}
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
+            entryComments={
+              state === "reference" &&
+              location.entryId === commentExamples.entry.id
+                ? { entryId: commentExamples.entry.id, record: entryDiscussion }
+                : undefined
+            }
             own={
               state === "own"
                 ? { waiting: 1, redo: 0 }
@@ -746,8 +772,21 @@ function KnowledgeScenario({
               setEdge("default");
             }}
             onAction={onAction}
-            onQuery={setQuery}
+            onQuery={(typed) => {
+              setQuery(cutQuery(typed));
+            }}
             onReview={openReview}
+            changeLink={
+              fixture.canReview
+                ? {
+                    label: "Review",
+                    href: "#change",
+                    open: () => {
+                      openReview();
+                    },
+                  }
+                : undefined
+            }
             onHealth={() => {
               setSurface("health");
             }}

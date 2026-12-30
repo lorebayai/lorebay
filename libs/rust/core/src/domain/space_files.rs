@@ -12,6 +12,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::AgentMark;
+use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::{file_scopes, read_file_detail, read_file_text, version_scopes};
 use super::agent_files::{file_adder, file_person_names, path_file};
 use super::agent_names::{agent_name, agent_names_for_caller};
@@ -471,6 +472,7 @@ pub(super) async fn file_detail(
     let people = file_person_names(tx, &caller.tenant_id, from_ref(&file), version).await?;
     let names = agent_names_for_caller(tx, &[task.space_id], caller).await?;
     let turned_down = TurnedDown::load(tx, from_ref(&file)).await?;
+    let reports = LinkReports::load(tx, from_ref(&file)).await?;
     let id = file.id;
     let shown = version.map_or(file.agent_id, |row| row.agent_id);
     let (mut versions, mark, former) = file_history(state, tx, (&file, shown), &names).await?;
@@ -485,6 +487,7 @@ pub(super) async fn file_detail(
         state.settings(),
     )?;
     turned_down.mark(id, &mut summary.file);
+    reports.mark(id, &mut summary.file);
     summary.file.agent_mark = mark;
     mark_former(&mut summary.file, &former);
     Ok(AgentFileDetail {
@@ -594,7 +597,7 @@ async fn load_check_attachment(
 }
 
 /// Marks the people a file's page names who have left the tenant.
-fn mark_former(file: &mut AgentFile, former: &HashSet<String>) {
+pub(super) fn mark_former(file: &mut AgentFile, former: &HashSet<String>) {
     if let Some(adder) = &mut file.added_by {
         adder.former = former.contains(&adder.id);
     }
@@ -900,6 +903,7 @@ async fn list_task_file_page(
     )
     .await?;
     let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
+    let reports = LinkReports::load(handle.transaction(), &files).await?;
     let items = files
         .into_iter()
         .filter(|file| versions.visible(file))
@@ -910,6 +914,7 @@ async fn list_task_file_page(
                 |mut summary| {
                     summary.space = Some(identity.clone());
                     turned_down.mark(id, &mut summary.file);
+                    reports.mark(id, &mut summary.file);
                     summary
                 },
             )
@@ -1392,6 +1397,7 @@ async fn build_ranked_items(
     )
     .await?;
     let turned_down = TurnedDown::load(tx, &files).await?;
+    let reports = LinkReports::load(tx, &files).await?;
     files
         .into_iter()
         .filter(|file| versions.visible(file))
@@ -1416,6 +1422,7 @@ async fn build_ranked_items(
             )?;
             summary.space = Some(identity.clone());
             turned_down.mark(file.id, &mut summary.file);
+            reports.mark(file.id, &mut summary.file);
             Ok(RankedSpaceFile {
                 task: FileTaskIdentity::from_model(task.clone(), settings),
                 file: summary,
@@ -1544,10 +1551,11 @@ async fn build_task_file_groups(
     let versions = FileVisibility::load(tx, &files).await?;
     let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
     let turned_down = TurnedDown::load(tx, &files).await?;
+    let reports = LinkReports::load(tx, &files).await?;
     let mut items = Vec::with_capacity(task_ids.len());
     for id in task_ids {
         let task = task_rows.get(id).ok_or(AgentFileError::NotFound)?;
-        let states = (&versions, &turned_down);
+        let states = (&versions, &turned_down, &reports);
         let group = task_file_group(
             task,
             &files,
@@ -1777,7 +1785,7 @@ async fn list_file_page(
 fn task_file_group(
     task: &space_task::Model,
     files: &[space_agent_file::Model],
-    (versions, turned_down): (&FileVisibility, &TurnedDown),
+    (versions, turned_down, reports): (&FileVisibility, &TurnedDown, &LinkReports),
     (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
     (identity, settings): (&SpaceIdentity, &crate::LibrarySettings),
 ) -> Result<TaskFileGroup, AgentFileError> {
@@ -1794,6 +1802,7 @@ fn task_file_group(
             )?;
             summary.space = Some(identity.clone());
             turned_down.mark(file.id, &mut summary.file);
+            reports.mark(file.id, &mut summary.file);
             Ok(summary)
         })
         .collect::<Result<Vec<_>, AgentFileError>>()?;

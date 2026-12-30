@@ -307,7 +307,7 @@ export const PhoneReviewSheetFailedCheck: Story = {
     await expect(first).toHaveAccessibleName(/^Failed.*V-2/u);
     await expect(sheet.getByText(/Deliverables \d/u)).toBeInTheDocument();
     await expect(
-      sheet.getByRole("radio", { name: "Accept version 2" }),
+      sheet.getByRole("radio", { name: "Looks good" }),
     ).not.toBeChecked();
   },
 };
@@ -537,9 +537,17 @@ export const ServedJsonPassages: Story = {
         ),
       ).toBeVisible();
     });
-    await expect(canvas.getByRole("button", { name: "2 asks" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /^Details/u }));
+    const asksButton = await canvas.findByRole("button", { name: "2 asks" });
+    await waitFor(async () => {
+      await expect(asksButton).toBeVisible();
+    });
+    await expect(
+      canvas.queryByRole("button", { name: "Read from the start" }),
+    ).toBeNull();
+    await userEvent.click(asksButton);
     await userEvent.click(
-      canvas.getByRole("button", { name: "Read from the start" }),
+      await canvas.findByRole("button", { name: "Read from the start" }),
     );
     await waitFor(async () => {
       const blocks = preBlocks();
@@ -555,7 +563,23 @@ export const ServedJsonPassagesPhone: Story = {
   name: "A result with a JSON file and two passages, served on a phone",
   args: { state: "served-passages-json", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: ServedJsonPassages.play,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "See details" }),
+    );
+    const dialog = within(await page.findByRole("dialog"));
+    await userEvent.click(dialog.getByRole("button", { name: "2 asks" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Read from the start" }),
+    );
+    await waitFor(async () => {
+      const blocks = [
+        ...canvasElement.querySelectorAll<HTMLElement>("[data-block] pre"),
+      ];
+      await expect(blocks).toHaveLength(3);
+    });
+  },
 };
 
 export const ServedPreformatted: Story = {
@@ -587,9 +611,9 @@ export const ServedPreformatted: Story = {
       '2,Ben,"plain note"',
       "",
     ].join("\n");
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Read from the start" }),
-    );
+    await expect(
+      canvas.queryByRole("button", { name: "Read from the start" }),
+    ).toBeNull();
     await waitFor(async () => {
       await expect(preBlocks()).toHaveLength(2);
       await expect(joined()).toBe(code);
@@ -600,9 +624,9 @@ export const ServedPreformatted: Story = {
         canvas.getByRole("region", { name: "Import rows" }),
       ).toBeVisible();
     });
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Read from the start" }),
-    );
+    await expect(
+      canvas.queryByRole("button", { name: "Read from the start" }),
+    ).toBeNull();
     await waitFor(async () => {
       await expect(preBlocks()).toHaveLength(2);
       await expect(joined()).toBe(csv);
@@ -724,20 +748,42 @@ export const FailedWithDetails: Story = {
   args: { state: "served-failed-details" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText("Tried")).toBeVisible();
-    await expect(
-      canvas.getByText(/default deck password twice/u),
-    ).toBeVisible();
-    await expect(canvas.getByText("Needs")).toBeVisible();
-    await expect(canvas.getByText("Next")).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /^Activity/u }),
+    );
+    await waitFor(async () => {
+      await expect(canvas.getByText("Tried")).toBeVisible();
+      await expect(
+        canvas.getByText(/default deck password twice/u),
+      ).toBeVisible();
+      await expect(canvas.getByText("Needs")).toBeVisible();
+      await expect(canvas.getByText("Next")).toBeVisible();
+    });
   },
 };
 
 export const FailedWithDetailsPhone: Story = {
-  ...FailedWithDetails,
   name: "A failed task with tried, needs and next on a phone",
   args: { state: "served-failed-details", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "See details" }),
+    );
+    const dialog = within(await page.findByRole("dialog"));
+    await userEvent.click(
+      await dialog.findByRole("button", { name: /^What happened/u }),
+    );
+    await waitFor(async () => {
+      await expect(dialog.getByText("Tried")).toBeVisible();
+      await expect(
+        dialog.getByText(/default deck password twice/u),
+      ).toBeVisible();
+      await expect(dialog.getByText("Needs")).toBeVisible();
+      await expect(dialog.getByText("Next")).toBeVisible();
+    });
+  },
 };
 
 export const CanceledWithPartialResult: Story = {
@@ -1263,10 +1309,26 @@ export const NoReviewer: Story = {
 };
 
 export const NoReviewerPhone: Story = {
-  ...NoReviewer,
   name: "Done · no reviewer eligible on a phone",
   args: { state: "no-reviewer", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      const readRest = page.queryByRole("button", { name: "Read the rest" });
+      if (readRest) await userEvent.click(readRest);
+      await expect(
+        page.getByRole("button", { name: "Looks good" }),
+      ).toBeVisible();
+    });
+    await userEvent.click(
+      await page.findByRole("button", { name: "See details" }),
+    );
+    const dialog = within(await page.findByRole("dialog"));
+    await expect(
+      dialog.getByText("No one else can review here yet"),
+    ).toBeVisible();
+  },
 };
 
 export const AlreadyAnswered: Story = {
@@ -1299,28 +1361,6 @@ export const FollowUpStarted: Story = {
 export const FollowUpStartedPhone: Story = {
   name: "Follow-up · new linked task on a phone",
   args: { state: "follow-up-started", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
-export const Panel: Story = {
-  name: "Side panel · result",
-  args: { state: "panel" },
-};
-
-export const PanelPhone: Story = {
-  name: "Side panel · result on a phone",
-  args: { state: "panel", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
-export const PanelWorking: Story = {
-  name: "Side panel · working",
-  args: { state: "panel-working" },
-};
-
-export const PanelWorkingPhone: Story = {
-  name: "Side panel · working on a phone",
-  args: { state: "panel-working", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -1412,7 +1452,14 @@ const takeBackStanding: NonNullable<Story["play"]> = async ({
   args,
 }) => {
   const page = within(canvasElement.ownerDocument.body);
-  const button = await canvas.findByRole("button", { name: notMe });
+  let scope = canvas;
+  if (args.phone) {
+    await userEvent.click(
+      await page.findByRole("button", { name: "See details" }),
+    );
+    scope = within(await page.findByRole("dialog"));
+  }
+  const button = await scope.findByRole("button", { name: notMe });
   const acceptance = args.state === "relayed-acceptance";
   const effects = acceptance
     ? relayedVerdicts.preview.acceptance
@@ -1429,14 +1476,23 @@ const takeBackStanding: NonNullable<Story["play"]> = async ({
   await userEvent.click(
     within(dialog).getByRole("button", { name: "Take it back" }),
   );
+  if (args.phone) {
+    await expect(
+      scope.getByText(acceptance ? "Done" : "To review", { exact: true }),
+    ).toBeVisible();
+  } else {
+    await expect(
+      canvas.getByText(acceptance ? "Done" : "To review", { exact: true }),
+    ).toBeVisible();
+  }
   await expect(
-    canvas.getByText(acceptance ? "Done" : "To review", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    canvas.queryByRole("button", { name: notMe }),
+    scope.queryByRole("button", { name: notMe }),
   ).not.toBeInTheDocument();
+  const rootForFolds = args.phone
+    ? await page.findByRole("dialog")
+    : canvasElement;
   const versions = await openFoldSection(
-    canvasElement,
+    rootForFolds,
     /^Earlier versions(?:\s|\u00b7)+\d+$/u,
   );
   await userEvent.click(versions.getByRole("button", { name: "Version 2" }));
@@ -1448,7 +1504,7 @@ const takeBackStanding: NonNullable<Story["play"]> = async ({
     ).toBeVisible();
   });
   await userEvent.keyboard("{Escape}");
-  const history = await openEarlierVerdicts(canvasElement);
+  const history = await openEarlierVerdicts(rootForFolds);
   const verdict = acceptance
     ? relayedVerdicts.acceptance
     : relayedVerdicts.returned;
@@ -1522,10 +1578,44 @@ export const RelayedEarlierVerdict: Story = {
 };
 
 export const RelayedEarlierVerdictPhone: Story = {
-  ...RelayedEarlierVerdict,
   name: "Earlier relayed verdict on a phone",
   args: { state: "relayed-verdict-pair", phone: true },
   globals: phoneViewport,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "See details" }),
+    );
+    const detailsEl = await page.findByRole("dialog");
+    const details = within(detailsEl);
+    const history = await openEarlierVerdicts(detailsEl);
+    await userEvent.click(history.getByRole("button", { name: notMe }));
+    const dialog = await page.findByRole("alertdialog", {
+      name: takeBackDialogName,
+    });
+    for (const line of relayedVerdicts.preview.earlier)
+      await expect(dialog).toHaveTextContent(line);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Take it back" }),
+    );
+    await expect(history.getByText(/^Accepted · taken back by/u)).toBeVisible();
+    await expect(
+      history.getByText(relayedVerdicts.acceptance.relayQuote),
+    ).toBeVisible();
+    await expect(
+      history.queryByRole("button", { name: notMe }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(await details.findByRole("button", { name: notMe }));
+    const next = await page.findByRole("alertdialog", {
+      name: takeBackDialogName,
+    });
+    for (const line of relayedVerdicts.preview.returned)
+      await expect(next).toHaveTextContent(line);
+    await userEvent.click(
+      within(next).getByRole("button", { name: "Take it back" }),
+    );
+    await expect(details.getByText("To review", { exact: true })).toBeVisible();
+  },
 };
 
 export const RelayedVerdictsOtherReader: Story = {
@@ -1712,28 +1802,26 @@ export const RetryPromptCopyRefused: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const prompt = /Start a new task linked to/u;
     const manual = "Task prompt to copy by hand";
-    const show = await page.findByRole("button", { name: "Show the prompt" });
-    await expect(show).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(show);
-    const original = page.getByText(prompt).textContent;
-    await expect(page.getByText(prompt)).toBeVisible();
     await userEvent.click(
-      page.getByRole("button", { name: "Hide the prompt" }),
+      await page.findByRole("button", { name: /^More for/u }),
     );
-    await expect(page.queryByText(prompt)).not.toBeInTheDocument();
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Show the prompt" }),
+    );
+    const dialog = within(await page.findByRole("dialog"));
+    const original = dialog.getByText(prompt).textContent;
+    await waitFor(async () => {
+      await expect(dialog.getByText(prompt)).toBeVisible();
+    });
+    await userEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await waitFor(async () => {
+      await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
+    });
     await expect(retryClipboard.writes).toEqual([]);
 
     await userEvent.click(page.getByRole("button", { name: "Copy prompt" }));
     const fallback = await page.findByLabelText(manual);
     await expect(fallback.textContent).toBe(original);
-    const hide = page.getByRole("button", { name: "Hide the prompt" });
-    await expect(hide).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(hide);
-    await expect(page.queryByLabelText(manual)).not.toBeInTheDocument();
-    const restore = page.getByRole("button", { name: "Show the prompt" });
-    await expect(restore).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(restore);
-    await expect(page.getByLabelText(manual).textContent).toBe(original);
     await expect(retryClipboard.writes).toEqual([original]);
   },
 };
@@ -1755,8 +1843,8 @@ export const QuietDockCopyRefused: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   beforeEach: refuseClipboard,
   play: copyTaskPrompt(
-    /Copy a prompt for/u,
-    "Text to copy by hand",
+    "Copy prompt",
+    "Continue prompt to copy by hand",
     /Continue T-46/u,
   ),
 };
@@ -2482,14 +2570,11 @@ export const DeployApprovalPhone: Story = {
   name: "Approval · arbitrary named evidence on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <DecisionHarness mode="deploy-approval" phone />,
-  async play({ canvasElement, userEvent }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Open approval" }),
-    );
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
     for (const [label, value] of deployFields) {
-      await expect(await page.findByText(label)).toBeVisible();
-      await expect(page.getByText(value)).toBeVisible();
+      await expect(await view.findByText(label)).toBeVisible();
+      await expect(view.getByText(value)).toBeVisible();
     }
   },
 };
@@ -2500,12 +2585,12 @@ export const ControlledPhoneDecisionSheet: Story = {
   render: () => <DecisionHarness mode="question" phone />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    const trigger = await page.findByRole("button", { name: "Answer" });
+    const trigger = await page.findByRole("button", { name: "More answers" });
     await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
     await userEvent.click(trigger);
-    await expect(await page.findByRole("dialog")).toBeVisible();
+    const sheet = within(await page.findByRole("dialog"));
     await expect(
-      await page.findByRole("button", { name: /^Dec 12/u }),
+      await sheet.findByRole("button", { name: /^Dec 12/u }),
     ).toBeVisible();
   },
 };
@@ -2827,15 +2912,13 @@ export const MultiHoldPager: Story = {
     await expectHeldAnswer(page, "Dec 12");
     await userEvent.click(await page.findByRole("button", { name: "Undo" }));
     await userEvent.click(
-      await page.findByRole("button", { name: /Write my own answer/u }),
+      await page.findByRole("button", { name: /Write another answer/u }),
     );
     await userEvent.type(
       await page.findByRole("textbox"),
       "Send Starter email on Dec 12 with canary checks.",
     );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Send answer" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Send" }));
     await expect(
       await view.findByRole("button", { name: "Approve" }),
     ).toBeVisible();
@@ -2848,13 +2931,14 @@ export const MultiHoldPagerPhone: Story = {
   render: () => <MultiHoldHarness phone initialOpen />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(await page.findByText("1 of 2")).toBeVisible();
+    const sheet = within(await page.findByRole("dialog"));
+    await expect(await sheet.findByText("1 of 2")).toBeVisible();
     await userEvent.click(
-      await page.findByRole("button", { name: "Next request" }),
+      await sheet.findByRole("button", { name: "Next request" }),
     );
-    await expect(await page.findByText("2 of 2")).toBeVisible();
+    await expect(await sheet.findByText("2 of 2")).toBeVisible();
     await expect(
-      await page.findByText("Starter customers (4,200)"),
+      await sheet.findByText("Starter customers (4,200)"),
     ).toBeVisible();
   },
 };
@@ -2925,13 +3009,11 @@ export const QuestionCustomAnswerError: Story = {
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: /Write my own answer/u }),
+      await page.findByRole("button", { name: /Write another answer/u }),
     );
     const box = await page.findByRole("textbox");
     await userEvent.type(box, "Hold launch until support sign-off clears.");
-    await userEvent.click(
-      await page.findByRole("button", { name: "Send answer" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Send" }));
     await expect(
       await page.findByText("Temporary outage. Try again."),
     ).toBeVisible();
@@ -2952,16 +3034,15 @@ export const QuestionCustomAnswerErrorPhone: Story = {
   ),
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
+    const sheet = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("button", { name: /Write my own answer/u }),
+      await sheet.findByRole("button", { name: /Write another answer/u }),
     );
-    const box = await page.findByRole("textbox");
+    const box = await sheet.findByRole("textbox");
     await userEvent.type(box, "Hold launch until support sign-off clears.");
-    await userEvent.click(
-      await page.findByRole("button", { name: "Send answer" }),
-    );
+    await userEvent.click(await sheet.findByRole("button", { name: "Send" }));
     await expect(
-      await page.findByText("Temporary outage. Try again."),
+      await sheet.findByText("Temporary outage. Try again."),
     ).toBeVisible();
     await expect(box).toHaveValue("Hold launch until support sign-off clears.");
   },
@@ -2995,19 +3076,20 @@ export const DeployApprovalDeclinePhone: Story = {
   render: () => <DecisionHarness mode="deploy-approval" phone initialOpen />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
+    const sheet = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("button", { name: "Decline…" }),
+      await sheet.findByRole("button", { name: "Decline…" }),
     );
-    const box = await page.findByRole("textbox", { name: "Why decline?" });
+    const box = await sheet.findByRole("textbox", { name: "Why decline?" });
     await userEvent.type(box, "Wait until database migration finishes.");
     await userEvent.click(
-      await page.findByRole("button", { name: "Decline approval" }),
+      await sheet.findByRole("button", { name: "Decline approval" }),
     );
     await expect(
-      await page.findByText(/Declined · you · just now/u),
+      await sheet.findByText(/Declined · you · just now/u),
     ).toBeVisible();
     await expect(
-      await page.findByText("Wait until database migration finishes."),
+      await sheet.findByText("Wait until database migration finishes."),
     ).toBeVisible();
   },
 };
@@ -3183,7 +3265,7 @@ export const ApprovalReadOnlyPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("button", { name: "View" }),
+      await page.findByRole("button", { name: "See details" }),
     ).toBeVisible();
   },
 };
@@ -3237,31 +3319,8 @@ export const ReviewAsViewer: Story = {
     ).not.toBeInTheDocument();
     await expect(
       view.queryByRole("button", {
-        name: /^(Accept|Ask for changes|Request changes|Decline)/u,
+        name: /^(Accept|Looks good|Ask for changes|Request changes|Decline)/u,
       }),
-    ).not.toBeInTheDocument();
-  },
-};
-
-export const ReviewAsViewerPanel: Story = {
-  name: "Review as a Viewer · panel",
-  args: { state: "served-viewer-panel" },
-  async play({ canvasElement, userEvent }) {
-    const view = within(canvasElement);
-    await waitFor(async () => {
-      await expect(view.getByText("Miles Carter checked this")).toBeVisible();
-      await expect(view.getByText(/says it passes/u)).toBeVisible();
-    });
-    await userEvent.click(
-      view.getByRole("button", {
-        name: /Sidebar navigation order matches help center index/u,
-      }),
-    );
-    await waitFor(async () => {
-      await expect(view.getByText("Miles Carter")).toBeVisible();
-    });
-    await expect(
-      view.queryByRole("button", { name: "Check this" }),
     ).not.toBeInTheDocument();
   },
 };
@@ -3271,12 +3330,6 @@ export const ReviewAsViewerPhone: Story = {
   args: { state: "served-viewer", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   play: ReviewAsViewer.play,
-};
-
-export const PanelNoReviewer: Story = {
-  ...NoReviewer,
-  name: "Side panel · no reviewer eligible",
-  args: { state: "served-panel-no-reviewer" },
 };
 
 export const NothingTested: Story = {
@@ -3356,7 +3409,28 @@ export const CheckCouldNotBeSavedPhone: Story = {
   name: "Check could not be saved on a phone",
   args: { state: "served-check-error", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: CheckCouldNotBeSaved.play,
+  async play(context) {
+    const view = within(context.canvasElement);
+    const checksBtn = view.queryByRole("button", { name: /checked/i });
+    if (checksBtn && checksBtn.getAttribute("aria-expanded") !== "true") {
+      await context.userEvent.click(checksBtn);
+    }
+    const { view: checkView } = await submitFailedCheck(context);
+    await expect(
+      checkView.queryByRole("button", {
+        name: /^Looks good$|^Accept version/u,
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await checkView.findByRole("button", { name: "See details" }),
+    );
+    const dialog = within(
+      await within(context.canvasElement.ownerDocument.body).findByRole(
+        "dialog",
+      ),
+    );
+    await expect(dialog.getByText("To review")).toBeVisible();
+  },
 };
 
 export const CheckSavedAfterRetry: Story = {
@@ -3460,11 +3534,12 @@ export const SomeoneElseDecided: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await clickReviewAction(canvasElement, userEvent);
+    const reviewDialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Looks good" }),
+      await reviewDialog.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Looks good" }),
+      await reviewDialog.findByRole("button", { name: "Looks good" }),
     );
     await waitFor(async () => {
       await expect(
@@ -3483,11 +3558,12 @@ export const SomeoneElseDecidedPhone: Story = {
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
     await clickReviewAction(canvasElement, userEvent);
+    const reviewDialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Looks good" }),
+      await reviewDialog.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Looks good" }),
+      await reviewDialog.findByRole("button", { name: "Looks good" }),
     );
     await waitFor(async () => {
       await expect(
@@ -3496,8 +3572,12 @@ export const SomeoneElseDecidedPhone: Story = {
       await expect(
         within(canvasElement).getByText("Nothing new was recorded."),
       ).toBeVisible();
-      await expect(page.getByText("Returned")).toBeVisible();
     });
+    await userEvent.click(
+      await page.findByRole("button", { name: "See details" }),
+    );
+    const details = within(await page.findByRole("dialog"));
+    await expect(details.getByText("Returned")).toBeVisible();
   },
 };
 
@@ -3551,7 +3631,7 @@ export const NewerResultArrivedSwitch: Story = {
         page.getByRole("heading", { name: "Review version 2" }),
       ).toBeVisible();
       await expect(
-        page.getByRole("radio", { name: "Accept version 2" }),
+        page.getByRole("radio", { name: "Looks good" }),
       ).toBeVisible();
     });
   },
@@ -3563,15 +3643,16 @@ export const NewerResultArrivedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await clickReviewAction(canvasElement, userEvent);
+    const reviewDialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Looks good" }),
+      await reviewDialog.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Looks good" }),
+      await reviewDialog.findByRole("button", { name: "Looks good" }),
     );
     await expect(
-      await page.findByText(
+      await reviewDialog.findByText(
         "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
       ),
     ).toBeVisible();
@@ -3593,7 +3674,7 @@ export const OwnAgentContributor: Story = {
       ).toBeVisible();
     });
     await expect(
-      page.queryByRole("radio", { name: /^Accept version/u }),
+      page.queryByRole("radio", { name: "Looks good" }),
     ).not.toBeInTheDocument();
     await expect(
       page.getByRole("radio", { name: "Ask for changes" }),

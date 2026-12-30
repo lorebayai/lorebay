@@ -11,7 +11,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    Iterable, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
+    Iterable, JoinType, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,6 +26,7 @@ use super::request_hold::{
     expired_holds, held_not_me_by, held_void_scope,
 };
 use super::space::addressable_space;
+use super::task_snapshot::not_superseded_not_me;
 use crate::StoredReason;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
@@ -151,6 +152,39 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn effective_open_for_tasks_with_waits_on(
+        &self,
+        task_ids: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                Entity::belongs_to(space_task::Entity)
+                    .from(Column::FromTaskId)
+                    .to(space_task::Column::Id)
+                    .into(),
+            )
+            .filter(Column::FromTaskId.is_in(task_ids.iter().copied().collect::<BTreeSet<_>>()))
+            .filter(Column::Kind.is_in(["question", "approval"]))
+            .filter(held_void_scope())
+            .filter(not_superseded_not_me())
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id);
+        let picks = self.picks(&query, now).await?;
+        let waits_on = effective_waits_on(now, &picks);
+        query
+            .filter(effective_request_status(now, &picks).eq("pending"))
+            .select_only()
+            .columns(Column::iter().filter(|c| !matches!(c, Column::WaitsOn)))
+            .expr_as(waits_on, Column::WaitsOn)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn open_blocks(
         &self,
         goals: &[Uuid],
@@ -226,7 +260,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn block_history_through(
+    pub async fn goal_request_history_through(
         &self,
         (tenant, goal): (Uuid, Uuid),
         through: Option<DateTimeWithTimeZone>,
@@ -235,7 +269,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::GoalId.eq(goal))
-            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::Kind.is_in(["blocked_goal", "ownership"]))
             .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)));
         let status = self.status(&query, now).await?;
         query
@@ -248,14 +282,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn answered_block_for(
+    pub async fn decision_for_goal(
         &self,
         goal: Uuid,
         person: Uuid,
+        kinds: &[&str],
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::GoalId.eq(goal))
-            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::Kind.is_in(kinds.iter().copied()))
             .filter(Column::WaitsOn.eq(person).or(Column::DecidedBy.eq(person)))
             .order_by_desc(Expr::col(Column::Status).eq("pending"))
             .order_by_desc(Column::CreatedAt)
@@ -700,6 +735,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         query.all(self.connection).await
     }
+
+    pub async fn for_tasks(&self, tenant: Uuid, tasks: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::FromTaskId.is_in(tasks.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
@@ -1580,7 +1627,7 @@ fn folded_request_text(model: &ActiveModel) -> String {
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);
     match model.kind.try_as_ref().map(String::as_str) {
-        Some("question" | "blocked_goal") => {
+        Some("question" | "blocked_goal" | "ownership") => {
             fields.extend(
                 [
                     &model.prompt,

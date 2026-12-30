@@ -1,10 +1,17 @@
 import { useTranslations } from "#translator";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { useRef, type MouseEvent } from "react";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import type { DeleteAccount, DeletionRefusalOrg } from "./model";
-import { deletionSections, deletionConfirmation } from "./deletion-content";
+import {
+  deletionAlwaysVisible,
+  deletionConfirmation,
+  deletionSummaryLine,
+} from "./deletion-content";
+
+const PHONE_SHEET_MEDIA = "(width < 600px)";
 
 export function ProfileDeleteDialog({
   deletion,
@@ -38,18 +45,30 @@ export function ProfileDeleteDialog({
   presence: ConfirmationPresence;
 }) {
   const t = useTranslations();
+  const belowPhoneSheet = useMedia(PHONE_SHEET_MEDIA);
+  const useSheet = belowPhoneSheet && compact;
   const typedRef = useRef("");
   const readOnly = Boolean(refusal);
+  const variantProps = readOnly
+    ? { variant: "with-consequences" as const }
+    : {
+        variant: "type-to-confirm" as const,
+        ...deletionConfirmation(t, deletion),
+        onValueChange: (value: string) => {
+          typedRef.current = value;
+        },
+      };
   return (
     <ConfirmDialog
       {...presence}
+      {...variantProps}
       dismissible={!deleting}
-      presentation={compact ? "full" : "dialog"}
-      variant="counted-effects"
+      presentation={useSheet ? "sheet" : "dialog"}
+      width="reading"
       tone="danger"
       title={t("web.account.profile.delete.title")}
-      description={t("web.account.profile.delete.description")}
-      sections={deletionSections(
+      description={deletionSummaryLine(t, deletion)}
+      consequences={deletionAlwaysVisible(
         t,
         deletion,
         includeWebhooks,
@@ -59,16 +78,6 @@ export function ProfileDeleteDialog({
         refusal,
         refusalOrgs,
       )}
-      confirmation={
-        readOnly
-          ? undefined
-          : {
-              ...deletionConfirmation(t, deletion),
-              onValueChange: (value) => {
-                typedRef.current = value;
-              },
-            }
-      }
       confirmLabel={t(
         deleting
           ? "web.account.profile.delete.deleting"

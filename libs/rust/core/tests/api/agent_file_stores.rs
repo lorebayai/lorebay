@@ -62,6 +62,7 @@ use support::{
 };
 
 mod deletion;
+mod link_reports;
 mod office_extract;
 mod previews;
 mod restore;

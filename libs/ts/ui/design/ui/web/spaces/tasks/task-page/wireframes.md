@@ -61,7 +61,7 @@ requests appear in Facts marked "Doesn’t block task".
 
 The result is the page. T-19 opens Crew FAQ with one row of files above it: each file is a tab with its count of asks. Harbor's asks sit in a 300px margin beside the passages they are about, each with the same number as the mark on its passage; where the column is narrower than 964px, they sit under their passage. Directly under the result sits a sticky footer holding any hidden-text warning, the checks line (`1 of 3 checked`, auto-opened when a check failed, or `No checks were agreed`) and the two equal buttons: `Ask for changes` and the main button (`Read the rest` until every required part has been on the page, then `Looks good`). `Ask for changes` opens the sheet focused on its reason field (`What should change?`) with `Send to Harbor` and a quiet `Decline` line. `More` retains `Review` (the full choice sheet with `Looks good` or `Accept version N`, `Ask for changes`, `Decline`), `Ask for changes…` and `Decline…`. `Sub-tasks`, `Files`, `Earlier versions`, `Activity N` and `Details` sit below as closed lines (empty sections are omitted).
 
-On a phone the page draws its own sticky header row (`Back to Tasks`, `More`) instead of the shell header and space sections, then the title, the open file name with `1 of 2` and a clipped fading preview of its first page, then the checks line and stacked full-width buttons (main on top) with `See details` underneath. Closing a verdict restores focus to the updated status or task menu. In the side panel the result reads in one narrow column with the same inline checks line and decision buttons.
+On a phone the page draws one sticky 56px head line: icon-only Back arrow (`Back to Tasks`), single-line 22px serif title with ellipsis, and `More` (which opens a sheet including `Details`). Waiting questions, approvals, and results to check hide the shell bottom tab bar. A question or approval centers its agent mark (with tool badge), space context, and Fraunces question or approval figure in the free height above up to two stacked 48px buttons and a quiet centered `See details` line; `More answers`, free-text write-in, and `Decline` open the full existing request controls in a bottom sheet. A result to check shows the agent mark, headline, open file name with `1 of N`, and a clipped fading paper preview above the centered checks line, stacked full-width buttons (`Read the rest` independent of acceptance rights → `Looks good`, over `Ask for changes`), and `See details`. On wide desktop pages (≥1000px), the main column (740px) sits beside a 304px side column separated by a 64px gap and hairline, with the breadcrumb aligned to the combined outer edges (1108px) and empty side regions omitted so the first block and side column start level. In the side panel the result reads in one narrow column with the same inline checks line and decision buttons, and a failed task renders one `Copy prompt` and one `Show the prompt` card.
 
 Story: Task page, a result waiting for review.
 
@@ -105,7 +105,7 @@ Story: Task page, returned.
 
 ## Task page, failed
 
-Harbor reports why the Crew launch preview failed. The result gives what it tried, what it needs and the next step. Miles can copy the retry prompt from a card headed `Retry`, never `Waiting on you`.
+Harbor reports why the Crew launch preview failed. The result gives what it tried, what it needs and the next step. Miles can copy the retry prompt from a card headed `Next step` (or the task's single `Copy prompt` / `Show the prompt` card in the panel and desktop page), never `Waiting on you` and never `Try again` (which is reserved for reloading an unavailable version). On a phone the failure reason and relative age (`Failed 1 day ago`) sit centered above `Copy prompt` (or `Ask Miles to start a new task` for eligible colleagues) and `See details`, with `What happened` and `Show the prompt` inside Details.
 
 Story: Task page, failed.
 
@@ -132,7 +132,7 @@ On the Goal row of a Working, Waiting or Done task, the task's person, Owner or 
 
 ## Phone, a result waiting for review
 
-Crew FAQ opens under its own sticky header row: Back to Tasks and the task menu, with no shell header or space section tabs. Above the chips sits `1 of 3` when more than one file exists; an overflowing preview clips and fades with its own `Read the rest` control independent of acceptance rights. Directly below sits the checks line, stacked full-width buttons (`Read the rest` → `Looks good` over `Ask for changes`), and `See details` underneath.
+Crew FAQ opens under one sticky 56px head line: icon-only Back arrow (`Back to Tasks`), single-line 22px serif title, and the task menu, with no shell header, space section tabs, or bottom tab bar. The identity row, headline, open file name with `1 of N`, and clipped fading paper preview fill the middle; an overflowing preview exposes `Read the rest` in the foot independently of acceptance rights. Directly below sit the centered checks line (expanded checks scroll inside the sheet above the actions), stacked full-width 48px buttons (`Read the rest` → `Looks good` over `Ask for changes`), and `See details` underneath.
 
 Story: Phone, a result waiting for review.
 
@@ -196,7 +196,7 @@ Story: Versions.
 
 ## Phone, versions
 
-On a phone the version switcher sits in the facts line beside the agent and checks summary. It opens a sheet of the same version rows, ending with the `Show changes` switch (bound to the Changes mode) and a full-width `Compare version 1 and 2` action.
+On a phone the version switcher sits inside `Details` (and in `More` under `Earlier versions`). It opens a sheet of the same version rows, ending with the `Show changes` switch (bound to the Changes mode) and a full-width `Compare version 1 and 2` action.
 
 Story: Phone · versions.
 
@@ -301,7 +301,7 @@ links to the offer question.
 
 ## Phone, Planned, offered
 
-The task facts above the plan keep the recipient and offer question link.
+The offered state centers the agent mark, status, and reason; `Offered to` and the offer question link live in `Details`.
 
 ## Offer question
 
@@ -310,8 +310,7 @@ appears when present.
 
 ## Phone, Offer question
 
-The decision dock opens the offer question sheet with the note and both
-choices.
+Two-option `optionOnly` offers show `Take it` and `No thanks` directly as stacked 48px buttons above `See details`; the note stays visible in the middle.
 
 ## Offer taken
 
@@ -320,8 +319,7 @@ for an agent connected in this space.
 
 ## Phone, Offer taken
 
-The recipient can copy the claim prompt from the dock. If another decision
-has the dock, the claim prompt appears in a card beside the facts.
+The recipient can copy the claim prompt from the foot (`Copy prompt`); `Taken by` lives in `Details`.
 
 ## Offer taken, Connect your AI
 

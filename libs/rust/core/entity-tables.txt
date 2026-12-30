@@ -29,6 +29,7 @@ space
 space_agent_approval
 space_agent_delivery
 space_agent_file
+space_agent_file_report
 space_agent_file_version
 space_checkpoint
 space_comment
@@ -98,3 +99,5 @@ space_goal_update_result
 trim_plan
 trim_plan_version
 trim_run
+space_member_suggestion
+space_member_suggestion_anchor

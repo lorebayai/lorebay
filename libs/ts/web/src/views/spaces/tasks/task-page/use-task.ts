@@ -690,7 +690,14 @@ export function useTask(
     scrollResultComments(heading, phone);
     heading.focus({ preventScroll: true });
     handledCommentJump.current = commentJump;
-  }, [commentJump, phone, sourceComments, resultCommentsHeading, tab]);
+  }, [
+    commentJump,
+    detailsOpen,
+    phone,
+    sourceComments,
+    resultCommentsHeading,
+    tab,
+  ]);
   const latestVersion = props.latestVersion ?? (stale ? undefined : version);
   const readingMode: ReadingMode =
     pickedMode?.version === version
@@ -1215,6 +1222,7 @@ export function useTask(
   function openReview(chosen: Verdict | null = null) {
     if (!canDecideResult) return;
     props.onClearDecisionError?.();
+    setDetailsOpen(false);
     setMode("ask");
     setCompareOpen(false);
     setReviewOpen(true);
@@ -1584,6 +1592,7 @@ export function useTask(
     },
     compareOpen,
     openCompare() {
+      setDetailsOpen(false);
       setCompareOpen(true);
     },
     closeCompare() {
@@ -1860,9 +1869,11 @@ export function useTask(
     comments: commentsReleased ? base.comments : 0,
     resultComments,
     resultCommentsHeading,
+    commentJump,
     openResultComments: () => {
       setCompareOpen(false);
       props.onTabChange("result");
+      if (phone && base.kind === "canceled") showDetails(true);
       setCommentJump((current) => current + 1);
     },
     historyRequest,

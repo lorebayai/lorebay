@@ -941,7 +941,7 @@ async fn item_link(
             };
             (tenant_id, version)
         }
-        FoundLink::Task { tenant_id, .. }
+        FoundLink::Task { tenant_id, .. } | FoundLink::Suggestion { tenant_id, .. }
             if query.v.is_none() && query.r.is_none() && query.compare.is_none() =>
         {
             (tenant_id, None)

@@ -9,7 +9,8 @@ use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
     Applied, COMMENT_DELETED, COMMENT_EDITED, COMMENT_REMOVED, COMMENTS_SURFACE, ChangeConsumer,
-    Event, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope, Start,
+    Event, GOAL_OFFERED, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND,
+    Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -52,8 +53,10 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "email-sending-mode-and-immediate-waiting-email",
     "erasure-tombstones-and-purges",
     "export-ready-email",
+    "files-link-reported-updates",
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
+    "goal-ownership-offer-relay-copies",
     "goal-ready-to-confirm-updates",
     "held-answer-not-sent-updates",
     "knowledge-proposal-ended-on-removal",
@@ -138,6 +141,7 @@ impl NotificationConsumer {
             (PROFILE_CHANGE, 1),
             (COMMENT_DELETED.name, COMMENT_DELETED.version),
             (COMMENT_REMOVED.name, COMMENT_REMOVED.version),
+            (GOAL_OFFERED.name, GOAL_OFFERED.version),
         ]);
         Self {
             registry,

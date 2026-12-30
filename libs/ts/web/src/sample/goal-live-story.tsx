@@ -1567,6 +1567,7 @@ function GoalOutlineStory({
         singleKeyShortcuts={shortcuts}
         onSingleKeyShortcutsChange={setShortcuts}
         scrollPhoneWorkspace
+        phonePage={phone ? "full" : undefined}
         onSignOut={() => {
           setLocation(routePath("sign_in"));
         }}

@@ -1,3 +1,7 @@
+pub(crate) use member_suggestion::*;
+mod member_suggestion;
+pub(crate) use member_suggestion_anchor::*;
+mod member_suggestion_anchor;
 use std::collections::{BTreeMap, HashMap};
 use std::iter::from_fn;
 
@@ -66,6 +70,7 @@ pub(crate) use agent_file::{
     TaskFileAfter, listed_file_condition, live_version_condition, task_file_rank,
     visible_files_query,
 };
+pub(crate) use agent_file_report::AgentFileReportRepository;
 pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};
 pub(crate) use agent_org_join::AgentOrgJoinRepository;
 pub(crate) use checkpoint::CheckpointRepository;
@@ -125,6 +130,7 @@ pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod render_job;
 pub(crate) use render_job::RenderJobRepository;
 mod agent_file;
+mod agent_file_report;
 pub(crate) mod agent_file_version;
 mod checkpoint;
 mod comment;

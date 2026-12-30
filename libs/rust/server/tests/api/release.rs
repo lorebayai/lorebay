@@ -32,6 +32,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "api_reference",
     "appearance",
     "audit_log",
+    "board",
     "cli_sign_in",
     "comments",
     "connector",

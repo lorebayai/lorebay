@@ -316,6 +316,9 @@ impl PinError {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),
             Self::Database(_) | Self::Internal(_) => return None,
+            Self::EntryRemoved => {
+                refusal("knowledge.entry_removed", 409, "Entry removed", 1, detail)
+            }
             Self::InvalidCursor => join_validation("cursor", "invalid", detail),
             Self::InvalidLimit(_) => join_validation("limit", "invalid", detail),
             Self::InvalidTarget(_) => join_validation("target", "invalid", detail),
@@ -637,6 +640,13 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
                 "id": group.recipient.id, "username": group.recipient.username, "name": group.recipient.name,
             })),
         ]))));
+        if space.requests_withdrawn > 0 {
+            items.push(PreviewItem::Record(BTreeMap::from([
+                ("kind".into(), json!("withdrawn_requests")),
+                ("space_id".into(), json!(space.space_id)),
+                ("count".into(), json!(space.requests_withdrawn)),
+            ])));
+        }
     }
     items.extend(preview.lines.iter().cloned().map(PreviewItem::Line));
     if let Some(refusal) = &preview.refusal {
@@ -795,6 +805,7 @@ impl crate::GoalError {
             Self::RequestDecided(_) => ("request.already_decided", 409, "Already decided"),
             Self::RequestStale(_) => ("request.already_stale", 409, "Already stale"),
             Self::RequestWithdrawn(_) => ("request.already_withdrawn", 409, "Already withdrawn"),
+            Self::OfferNotAllowed(_) => ("goal.offer_not_allowed", 409, "Offer not allowed"),
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::PlanChanged { .. } => ("goal.plan_changed", 409, "Plan changed"),

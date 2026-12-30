@@ -82,7 +82,7 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::InvalidFilter(field) | AgentFileError::InvalidVersion(field) => {
             return ApiProblem::invalid(field, "invalid", error.message());
         }
-        AgentFileError::NotTaskFile => {
+        AgentFileError::NotLinkFile | AgentFileError::NotTaskFile => {
             return ApiProblem::invalid("file", "invalid", error.message());
         }
         AgentFileError::FileTooLarge { .. }
