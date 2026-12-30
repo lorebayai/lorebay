@@ -11,7 +11,9 @@ use opentelemetry_otlp::{
 };
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkError;
-use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
+use opentelemetry_sdk::metrics::{
+    Aggregation, Instrument, PeriodicReader, SdkMeterProvider, Stream,
+};
 use opentelemetry_sdk::trace::{BatchConfigBuilder, BatchSpanProcessor, SdkTracerProvider};
 use thiserror::Error;
 use tracing::{Metadata, Subscriber, warn};
@@ -21,6 +23,7 @@ use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt, registry};
 use url::Url;
+use uuid::Uuid;
 
 use crate::{Config, LogFormat, ServiceInfo};
 
@@ -149,6 +152,10 @@ pub fn init(service: &ServiceInfo, config: &Config) -> Result<TelemetryGuard, Te
 const TRACER_SCOPE: &str = env!("CARGO_PKG_NAME");
 const TRACES_PATH: &str = "/v1/traces";
 const METRICS_PATH: &str = "/v1/metrics";
+// OpenTelemetry HTTP semantic conventions define duration buckets in seconds.
+const HTTP_DURATION_BUCKETS: &[f64] = &[
+    0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
+];
 
 // rmcp 3.12.1 logs full RPC payloads (including `?result` and `?message`) at trace/debug/info.
 fn allow_telemetry_metadata(metadata: &Metadata<'_>) -> bool {
@@ -183,6 +190,7 @@ fn providers(
         .with_service_name(service.name.clone())
         .with_attributes([
             KeyValue::new("service.version", service.version.clone()),
+            KeyValue::new("service.instance.id", Uuid::now_v7().to_string()),
             KeyValue::new("deployment.environment.name", service.environment.clone()),
         ])
         .build();
@@ -200,10 +208,24 @@ fn providers(
         .with_resource(resource.clone())
         .build();
     let meter_provider = SdkMeterProvider::builder()
+        .with_view(http_duration_view)
         .with_reader(reader)
         .with_resource(resource)
         .build();
     Ok((tracer_provider, meter_provider))
+}
+
+fn http_duration_view(instrument: &Instrument) -> Option<Stream> {
+    if instrument.name() != "http.server.request.duration" {
+        return None;
+    }
+    Stream::builder()
+        .with_aggregation(Aggregation::ExplicitBucketHistogram {
+            boundaries: HTTP_DURATION_BUCKETS.to_vec(),
+            record_min_max: true,
+        })
+        .build()
+        .ok()
 }
 
 fn signal_endpoint(base: &Url, signal_path: &str) -> String {

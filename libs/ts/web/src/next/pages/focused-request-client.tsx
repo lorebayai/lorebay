@@ -123,6 +123,11 @@ function sameWriteIntent(
         left.text === right.text
       );
     case "undo":
+      return (
+        left.kind === "undo" &&
+        left.version === right.version &&
+        left.held === right.held
+      );
     case "approve":
       return left.kind === right.kind && left.version === right.version;
     case "option":
@@ -135,13 +140,15 @@ function sameWriteIntent(
       return (
         left.kind === "text" &&
         left.version === right.version &&
-        left.text === right.text
+        left.text === right.text &&
+        left.held === right.held
       );
     case "decline":
       return (
         left.kind === "decline" &&
         left.version === right.version &&
-        left.reason === right.reason
+        left.reason === right.reason &&
+        left.held === right.held
       );
   }
 }
@@ -230,7 +237,7 @@ export function FocusedRequestClient({
   );
   // Once its count ends, a held Not me stays without its Undo until a new read.
   const [notMeHold, setNotMeHold] = useState<
-    { decisionId: string; until?: number } | undefined
+    { id: string; decisionId: string; until?: number } | undefined
   >(() => clientNotMeHold(model?.notMeHold));
   const heldNotes = useHeldNotes();
   const [notMePreview, setNotMePreview] = useState<{
@@ -350,7 +357,7 @@ export function FocusedRequestClient({
   useEffect(() => {
     if (notMeHold?.until === undefined) return;
     const timer = setTimeout(() => {
-      setNotMeHold({ decisionId: notMeHold.decisionId });
+      setNotMeHold({ id: notMeHold.id, decisionId: notMeHold.decisionId });
       refresh();
     }, holdDelay(notMeHold.until));
     return () => {
@@ -595,7 +602,7 @@ export function FocusedRequestClient({
 
   function handleUndo() {
     if (!activeHold || busy) return;
-    const intent = undoIntent(currentModel);
+    const intent = undoIntent(currentModel, activeHold.id);
     if (intent) void submitIntent(intent);
   }
 
@@ -606,7 +613,13 @@ export function FocusedRequestClient({
     details?: DecisionDetails,
   ) {
     if (busy) return;
-    const intent = decisionIntent(currentModel, verb, answer, details);
+    const intent = decisionIntent(
+      currentModel,
+      verb,
+      answer,
+      details,
+      activeHold?.id,
+    );
     if (intent) void submitIntent(intent);
   }
 
@@ -618,6 +631,7 @@ export function FocusedRequestClient({
     setErrorCode(undefined);
     setErrorIntent(undefined);
     const idempotencyKey = newIdempotencyKey();
+    const heldId = phase === "undo" ? notMeHold?.id : undefined;
     const send = () =>
       notMeRequestAction({
         namespace: currentModel.writeTarget.namespace,
@@ -625,6 +639,7 @@ export function FocusedRequestClient({
         request: currentModel.writeTarget.request,
         decision: decisionId,
         phase,
+        ...(heldId !== undefined && { held: heldId }),
         idempotencyKey,
       });
     try {
@@ -660,7 +675,11 @@ export function FocusedRequestClient({
           0,
           Date.parse(held.deadline) - Date.parse(held.server_time),
         );
-        setNotMeHold({ decisionId, until: Date.now() + remainingMs });
+        setNotMeHold({
+          id: held.id,
+          decisionId,
+          until: Date.now() + remainingMs,
+        });
         return;
       }
       if (phase === "undo") {

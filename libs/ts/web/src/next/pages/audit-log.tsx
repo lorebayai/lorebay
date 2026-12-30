@@ -32,52 +32,25 @@ import { guardedRead } from "./read-guard";
 
 export const generateMetadata = pageTitleMetadata("audit_log");
 
-const maxAuditPage = 100;
-
 async function readAuditPage(
   namespace: string,
   filter: ReturnType<typeof auditInput>,
-  page: number,
 ): Promise<{
   items: AuditItem[];
-  hasNext: boolean;
+  nextCursor: string | null;
   hidden?: AuditHiddenCounts;
 }> {
-  const { largeRows: auditPageSize, auditRows } = getConfig().lists;
-  const start = (page - 1) * auditPageSize;
-  const end = page * auditPageSize;
-  const targetOffset = page < maxAuditPage ? end + 1 : end;
-  const items: AuditItem[] = [];
-  let hidden: AuditHiddenCounts | undefined;
-  let cursor: string | undefined;
-  let offset = 0;
-
-  for (;;) {
-    const answer = await call(listAuditEvents, {
-      namespace,
-      ...filter,
-      limit: auditRows,
-      ...(cursor !== undefined ? { cursor } : {}),
-    });
-    if (hidden === undefined && answer.hidden) {
-      hidden = answer.hidden;
-    }
-    const from = Math.max(0, start - offset);
-    const to = Math.max(from, Math.min(answer.items.length, end - offset));
-    if (to > from) items.push(...answer.items.slice(from, to));
-    offset += answer.items.length;
-    cursor = answer.next_cursor ?? undefined;
-    if (
-      offset >= targetOffset ||
-      cursor === undefined ||
-      answer.items.length === 0
-    ) {
-      break;
-    }
-  }
-
-  const hasNext = page < maxAuditPage && offset > end;
-  return { items, hasNext, ...(hidden ? { hidden } : {}) };
+  const { largeRows, auditRows } = getConfig().lists;
+  const answer = await call(listAuditEvents, {
+    namespace,
+    ...filter,
+    limit: Math.min(largeRows, auditRows),
+  });
+  return {
+    items: answer.items,
+    nextCursor: answer.next_cursor ?? null,
+    ...(answer.hidden ? { hidden: answer.hidden } : {}),
+  };
 }
 
 function whoChoices(
@@ -136,7 +109,7 @@ async function AuditLogPage({
 
   const result = await guardedRead(address, async () => {
     const [page, { navigation }, people] = await Promise.all([
-      readAuditPage(namespace.id, filter, query.page),
+      readAuditPage(namespace.id, filter),
       readNamespaceNavigation(),
       readAllPeople(namespace.id).catch((error: unknown) => {
         endSessionOnRefusal(error, address);
@@ -159,7 +132,7 @@ async function AuditLogPage({
       navigation,
       events,
       hidden: page.hidden,
-      hasNext: page.hasNext,
+      nextCursor: page.nextCursor,
       who: whoChoices(t, people),
     };
   });
@@ -191,7 +164,7 @@ async function AuditLogPage({
         events={data.events}
         hidden={data.hidden}
         query={query}
-        hasNext={data.hasNext}
+        nextCursor={data.nextCursor}
         who={data.who}
         today={today}
       />

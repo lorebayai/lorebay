@@ -10,6 +10,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub command: String,
     pub account_id: Uuid,
+    pub tenant_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub proof_one: String,
     #[sea_orm(column_type = "Text")]
@@ -34,6 +35,15 @@ pub struct Model {
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    #[sea_orm(has_many = "super::operator_act_recipient::Entity")]
+    OperatorActRecipient,
+}
+
+impl Related<super::operator_act_recipient::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::OperatorActRecipient.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}
