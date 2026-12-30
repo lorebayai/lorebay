@@ -346,7 +346,7 @@ fn check_close_act_ready(
     wait: Duration,
 ) -> Result<(), anyhow::Error> {
     anyhow::ensure!(
-        row.account_id == account_id,
+        row.account_id == Some(account_id),
         "operator act belongs to a different account"
     );
     anyhow::ensure!(

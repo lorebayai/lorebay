@@ -275,7 +275,6 @@
     "answeredVerb": "Answered",
     "answersSame": "Answers {first, number} to {last, number}, same as before",
     "appearsLater": "Appears later",
-    "askBeforeQuote": "Ask before: <q></q>",
     "askSponsor": "Ask ⁨{sponsor}⁩",
     "askSponsorAboutAgent": "Ask ⁨{sponsor}⁩ about ⁨{agent}⁩",
     "askSponsorToRetry": "Ask ⁨{sponsor}⁩ to start a new task",

@@ -32,6 +32,8 @@ pub struct Model {
     #[sea_orm(unique)]
     pub open_task_id: Option<Uuid>,
     pub goal_id: Option<Uuid>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub gate: Option<Json>,
     pub waits_on: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,

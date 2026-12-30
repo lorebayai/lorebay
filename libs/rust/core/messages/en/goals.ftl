@@ -460,6 +460,7 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+core-validation-failed-goal-sponsor-agent = Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
 
 goal-standing-exclusive = Give a period instead of a deadline and cadence.
 goal-standing-fixed-period = A standing goal keeps its period. Drop it and set a new goal to change that period.

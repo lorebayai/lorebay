@@ -32,9 +32,10 @@ pub async fn make_goal_standing(
     goal: &str,
     input: GoalStandingInput,
 ) -> Result<GoalWrite, GoalError> {
-    let (space, row) =
+    let (space, mut locked) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::MakeGoalStanding).await?;
-    require_state(write, &row).await?;
+    let row = &locked.goal;
+    require_state(write, row).await?;
     if row.kind != "finite" {
         return Err(GoalError::StateInvalid(message!(
             messages,
@@ -42,7 +43,7 @@ pub async fn make_goal_standing(
         )));
     }
     let cadence = cadence(&input.period)?;
-    let mut draft = draft(write.transaction(), &row).await?;
+    let mut draft = draft(write.transaction(), row).await?;
     let mut changes = super::GoalChanges {
         version: row.terms_version,
         cadence: Some(cadence.into()),
@@ -56,13 +57,13 @@ pub async fn make_goal_standing(
         &draft.terms,
     )?;
     super::change::change_terms(&mut draft.terms, caller, &changes);
-    let switch = periods::close_time(write, &row, health::now(write)?).await?;
-    close_finite_periods(write, &row, switch).await?;
-    super::update_reads::capture_conversion(write, &row, switch).await?;
+    let switch = periods::close_time(write, row, health::now(write)?).await?;
+    close_finite_periods(write, row, switch).await?;
+    super::update_reads::capture_conversion(write, row, switch).await?;
     draft.terms.period = Some(input.period);
     draft.terms.deadline = None;
     draft.terms.cadence = cadence.into();
-    next_version(write, caller, &row, &mut draft).await?;
+    next_version(write, caller, row, &mut draft).await?;
     let mut active = row.clone().into_active_model();
     active.kind = Set("standing".into());
     let standing = GoalRepository::builder()
@@ -77,11 +78,12 @@ pub async fn make_goal_standing(
         switch + Duration::milliseconds(1),
     )
     .await?;
-    stale_achievement(write, caller, &row).await?;
+    stale_achievement(write, caller, row).await?;
+    locked.goal = standing;
     save_version(
         write,
         (caller, &space),
-        standing,
+        locked,
         draft,
         WriteOperation::MakeGoalStanding,
     )

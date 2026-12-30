@@ -21,6 +21,7 @@ pub use bearings::{
 };
 pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
 pub(crate) use change::authorize_owner_repeat;
+pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
@@ -91,6 +92,10 @@ pub(in crate::domain) use revise::revise as revise_goal_request;
 mod bearings;
 mod block;
 mod change;
+mod gates;
+pub(in crate::domain) use gates::{
+    approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
+};
 mod chapters;
 mod history;
 mod offer;
@@ -211,6 +216,30 @@ pub struct GoalGate {
     pub wording: GoalText,
     /// The active, non-Viewer person who decides this gate.
     pub person: PersonRef,
+    /// Newest approved asks first, capped and filled only by `get_goal`.
+    #[builder(default = Vec::new())]
+    pub approvals: Vec<RequestRead<GoalGateApproval>>,
+    /// Approved asks omitted by the cap; zero outside `get_goal`.
+    #[builder(default = 0)]
+    pub approvals_more: usize,
+}
+
+/// One approved ask under this gate; it authorizes only that ask's action.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalGateApproval {
+    /// The approved request's ID and key.
+    pub request: GoalRequest,
+    /// The action the person approved.
+    pub action: String,
+    /// The values shown with the action when approved.
+    pub values: Vec<crate::ApprovalValue>,
+    /// The deciding person, retaining their name after departure.
+    pub approver: PersonRef,
+    /// When the person approved, in RFC 3339 UTC.
+    pub when: ApiTime,
+    /// The channel on which the approval was recorded.
+    pub channel: String,
 }
 
 /// Who made this terms version and how.
@@ -300,10 +329,13 @@ pub struct GoalCheck {
     pub state: String,
     /// The check's state in words; Not checked before any finding.
     pub state_line: String,
+    /// The ID of the finding in `findings` that sets `state`; null when not checked.
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub state_finding: Option<Uuid>,
     /// The pass cleared by a requirements change, or null.
     #[schema(required = true)]
     pub reset: Option<String>,
-    /// The check's recent evidence, newest first.
+    /// The check's recent evidence, newest first, then the finding that sets its state when older.
     pub findings: Vec<GoalFinding>,
 }
 

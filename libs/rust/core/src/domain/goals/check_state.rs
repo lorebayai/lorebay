@@ -237,9 +237,10 @@ impl Board {
             .decider_person_id
             .map(|named| self.decider(named, names))
             .transpose()?;
-        check.state_line = match current.filter(|finding| finding.state != NOT_CHECKED) {
-            Some(finding) => {
-                let setter = self.setter(finding)?;
+        let setter = self.setter_of(row)?;
+        check.state_finding = setter.map(|finding| finding.id);
+        check.state_line = match setter {
+            Some(setter) => {
                 let author = self.author(setter, names)?;
                 let checker = self.checker(setter, names)?;
                 state_words(
@@ -258,6 +259,9 @@ impl Board {
             .recent
             .iter()
             .filter(on)
+            .chain(
+                setter.filter(|setter| !self.recent.iter().any(|finding| finding.id == setter.id)),
+            )
             .map(|finding| self.finding(finding, names))
             .collect::<Result<_, _>>()?;
         Ok(())

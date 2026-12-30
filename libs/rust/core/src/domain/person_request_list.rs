@@ -234,6 +234,10 @@ pub struct LeaveHandoffs {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ApprovalWords {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub gate: Option<String>,
     pub action: String,
     pub values: Vec<ApprovalValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3778,9 +3782,9 @@ impl RequestProjection<'_> {
                 {
                     return Ok(Some(RequestWords::Approval(words)));
                 }
-                return request_words(row);
+                return request_words(row, self.goal(row));
             }
-            _ => return request_words(row),
+            _ => return request_words(row, self.goal(row)),
         };
         Ok(Some(words))
     }
@@ -3823,6 +3827,7 @@ impl RequestProjection<'_> {
             show_viewer_role(&mut values);
         }
         Ok(RequestWords::Approval(ApprovalWords {
+            gate: None,
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
             meanwhile: None,
@@ -4459,6 +4464,7 @@ fn result_decision(
 
 fn request_words(
     row: &space_person_request::Model,
+    goal: Option<&space_goal::Model>,
 ) -> Result<Option<RequestWords>, PersonRequestError> {
     let words = match row.kind.as_str() {
         "ownership" => return Ok(None),
@@ -4483,6 +4489,9 @@ fn request_words(
             take_option_id: row.take_option_id.map(|id| id.to_string()),
         }),
         "approval" => RequestWords::Approval(ApprovalWords {
+            gate: goal
+                .map(|goal| approval_gate_words(row, goal))
+                .transpose()?,
             action: row.prompt.clone().unwrap_or_default(),
             values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
@@ -4941,4 +4950,27 @@ fn proposal_base_name(child: &proposal::Model, entry: &entry::Model) -> Option<S
             .flatten();
         super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref(), derived)
     })
+}
+
+fn approval_gate_words(
+    row: &space_person_request::Model,
+    goal: &space_goal::Model,
+) -> Result<String, PersonRequestError> {
+    let key = format_key(KeyKind::Goal, goal.number);
+    let words = if let Some(gate) = &row.gate {
+        let wording = super::goals::gate_wording(&gate["wording"]).map_err(anyhow::Error::from)?;
+        message!(
+            messages,
+            "request-approval-gate",
+            goal = MessageValue::Text(key),
+            wording = MessageValue::Text(wording)
+        )
+    } else {
+        message!(
+            messages,
+            "request-approval-gate-unlisted",
+            goal = MessageValue::Text(key)
+        )
+    };
+    Ok(words.english())
 }

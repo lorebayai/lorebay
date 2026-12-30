@@ -307,7 +307,7 @@
   },
   "security": {
     "method": {
-      "emailAndPassword": "Email and password"
+      "emailAndPassword": "Password"
     },
     "device": {
       "browserOnSystem": "{browser} on {system}",
@@ -317,13 +317,13 @@
     },
     "actions": {
       "setPassword": "Set a password",
-      "setPasswordMore": "Set a password…",
+      "setPasswordMore": "Set",
       "changePassword": "Change password",
-      "changePasswordMore": "Change password…",
+      "changePasswordMore": "Change",
       "linkLabel": "Link {name}",
-      "linkMore": "Link…",
+      "linkMore": "Link",
       "unlinkLabel": "Unlink {name}",
-      "unlinkMore": "Unlink…"
+      "unlinkMore": "Unlink"
     },
     "methodStatus": {
       "changed": "Changed {date}",
@@ -335,14 +335,13 @@
     "twoStep": {
       "heading": "Two-step sign-in",
       "requiredBy": "{org} requires two-step sign-in.",
-      "authenticatorApp": "Authenticator app",
       "onSince": "On since {date}",
       "off": "Off",
-      "removeMore": "Remove…",
-      "setUpMore": "Set up…",
+      "removeMore": "Remove",
+      "setUpMore": "Set up",
       "backupCodes": "Backup codes",
       "backupCodesLeft": "{count, plural, one {# of {total} left} other {# of {total} left}}",
-      "newCodesMore": "New codes…",
+      "newCodesMore": "New codes",
       "failed": "We couldn’t change two-step sign-in. Try again.",
       "unconfirmed": "We didn’t hear back. The change may have gone through.",
       "unconfirmedCodes": "We didn’t hear back. Your old codes may no longer work, so make new ones.",
@@ -358,13 +357,12 @@
       "signedInAt": "Signed in {date}",
       "showDetails": "Details",
       "signOutBrowserLabel": "Sign out {name}",
-      "signOutMore": "Sign out…",
+      "signOutMore": "Sign out",
       "signOutEverywhereMore": "Sign out everywhere else…",
-      "everyOtherBrowser": "{count, plural, =0 {Every other browser signed in to your account is signed out. Ends your CLI sign-ins.} one {Every other browser signed in to your account is signed out. Ends your CLI sign-ins and # personal token.} other {Every other browser signed in to your account is signed out. Ends your CLI sign-ins and # personal tokens.}}",
-      "agentsStayConnected": "Agents stay connected.",
+      "everyOtherBrowser": "{count, plural, =0 {Also ends your CLI sign-ins. This browser stays signed in.} one {Also ends your CLI sign-ins and # token. This browser stays signed in.} other {Also ends your CLI sign-ins and # tokens. This browser stays signed in.}}",
+      "agentsStayConnected": "Your agents stay connected.",
       "myAgents": "My agents"
     },
-    "securityEmails": "Security emails are always sent.",
     "code": {
       "label": "Code from your authenticator app",
       "wrong": "That code didn't work. Check your app and try again.",
@@ -439,18 +437,11 @@
     },
     "signOut": {
       "title": "Sign out everywhere else?",
-      "description": "Every other browser signed in to your account is signed out.",
       "thisBrowser": "This browser",
       "staysSignedIn": "Stays signed in",
-      "cliSignIns": "CLI sign-ins",
-      "endEveryDevice": "End on every device",
-      "personalTokens": "Personal tokens",
-      "allTokensEnd": "{count, plural, one {All # end} other {All # end}}",
-      "agents": "Agents",
-      "stayConnected": "Stay connected",
       "signingOut": "Signing out…",
-      "keepOthers": "Keep other browsers signed in",
-      "confirm": "Sign out everywhere else",
+      "cancel": "Cancel",
+      "confirm": "Sign out",
       "browserTitle": "Sign out <name></name>?",
       "browserDescription": "That browser will need to sign in again.",
       "otherBrowsersCli": "Other browsers & CLI",
@@ -562,6 +553,7 @@
   "profile": {
     "usernameSuggestion": "{rule} Try <suggestion></suggestion>.",
     "fields": {
+      "photo": "Photo",
       "name": "Name",
       "username": "Username",
       "email": "Email",
@@ -577,7 +569,7 @@
     "heading": "Your profile",
     "loading": "Loading profile",
     "detailsLabel": "Profile details",
-    "changePhoto": "Change photo",
+    "changePhoto": "Change",
     "downloadRefusals": {
       "expiredTitle": "That export has expired",
       "expiredDetail": "Start a new one in the settings of the organization or space it was for.",
@@ -617,13 +609,13 @@
     },
     "savedZone": "Current time zone: {zone}",
     "export": {
-      "label": "Export",
+      "label": "My data",
       "value": "Your personal spaces",
-      "action": "Export my spaces"
+      "action": "Export"
     },
     "deleteRow": {
-      "label": "Delete account",
-      "action": "Delete my account…"
+      "label": "Account",
+      "action": "Delete"
     },
     "saving": "Saving…",
     "freshSignIn": {

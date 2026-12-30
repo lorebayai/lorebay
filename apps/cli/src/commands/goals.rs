@@ -40,6 +40,11 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::AskSponsor {
+            target,
+            agent,
+            words,
+        } => ask_sponsor(store, &target, (&agent, &words)).await,
         command @ (GoalCommand::Block { .. }
         | GoalCommand::Answer { .. }
         | GoalCommand::Offer { .. }
@@ -91,21 +96,80 @@ pub(super) async fn run(
     }
 }
 
+async fn ask_sponsor(
+    store: &Store,
+    target: &GoalReference,
+    (agent, words): (&str, &str),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let path = space.path(&[GOALS, &goal, "ask-sponsor"])?;
+    let payload = json!({"agent": agent, "words": words});
+    super::person_requests::request(&space.session, (Method::POST, path), Some(&payload), None)
+        .await
+}
+
 pub(super) fn gate_lines(body: &Value) -> Vec<String> {
     body["terms"]["gates"]
         .as_array()
         .into_iter()
         .flatten()
         .enumerate()
-        .map(|(index, gate)| {
-            format!(
+        .flat_map(|(index, gate)| {
+            let mut lines = vec![format!(
                 "{}. {} · asks {}",
                 index + 1,
                 attributed_text(&gate["wording"]),
                 person_name(&gate["person"]["name"], gate["person"]["former"] == true)
-            )
+            )];
+            lines.extend(
+                gate["approvals"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(gate_approval_line),
+            );
+            if let Some(more) = gate["approvals_more"].as_u64().filter(|more| *more > 0) {
+                lines.push(format!("   {more} more approvals"));
+            }
+            lines
         })
         .collect()
+}
+
+fn gate_approval_line(approval: &Value) -> String {
+    if let Some(say) = approval["say"].as_str() {
+        return format!("   {say}");
+    }
+    let values = approval["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|value| {
+            format!(
+                "{}: {}",
+                display_value(&value["name"]),
+                display_value(&value["value"])
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let values = if values.is_empty() {
+        String::new()
+    } else {
+        format!(" · {values}")
+    };
+    format!(
+        "   {} · {}{} · approved by {} · {} · {}",
+        display_value(&approval["request"]["key"]),
+        display_value(&approval["action"]),
+        values,
+        person_name(
+            &approval["approver"]["name"],
+            approval["approver"]["former"] == true
+        ),
+        display_time(&approval["when"]),
+        display_value(&approval["channel"])
+    )
 }
 
 pub(super) fn health_line(health: &Value) -> String {
@@ -311,6 +375,7 @@ async fn run_existing(
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }
         | GoalCommand::Answer { .. }
+        | GoalCommand::AskSponsor { .. }
         | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }

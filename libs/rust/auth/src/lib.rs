@@ -50,6 +50,12 @@ pub use domain::{
         mark_close_mailed, operator_act_actors_in, operator_act_reasons_in, read_account_export_in,
         record_export, resolve_account_target, start_account_close,
     },
+    operator_message::{
+        MessageCounts, MessageLease, MessageRecipient, MessageRecipientState,
+        OperatorActRecipientRow, StartMessageInput, claim_operator_message,
+        mark_operator_message_recipient, operator_act_recipients, preview_operator_message,
+        release_operator_message, settle_operator_message_recipient, start_operator_message,
+    },
     operator_org::{
         FinishOrgInput, OperatorRecipient, OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook,
         OrgOwnerHookInput, StartOrgOwnerInput, StartedOrgOwner, finish_org_owner,

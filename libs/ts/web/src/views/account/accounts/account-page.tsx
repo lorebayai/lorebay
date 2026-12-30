@@ -61,7 +61,7 @@ export function AccountSkeleton({
   const groups = {
     appearance: [3, 3],
     tokens: compact ? [1] : [3, 2],
-    "sign-in-and-security": compact ? [3, 3, 1] : [3, 1, 3],
+    "sign-in-and-security": compact ? [3, 4] : [4, 3],
   }[screen];
   return (
     <div
