@@ -564,7 +564,12 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     const record = await call(getGoal, { ...scope, goal: target.id });
     if (record.id !== target.id || record.space.id !== row.space.id)
       invalidProjection();
-    return { kind: "goal" as const, key: record.key, title: record.title };
+    return {
+      kind: "goal" as const,
+      key: record.key,
+      title: record.title,
+      revision: record.revision,
+    };
   }
   if (target.kind === "entry") {
     if (row.words && "proposals" in row.words) return;

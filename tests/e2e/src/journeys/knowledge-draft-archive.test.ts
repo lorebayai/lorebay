@@ -60,8 +60,8 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   await session.page.goto(
     knowledge.address(org.slug, space.slug, "Refund Policy").href,
   );
-  await knowledge.openEntryAction("Refund Policy", "Edit entry");
-  const body = await knowledge.write();
+  await knowledge.editEntry("Refund Policy");
+  const body = knowledge.write();
   const draft = "Updated refund guidance kept across archive.";
   await body.fill(draft);
   await settings.open(org.slug, space.slug);

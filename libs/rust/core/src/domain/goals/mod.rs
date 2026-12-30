@@ -49,6 +49,8 @@ pub(in crate::domain) use not_me_change::{
     not_me_goal_change, record_reopened_stale, reopen_goal_change,
 };
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
+pub(in crate::domain) use offer::not_me_offer;
+pub use offer::{GoalAccept, GoalOffer, accept_goal, offer_goal};
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
 };
@@ -87,6 +89,7 @@ mod block;
 mod change;
 mod chapters;
 mod history;
+mod offer;
 pub use history::{
     GoalChapterEvent, GoalChapterHeading, GoalHistory, GoalHistoryChapter, GoalHistoryInput,
     get_goal_history,
@@ -1385,6 +1388,9 @@ pub struct NewGoal {
     pub budget: Option<NewGoalBudget>,
     /// Ask-first conditions and their deciding people.
     pub gates: Vec<NewGoalGate>,
+    /// A non-Viewer person invited to own the goal; the caller owns it until acceptance.
+    #[builder(default = None)]
+    pub offer_to: Option<String>,
 }
 
 /// One check when setting a goal.
@@ -1633,6 +1639,8 @@ pub enum GoalError {
     NotReady(Message),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
+    #[error("{}", .0.english())]
+    OfferNotAllowed(Message),
     #[error("{}", self.message().english())]
     PlanChanged {
         goal: String,
@@ -1661,6 +1669,12 @@ pub enum GoalError {
     RequestStale(Message),
     #[error("{}", .0.english())]
     RequestWithdrawn(Message),
+    #[error("{}", self.message().english())]
+    RevisionChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
     #[error("{}", .0.english())]
     RoleHeld(Message),
     #[error("{}", .0.english())]
@@ -1739,6 +1753,7 @@ impl GoalError {
             | Self::RelayNotAllowed(detail)
             | Self::StepUpRelay { detail, .. }
             | Self::NotDecider(detail)
+            | Self::OfferNotAllowed(detail)
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)
@@ -1772,6 +1787,11 @@ impl GoalError {
                 current,
                 given,
             } => proposal_version_changed_msg(goal, *current, *given),
+            Self::RevisionChanged {
+                goal,
+                current,
+                given,
+            } => revision_changed_msg(goal, *current, *given),
             Self::VersionChanged {
                 goal,
                 current,
@@ -1889,6 +1909,10 @@ pub struct GoalDrop {
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub revision: Option<i64>,
 }
 
 fn not_target_msg(check: i64) -> Message {
@@ -1923,6 +1947,16 @@ fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
     message!(
         messages,
         "goal-version-changed",
+        goal = MessageValue::Text(goal.to_owned()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
+}
+
+fn revision_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-revision-changed",
         goal = MessageValue::Text(goal.to_owned()),
         current = MessageValue::Count(current),
         given = MessageValue::Count(given)

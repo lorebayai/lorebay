@@ -11,6 +11,7 @@ import type {
   RequestTransfer,
 } from "../../../spaces/requests/hand-off/hand-off-view";
 import type {
+  ClosedQuestion,
   DecisionDetails,
   HeldPick,
   Outcome,
@@ -188,6 +189,9 @@ interface InboxContentProps {
   /** Why the list on screen is an earlier read. */
   readError?: string;
   receipt?: InboxWriteReceipt;
+  /** Set once the open question stops accepting answers while on screen. */
+  closed?: ClosedQuestion & { id: string };
+  onCloseClosed?: (id: string) => void;
   recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;
@@ -339,6 +343,7 @@ export const verbMessageKeys = {
   Answered: "web.catchUp.inbox.verbAnswered",
   Approved: "web.catchUp.inbox.verbApproved",
   Declined: "web.catchUp.inbox.verbDeclined",
+  Dropped: "web.catchUp.inbox.verbDropped",
   Accepted: "web.catchUp.inbox.verbAccepted",
   "Changes requested": "web.catchUp.inbox.verbChangesRequested",
   Dismissed: "web.catchUp.inbox.verbDismissed",

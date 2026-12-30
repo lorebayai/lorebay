@@ -5,13 +5,13 @@ The Knowledge screen's text wireframes, one state per heading. [Knowledge screen
 
 ## Knowledge landing page
 
-The first level of Crew launch's Knowledge. The cover gives its
-entry count, new entries and 14 days of reads. The title names what
-needs care. The waiting bar opens Review for Elena Ortiz. It counts the
-changes still to decide. Someone who may decide a change that waits on
-someone else reads `Waiting on Dana Brooks · You can also decide`, with a secondary
-button. Anyone else gets no bar. Personal context comes after New entry and
-tells nothing about what it holds.
+The first level of Crew launch's Knowledge has a search field, grouped
+folder and entry rows, and an Everything cover. The waiting line counts
+changes the reader can review. It distinguishes waiting on the reader
+from waiting on somebody else. Personal context is the first item in
+More for Knowledge. When daily read data
+is available, the five most-read entries and the daily figures sit under
+the cover, side by side at an opened pane width of 1000px or more.
 
 Stories in Storybook
 

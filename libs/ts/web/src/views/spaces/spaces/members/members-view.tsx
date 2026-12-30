@@ -706,18 +706,10 @@ function Roster({
     !roleFilter.length || roleFilter.includes(role);
   const isMatch = (name: string) => matchesFoldedText(name, address.query);
 
-  const readerFirst = (a: RosterPerson, b: RosterPerson) => {
-    if (!readerId) return 0;
-    if (a.id === readerId && b.id !== readerId) return -1;
-    if (b.id === readerId && a.id !== readerId) return 1;
-    return 0;
-  };
-
   const filteredPeople = allPeoplePool
     .filter((person) => matchesRole(person.role) && isMatch(person.name))
     .sort(
       (a, b) =>
-        readerFirst(a, b) ||
         (effectiveSort === "role"
           ? roles.indexOf(a.role) - roles.indexOf(b.role)
           : 0) ||
@@ -1279,7 +1271,7 @@ function Roster({
                 phone={phone}
                 mark={
                   <span aria-hidden="true">
-                    <Face name={person.name} />
+                    <Face name={person.name} pale={Boolean(person.left)} />
                   </span>
                 }
                 name={person.name}

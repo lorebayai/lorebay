@@ -552,6 +552,7 @@ export function InboxRecord({
     heldNote?.kind === "unknown" ||
     writeRetries?.some((retry) => retry.sending),
   );
+  const closed = view.closed?.id === id ? view.closed : undefined;
   function dismissQuestion() {
     if (actionsLocked || !dismissBinding || !current) return;
     void decide(current, dismissBinding, current.question);
@@ -560,6 +561,7 @@ export function InboxRecord({
     <>
       <RequestDetail
         key={id}
+        closed={closed}
         answerMayHaveArrived={view.lostReplies?.has(id)}
         request={detailRequest}
         shortcuts={singleKeys}

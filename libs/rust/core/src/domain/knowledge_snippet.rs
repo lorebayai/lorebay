@@ -8,33 +8,22 @@ use crate::fold_letters;
 /// The passage of `content` around `word`, already folded, with `…` where text is left out.
 pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> Option<String> {
     matching_snippet_by(content, characters, |folded| {
-        folded.find(word).map(|at| (true, at..at + word.len()))
+        folded.find(word).map(|at| at..at + word.len())
     })
 }
 
-/// The passage of `content` around the best span `find_match` picks, preferring the first exact
-/// match (`true`) over any earlier partial match (`false`).
+/// The passage of `content` around the first span `find_match` picks.
 pub(super) fn matching_snippet_by(
     content: &str,
     characters: usize,
-    find_match: impl Fn(&str) -> Option<(bool, Range<usize>)>,
+    find_match: impl Fn(&str) -> Option<Range<usize>>,
 ) -> Option<String> {
-    let mut fallback = None;
-    let mut chosen = None;
-    for line in content.lines() {
+    let line = content.lines().find(|line| {
         let folded = fold_letters(line);
-        let Some((exact, _)) = find_match(&folded) else {
-            continue;
-        };
-        if exact {
-            chosen = Some(line);
-            break;
-        }
-        fallback.get_or_insert(line);
-    }
-    let line = chosen.or(fallback)?;
+        find_match(&folded).is_some()
+    })?;
     let (folded, pieces) = fold_with_pieces(line);
-    let (_, span) = find_match(&folded)?;
+    let span = find_match(&folded)?;
     if span.start >= span.end {
         return None;
     }
@@ -84,7 +73,7 @@ fn joins_previous(character: char) -> bool {
 mod tests {
     use crate::fold_letters;
 
-    use super::{matching_snippet, matching_snippet_by};
+    use super::matching_snippet;
 
     #[test]
     fn matching_snippet_keeps_the_match_in_the_passage() {
@@ -116,12 +105,5 @@ mod tests {
             assert_eq!(snippet, Some(expected), "{typed}");
         }
         assert_eq!(matching_snippet("Nothing here", "refund", 40), None);
-        let exact = matching_snippet_by("Card payments\nKeep cards secure", 40, |folded| {
-            folded
-                .find("cards")
-                .map(|at| (true, at..at + 5))
-                .or_else(|| folded.find("card").map(|at| (false, at..at + 4)))
-        });
-        assert_eq!(exact.as_deref(), Some("Keep cards secure"));
     }
 }

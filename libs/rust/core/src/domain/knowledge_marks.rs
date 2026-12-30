@@ -549,11 +549,12 @@ pub async fn mark_knowledge_up_to_date(
     validate_mark_items(write, &items)?;
     let (space_id, role, (resolved_ids, locked)) =
         lock_mark_entries(write, caller, space, &items).await?;
-    let live: Vec<entry::Model> = locked
+    let published = locked
         .into_iter()
-        .filter(|row| row.deleted_at.is_none() && row.latest_version.is_some())
+        .filter(|row| row.latest_version.is_some())
         .collect();
-    let readable = readable_entries(write.state(), write.transaction(), Some(caller), live).await?;
+    let readable =
+        readable_entries(write.state(), write.transaction(), Some(caller), published).await?;
     let relay_context = validate_mark_relay(write, caller, &readable, quote).await?;
     let scope = build_mark_scope(write.transaction(), caller, &space_id, role).await?;
     let now = live_database_now(write.transaction()).await?;
@@ -617,7 +618,7 @@ async fn validate_mark_relay(
     if !caller.is_agent() && quote.is_none() {
         return Ok(None);
     }
-    let Some(first) = readable.first() else {
+    let Some(first) = readable.iter().find(|row| row.deleted_at.is_none()) else {
         if !caller.is_agent() && quote.is_some() {
             return Err(KnowledgeError::InvalidInput {
                 field: "quote",
@@ -732,7 +733,7 @@ async fn knowledge_write_space_with_lock_inner(
                 Some(id) => id,
                 None => match (maps.as_ref(), unresolved_iter.next()) {
                     (Some(maps), Some(target)) => pick_target_row(maps, target)
-                        .filter(|row| row.deleted_at.is_none() && row.latest_version.is_some())
+                        .filter(|row| row.latest_version.is_some())
                         .map(|row| row.id),
                     _ => None,
                 },
@@ -779,12 +780,16 @@ async fn load_mark_state(
 ) -> Result<LoadedMarkState, KnowledgeError> {
     let entry_ids: Vec<Uuid> = resolved
         .iter()
-        .filter_map(|(_, row, _)| row.as_ref().map(|entry| entry.id))
+        .filter_map(|(_, row, _)| {
+            row.as_ref()
+                .filter(|entry| entry.deleted_at.is_none())
+                .map(|entry| entry.id)
+        })
         .collect();
     let pairs: Vec<(Uuid, i64)> = resolved
         .iter()
         .filter_map(|(_, row, _)| {
-            let entry = row.as_ref()?;
+            let entry = row.as_ref().filter(|entry| entry.deleted_at.is_none())?;
             Some((entry.id, entry.latest_version?))
         })
         .collect();
@@ -834,6 +839,13 @@ fn evaluate_mark(
     let Some(entry) = row else {
         return Err(refused_missing(index));
     };
+    if entry.deleted_at.is_some() {
+        return Err(RefusedPlan {
+            index,
+            entry_id: Some(entry.id),
+            error: KnowledgeError::EntryRemoved,
+        });
+    }
     let current_version = entry.latest_version.unwrap_or(0);
     if current_version != wanted_version {
         return Err(RefusedPlan {
@@ -1497,6 +1509,7 @@ fn replay_refusal(
         return missing_refusal(index);
     }
     let message = match code {
+        "knowledge.entry_removed" => KnowledgeError::EntryRemoved.message().english(),
         "access.role_not_allowed" => KnowledgeError::OwnVersionMark.message().english(),
         "request.relay_not_allowed" => KnowledgeError::RelayNotAllowed(message!(
             messages,
