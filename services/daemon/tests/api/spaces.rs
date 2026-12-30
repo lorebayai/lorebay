@@ -391,6 +391,183 @@ async fn assert_q_filtering(
     }
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one access boundary scenario before and after explicit agent admission"
+)]
+async fn private_space_answers_the_generic_answer_to_outsiders() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    let original = create_with_visibility(&server, &bob, "Bob only", "private").await;
+    create_with_visibility(&server, &bob, "Bob shared", "private").await;
+    let renamed = request(
+        &server,
+        &bob,
+        Method::PATCH,
+        &namespace_space_path("bob-only"),
+        json!({"slug":"bob-current"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let renamed = done_result(renamed.json().await.unwrap());
+    assert_space_link(&server, &bob, &original, "bob-current").await;
+    let alice_shared = create_space(&server, &alice, "Alice shared").await;
+    create_space(&server, &alice, "Alice other").await;
+    let agent = server.authorize_agent("Research agent").await;
+    let own_spaces =
+        list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"].clone();
+    let agent_spaces =
+        list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"].clone();
+    let mut alice_shared_with_agent = alice_shared.clone();
+    alice_shared_with_agent["counts"]["agents"] = json!(1);
+    let spaces = namespace_path("/spaces");
+    let shared = list_page(&server, &alice, &spaces, &[("q", "shared")]).await;
+    assert_eq!(
+        without_join_times(&shared["items"]),
+        json!([alice_shared_with_agent])
+    );
+    assert_eq!(
+        list_page(&server, &alice, &namespace_path("/spaces"), &[("q", "bob")]).await["items"],
+        json!([])
+    );
+    let mut refusal = None;
+    for tokens in [&alice, &agent.tokens] {
+        for key in [
+            "bob-only",
+            "bob-current",
+            original["id"].as_str().unwrap(),
+            "missing",
+        ] {
+            let body = assert_problem(
+                request(
+                    &server,
+                    tokens,
+                    Method::GET,
+                    &namespace_space_path(key),
+                    Value::Null,
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await;
+            if let Some(expected) = &refusal {
+                assert_eq!(&body, expected);
+            } else {
+                refusal = Some(body);
+            }
+            let changed = assert_problem(
+                request(
+                    &server,
+                    tokens,
+                    Method::PATCH,
+                    &namespace_space_path(key),
+                    json!({"name": "Forbidden"}),
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await;
+            assert_eq!(&changed, refusal.as_ref().unwrap());
+        }
+    }
+    let token = link_token(&original);
+    for token in [
+        token,
+        "zzzzzzzz",
+        "INVALID!",
+        "1234567",
+        "123456789",
+        "ilou1234",
+        "0000000%00",
+    ] {
+        assert_eq!(
+            assert_problem(
+                request(
+                    &server,
+                    &alice,
+                    Method::GET,
+                    &namespace_path(&format!("/links/{token}")),
+                    Value::Null,
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await,
+            *refusal.as_ref().unwrap()
+        );
+    }
+    assert_eq!(read(&server, &bob, "bob-only").await, renamed);
+    assert_private_read_boundaries(&server, &alice, refusal.as_ref().unwrap()).await;
+    assert_eq!(
+        list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"],
+        own_spaces
+    );
+    assert_eq!(
+        list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"],
+        agent_spaces
+    );
+    server.stop().await;
+}
+
+async fn assert_private_read_boundaries(server: &Server, alice: &Value, expected: &Value) {
+    for suffix in ["/members", "/tasks", "/join-prompt"] {
+        for slug in ["bob-current", "missing"] {
+            let path = format!("{}{suffix}", namespace_space_path(slug));
+            assert_eq!(
+                assert_problem(
+                    request(server, alice, Method::GET, &path, Value::Null).await,
+                    StatusCode::NOT_FOUND,
+                    "not_found.generic"
+                )
+                .await,
+                *expected
+            );
+        }
+    }
+    let browser = api_helpers::create_password_session_ok(server, api_helpers::DEVICE_A).await;
+    for slug in ["bob-current", "missing"] {
+        let path = format!("{}/changes", namespace_space_path(slug));
+        let response = server
+            .internal(Method::GET, &path, "127.0.0.1")
+            .bearer_auth(browser["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await,
+            *expected
+        );
+    }
+}
+
+fn link_token(space: &Value) -> &str {
+    space["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit_once("/s/")
+        .unwrap()
+        .1
+}
+
+async fn assert_space_link(server: &Server, person: &Value, space: &Value, slug: &str) {
+    let path = namespace_path(&format!("/links/{}", link_token(space)));
+    let link = list_page(server, person, &path, &[]).await;
+    assert_eq!(link["kind"], "space");
+    assert_eq!(link["id"], space["id"]);
+    assert_eq!(link["short_link"], space["short_link"]);
+    assert!(
+        link["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/team/{slug}"))
+    );
+}
+
 async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
     let response = request(
         server,
