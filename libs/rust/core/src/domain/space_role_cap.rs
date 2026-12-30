@@ -144,15 +144,18 @@ impl SpaceRoleCapError {
 }
 
 /// Sets or lifts an org person's cap, with confirmation before any membership changes.
+/// `reader` is the person shown the preview: agents' work is titled only in spaces they may read.
+/// `None` or a reader of another tenant lists no work; confirmed calls ignore the reader.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a host supplies the namespace kind, person and confirmation"
+    reason = "a host supplies the namespace kind, person, preview reader and confirmation"
 )]
 pub async fn change_space_role_cap(
     write: &mut Write<'_>,
     tenant: &str,
     kind: TenantKind,
     person: &str,
+    reader: Option<&crate::Caller>,
     input: SpaceRoleCapInput,
     confirm: bool,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
@@ -179,7 +182,7 @@ pub async fn change_space_role_cap(
     let change = plan_cap_change(write, tenant, &person).await?;
     if let Some(host_preview) = host_preview {
         return Err(SpaceRoleCapError::Preview(Box::new(
-            preview_change(write, tenant, &person, &change, host_preview).await?,
+            preview_change(write, tenant, (&person, reader), &change, host_preview).await?,
         )));
     }
     if before == after {
@@ -399,7 +402,7 @@ async fn cap_space_rows(
 async fn preview_change(
     write: &Write<'_>,
     tenant: &str,
-    person: &space_person::Model,
+    (person, reader): (&space_person::Model, Option<&crate::Caller>),
     change: &CapChange,
     host: Preview,
 ) -> Result<SpaceRoleCapPreview, SpaceRoleCapError> {
@@ -418,7 +421,7 @@ async fn preview_change(
             let space_goals = goals.remove(&space_id).unwrap_or_default();
             preview_lowered_space(
                 write,
-                (tenant, &person_id, person.id),
+                (tenant, &person_id, person.id, reader),
                 space,
                 (&change.people, space_goals),
                 now,
@@ -439,7 +442,7 @@ async fn preview_change(
 
 async fn preview_lowered_space(
     write: &Write<'_>,
-    (tenant, person_id, person): (&str, &str, Uuid),
+    (tenant, person_id, person, reader): (&str, &str, Uuid, Option<&crate::Caller>),
     space: &ChangedSpace,
     (people, goals): (&[space_person::Model], Vec<PassingGoalPreview>),
     now: chrono::DateTime<chrono::Utc>,
@@ -450,7 +453,7 @@ async fn preview_lowered_space(
         preview_sponsored_agent_departures(
             write,
             tenant,
-            person_id,
+            (person_id, reader),
             (space_id, AgentMembershipEffect::Keep),
             now,
         )

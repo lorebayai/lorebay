@@ -542,6 +542,12 @@ fn open_request_words(
             )
             .english()
         }
+        _ => request_row_words(row)?,
+    })
+}
+
+pub(super) fn request_row_words(row: &spr::Model) -> Option<String> {
+    Some(match row.kind.as_str() {
         // The stored prompt is the server's label, which an email would quote as the asker's.
         "goal_proposal" | "goal_change" => row
             .values

@@ -466,6 +466,9 @@ pub(crate) async fn merge_sponsored_agents(
                 planned_tasks_returned: 0,
                 requests_withdrawn: 0,
                 goals_released: 0,
+                canceled_tasks: Vec::new(),
+                returned_tasks: Vec::new(),
+                withdrawn_requests: Vec::new(),
             });
         entry.agent_name = agent.name;
     }

@@ -89,6 +89,8 @@ pub struct AgentDeparture {
 pub struct AgentDepartureKey {
     pub space_id: String,
     pub key: String,
+    /// The work title, given only where the preview reader may read it.
+    pub title: String,
 }
 
 impl AgentDeparture {
@@ -110,7 +112,14 @@ impl AgentDeparture {
         if !self.removal_task_keys.is_empty() {
             metadata.insert(
                 "canceled_task_spaces".into(),
-                serde_json::json!(self.removal_task_keys),
+                serde_json::json!(
+                    self.removal_task_keys
+                        .iter()
+                        .map(|item| {
+                            serde_json::json!({"space_id": item.space_id, "key": item.key})
+                        })
+                        .collect::<Vec<_>>()
+                ),
             );
         }
         metadata
@@ -280,6 +289,7 @@ pub async fn agent_departure_approval_values(
                         messages,
                         "request-agent-departure-key",
                         key = MessageValue::Text(key.key.clone()),
+                        title = MessageValue::Text(key.title.clone()),
                         space = MessageValue::Text(space.name.clone())
                     )
                     .english(),
@@ -335,10 +345,11 @@ fn approval_count(value: u64) -> MessageValue {
     MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
+fn departure_key(space: Uuid, kind: KeyKind, number: i64, title: &str) -> AgentDepartureKey {
     AgentDepartureKey {
         space_id: space.to_string(),
         key: format_key(kind, number),
+        title: title.to_owned(),
     }
 }
 
@@ -1969,7 +1980,7 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row) && sponsors.contains(&task_sponsor(row)))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number, &row.title))
                 .collect(),
             spaces: self
                 .members
@@ -1981,27 +1992,33 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number, &row.title))
                 .collect(),
             returned_task_keys: self
                 .tasks
                 .iter()
                 .filter(|row| self.returns(row))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number, &row.title))
                 .collect(),
             withdrawn_request_keys: self
                 .requests
                 .iter()
                 .filter_map(|row| {
-                    row.space_id
-                        .zip(row.number)
-                        .map(|(space, number)| departure_key(space, KeyKind::Request, number))
+                    row.space_id.zip(row.number).map(|(space, number)| {
+                        departure_key(
+                            space,
+                            KeyKind::Request,
+                            number,
+                            &super::request_notifications::request_row_words(row)
+                                .unwrap_or_default(),
+                        )
+                    })
                 })
                 .collect(),
             released_goal_keys: self
                 .pursued_goals
                 .iter()
-                .map(|goal| departure_key(goal.space_id, KeyKind::Goal, goal.number))
+                .map(|goal| departure_key(goal.space_id, KeyKind::Goal, goal.number, &goal.title))
                 .collect(),
             ..AgentDeparture::default()
         }
@@ -3168,7 +3185,7 @@ async fn readable_work_spaces(
 pub(crate) async fn preview_sponsored_agent_departures(
     write: &Write<'_>,
     tenant: &str,
-    person: &str,
+    (person, reader): (&str, Option<&Caller>),
     (space, membership): (Uuid, AgentMembershipEffect),
     now: DateTime<Utc>,
 ) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
@@ -3200,6 +3217,49 @@ pub(crate) async fn preview_sponsored_agent_departures(
     .map_err(anyhow::Error::from)?;
     let mut previews = agent_removal_previews(&members);
     let tasks = departure_task_agents(&rows, &agents);
+    let (read_tasks, read_requests) = departure_work_readable(write, tenant, reader, space).await?;
+    preview_departure_tasks(&rows, &tasks, &mut previews, read_tasks);
+    count_departure_requests(
+        transaction,
+        &rows,
+        &withdrawn,
+        &tasks,
+        (&mut previews, read_requests),
+    )
+    .await?;
+    let mut previews = previews.into_values().collect::<Vec<_>>();
+    previews.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
+    Ok((previews, withdrawn))
+}
+
+async fn departure_work_readable(
+    write: &Write<'_>,
+    tenant: &str,
+    reader: Option<&Caller>,
+    space: Uuid,
+) -> Result<(bool, bool), AgentMembershipError> {
+    let Some(reader) = reader.filter(|reader| reader.tenant_id == tenant) else {
+        return Ok((false, false));
+    };
+    let roles =
+        super::space_access::readable_space_roles(write.transaction(), reader, &[space]).await?;
+    let (tasks, requests, _) = readable_work_spaces(
+        write.state(),
+        write.transaction(),
+        reader,
+        &roles.keys().copied().collect::<Vec<_>>(),
+    )
+    .await?;
+    let space = space.to_string();
+    Ok((tasks.contains(&space), requests.contains(&space)))
+}
+
+fn preview_departure_tasks(
+    rows: &DepartureRows,
+    tasks: &BTreeMap<Uuid, Uuid>,
+    previews: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+    readable: bool,
+) {
     for pursuit in &rows.pursuits {
         if let Some(preview) = previews.get_mut(&pursuit.agent_id) {
             preview.goals_released += 1;
@@ -3207,17 +3267,27 @@ pub(crate) async fn preview_sponsored_agent_departures(
     }
     for task in &rows.tasks {
         if let Some(preview) = tasks.get(&task.id).and_then(|id| previews.get_mut(id)) {
-            if rows.returns(task) {
+            let keys = if rows.returns(task) {
                 preview.planned_tasks_returned += 1;
+                &mut preview.returned_tasks
             } else {
                 preview.tasks_canceled += 1;
+                &mut preview.canceled_tasks
+            };
+            if readable {
+                keys.push(departure_key(
+                    task.space_id,
+                    KeyKind::Task,
+                    task.number,
+                    &task.title,
+                ));
             }
         }
     }
-    count_departure_requests(transaction, &rows, &withdrawn, &tasks, &mut previews).await?;
-    let mut previews = previews.into_values().collect::<Vec<_>>();
-    previews.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
-    Ok((previews, withdrawn))
+    for preview in previews.values_mut() {
+        preview.canceled_tasks.sort();
+        preview.returned_tasks.sort();
+    }
 }
 
 #[derive(Default)]
@@ -3445,6 +3515,9 @@ pub(super) fn agent_removal_previews(
                     planned_tasks_returned: 0,
                     requests_withdrawn: 0,
                     goals_released: 0,
+                    canceled_tasks: Vec::new(),
+                    returned_tasks: Vec::new(),
+                    withdrawn_requests: Vec::new(),
                 },
             ))
         })
@@ -3483,7 +3556,7 @@ async fn count_departure_requests(
     rows: &DepartureRows,
     withdrawn: &BTreeSet<Uuid>,
     tasks: &BTreeMap<Uuid, Uuid>,
-    previews: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+    (previews, readable): (&mut BTreeMap<Uuid, crate::AgentRemovalPreview>, bool),
 ) -> Result<(), AgentMembershipError> {
     let approvals = AgentApprovalRepository::builder()
         .connection(transaction)
@@ -3499,7 +3572,21 @@ async fn count_departure_requests(
             .and_then(|id| previews.get_mut(&id))
         {
             preview.requests_withdrawn += 1;
+            if let Some((space, number)) = request.space_id.zip(request.number).filter(|_| readable)
+            {
+                let title =
+                    super::request_notifications::request_row_words(request).unwrap_or_default();
+                preview.withdrawn_requests.push(departure_key(
+                    space,
+                    KeyKind::Request,
+                    number,
+                    &title,
+                ));
+            }
         }
+    }
+    for preview in previews.values_mut() {
+        preview.withdrawn_requests.sort();
     }
     Ok(())
 }

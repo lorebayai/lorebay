@@ -9,11 +9,11 @@ use lorebay_core::{
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
     RemovalConfirmation, RequestDecline, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceRole,
     WaitingRequestFilters, add_space_member, archive_space, ask_question, change_agent_member_role,
-    change_person, change_space, decide_agent_join, decline_request, get_goal, list_feed,
-    list_person_requests, list_waiting_requests, read_agent_admissions, read_export_content,
-    read_person_request, read_person_request_by_id, read_space, read_space_agent_member,
-    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id, restore_space,
-    set_goal, withdraw_person_request,
+    change_person, change_space, change_space_member_role_in, decide_agent_join, decline_request,
+    get_goal, list_feed, list_person_requests, list_waiting_requests, read_agent_admissions,
+    read_export_content, read_person_request, read_person_request_by_id, read_space,
+    read_space_agent_member, read_space_member, remove_agent, remove_space_member,
+    resolve_tenant_person_id, restore_space, set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -26,9 +26,9 @@ use super::super::catch_up::index_feed;
 use super::super::exports::{build_export, fresh_state};
 use super::super::goals;
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, new_task, next_pid,
-    notification_reads, rm_person, wait_for_events, with_local_blob_stores, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Pause, RefuseRead, SPACE, TENANT_ID, browser, change_space_member_role,
+    new_task, next_pid, notification_reads, rm_person, wait_for_events, with_local_blob_stores,
+    with_postgres, with_sqlite,
 };
 use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
@@ -36,6 +36,63 @@ use super::control_changes::{
     OneMore, approve, ask_on, assert_resolved, disconnect, lead_with_agent, request,
 };
 use super::writes::{member, person};
+
+#[tokio::test]
+async fn member_viewer_preview_names_readable_agent_work_and_counts_denied_work() {
+    with_postgres(async |fixture| preview_agent_work(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| preview_agent_work(fixture).await.unwrap()).await;
+}
+
+async fn preview_agent_work(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (_, agent) = lead_with_agent(fixture, "bob").await?;
+    let task = new_task(&fixture.state, &agent, "Draft launch notes").await;
+    let id = ask(
+        fixture,
+        "change_member",
+        json!({"member": "bob", "role": "viewer"}),
+    )
+    .await?;
+    let shown = row(fixture, &id, "Agent bob agent").await?;
+    let shown = shown.as_str().context("agent effects")?;
+    assert!(
+        shown.contains(&format!("Canceled: {} Draft launch notes", task.key)),
+        "{shown}"
+    );
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_task",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    for (state, readable) in [(&fixture.state, true), (&denied, false)] {
+        let preview = state
+            .run_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    ("bob", None),
+                    (SpaceRole::Viewer, false),
+                )
+                .await
+            })
+            .await;
+        let Err(SpaceMemberError::ConfirmViewerPreview(preview)) = preview else {
+            anyhow::bail!("expected a Viewer preview: {preview:?}");
+        };
+        let agent = &preview.agents[0];
+        assert_eq!(agent.tasks_canceled, 1);
+        if readable {
+            assert_eq!(agent.canceled_tasks[0].key, task.key);
+            assert_eq!(agent.canceled_tasks[0].title, "Draft launch notes");
+        } else {
+            assert!(agent.canceled_tasks.is_empty());
+        }
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn read_request_titles_member_change_for_parties_alone() {

@@ -1592,13 +1592,22 @@ fn effect_values(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<Approva
         )
     });
     let agents = preview.agents.into_iter().map(|agent| {
-        let effects = format!(
+        let mut effects = format!(
             "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
             agent.goals_released,
             agent.tasks_canceled,
             agent.planned_tasks_returned,
             agent.requests_withdrawn
         );
+        for (label, keys) in [
+            ("Canceled", agent.canceled_tasks),
+            ("Returned", agent.returned_tasks),
+            ("Withdrawn", agent.withdrawn_requests),
+        ] {
+            for key in keys {
+                effects.push_str(&format!("\n{label}: {} {}", key.key, key.title));
+            }
+        }
         value(format!("Agent {}{agent_verb}", agent.agent_name), effects)
     });
     let requests = preview.requests.into_iter().map(|group| {
