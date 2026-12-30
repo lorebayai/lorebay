@@ -248,7 +248,7 @@ async fn read_notifications_denies_org_removed_transfer_after_leaving_space() {
                     actor,
                     SPACE,
                     ("", Some(uid(recipient.person_id()))),
-                    RemovalConfirmation::Confirmed,
+                    (RemovalConfirmation::Confirmed, None),
                 )
                 .await
             })
