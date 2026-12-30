@@ -54,6 +54,12 @@
   block-size: 100%;
 }
 
+.glyph [data-kind] {
+  inline-size: 100%;
+  block-size: 100%;
+  aspect-ratio: auto;
+}
+
 .nameWrap {
   flex: 1 1 10rem;
   min-inline-size: 0;
