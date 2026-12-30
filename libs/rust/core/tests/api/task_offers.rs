@@ -477,6 +477,7 @@ async fn call_not_me(
                 quote: None,
                 hold,
                 undo: None,
+                held: None,
                 confirm: preview.as_ref().map(|_| true),
                 preview,
             };

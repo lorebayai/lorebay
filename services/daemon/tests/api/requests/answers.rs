@@ -225,19 +225,20 @@ async fn assert_no_reply_or_email(
     Ok(())
 }
 
-struct HeldEnv {
-    server: Server,
-    dana: Value,
-    bob: Value,
-    bob_web: Value,
-    slug: String,
-    id: String,
-    key: String,
+pub(super) struct HeldEnv {
+    pub(super) server: Server,
+    pub(super) dana: Value,
+    pub(super) bob: Value,
+    pub(super) bob_web: Value,
+    pub(super) slug: String,
+    pub(super) id: String,
+    pub(super) key: String,
 }
 
-async fn held_env(prompt: &str) -> Result<HeldEnv> {
+pub(super) async fn held_env(prompt: &str) -> Result<HeldEnv> {
     let server = Server::configured_with_users(&USERS, |config| {
         config["release"]["web_api"] = json!(true);
+        config["requests"]["undo"] = json!("60s");
     })
     .await;
     let dana = login(&server, TEST_USERNAME).await;
@@ -258,7 +259,7 @@ async fn held_env(prompt: &str) -> Result<HeldEnv> {
     })
 }
 
-async fn setup_held_question(
+pub(super) async fn setup_held_question(
     server: &Server,
     slug: &str,
     asker: &Value,
@@ -290,7 +291,7 @@ async fn setup_held_question(
     Ok((id, key))
 }
 
-async fn post_hold(
+pub(super) async fn post_hold(
     server: &Server,
     slug: &str,
     holder: &Value,

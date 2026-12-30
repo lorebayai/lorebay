@@ -1064,7 +1064,7 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     let error = answer(fixture, &holder, id, json!({"option":option,"hold":true}))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "validation.failed");
+    assert_eq!(error.code(), "request.held_changed");
     let scope = lorebay_core::SpaceHoldScope::Tenant;
     hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
     assert_eq!(
@@ -1088,12 +1088,13 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
             .as_str(),
         "waiting"
     );
-    answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let reheld = answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let held_id = reheld.request.details.hold.as_ref().unwrap().id.clone();
     let beaten = answer(
         fixture,
         &fixture.person,
         id,
-        json!({"text":"Immediate choice"}),
+        json!({"text":"Immediate choice","held":held_id}),
     )
     .await?;
     assert_eq!(

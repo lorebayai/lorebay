@@ -399,6 +399,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/namespaces/{namespace}/agents/{agent}/decline"),
     (
         "POST",
+        "/v1/namespaces/{namespace}/write-keys/{write_key}/outcome",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals",
     ),
     (
@@ -696,6 +700,7 @@ impl Target {
             .replace("{sign_in}", &self.sign_in_id)
             .replace("{cli_sign_in}", "019b0200-0000-7000-8000-000000000099")
             .replace("{export}", "019b0200-0000-7000-8000-000000000099")
+            .replace("{write_key}", "019b0200-0000-7000-8000-000000000099")
             .replace("{update}", "up_7k2m")
             .replace("{suggestion}", "setup_line")
             .replace("{view}", "live_view"))
@@ -1106,6 +1111,8 @@ fn namespace_payload(
         request.json(&json!({"words":"Is work continuing?"}))
     } else if template.ends_with("/comments/{comment}/text") {
         request.json(&json!({"confirm":true}))
+    } else if template.ends_with("/write-keys/{write_key}/outcome") {
+        request
     } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {
         request.json(&json!({"body":"Review the foreign record."}))
     } else if matches!(*method, Method::POST | Method::PATCH | Method::PUT) {

@@ -551,6 +551,7 @@ pub(super) fn void_input(decision: &str) -> NotMeRequestInput {
         quote: None,
         hold: None,
         undo: None,
+        held: None,
         confirm: None,
         preview: None,
     }
