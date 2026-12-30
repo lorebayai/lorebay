@@ -467,7 +467,10 @@ async fn record_terms(
             .build()
             .by_ids(request.tenant_id, request.decision_id.as_slice())
             .await?;
-        if relay.first().is_some_and(|relay| relay.via_chat) {
+        if relay
+            .first()
+            .is_some_and(|relay| relay.channel == "chat_relay")
+        {
             "chat"
         } else {
             "cli"

@@ -410,7 +410,7 @@ fn attribution(
     (target, pursuits): (Option<&RelayedDecisionTarget>, &[space_goal_pursuit::Model]),
     agent: &str,
 ) -> Option<String> {
-    if agent.is_empty() {
+    if agent.is_empty() || row.channel == "form" {
         return None;
     }
     if let Some(result) = result {

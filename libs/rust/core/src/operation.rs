@@ -1026,6 +1026,10 @@ impl LibraryState {
             .keyed_digest("upload_address", &format!("{store}:{sign_in}"))
     }
 
+    pub(crate) fn request_state_mac(&self, binding: &str) -> [u8; 32] {
+        self.hash_key.keyed_digest("request_state", binding)
+    }
+
     pub(crate) async fn signed_in_agent(
         &self,
         transaction: &DatabaseTransaction,

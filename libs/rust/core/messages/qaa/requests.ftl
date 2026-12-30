@@ -1,4 +1,5 @@
 # The refusals lorebay-core words for requests.
+request-channel-form = [qaa] in a form in { $tool }
 
 work-end-space-archived = [qaa] { $space } was archived
 work-end-target-gone = [qaa] The member is no longer in this space.
