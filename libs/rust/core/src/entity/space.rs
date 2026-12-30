@@ -133,6 +133,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+    #[sea_orm(has_many = "super::trim_plan::Entity")]
+    TrimPlan,
 }
 
 impl Related<super::agent_arrival::Entity> for Entity {
@@ -348,6 +350,12 @@ impl Related<super::space_task_verdict::Entity> for Entity {
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenant.def()
+    }
+}
+
+impl Related<super::trim_plan::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::TrimPlan.def()
     }
 }
 

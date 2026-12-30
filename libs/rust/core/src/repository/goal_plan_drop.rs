@@ -2,7 +2,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Que
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::insert_batched;
+use super::{RESULT_BATCH, insert_batched, unique_uuids};
 use crate::entity::space_goal_plan_drop::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -22,5 +22,21 @@ impl<C: ConnectionTrait> GoalPlanDropRepository<'_, C> {
             .order_by_asc(Column::TaskId)
             .all(self.connection)
             .await
+    }
+
+    pub async fn for_plans(&self, tenant: Uuid, plan_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in unique_uuids(plan_ids).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::PlanId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::PlanId)
+                    .order_by_asc(Column::TaskId)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 }

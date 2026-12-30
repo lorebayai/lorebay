@@ -15,7 +15,11 @@ use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
 use super::live::{readable_live_goals, readable_live_tasks_by_policy};
 use super::notification_reads::namespace_slugs_in;
-use super::person_request_list::{AchievementWords, join_approval_action, request_targets_task};
+use super::people::people_names;
+use super::person_request_list::{
+    AchievementWords, OwnershipAsk, compose_ownership_ask, erase_request_titles,
+    join_approval_action, request_targets_task,
+};
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::space_access::readable_space_roles;
 use super::spaces::space_address;
@@ -87,6 +91,8 @@ struct OpenContext<'a> {
     namespace_slug: Option<String>,
     tasks: TargetNames,
     goals: TargetNames,
+    goal_owners: HashMap<Uuid, Uuid>,
+    person_names: HashMap<Uuid, String>,
     assignments: HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)>,
     space_slugs: HashMap<Uuid, String>,
     space_names: HashMap<Uuid, String>,
@@ -194,7 +200,11 @@ pub async fn request_notifications_in(
     }
     let context =
         load_open_context(tx, web_base, (tenant_id, person_id), &open, (now, reader)).await?;
-    for row in open {
+    let mut erase_titles = erase_request_titles(tx, reader, tenant_id, &open).await?;
+    for mut row in open {
+        if let Some(title) = erase_titles.remove(&row.id) {
+            row.prompt = Some(title);
+        }
         if let Some(facts) = build_open_facts(&row, &context) {
             out.insert(row.id, RequestNotificationRead::Open(Box::new(facts)));
         }
@@ -240,7 +250,11 @@ async fn load_open_context<'a>(
         .remove(&tenant_id);
     let tasks = load_task_targets(tx, tenant_id, open).await?;
     let goals = load_goal_targets(tx, open).await?;
+    let goal_owners: HashMap<Uuid, Uuid> =
+        goals.iter().map(|g| (g.id, g.owner_person_id)).collect();
     let (tasks, goals) = target_names(tx, reader, tasks, goals).await?;
+    let person_names =
+        load_ownership_person_names(tx, tenant_id, open, (&goals, &goal_owners)).await?;
     let assignments = load_assignments(tx, tenant_id, person_id, open).await?;
     let space_slugs = load_space_slugs(tx, tenant_id, open).await?;
     let (space_names, agent_names) = load_join_names(tx, (tenant_id, person_id), open).await?;
@@ -251,6 +265,8 @@ async fn load_open_context<'a>(
         namespace_slug,
         tasks,
         goals,
+        goal_owners,
+        person_names,
         assignments,
         space_slugs,
         space_names,
@@ -456,19 +472,41 @@ fn open_link(row: &spr::Model, context: &OpenContext<'_>) -> Option<String> {
     }
 }
 
-fn build_open_facts(
+async fn load_ownership_person_names(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    open: &[spr::Model],
+    (goals, goal_owners): (&TargetNames, &HashMap<Uuid, Uuid>),
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    let mut ids = BTreeSet::new();
+    for row in open.iter().filter(|row| row.kind == "ownership") {
+        ids.insert(row.requested_by);
+        ids.extend(row.waits_on);
+        if let Some(goal_id) = row.goal_id
+            && goals
+                .get(&goal_id)
+                .is_some_and(|(_, title)| title.is_some())
+        {
+            ids.extend(goal_owners.get(&goal_id).copied());
+        }
+    }
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let keys: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+    let names = people_names(c, &tenant_id.to_string(), &keys).await?;
+    Ok(names
+        .into_iter()
+        .filter_map(|(id, name)| Some((id.parse().ok()?, name)))
+        .collect())
+}
+
+fn open_request_words(
     row: &spr::Model,
     context: &OpenContext<'_>,
-) -> Option<RequestNotificationFacts> {
-    let (target_key, target_title, missing_target) = target(row, context);
-    let link = open_link(row, context)?;
-    let (waiting_since, passed_from) = context
-        .assignments
-        .get(&row.id)
-        .map_or((row.created_at.with_timezone(&Utc), None), |(at, from)| {
-            (*at, *from)
-        });
-    let words = match row.kind.as_str() {
+    (target_key, target_title): (Option<&str>, Option<&str>),
+) -> Option<String> {
+    Some(match row.kind.as_str() {
         "agent_join" => {
             let space_id = row.space_id?;
             let agent_id = row.requester_agent_id?;
@@ -476,6 +514,33 @@ fn build_open_facts(
                 context.agent_names.get(&agent_id)?,
                 context.space_names.get(&space_id)?,
             )
+        }
+        "ownership" => {
+            let goal_id = row.goal_id?;
+            let key = target_key?;
+            let offerer = context.person_names.get(&row.requested_by)?;
+            let recipient = row
+                .waits_on
+                .and_then(|id| context.person_names.get(&id))
+                .map(String::as_str);
+            let owner = target_title.and_then(|_| {
+                context
+                    .goal_owners
+                    .get(&goal_id)
+                    .and_then(|id| context.person_names.get(id))
+                    .map(String::as_str)
+            });
+            compose_ownership_ask(
+                OwnershipAsk::builder()
+                    .offerer(offerer.as_str())
+                    .goal_key(key)
+                    .title(target_title)
+                    .owner(owner)
+                    .recipient(recipient)
+                    .withdrawn(row.status == "withdrawn")
+                    .build(),
+            )
+            .english()
         }
         // The stored prompt is the server's label, which an email would quote as the asker's.
         "goal_proposal" | "goal_change" => row
@@ -492,7 +557,26 @@ fn build_open_facts(
             .build()
             .wordings(),
         _ => row.prompt.clone().unwrap_or_default(),
-    };
+    })
+}
+
+fn build_open_facts(
+    row: &spr::Model,
+    context: &OpenContext<'_>,
+) -> Option<RequestNotificationFacts> {
+    let (target_key, target_title, missing_target) = target(row, context);
+    let link = open_link(row, context)?;
+    let (waiting_since, passed_from) = context
+        .assignments
+        .get(&row.id)
+        .map_or((row.created_at.with_timezone(&Utc), None), |(at, from)| {
+            (*at, *from)
+        });
+    let words = open_request_words(
+        row,
+        context,
+        (target_key.as_deref(), target_title.as_deref()),
+    )?;
     let identical_open = if row.kind == "question" {
         context
             .identical_counts

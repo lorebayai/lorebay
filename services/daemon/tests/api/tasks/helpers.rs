@@ -519,7 +519,8 @@ fn assert_checkpoint_schema_fields(schemas: &Value) {
     ] {
         let schema = &schemas[name];
         let optional = match name {
-            "AgentCheckpointPreviewResponse" | "CheckpointAddedResponse" => 1,
+            "AgentCheckpointPreviewResponse" => 1,
+            "CheckpointAddedResponse" => 2,
             "CheckpointResponse" => 3,
             _ => 0,
         };

@@ -10,12 +10,14 @@ use serde_json::{Map, Value as JsonValue, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names, agent_names_for_reader, qualifies_for_caller};
+use super::agent_names::{
+    agent_name, agent_names, agent_names_for_reader, former_person_name, qualifies_for_caller,
+};
 use super::decision_channel::DecisionChannel;
-use super::export_build::format_export_person;
+use super::export_build::load_export_people;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
-use super::people::{people_names, people_with_former};
+use super::people::{names_and_former, people_names};
 use super::person_request_list::build_request_relay;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts};
@@ -173,6 +175,9 @@ pub struct DeclineTaskInput {
 pub struct TaskVerdictPerson {
     pub id: String,
     pub name: String,
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -1471,7 +1476,7 @@ pub(super) async fn build_verdicts_by_result(
             })
             .transpose()?;
         let result_id = row.task_result_id;
-        let mut built = verdict_from_row(row, meta.version, &names, &tasks, relay)?;
+        let mut built = verdict_from_row(row, meta.version, (&names, &former), &tasks, relay)?;
         built.not_me = not_me.remove(&row.id);
         by_result.entry(result_id).or_default().push(built);
     }
@@ -1574,22 +1579,18 @@ async fn verdict_people_names(
         .collect();
     person_ids.sort_unstable();
     person_ids.dedup();
-    let key_ids: Vec<String> = person_ids.iter().map(Uuid::to_string).collect();
     if !export {
-        return Ok((
-            people_names(transaction, tenant, &key_ids).await?,
-            HashSet::new(),
-        ));
+        let key_ids: Vec<String> = person_ids.iter().map(Uuid::to_string).collect();
+        return names_and_former(transaction, tenant, &key_ids).await;
     }
-    let loaded = people_with_former(transaction, tenant, &key_ids).await?;
-    let mut names = HashMap::with_capacity(key_ids.len());
+    let loaded = load_export_people(transaction, tenant, person_ids).await?;
+    let mut names = HashMap::with_capacity(loaded.len());
     let mut former = HashSet::new();
-    for id in key_ids {
-        let row = loaded.get(&id);
-        if row.is_none_or(|(_, is_former)| *is_former) {
+    for (id, (name, is_former)) in loaded {
+        if is_former {
             former.insert(id.clone());
         }
-        names.insert(id, format_export_person(row));
+        names.insert(id, name);
     }
     Ok((names, former))
 }
@@ -1628,7 +1629,7 @@ fn build_verdict_relay<'a>(
 }
 
 fn verdict_person(
-    names: &HashMap<String, String>,
+    (names, former): (&HashMap<String, String>, &HashSet<String>),
     id: Uuid,
     label: &str,
 ) -> Result<TaskVerdictPerson, DbErr> {
@@ -1637,18 +1638,23 @@ fn verdict_person(
         .get(&id)
         .cloned()
         .ok_or_else(|| DbErr::Type(format!("Missing {label} person name")))?;
-    Ok(TaskVerdictPerson { id, name })
+    let is_former = former.contains(&id);
+    Ok(TaskVerdictPerson {
+        id,
+        name,
+        former: is_former,
+    })
 }
 
 pub(super) fn verdict_from_row(
     row: &space_task_verdict::Model,
     version: i64,
-    names: &HashMap<String, String>,
+    people: (&HashMap<String, String>, &HashSet<String>),
     tasks: &HashMap<Uuid, ParentTask>,
     relay: Option<VerdictRelayContext<'_>>,
 ) -> Result<TaskVerdict, DbErr> {
     let verdict = TaskReviewState::try_from(row.verdict.as_str())?;
-    let by = verdict_person(names, row.decided_by, "verdict decider")?;
+    let by = verdict_person(people, row.decided_by, "verdict decider")?;
     let tag = row
         .return_tag
         .as_deref()
@@ -1668,12 +1674,13 @@ pub(super) fn verdict_from_row(
     let voided_by = relay
         .as_ref()
         .and_then(|relay| relay.row.voided_by)
-        .map(|id| verdict_person(names, id, "voided_by"))
+        .map(|id| verdict_person(people, id, "voided_by"))
         .transpose()?;
+    let shown_by = former_person_name(&by.name, by.former);
     let mut words = format_verdict_words(
         verdict,
         version,
-        &by.name,
+        (&by.name, &shown_by),
         row.own_party,
         (decline_reason, decline_of.as_ref()),
     );
@@ -1716,16 +1723,16 @@ fn verdict_channel(
 pub(crate) fn format_verdict_words(
     verdict: TaskReviewState,
     version: i64,
-    by_name: &str,
+    (by_name, shown_by): (&str, &str),
     own_party: bool,
     decline: (Option<TaskDeclineReason>, Option<&ParentTask>),
 ) -> String {
     match verdict {
         TaskReviewState::Accepted if own_party => {
-            format!("accepted v{version} by {by_name} · {by_name}'s own agent's work")
+            format!("accepted v{version} by {shown_by} · {by_name}'s own agent's work")
         }
-        TaskReviewState::Accepted => format!("accepted v{version} by {by_name}"),
-        TaskReviewState::ChangesRequested => format!("{by_name} returned v{version}"),
+        TaskReviewState::Accepted => format!("accepted v{version} by {shown_by}"),
+        TaskReviewState::ChangesRequested => format!("{shown_by} returned v{version}"),
         TaskReviewState::Declined => decline_category(decline.0, decline.1).map_or_else(
             || "declined".to_owned(),
             |detail| format!("declined: {detail}"),
@@ -1753,6 +1760,7 @@ fn append_take_back(words: &mut String, voided_by: Option<&TaskVerdictPerson>) {
         if !words.is_empty() {
             words.push_str(" · ");
         }
-        words.push_str(&format!("taken back by {} (Not me)", voided.name));
+        let name = former_person_name(&voided.name, voided.former);
+        words.push_str(&format!("taken back by {name} (Not me)"));
     }
 }

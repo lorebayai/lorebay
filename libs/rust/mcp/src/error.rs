@@ -9,9 +9,9 @@ use lorebay_core::{
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_INTERNAL, SERVER_TIMEOUT,
-    server_timeout, validation_failed,
+    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED,
+    IDEMPOTENCY_NOT_RECORDED, IdempotencyError, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse,
+    SERVER_INTERNAL, SERVER_TIMEOUT, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, InvalidFieldDocument, PreviewItem, Problem};
@@ -134,6 +134,9 @@ impl ToolError {
             }
             lorebay_core::TargetKind::Request => {
                 "This request doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::Suggestion => {
+                "This suggestion doesn't exist or you don't have access."
             }
             lorebay_core::TargetKind::Task => "This task doesn't exist or you don't have access.",
         };
@@ -315,6 +318,9 @@ impl ToolError {
                 problem.suggestion = Some(suggestion.clone().into_boxed_str());
                 problem
             }
+            SpaceError::KeywordTooLong(_) => {
+                Self::validation_field("q", "invalid", &error.to_string())
+            }
             SpaceError::InvalidCursor => Self::invalid_cursor(),
             SpaceError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             error => Self::from_operation(error.code(), error),
@@ -369,6 +375,7 @@ impl From<IdempotencyError> for ToolError {
             IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
             IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
             IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+            IdempotencyError::NotRecorded => IDEMPOTENCY_NOT_RECORDED,
             IdempotencyError::Database(_) | IdempotencyError::TooManyItems => {
                 return Self::unexpected(&error);
             }
@@ -429,7 +436,7 @@ impl From<KnowledgeError> for ToolError {
                 Self::from_space_access(&error)
             }
             KnowledgeError::Input(error) => error.into(),
-            KnowledgeError::InvalidFilter => {
+            KnowledgeError::InvalidFilter | KnowledgeError::KeywordTooLong(_) => {
                 Self::validation_field("keyword", "invalid", &error.to_string())
             }
             KnowledgeError::InvalidInput {
@@ -499,7 +506,7 @@ impl From<PersonRequestError> for ToolError {
                 "ambiguous",
                 "More than one space has this request key. Pass the request ID.",
             ),
-            PersonRequestError::InvalidFilter => {
+            PersonRequestError::InvalidFilter | PersonRequestError::KeywordTooLong(_) => {
                 Self::validation_field("keyword", "invalid", &error.to_string())
             }
             PersonRequestError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
@@ -532,6 +539,9 @@ impl From<SpaceMemberError> for ToolError {
                 NOT_FOUND_GENERIC.code,
                 "This member doesn't exist or you don't have access.".to_owned(),
             ),
+            SpaceMemberError::KeywordTooLong(_) => {
+                Self::validation_field("q", "invalid", &error.to_string())
+            }
             SpaceMemberError::InvalidCursor => Self::invalid_cursor(),
             SpaceMemberError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             SpaceMemberError::InvalidInput {
@@ -626,6 +636,7 @@ fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
         "verified_item.not_found" => "verified item",
         "knowledge.not_found" => "knowledge entry",
         "person_request.not_found" => "request",
+        "suggestion.not_found" => "suggestion",
         "agent_file.not_found" => "file",
         "person.not_found" => "person",
         _ => return error.to_string(),
@@ -748,6 +759,9 @@ impl From<lorebay_core::SuggestionError> for ToolError {
     fn from(error: lorebay_core::SuggestionError) -> Self {
         use lorebay_core::SuggestionError;
         match error {
+            SuggestionError::Access(TaskAccessError::Space(
+                error @ SpaceAccessError::Held { .. },
+            )) => Self::from_space_access(&error),
             SuggestionError::Task(error) => error.into(),
             SuggestionError::Caller(error) => Self::from_caller(&error),
             error @ SuggestionError::TooMany { retry_at, .. } => {

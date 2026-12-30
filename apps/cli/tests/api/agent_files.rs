@@ -18,7 +18,7 @@ use crate::helpers::{
     assert_usage, body, create, create_task, file_key, list_items, output_args, space_path,
     task_with_agent_files, terminal, upload_task_agent_file,
 };
-use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, Proxy};
+use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, LOSE_FILE_TRIM, Proxy, REFUSE_ENCODED_SLASH};
 
 #[tokio::test]
 async fn open_compares_file_versions() {
@@ -161,6 +161,7 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
     let directory = server.directory.path().join("downloads");
     fs::create_dir(&directory).unwrap();
+    assert_named_file_forms(&proxy, &space, file, &directory).await;
     assert_download_targets(server, &space, file, &directory).await;
     assert_download_destinations(&proxy, &space, file, &directory).await;
     assert_download_names(&proxy, &space, file, &directory).await;
@@ -168,6 +169,49 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     assert_download_redirect(&proxy, &space, key, &directory).await;
     assert_download_refusals(server, &space, key, &directory).await;
     assert_version_downloads(server, &space, &agent, &task, &directory).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates file references and downloaded fixture bytes."
+)]
+async fn assert_named_file_forms(proxy: &Proxy, space: &str, file: &Value, directory: &Path) {
+    let server = &proxy.server;
+    let key = file["key"].as_str().unwrap();
+    let shown = server
+        .run(&["file", "show", key, "--space", space, "--json"])
+        .await;
+    assert_success(&shown);
+    let record = body(&shown);
+    let link = record["short_link"].as_str().unwrap();
+    proxy.fault.store(REFUSE_ENCODED_SLASH, Ordering::SeqCst);
+    let shown = server.run(&["file", "show", link, "--json"]).await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["id"], file["id"]);
+    let destination = directory.join("short-link");
+    fs::create_dir(&destination).unwrap();
+    let downloaded = server
+        .run(&[
+            "file",
+            "download",
+            link,
+            "--to",
+            destination.to_str().unwrap(),
+        ])
+        .await;
+    assert_success(&downloaded);
+    let name = file["file_name"].as_str().unwrap();
+    assert_eq!(
+        fs::read(destination.join(name)).unwrap(),
+        AGENT_FILE_BYTES.as_bytes()
+    );
+    let path = format!("T-1/{name}");
+    let shown = server
+        .run(&["file", "show", &path, "--space", space, "--json"])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["id"], file["id"]);
+    proxy.fault.store(0, Ordering::SeqCst);
 }
 
 #[expect(
@@ -1008,6 +1052,88 @@ async fn file_delete_refuses_success_without_preview() {
         .await;
     assert_success(&shown);
     assert_eq!(body(&shown)["version"], 1);
+}
+
+#[tokio::test]
+async fn file_delete_superseded_prints_progress() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(server, &space, &agent, "Trim files", "Report ready").await;
+    let id = task["task_id"].as_str().unwrap();
+    server.json(Method::POST, &format!("{}/tasks/{id}/upload", space_path(&space)),
+        json!({"name":"report.txt", "description":"New report", "content":"New report", "encoding":"utf-8"}), agent["access_token"].as_str()).await;
+    let args = [
+        "file",
+        "delete",
+        "--superseded",
+        "--space",
+        &space,
+        "--reason",
+        "Old drafts",
+        "--yes",
+    ];
+    let output = server.run(&args).await;
+    assert_success(&output);
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Trimming deletes 1 older version in Team"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Deleted 1 older version in Team"));
+    let output = server.run(&args).await;
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Nothing to trim in Team"));
+}
+
+#[tokio::test]
+async fn file_delete_superseded_recovers_confirmed_plan_after_lost_reply() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(server, &space, &agent, "Trim retry", "Report ready").await;
+    let id = task["task_id"].as_str().unwrap();
+    let upload = format!("{}/tasks/{id}/upload", space_path(&space));
+    let v2 = json!({"name":"report.txt", "description":"New report", "content":"New report", "encoding":"utf-8"});
+    server
+        .json(Method::POST, &upload, v2, agent["access_token"].as_str())
+        .await;
+    let args = [
+        "file",
+        "delete",
+        "--superseded",
+        "--space",
+        &space,
+        "--reason",
+        "Old drafts",
+        "--yes",
+    ];
+    proxy.fault.store(LOSE_FILE_TRIM, Ordering::SeqCst);
+    assert_eq!(server.run(&args).await.status.code(), Some(8));
+
+    let v3 = json!({"name":"report.txt", "description":"Third report", "content":"Third report", "encoding":"utf-8"});
+    server
+        .json(Method::POST, &upload, v3, agent["access_token"].as_str())
+        .await;
+    let retried = server.run(&args).await;
+    assert_success(&retried);
+    assert!(String::from_utf8_lossy(&retried.stdout).contains("Deleted 1 older version in Team"));
+    let second_version = server
+        .run(&["file", "show", "F-1", "--space", &space, "--json"])
+        .await;
+    assert_success(&second_version);
+    assert!(
+        body(&second_version)["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["number"] == 2 && row["tombstone"].is_null())
+    );
 }
 
 #[tokio::test]

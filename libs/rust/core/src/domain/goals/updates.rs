@@ -222,7 +222,7 @@ async fn resolve_verified(
     row: &space_goal::Model,
     input: &mut NewGoalUpdate,
 ) -> Result<(), GoalError> {
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let checks = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()

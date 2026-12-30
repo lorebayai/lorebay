@@ -60,7 +60,7 @@
     "thisAgent": "This agent",
     "blocked": "{owner} has no other sign-in that works, so {tool} stays connected. Connect another tool first.",
     "toolDisconnected": "{tool} disconnected.",
-    "stopTaskPrompt": "Finish “{title}” in {space}, then stop.",
+    "stopTaskPrompt": "{hasSpace, select, yes {{hasLink, select, yes {Finish {key} in {space}, then stop: {link}} other {Finish {key} in {space}, then stop.}}} other {{hasLink, select, yes {Finish {key}, then stop: {link}} other {Finish {key}, then stop.}}}}",
     "stopCurrentWorkPrompt": "Finish the work you are on in {room}, then stop.",
     "stopGoal": "{key} {title} loses its agent",
     "stopGoalNoTitle": "{key} loses its agent",

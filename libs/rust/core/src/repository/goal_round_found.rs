@@ -2,7 +2,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Que
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::insert_batched;
+use super::{RESULT_BATCH, insert_batched, unique_uuids};
 use crate::entity::space_goal_round_found::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -15,17 +15,20 @@ impl<C: ConnectionTrait> GoalRoundFoundRepository<'_, C> {
     pub async fn insert_many(&self, rows: Vec<ActiveModel>) -> Result<(), DbErr> {
         insert_batched::<Entity, _>(self.connection, rows).await
     }
-}
 
-impl<C: ConnectionTrait> GoalRoundFoundRepository<'_, C> {
-    pub async fn for_rounds(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
+    pub async fn for_rounds(&self, tenant: Uuid, rounds: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in unique_uuids(rounds).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::RoundId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::RoundId)
+                    .order_by_asc(Column::Position)
+                    .all(self.connection)
+                    .await?,
+            );
         }
-        Entity::find()
-            .filter(Column::RoundId.is_in(ids.iter().copied()))
-            .order_by_asc(Column::Position)
-            .all(self.connection)
-            .await
+        Ok(rows)
     }
 }

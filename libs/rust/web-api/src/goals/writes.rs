@@ -6,8 +6,8 @@ use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
     GoalAccept, GoalAnswer, GoalApproval, GoalBlock, GoalChanges, GoalCheckChange, GoalCheckKind,
     GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
-    GoalOffer, GoalStandingInput, PursuedGoal, PursuitTarget, StepUpWait, TargetKind, Write,
-    WriteCall, WriteOperation, Written, write_once,
+    GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal, PursuitTarget, StepUpWait, TargetKind,
+    Write, WriteCall, WriteOperation, Written, write_once_or_release_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
@@ -20,7 +20,9 @@ use uuid::Uuid;
 use super::{BudgetRequest, GateRequest, GoalPath, TargetRequest, write_goal_once};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
-use crate::idempotency::keyed_write;
+use crate::idempotency::{
+    keep_refusal, keyed_write, recorded_refusal_code_status, recorded_refusal_status,
+};
 use crate::person_requests::{WaitingApprovalResponse, is_step_up_channel};
 use crate::problems::ApiProblem;
 
@@ -41,11 +43,11 @@ const RELEASE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}
 pub(crate) struct ChangeRequest {
     /// The current terms version against which this change was made.
     version: i64,
-    /// The new title, at most 200 characters; cannot be null.
+    /// The new title, at most 200 characters by default; a server may set another; cannot be null.
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     title: Option<String>,
-    /// The new outcome, at most 2,000 characters; cannot be null.
+    /// The new outcome, at most 2,000 characters by default; a server may set another; cannot be null.
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     outcome: Option<String>,
@@ -77,7 +79,7 @@ pub(crate) struct ChangeRequest {
 pub(crate) struct CheckChangeRequest {
     /// A current check key or ID; omission adds a new check.
     check: Option<String>,
-    /// New check words, at most 2,000 characters.
+    /// New check words, at most 2,000 characters by default; a server may set another.
     wording: Option<String>,
     /// Omission preserves the evidence requirement; null or empty text clears it.
     #[serde(default, deserialize_with = "present")]
@@ -108,7 +110,7 @@ pub(crate) struct GateChangesRequest {
 pub(crate) struct GateEditRequest {
     /// The current gate's UUID or one-based position.
     gate: String,
-    /// New gate wording, at most 2,000 characters.
+    /// New gate wording, at most 2,000 characters by default; a server may set another.
     wording: Option<String>,
     /// The new deciding person's ID or username.
     person: Option<String>,
@@ -118,7 +120,7 @@ pub(crate) struct GateEditRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DropRequest {
-    /// A nonempty, one-line reason of at most 2,000 characters.
+    /// A nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
     reason: String,
     /// True confirms dropping; omission returns an empty preview without changes.
     #[serde(default)]
@@ -155,7 +157,7 @@ pub(crate) struct GoalNotYetRequest {
     /// The goal revision the caller read; a goal changed since is refused.
     #[builder(default = None)]
     revision: Option<i64>,
-    /// A nonempty, one-line reason of at most 2,000 characters.
+    /// A nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
     reason: String,
     /// The owner's own words, when an agent relays a Not yet answer.
     quote: Option<String>,
@@ -165,7 +167,7 @@ pub(crate) struct GoalNotYetRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReleaseRequest {
-    /// Why the agent stops: a nonempty, one-line reason of at most 2,000 characters.
+    /// Why the agent stops: a nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
     reason: String,
 }
 
@@ -232,6 +234,13 @@ enum GoalAction {
 }
 
 impl GoalAction {
+    fn edits(&self) -> Option<lorebay_core::GoalApproval> {
+        match self {
+            Self::Approve(input) if input.edit.has_edits() => Some(input.clone()),
+            _ => None,
+        }
+    }
+
     /// What a keyed write remembers as sent; some routes take no body.
     fn body(&self) -> Result<Option<Value>, ApiProblem> {
         if matches!(self, Self::Join | Self::Reopen) {
@@ -580,7 +589,7 @@ pub(crate) async fn release<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.state_invalid; goal.not_ready; goal.check_changed; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.state_invalid; goal.not_ready; goal.check_changed; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -616,7 +625,7 @@ pub(crate) async fn confirm<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.version_changed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.version_changed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -652,7 +661,7 @@ pub(crate) async fn not_yet<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; request.not_decider; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.state_invalid; goal.not_pursuer; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.state_invalid; goal.not_pursuer; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -765,6 +774,7 @@ async fn write_goal<S: WebApiState>(
     } else {
         CallTarget::Space(&space)
     };
+    let edit = action.edits();
     let operation = action.operation();
     let call = WriteCall {
         caller: &caller,
@@ -778,40 +788,59 @@ async fn write_goal<S: WebApiState>(
     let apply = async |write: &mut Write<'_>| {
         apply_goal_action(write, &caller, (&space, &goal), action).await
     };
-    let written = match write_once(state.library(), call, apply.clone()).await {
+    let records_refusal = is_goal_decision(operation) && !caller.is_agent();
+    let refusal = |exit: &GoalWriteExit| {
+        records_refusal
+            .then(|| goal_write_refusal_status(exit))
+            .flatten()
+    };
+    let written = match write_once_or_release_or_refuse(state.library(), call, refusal, apply).await
+    {
         Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
-            record_cli_opener(state, &caller, &wait).await?;
+            record_cli_opener(state, &caller, &wait, edit.as_ref()).await?;
             return applied_response(state, &caller, operation, Applied::Waiting(*wait)).await;
         }
         Ok(value) => value,
-        Err(error) => return Err(record_relay_opener(state, &caller, error).await),
+        Err(error) => {
+            let problem = record_relay_opener(state, &caller, error).await;
+            if records_refusal {
+                keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
+            }
+            return Err(problem);
+        }
     };
     let applied = match written {
         Written::First(applied) => applied,
-        // A wait records no words, so its repeat asks again and reads them as the goal stands.
-        Written::Repeated(outcome) if outcome.status == StatusCode::ACCEPTED.as_u16() => {
-            let again = WriteCall {
-                caller: &caller,
-                keyed: None,
-                operation,
-                target,
-            };
-            match write_once(state.library(), again, apply).await {
-                Err(GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait)) => {
-                    return Ok(waiting_response(*wait));
-                }
-                Err(error) => return Err(record_relay_opener(state, &caller, error).await),
-                Ok(Written::First(applied)) => applied,
-                Ok(Written::Repeated(_)) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
-            }
-        }
         Written::Repeated(outcome) => recorded_goal(state, &caller, &space, outcome).await?,
     };
     if let Applied::Waiting(wait) = &applied {
-        record_cli_opener(state, &caller, wait).await?;
+        record_cli_opener(state, &caller, wait, edit.as_ref()).await?;
     }
     applied_response(state, &caller, operation, applied).await
+}
+
+fn is_goal_decision(operation: WriteOperation) -> bool {
+    matches!(
+        operation,
+        WriteOperation::AcceptGoal
+            | WriteOperation::ApproveGoal
+            | WriteOperation::DeclineGoal
+            | WriteOperation::ConfirmGoal
+            | WriteOperation::NotYetGoal
+            | WriteOperation::AnswerGoal
+    )
+}
+
+fn goal_write_refusal_status(exit: &GoalWriteExit) -> Option<u16> {
+    match exit {
+        GoalWriteExit::Transport(problem) => recorded_refusal_status(problem),
+        GoalWriteExit::Goal(GoalError::DeciderNotAllowed(_)) => Some(StatusCode::CONFLICT.as_u16()),
+        GoalWriteExit::Goal(error) => error.problem().and_then(|problem| {
+            recorded_refusal_code_status(problem.code.code, problem.code.status)
+        }),
+        _ => None,
+    }
 }
 
 async fn apply_goal_action(
@@ -819,7 +848,7 @@ async fn apply_goal_action(
     caller: &Caller,
     target: (&str, &str),
     action: GoalAction,
-) -> Result<(Applied, RecordedOutcome), GoalWriteExit> {
+) -> Result<OnceOutcome<Applied>, GoalWriteExit> {
     let operation = action.operation();
     let applied = apply_action(write, caller, target, action).await?;
     if operation == WriteOperation::ApproveGoal
@@ -827,22 +856,21 @@ async fn apply_goal_action(
     {
         return Err(GoalWriteExit::Waiting(Box::new(wait)));
     }
-    let (status, result_ids) = match &applied {
-        Applied::Done(goal) => (
-            if operation == WriteOperation::ProposeGoalChange {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            },
-            vec![goal.id],
-        ),
-        Applied::Waiting(_) => (StatusCode::ACCEPTED, Vec::new()),
+    let outcome = match &applied {
+        Applied::Done(goal) => RecordedOutcome::builder()
+            .status(
+                if operation == WriteOperation::ProposeGoalChange {
+                    StatusCode::CREATED
+                } else {
+                    StatusCode::OK
+                }
+                .as_u16(),
+            )
+            .result_ids(vec![goal.id])
+            .build(),
+        Applied::Waiting(_) => return Ok(OnceOutcome::Release(applied)),
     };
-    let outcome = RecordedOutcome::builder()
-        .status(status.as_u16())
-        .result_ids(result_ids)
-        .build();
-    Ok((applied, outcome))
+    Ok(OnceOutcome::Record(applied, outcome))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -900,6 +928,7 @@ async fn record_cli_opener<S: WebApiState>(
     state: &S,
     caller: &Caller,
     wait: &StepUpWait,
+    edit: Option<&GoalApproval>,
 ) -> Result<(), ApiProblem> {
     if caller.channel == Some(lorebay_core::ActorChannel::Cli)
         && wait.destination.is_some()
@@ -910,6 +939,7 @@ async fn record_cli_opener<S: WebApiState>(
             caller,
             Uuid::parse_str(request_id).map_err(anyhow::Error::from)?,
             None,
+            edit,
         )
         .await?;
     }
@@ -938,6 +968,7 @@ async fn record_relay_opener<S: WebApiState>(
             caller,
             *request_id,
             Some(tool_name),
+            None,
         )
         .await
     {
@@ -1036,7 +1067,7 @@ async fn apply_action(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.version_changed; goal.decider_not_allowed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.version_changed; goal.decider_not_allowed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1066,7 +1097,7 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.version_changed; goal.decider_not_allowed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.version_changed; goal.decider_not_allowed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1122,8 +1153,8 @@ const BIND_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bi
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BindRequest {
-    /// A nonblank goal mode on one line, at most 200 characters.
-    #[schema(min_length = 1, max_length = 200)]
+    /// A nonblank goal mode on one line, at most 200 characters by default; a server may set another.
+    #[schema(min_length = 1)]
     goal_mode: String,
 }
 
@@ -1193,7 +1224,7 @@ pub(crate) async fn bind<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; goal.gates_owner_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.change_stale; goal.decider_not_allowed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.change_stale; goal.decider_not_allowed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1212,6 +1243,36 @@ pub(crate) async fn propose_change<S: WebApiState>(
     write_goal(&state, caller, path, key, GoalAction::ProposeChange(input)).await
 }
 
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review", operation_id = "review_goal_edits",
+    params(("namespace" = String, Path), ("space" = String, Path), ("goal" = String, Path)),
+    request_body = lorebay_core::GoalEditReviewInput,
+    responses(
+        (status = 200, body = lorebay_core::EditReview),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.change_stale; goal.decider_not_allowed; request.already_decided; request.already_withdrawn; request.already_stale", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn edit_review<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    ApiJson(input): ApiJson<lorebay_core::GoalEditReviewInput>,
+) -> Result<Json<lorebay_core::EditReview>, ApiProblem> {
+    Ok(Json(
+        lorebay_core::review_goal_edits(state.library(), &caller, &path.space, &path.goal, input)
+            .await?,
+    ))
+}
+
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer", operation_id = "offer_goal", request_body = GoalOffer,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
@@ -1222,7 +1283,7 @@ pub(crate) async fn propose_change<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; request.not_decider; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.offer_not_allowed; goal.state_invalid; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.offer_not_allowed; goal.state_invalid; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1252,7 +1313,7 @@ pub(crate) async fn offer<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; request.not_decider; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.offer_not_allowed; goal.state_invalid; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; goal.offer_not_allowed; goal.state_invalid; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

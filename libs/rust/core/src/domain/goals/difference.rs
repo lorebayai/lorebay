@@ -243,6 +243,30 @@ fn check_lines(
 }
 
 fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serde_json::Value) {
+    for (index, gate) in after.as_array().into_iter().flatten().enumerate() {
+        let Some(old) = before
+            .as_array()
+            .and_then(|gates| gates.iter().find(|old| old["id"] == gate["id"]))
+        else {
+            continue;
+        };
+        let key = format!("{} {}", label("gate"), index + 1);
+        changed_attributed(
+            lines,
+            &key,
+            (old.get("wording"), gate.get("wording")),
+            Tag::Neutral,
+        );
+        changed(
+            lines,
+            &format!("{key} {}", label("decider")),
+            (
+                old["person_id"].as_str().unwrap_or_default(),
+                gate["person_id"].as_str().unwrap_or_default(),
+            ),
+            Tag::Neutral,
+        );
+    }
     for (from, to, adding) in [(before, after, true), (after, before, false)] {
         for gate in to.as_array().into_iter().flatten().filter(|g| {
             from.as_array()
@@ -253,6 +277,14 @@ fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serd
                 &attributed_words(gate.get("wording")),
                 adding,
             ));
+            if adding && let Some(person) = gate["person_id"].as_str() {
+                changed(
+                    lines,
+                    &format!("{} {}", label("gate"), label("decider")),
+                    ("", person),
+                    Tag::Neutral,
+                );
+            }
         }
     }
 }
@@ -507,6 +539,7 @@ mod tests {
             reopened_from_achieved: false,
             made_by_person_id: Uuid::nil(),
             decision_id: None,
+            edited: false,
             takes_back_decision_id: None,
             made_channel: "cli".into(),
             made_at: now,

@@ -90,6 +90,7 @@ export type Request = {
   answerVersion?: number;
   /** Server-reported live pick hold when pending. */
   hold?: {
+    id: string;
     state: "held";
     optionId: string;
     optionLabel: string;
@@ -148,6 +149,7 @@ export type Request = {
     source: string;
   }[];
   heldSpaceDetail?: string;
+  movedReason?: string;
   alreadyHolds?: string;
   review?: DecisionReview;
   reviewError?: string;

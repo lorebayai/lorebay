@@ -1,10 +1,11 @@
 use lorebay_core::{
     KnowledgeTakenBack, NotMeKnowledgeInput, RequestRead, not_me_knowledge,
-    read_knowledge_mark_taken_back, read_knowledge_taken_back,
+    read_knowledge_mark_taken_back, read_knowledge_taken_back, write_once_or_refuse,
 };
 use lorebay_http::KeyedWrite;
 
 use super::*;
+use crate::idempotency::{keep_refusal, recorded_refusal_status};
 use crate::person_requests::PersonRequestResponse;
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -45,7 +46,7 @@ impl TryFrom<KnowledgeTakenBack> for KnowledgeTakenBackResponse {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency.not_recorded; request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -90,26 +91,47 @@ pub(crate) async fn not_me<S: WebApiState>(
         operation: WriteOperation::NotMeKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
+    let records_refusal = !caller.is_agent();
+    let refusal = |problem: &ApiProblem| {
+        records_refusal
+            .then(|| recorded_refusal_status(problem))
+            .flatten()
+    };
+    let written = match write_once_or_refuse(state.library(), call, refusal, async |write| {
         let result = not_me_knowledge(write, &caller, &space, write_target, input).await?;
-        let second_id = match &result.request {
-            Some(RequestRead::Full(request)) => {
-                Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
-            }
-            Some(RequestRead::Waiting { .. }) => {
-                return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
-            }
-            None => mark_id.ok_or_else(ApiProblem::not_found)?,
-        };
-        let outcome = RecordedOutcome::builder()
-            .status(200_u16)
-            .result_ids(vec![entry_id, second_id])
-            .build();
+        let outcome = not_me_outcome(entry_id, mark_id, &result)?;
         Ok::<_, ApiProblem>((result, outcome))
     })
-    .await?;
+    .await
+    {
+        Ok(written) => written,
+        Err(problem) => {
+            keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
+            return Err(problem);
+        }
+    };
     let result = resolve_not_me_result(&state, &caller, written, kind).await?;
     Ok(Json(result.try_into()?))
+}
+
+fn not_me_outcome(
+    entry_id: Uuid,
+    mark_id: Option<Uuid>,
+    result: &KnowledgeTakenBack,
+) -> Result<RecordedOutcome, ApiProblem> {
+    let second_id = match &result.request {
+        Some(RequestRead::Full(request)) => {
+            Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
+        }
+        Some(RequestRead::Waiting { .. }) => {
+            return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
+        }
+        None => mark_id.ok_or_else(ApiProblem::not_found)?,
+    };
+    Ok(RecordedOutcome::builder()
+        .status(200_u16)
+        .result_ids(vec![entry_id, second_id])
+        .build())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

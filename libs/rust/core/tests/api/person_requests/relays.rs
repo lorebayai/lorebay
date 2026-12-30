@@ -11,10 +11,9 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, TextSettings,
     VersionedKnowledgeTarget, WaitingRequestFilters, add_space_member, answer_request,
-    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
-    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
-    read_events, read_not_me_states, read_person_request, reject_person_request,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    answer_request_in_namespace, delete_knowledge_entry, list_agent_waiting_requests,
+    list_person_requests, not_me_knowledge, not_me_request, read_events, read_not_me_states,
+    read_person_request, reject_person_request, submit_person_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -22,8 +21,8 @@ use uuid::Uuid;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::{questions, writes};
 use crate::knowledge::create;
@@ -557,6 +556,7 @@ pub(super) async fn void(
                     quote: None,
                     hold: None,
                     undo: None,
+                    held: None,
                     confirm: None,
                     preview: None,
                 },
@@ -760,6 +760,7 @@ async fn assert_own_decline_refused(
                     quote: None,
                     hold: None,
                     undo: None,
+                    held: None,
                     confirm: None,
                     preview: None,
                 },
@@ -1582,6 +1583,31 @@ async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str)
 }
 
 #[tokio::test]
+async fn agent_waiting_batch_hides_the_sponsors_not_me() {
+    with_sqlite(async |fixture, _| assert_agent_cannot_take_back(fixture).await).await;
+    with_postgres(assert_agent_cannot_take_back).await;
+}
+
+async fn assert_agent_cannot_take_back(fixture: &Fixture) {
+    let (state, relayer) = setup(fixture).await;
+    let (request, _) = approval_batch(fixture, &state).await;
+    relay_approval(&state, &relayer, &request, 0).await;
+    let waiting =
+        list_agent_waiting_requests(&state, &relayer, page(), WaitingRequestFilters::default())
+            .await
+            .unwrap();
+    let row = waiting
+        .items
+        .iter()
+        .find(|item| item.request_id == request.details.id)
+        .unwrap();
+    let proposal = &row.request.as_ref().unwrap().proposals[0];
+    let relay = proposal.relayed.as_ref().unwrap();
+    assert!(relay.not_me.is_none());
+    assert!(relay.not_me_command.is_none());
+}
+
+#[tokio::test]
 async fn resolved_batch_summary_marks_the_taken_back_approval_for_its_agent() {
     with_sqlite(async |fixture, _| assert_batch_summary_take_back(fixture).await).await;
     with_postgres(assert_batch_summary_take_back).await;
@@ -1634,6 +1660,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
         .find(|item| item.id == request.details.proposals[1].id)
         .unwrap();
     assert!(direct.taken_back_by.is_none());
+    assert_eq!(direct.channel_code.as_deref(), Some("web"));
     assert!(batch.resolution.as_ref().unwrap().relay.is_none());
 }
 
@@ -1882,19 +1909,6 @@ async fn assert_take_back_readback(fixture: &Fixture, entry: &str, request_id: &
     }
 }
 
-async fn not_me_latest(
-    state: &LibraryState,
-    caller: &Caller,
-    id: &str,
-) -> Result<PersonRequest, PersonRequestError> {
-    let input = serde_json::from_value(json!({})).unwrap();
-    let target = PersonRequestTarget::Id(id);
-    state
-        .run_write(async |w| not_me_request(w, caller, target, input).await)
-        .await
-        .map(|d| d.request)
-}
-
 async fn answered_question_id(fixture: &Fixture, state: &LibraryState, agent: &Caller) -> String {
     let body = json!({"question":"Which way?"});
     let asked = questions::question(fixture, &fixture.agent, &fixture.person, body).await;
@@ -1992,67 +2006,6 @@ async fn answer_feed_words(
 }
 
 #[tokio::test]
-async fn not_me_request_without_decision_takes_back_latest_relay() {
-    with_sqlite(async |f, _| latest_relay_taken_back(f).await).await;
-    with_postgres(latest_relay_taken_back).await;
-}
-
-async fn latest_relay_taken_back(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let relayer = Caller {
-        agent_sign_in_id: agent.agent_sign_in_id.clone(),
-        channel: Some(ActorChannel::Mcp),
-        ..fixture.agent_named(&fixture.person, "relayer").await
-    };
-    let task = fixture.task("Batch task").await;
-    let contents = ["First", "Second"]
-        .map(|n| writes::create(n).unwrap())
-        .into();
-    let req = state
-        .run_write(async |w| {
-            let src = PersonRequestSource::Task(task_target(&task));
-            submit_person_requests(w, &agent, src, contents).await
-        })
-        .await
-        .unwrap()
-        .swap_remove(0)
-        .person_request;
-    let (id, p0, p1) = (
-        &req.details.id,
-        &req.details.proposals[0],
-        &req.details.proposals[1],
-    );
-    let mut rej = PersonRequestRejection::new(p0.hash.clone(), None, None, None).unwrap();
-    rej.quote = Some(WORDS.into());
-    state
-        .run_write(async |w| reject_person_request(w, &relayer, SPACE, &p0.id, rej).await)
-        .await
-        .unwrap();
-    let words = (p1.hash.clone(), Some("Looks good.".into()));
-    state
-        .run_write(async |w| approve_person_request(w, &relayer, SPACE, &p1.id, words).await)
-        .await
-        .unwrap();
-    let reopened = not_me_latest(&state, &fixture.person, id).await.unwrap();
-    assert_eq!(
-        reopened.details.proposals[0].status,
-        PersonRequestStatus::Pending
-    );
-    assert_eq!(
-        reopened.details.proposals[1].status,
-        PersonRequestStatus::Approved
-    );
-    let err = not_me_latest(&state, &fixture.person, id)
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "validation.failed");
-    assert!(err.to_string().contains("not_me_knowledge"), "{err}");
-    let (bot_state, bot) = relay_state_with(fixture, Gates::default(), true);
-    let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
-    assert_eq!(err.code(), "request.relay_not_allowed");
-}
-
-#[tokio::test]
 async fn not_me_reaches_relayer_when_task_is_unheld() {
     with_sqlite(async |f, _| {
         let (state, juno) = setup(f).await;
@@ -2079,7 +2032,23 @@ async fn not_me_reaches_relayer_when_task_is_unheld() {
             .run_write(async |w| answer_request(w, &juno, SPACE, &id, answer).await)
             .await
             .unwrap();
-        not_me_latest(&state, &f.person, &id).await.unwrap();
+        let decision = read_person_request(&state, &f.person, SPACE, &id)
+            .await
+            .unwrap()
+            .details
+            .resolution
+            .and_then(|r| r.not_me)
+            .and_then(|n| n.decision);
+        let void = NotMeRequestInput {
+            decision,
+            ..NotMeRequestInput::default()
+        };
+        state
+            .run_write(async |w| {
+                not_me_request(w, &f.person, PersonRequestTarget::Id(&id), void).await
+            })
+            .await
+            .unwrap();
         let items = lorebay_core::list_arrivals(&state, &juno, None)
             .await
             .unwrap()
@@ -2102,13 +2071,19 @@ async fn other_person_refused_latest(fixture: &Fixture) {
         .await
         .unwrap();
     let id = answered_question_id(fixture, &state, &agent).await;
-    let err = not_me_latest(&state, &other, &id).await.unwrap_err();
-    assert_eq!(err.code(), "person_request.not_found");
+    let call_empty = async |caller: &Caller, req: &str| {
+        let input = NotMeRequestInput::default();
+        let target = PersonRequestTarget::Id(req);
+        state
+            .run_write(async |w| not_me_request(w, caller, target, input).await)
+            .await
+            .unwrap_err()
+    };
+    let err = call_empty(&other, &id).await;
+    assert_eq!(err.code(), "validation.failed");
     let outsider = writes::person(fixture, "outsider").await.unwrap();
-    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
-        .await
-        .unwrap_err();
-    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
+    let missing = call_empty(&outsider, &Uuid::now_v7().to_string()).await;
+    let hidden = call_empty(&outsider, &id).await;
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
 }
@@ -2284,6 +2259,14 @@ async fn refuses_erased_approval(f: &Fixture) {
     let before = read_person_request(&state, &f.person, SPACE, &pending.details.id)
         .await
         .unwrap();
+    assert!(before.details.proposals[0].relayed.is_none());
+    let resolution = before.details.resolution.as_ref().unwrap();
+    assert!(resolution.relay.is_none());
+    assert!(resolution.not_me.is_none());
+    assert_eq!(
+        resolution.channel_code,
+        approved.details.resolution.as_ref().unwrap().channel_code
+    );
     let error = state
         .run_write(async |write| {
             not_me_knowledge(

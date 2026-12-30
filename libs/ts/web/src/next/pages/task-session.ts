@@ -1140,6 +1140,8 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     pending.current = true;
     const optionId = "optionId" in input ? input.optionId : undefined;
+    const heldId =
+      optionId === undefined ? entries[ask.id]?.answer?.holdId : undefined;
     const words =
       "text" in input
         ? input.text.trim()
@@ -1149,7 +1151,7 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     }
     try {
-      const sig = `${String(version)}|${optionId ?? ""}|${words}`;
+      const sig = [version, optionId ?? "", words, heldId ?? ""].join("|");
       const previous = answerKeys.current.get(ask.id);
       const idempotencyKey =
         previous?.sig === sig ? previous.key : newIdempotencyKey();
@@ -1160,7 +1162,9 @@ export function useTaskDecision(
           space: source.space,
           request: ask.id,
           version,
-          ...(optionId !== undefined ? { option: optionId } : { text: words }),
+          ...(optionId !== undefined
+            ? { option: optionId }
+            : { text: words, ...(heldId !== undefined && { held: heldId }) }),
           idempotencyKey,
         }),
       );
@@ -1244,6 +1248,10 @@ export function useTaskDecision(
         taskId: ask.taskId,
         spaceId: ask.spaceId,
         requestVersion: version,
+        holdId:
+          hold && hold.kind === "pick" && hold.state === "held"
+            ? hold.id
+            : undefined,
         optionId,
         words,
         date: t("web.tasks.taskPage.justNow"),
@@ -1290,6 +1298,7 @@ export function useTaskDecision(
           request: ask.id,
           version,
           undo: true,
+          ...(record.holdId !== undefined && { held: record.holdId }),
           idempotencyKey,
         }),
       );

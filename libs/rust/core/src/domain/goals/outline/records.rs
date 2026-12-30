@@ -273,12 +273,12 @@ async fn rounds(
     let decisions = GoalRoundDecisionRepository::builder()
         .connection(tx)
         .build()
-        .for_rounds(&ids)
+        .for_rounds(read.goal.tenant_id, &ids)
         .await?;
     let found = GoalRoundFoundRepository::builder()
         .connection(tx)
         .build()
-        .for_rounds(&ids)
+        .for_rounds(read.goal.tenant_id, &ids)
         .await?;
     Ok(records
         .rounds

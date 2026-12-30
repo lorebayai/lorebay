@@ -27,7 +27,7 @@ use super::knowledge_reads::{AgentReadsSummary, load_agent_reads};
 use super::knowledge_rebase::{
     EntrySnapshot, check_edit_version, rebase_open_proposals, stale_open_proposals,
 };
-use super::live::{ReadRecord, readable_records};
+use super::live::{ReadRecord, readable_records_by_policy};
 use super::person_requests::submit_in_space;
 use super::request_decide::live_database_now;
 use super::short_links::{LinkKind, reserve_link_token};
@@ -52,8 +52,8 @@ use crate::repository::{
     SpaceRepository, TaskRepository, TenantRepository, folded_entry_name,
 };
 use crate::{
-    CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
-    TextSettings, Write, WriteOperation, fold_letters,
+    CallOperation, CallTarget, Caller, CallerPolicy, LibraryState, OperationHandle, TargetKind,
+    TextSanitizer, TextSettings, Write, WriteOperation, fold_letters,
 };
 use url::Url;
 
@@ -1674,7 +1674,14 @@ pub(super) async fn entry_removed_error(
     if caller.is_agent() {
         return KnowledgeError::NotFound;
     }
-    match policy_readable_entries(state, transaction, Some(caller), vec![entry]).await {
+    match policy_readable_entries(
+        state.caller_policy(),
+        transaction,
+        Some(caller),
+        vec![entry],
+    )
+    .await
+    {
         Ok(visible) if !visible.is_empty() => KnowledgeError::EntryRemoved,
         Ok(_) => KnowledgeError::NotFound,
         Err(error) => KnowledgeError::Internal(error),
@@ -1743,11 +1750,16 @@ async fn entry_in_space_mode(
     )
     .await?
     .ok_or(KnowledgeError::NotFound)?;
-    let entry = policy_readable_entries(state, handle.transaction(), Some(caller), vec![entry])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(KnowledgeError::NotFound)?;
+    let entry = policy_readable_entries(
+        state.caller_policy(),
+        handle.transaction(),
+        Some(caller),
+        vec![entry],
+    )
+    .await?
+    .into_iter()
+    .next()
+    .ok_or(KnowledgeError::NotFound)?;
     if entry.latest_version.is_none() {
         return proposed_entry(state, handle, &space, entry).await;
     }
@@ -2049,14 +2061,23 @@ pub(super) async fn readable_entries(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     caller: Option<&Caller>,
+    entries: Vec<entry::Model>,
+) -> anyhow::Result<Vec<entry::Model>> {
+    readable_entries_by_policy(state.caller_policy(), tx, caller, entries).await
+}
+
+pub(super) async fn readable_entries_by_policy(
+    policy: &dyn CallerPolicy,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
     mut entries: Vec<entry::Model>,
 ) -> anyhow::Result<Vec<entry::Model>> {
     entries.retain(|entry| caller.is_none_or(|caller| entry_visible_to(entry, caller)));
-    policy_readable_entries(state, tx, caller, entries).await
+    policy_readable_entries(policy, tx, caller, entries).await
 }
 
 pub(super) async fn policy_readable_entries(
-    state: &LibraryState,
+    policy: &dyn CallerPolicy,
     tx: &DatabaseTransaction,
     caller: Option<&Caller>,
     mut entries: Vec<entry::Model>,
@@ -2071,7 +2092,7 @@ pub(super) async fn policy_readable_entries(
         })
         .collect();
     let read = ("get_knowledge", TargetKind::KnowledgeEntry);
-    let readable = readable_records(state, tx, caller, read, records).await?;
+    let readable = readable_records_by_policy(policy, tx, caller, read, records).await?;
     entries.retain(|entry| readable.contains(&entry.id));
     Ok(entries)
 }
