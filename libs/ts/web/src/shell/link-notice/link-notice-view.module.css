@@ -82,7 +82,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2xs);
-  inline-size: min(100%, 240px);
+  inline-size: min(100%, 200px);
   margin-block-start: var(--space-2xs);
 }
 
@@ -105,12 +105,8 @@
 }
 
 @media (width <= 640px) {
-  .actions {
-    inline-size: 100%;
-  }
-
   .notice .action {
-    justify-self: stretch;
+    justify-self: center;
   }
 }
 

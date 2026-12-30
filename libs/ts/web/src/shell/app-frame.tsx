@@ -1,6 +1,6 @@
 "use client";
 
-import { FrameContext } from "./frame-context";
+import { AgentNoticeShellContext, FrameContext } from "./frame-context";
 
 import {
   AppShell,
@@ -686,11 +686,17 @@ export function AppFrame({
       ) : undefined));
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
+  const [agentNoticeShell, setAgentNoticeShell] = useState(false);
   const [searchedPage, setSearchedPage] = useState(pageKey);
   if (searchedPage !== pageKey) {
     setSearchedPage(pageKey);
     setSearchOpen(false);
   }
+  useEffect(() => {
+    onSearchOpenChange?.(false);
+    // Sync parent open state whenever navigation changes pageKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageKey]);
   const meOrigin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);
   const [scopeMenu, setScopeMenu] = useState<{
@@ -1168,7 +1174,10 @@ export function AppFrame({
           id !== "search" &&
           (restrictedTo != null || !showMe || id !== "agents"),
       )
-      .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
+      .map((item) => ({
+        ...(item.id === "spaces" ? phoneSpaceTab(item) : item),
+        current: !meOpen && !phoneMeOpen && item.id === area,
+      })),
     ...(showMe ? [meTab] : []),
     ...routeItems("rail").map((item) => ({
       ...item,
@@ -1719,7 +1728,8 @@ export function AppFrame({
         account={accountMenu()}
         sidebar={
           settingsNavigation?.sidebar ??
-          (area === "spaces" &&
+          (!agentNoticeShell &&
+          area === "spaces" &&
           (canSwitchSpaces || (restrictedTo == null && hasSpacePages)) ? (
             <Sidebar
               layout="shell"
@@ -1768,11 +1778,15 @@ export function AppFrame({
         }
         phoneIdentity={({ compact }) =>
           compact &&
-          (inSpace && selectedScope && (restrictedTo == null || canSwitchSpaces)
+          (!agentNoticeShell &&
+          inSpace &&
+          selectedScope &&
+          (restrictedTo == null || canSwitchSpaces)
             ? scopeSwitcher(selectedScope, true)
             : namespaceIdentity(true))
         }
         phoneSections={
+          !agentNoticeShell &&
           inSpace &&
           sectionLinks.length > 0 && (
             <AppShellSections
@@ -1821,7 +1835,7 @@ export function AppFrame({
               ? children({ compact, openHelp: showHelp })
               : children;
           return (
-            <>
+            <AgentNoticeShellContext.Provider value={setAgentNoticeShell}>
               {canSearch && (
                 <CommandPalette
                   open={searchOpen}
@@ -1978,7 +1992,7 @@ export function AppFrame({
                     />
                   );
                 })()}
-            </>
+            </AgentNoticeShellContext.Provider>
           );
         }}
       </AppShell>

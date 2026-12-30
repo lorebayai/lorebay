@@ -322,6 +322,7 @@ export function useRecentVisits(
       });
     return () => {
       controller.abort();
+      setResolved(undefined);
     };
   }, [base, viewerId, namespaceId, enabled, open, limit, scopeKey]);
 

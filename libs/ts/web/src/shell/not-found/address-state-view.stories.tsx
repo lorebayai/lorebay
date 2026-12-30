@@ -135,16 +135,20 @@ function shareCopyRefused(state: "moved" | "removed" | "version"): Story {
     beforeEach,
     play: async ({ canvasElement, userEvent }) => {
       const page = within(canvasElement.ownerDocument.body);
-      await userEvent.click(
-        await page.findByRole("button", {
-          name: removed
-            ? "More for Knowledge"
-            : "More for \u2068Refund policy\u2069",
-        }),
-      );
-      await userEvent.click(
-        await page.findByRole("menuitem", { name: "Copy link" }),
-      );
+      if (removed) {
+        await userEvent.click(
+          await page.findByRole("button", { name: "Copy link" }),
+        );
+      } else {
+        await userEvent.click(
+          await page.findByRole("button", {
+            name: "More for \u2068Refund policy\u2069",
+          }),
+        );
+        await userEvent.click(
+          await page.findByRole("menuitem", { name: "Copy link" }),
+        );
+      }
       const dialog = within(
         await page.findByRole("dialog", { name: "Copy this text" }),
       );

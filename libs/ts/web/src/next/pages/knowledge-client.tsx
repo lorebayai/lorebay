@@ -2403,6 +2403,13 @@ function KnowledgeWorkspace({
     );
     return (
       <>
+        {review.focusedRequestId && (
+          <RecentVisit
+            kind="request"
+            id={review.focusedRequestId}
+            spaceId={scene.spaceId}
+          />
+        )}
         {reviewView}
         {notMeDialog}
       </>
@@ -2481,29 +2488,29 @@ function KnowledgeWorkspace({
   return (
     <>
       {currentEntry && (
-        <>
-          <Opening
-            namespace={scene.namespaceId}
-            space={scene.spaceId}
-            object={{ kind: "knowledge", id: currentEntry.id }}
-            request={review?.focusedRequestId}
+        <Opening
+          namespace={scene.namespaceId}
+          space={scene.spaceId}
+          object={{ kind: "knowledge", id: currentEntry.id }}
+          request={review?.focusedRequestId}
+        />
+      )}
+      {currentEntry?.removed && <ForgetRecentVisit id={currentEntry.id} />}
+      {review?.focusedRequestId ? (
+        <RecentVisit
+          kind="request"
+          id={review.focusedRequestId}
+          spaceId={scene.spaceId}
+        />
+      ) : (
+        currentEntry &&
+        !currentEntry.removed && (
+          <RecentVisit
+            kind="knowledge"
+            id={currentEntry.id}
+            spaceId={scene.spaceId}
           />
-          {currentEntry.removed ? (
-            <ForgetRecentVisit id={currentEntry.id} />
-          ) : review?.focusedRequestId ? (
-            <RecentVisit
-              kind="request"
-              id={review.focusedRequestId}
-              spaceId={scene.spaceId}
-            />
-          ) : (
-            <RecentVisit
-              kind="knowledge"
-              id={currentEntry.id}
-              spaceId={scene.spaceId}
-            />
-          )}
-        </>
+        )
       )}
       {focusedWaiting && (
         <OpenedSignal namespace={scene.namespaceId} request={focusedWaiting} />

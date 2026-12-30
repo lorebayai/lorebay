@@ -106,40 +106,68 @@ function isDenied(error: unknown): boolean {
   );
 }
 
-/** Lists knowledge metadata without recording a content read. */
+interface KnowledgeMeta {
+  id: string;
+  key: string | null;
+  path: string;
+  name: string;
+}
+
+/** Traverses knowledge folders by prefix and cursor without recording content reads. */
 async function findKnowledgeMeta(
   namespace: string,
   spaceId: string,
   wantedIds: ReadonlySet<string>,
   signal: AbortSignal,
-): Promise<
-  Map<string, { id: string; key: string | null; path: string; name: string }>
-> {
-  const found = new Map<
-    string,
-    { id: string; key: string | null; path: string; name: string }
-  >();
-  let cursor: string | undefined;
-  for (let page = 0; page < 20 && found.size < wantedIds.size; page++) {
-    const res = await call(
-      listKnowledge,
-      { namespace, space: spaceId, limit: 100, cursor },
-      { signal },
-    );
-    for (const item of res.items) {
-      if (item.id && wantedIds.has(item.id)) {
-        found.set(item.id, {
-          id: item.id,
-          key: item.key ?? null,
-          path: item.path,
-          name: item.name,
-        });
+): Promise<{ found: Map<string, KnowledgeMeta>; complete: boolean }> {
+  const found = new Map<string, KnowledgeMeta>();
+  const visited = new Set<string>([""]);
+  const queue: string[] = [""];
+  let pages = 0;
+  let complete = true;
+  while (queue.length > 0 && found.size < wantedIds.size) {
+    const prefix = queue.shift();
+    if (prefix === undefined) break;
+    let cursor: string | undefined;
+    do {
+      if (pages >= 100) {
+        complete = false;
+        break;
       }
-    }
-    if (!res.next_cursor) break;
-    cursor = res.next_cursor;
+      pages += 1;
+      const res = await call(
+        listKnowledge,
+        {
+          namespace,
+          space: spaceId,
+          prefix: prefix || undefined,
+          limit: 100,
+          cursor,
+        },
+        { signal },
+      );
+      for (const item of res.items) {
+        if (!item.id && item.path.endsWith("/")) {
+          const next = item.path.slice(0, -1);
+          const key = next.toLowerCase();
+          if (next && !visited.has(key)) {
+            visited.add(key);
+            queue.push(next);
+          }
+        } else if (item.id && wantedIds.has(item.id)) {
+          found.set(item.id, {
+            id: item.id,
+            key: item.key ?? null,
+            path: item.path,
+            name: item.name,
+          });
+        }
+      }
+      cursor = res.next_cursor ?? undefined;
+    } while (cursor && found.size < wantedIds.size);
+    if (!complete) break;
   }
-  return found;
+  return { found, complete };
 }
 
 async function resolveRecent(
@@ -194,12 +222,7 @@ async function resolveRecent(
     }
     const docMetaCache = new Map<
       string,
-      Promise<
-        Map<
-          string,
-          { id: string; key: string | null; path: string; name: string }
-        >
-      >
+      Promise<{ found: Map<string, KnowledgeMeta>; complete: boolean }>
     >();
     const loadDocs = (spaceId: string) => {
       let cached = docMetaCache.get(spaceId);
@@ -241,9 +264,10 @@ async function resolveRecent(
             }),
           );
         } else if (entry.kind === "knowledge") {
-          const doc = (await loadDocs(space.id)).get(entry.id);
-          if (!doc) gone.push(entry.id);
-          else items.push(toHit("knowledge", space, doc));
+          const { found, complete } = await loadDocs(space.id);
+          const doc = found.get(entry.id);
+          if (doc) items.push(toHit("knowledge", space, doc));
+          else if (complete) gone.push(entry.id);
         } else if (entry.kind === "file") {
           const file = await call(
             getFile,

@@ -171,18 +171,11 @@ async function SpaceFrontPage({
           requestOpen={Boolean(asked)}
         />
         {asked?.model ? (
-          <>
-            <Opening
-              namespace={page.namespace.id}
-              space={page.space.id}
-              object={{ kind: "request", id: asked.model.id }}
-            />
-            <RecentVisit
-              kind="request"
-              id={asked.model.id}
-              spaceId={page.space.id}
-            />
-          </>
+          <Opening
+            namespace={page.namespace.id}
+            space={page.space.id}
+            object={{ kind: "request", id: asked.model.id }}
+          />
         ) : (
           <RecentVisit
             kind="space"

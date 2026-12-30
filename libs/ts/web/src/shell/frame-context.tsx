@@ -6,6 +6,11 @@ import type { AppFrameProps, SpaceSection } from "./app-frame";
 /** The title the Settings frame draws over its page. */
 export const SettingsHeading = createContext<string | undefined>(undefined);
 
+/** Allows an in-shell page (such as an agent-only link notice) to suppress the space sidebar and phone space tabs. */
+export const AgentNoticeShellContext = createContext<
+  ((active: boolean) => void) | undefined
+>(undefined);
+
 export const FrameContext = createContext<
   | {
       frame: Omit<AppFrameProps, "children">;

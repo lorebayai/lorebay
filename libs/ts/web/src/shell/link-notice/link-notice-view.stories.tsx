@@ -1,5 +1,5 @@
 import { expect, waitFor } from "storybook/test";
-import { everySurface } from "../../sample/frame";
+import { everySurface, sharedFrame } from "../../sample/frame";
 import { refuseClipboard } from "../../sample/story-clipboard";
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -55,6 +55,9 @@ const meta = {
       <AppFrame
         released={released}
         viewer={world.me}
+        rail={sharedFrame.rail}
+        searchGroups={sharedFrame.searchGroups}
+        onSearchSelect={() => undefined}
         area="spaces"
         {...defaultNoticeFrame}
         spaceId={activeSpace?.id}

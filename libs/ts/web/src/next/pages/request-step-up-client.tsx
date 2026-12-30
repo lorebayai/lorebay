@@ -954,6 +954,7 @@ export function RequestStepUpLost({
   viewerEmail: initialEmail,
   changeAccountHref,
   homeHref,
+  startHref,
   webBase,
 }: {
   token: string;
@@ -961,6 +962,7 @@ export function RequestStepUpLost({
   viewerEmail?: string;
   changeAccountHref?: string;
   homeHref?: string;
+  startHref?: string;
   webBase?: string;
 }) {
   const t = useTranslations();
@@ -1058,7 +1060,7 @@ export function RequestStepUpLost({
       state="unknown"
       outside="decision"
       note={noteText}
-      backHref={homeHref}
+      backHref={homeHref ?? startHref}
       backIsHome={Boolean(homeHref)}
     />
   );

@@ -755,13 +755,7 @@ export function TaskClient({
             : undefined)
         }
       />
-      {focusedRequest?.id ? (
-        <RecentVisit
-          kind="request"
-          id={focusedRequest.id}
-          spaceId={scene.spaceId}
-        />
-      ) : (
+      {!focusedRequest?.id && (
         <RecentVisit kind="task" id={task.task_id} spaceId={scene.spaceId} />
       )}
       {inlineRequest && (

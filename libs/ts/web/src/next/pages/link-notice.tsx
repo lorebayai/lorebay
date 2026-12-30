@@ -806,6 +806,7 @@ export default async function LinkNoticePage() {
               homeHref: routeIsVisible({ released }, "home")
                 ? webAddress(host.bases, routePath("home")).href
                 : undefined,
+              startHref: webAddress(host.bases, routePath("start")).href,
             };
           }
           throw error;
@@ -921,6 +922,7 @@ export default async function LinkNoticePage() {
             viewerId={page.value.viewerId}
             changeAccountHref={page.value.changeAccountHref}
             homeHref={page.value.homeHref}
+            startHref={page.value.startHref}
             webBase={page.value.webBase}
           />
         </Messages>

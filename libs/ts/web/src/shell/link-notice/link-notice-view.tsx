@@ -30,10 +30,10 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppFrameCompact } from "../app-frame";
 import { copyText } from "../copy-text";
-import { SettingsHeading } from "../frame-context";
+import { AgentNoticeShellContext, SettingsHeading } from "../frame-context";
 import { FrameOfflineNotice } from "../frame-offline-notice";
 import styles from "./link-notice-view.module.css";
 
@@ -205,10 +205,20 @@ export function LinkNoticeView({
   const t = useTranslations();
   const compact = useAppFrameCompact();
   const settingsHeading = useContext(SettingsHeading);
+  const setAgentNoticeShell = useContext(AgentNoticeShellContext);
   const record = object?.kind === "namespace" ? undefined : object;
   const kind = record && kinds[record.kind];
   const keyed = record?.title !== undefined && record.kind !== "space";
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
+  const showsAgentPrompt = !membershipRequired && Boolean(object);
+
+  useEffect(() => {
+    if (frame !== "shell" || !showsAgentPrompt || settings) return;
+    setAgentNoticeShell?.(true);
+    return () => {
+      setAgentNoticeShell?.(false);
+    };
+  }, [frame, settings, showsAgentPrompt, setAgentNoticeShell]);
 
   const title = object
     ? (object.title ?? object.key)
@@ -245,7 +255,6 @@ export function LinkNoticeView({
               space: record.space,
             })
           : t(kind.label));
-  const showsAgentPrompt = !membershipRequired && Boolean(object);
   const body = membershipRequired ? (
     <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
   ) : object ? (
