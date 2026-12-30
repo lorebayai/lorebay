@@ -15,16 +15,17 @@ use lorebay_core::{
     KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
     LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails,
     PersonRequest, PersonRequestContent, PersonRequestFilters, PersonRequestRejection,
-    PersonRequestSource, RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason,
-    TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput,
-    VersionedKnowledgeTarget, accept_task, add_person, add_space_member, answer_request,
-    approve_person_request, ask_question, change_knowledge_entry, change_lapsed_claims, claim_task,
-    create_export_in, create_knowledge_entry, decline_task, decode_task_id, delete_knowledge_entry,
-    export_location_owners, export_purge_functions, finish_task, get_export, leave_person,
-    link_agent_file, list_person_requests, plan_task, read_export_content, read_task,
-    reject_person_request, remove_person, remove_person_as, roll_back_knowledge_entry,
-    savable_exports_in, set_goal, submit_person_requests,
+    PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestRead, RequestWords, SpaceRole,
+    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_person, add_space_member,
+    answer_request, approve_person_request, ask_question, change_knowledge_entry,
+    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, decline_task,
+    decode_task_id, delete_knowledge_entry, export_location_owners, export_purge_functions,
+    finish_task, get_export, leave_person, link_agent_file, list_person_requests, plan_task,
+    read_export_content, read_task, reject_person_request, remove_person, remove_person_as,
+    roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
+    withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -57,8 +58,8 @@ use crate::helpers::delete;
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, new_task, org_member, page,
-    space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, change_space_member_role,
+    new_task, org_member, page, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
 use super::person_requests::backdate;
@@ -661,6 +662,155 @@ pub(super) async fn export_request_markdown(
         .read_to_string(&mut markdown)
         .unwrap();
     markdown
+}
+
+#[tokio::test]
+async fn space_export_names_the_agent_that_withdrew_the_request() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let agent = &store.fixture.agent;
+        let request = propose_knowledge_batch(&state, agent).await;
+        let id = &request.details.id;
+        state
+            .run_write(async |write| {
+                withdraw_person_request(write, agent, PersonRequestTarget::Id(id), None).await
+            })
+            .await
+            .unwrap();
+
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), id).await;
+        assert_eq!(
+            markdown.matches("Withdrawn by research at ").count(),
+            3,
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Decided by"), "{markdown}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_records_who_ended_a_viewers_request_and_why() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let (member, _) = org_member(
+            &state,
+            &TestCallerResolver::default(),
+            &owner,
+            "member",
+            &[SPACE],
+        )
+        .await;
+        let agent = store.fixture.agent_named(&member, "Researcher").await;
+        let request = propose_knowledge_batch(&state, &agent).await;
+        change_space_member_role(&state, &owner, SPACE, "member", SpaceRole::Viewer)
+            .await
+            .unwrap();
+
+        let markdown = export_request_markdown(
+            store,
+            &state,
+            &owner,
+            ExportScope::Space(SPACE),
+            &request.details.id,
+        )
+        .await;
+        assert_eq!(
+            markdown.matches("Withdrawn by alice at ").count(),
+            3,
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("Reason: member became a Viewer of Team"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Decided by"), "{markdown}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_omits_erased_proposal_name_from_erase_approval() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(
+            store,
+            Gates {
+                personal_context_erasure: Some(store.fixture.personal_context_erasure.clone()),
+                ..Gates::default()
+            },
+        );
+        let owner = browser(&store.fixture.person);
+        let id = approved_proposal_erase_id(&state, &store.fixture.agent, &owner).await;
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &id).await;
+        assert!(
+            markdown.contains("Erase the Knowledge entry for good"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Milk"), "{markdown}");
+    })
+    .await;
+}
+
+async fn approved_proposal_erase_id(
+    state: &LibraryState,
+    agent: &Caller,
+    owner: &Caller,
+) -> String {
+    let pending = state
+        .run_write(async |write| {
+            lorebay_core::submit_person_request(
+                write,
+                owner,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "Dairy/Milk".to_owned(),
+                        None,
+                        "Summary".to_owned(),
+                        "Proposed".to_owned(),
+                    )?,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    super::person_requests::relays::decline(state, owner, SPACE, &pending.details.id).await;
+    let child = &pending.details.proposals[0];
+    let input: lorebay_core::AskControlOperation = serde_json::from_value(serde_json::json!({
+        "operation": "erase_knowledge",
+        "arguments": {"proposal": child.id, "name": "Milk"}
+    }))
+    .unwrap();
+    let asked = state
+        .run_write(async |write| {
+            lorebay_core::ask_control_operation(write, agent, Some(SPACE), input).await
+        })
+        .await
+        .unwrap();
+    let id = asked.request.details.id;
+    state
+        .run_write(async |write| {
+            lorebay_core::approve_request_in_namespace(
+                write,
+                owner,
+                &id,
+                lorebay_core::RequestApproval::default(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    id
 }
 
 #[tokio::test]

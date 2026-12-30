@@ -70,9 +70,14 @@ impl Board {
         named: &[space_goal_finding::Model],
     ) -> Result<Self, GoalError> {
         let repository = GoalFindingRepository::builder().connection(tx).build();
-        let latest = repository.latest_by_wording(row.id).await?;
+        let bounds = super::periods::finding_bounds(tx, &[row.id], state.read_time()).await?;
+        let bound = bounds.get(&row.id).copied();
+        let latest = repository.latest_by_wording(row.id, bound).await?;
         let shown = state.settings().core.check_findings_shown;
-        let recent = repository.recent(row.id, version, shown).await?;
+        let mut recent = repository.recent(row.id, version, shown).await?;
+        recent.retain(|r| {
+            bound.is_none_or(|(from, through)| (from..=through).contains(&r.created_at))
+        });
         let ids: Vec<_> = latest
             .iter()
             .filter_map(|finding| finding.state_finding_id)

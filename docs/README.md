@@ -24,7 +24,7 @@ written.
   hold and status.
 - [Monitoring and operations](operations.md): logs, OpenTelemetry, readiness,
   jobs, shutdown and restore marks.
-- [Operator commands](operator.md): export one account and list operator acts.
+- [Operator commands](operator.md): export or close one account and manage operator acts.
 - [Security hardening](security.md): TLS, listeners, permissions, key rotation,
   limits and log redaction.
 - [Rules](rules.md): roles and permissions, task states, keys, references, and

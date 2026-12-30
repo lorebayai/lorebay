@@ -160,7 +160,9 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             "waits_on" => request["status"] == "pending",
             _ => true,
         })
-        .map(|(label, field)| (label, field, request))
+        .filter_map(|(label, field)| {
+            expected_label(request, label, field).map(|label| (label, field, request))
+        })
         .collect::<Vec<_>>();
     let history = request["hand_offs"]
         .as_array()
@@ -183,7 +185,10 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             if field == "decisions" && expected_proposal_decisions(child).is_empty() {
                 continue;
             }
-            if field != "new_rule" || !child["new_rule"].is_null() {
+            if (field != "new_rule" || !child["new_rule"].is_null())
+                && (field != "channel" || child["channel"].is_string())
+                && let Some(label) = expected_label(child, label, field)
+            {
                 fields.push((label, field, child));
             }
         }
@@ -389,7 +394,7 @@ const REQUEST_FIELDS: [(&str, &str); 9] = [
     ("Decisions", "decisions"),
 ];
 
-const PROPOSAL_FIELDS: [(&str, &str); 25] = [
+const PROPOSAL_FIELDS: [(&str, &str); 26] = [
     ("Proposal", "id"),
     ("Action", "action"),
     ("Status", "status"),
@@ -413,9 +418,20 @@ const PROPOSAL_FIELDS: [(&str, &str); 25] = [
     ("Revised at", "revised_at"),
     ("Decided by", "decided_by"),
     ("Decided at", "decided_at"),
+    ("Channel", "channel"),
     ("Decline reason", "reject_reason"),
     ("Decisions", "decisions"),
 ];
+
+fn expected_label(record: &Value, label: &'static str, field: &str) -> Option<&'static str> {
+    match (record["status"].as_str(), field) {
+        (Some("withdrawn"), "decided_by") => record[field].as_str().map(|_| "Withdrawn by"),
+        (Some("withdrawn"), "decided_at") => Some("Withdrawn at"),
+        (Some("stale"), "decided_by") => None,
+        (Some("stale"), "decided_at") => Some("Closed at"),
+        _ => Some(label),
+    }
+}
 
 fn expected_field(record: &Value, field: &str) -> String {
     let value = match (field, &record[field]) {

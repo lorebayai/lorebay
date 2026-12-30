@@ -74,6 +74,9 @@ pub struct RenderedEmail {
     /// The one-click address for `List-Unsubscribe` on email of a category.
     #[builder(default = None)]
     pub unsubscribe: Option<Url>,
+    /// Optional `Reply-To` header value.
+    #[builder(default = None)]
+    pub reply_to: Option<String>,
     /// Images the HTML part shows by `cid:`. A notifier sends each inline with the message.
     #[builder(default = Vec::new())]
     pub inline_images: Vec<InlineImage>,
