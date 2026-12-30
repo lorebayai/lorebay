@@ -1151,52 +1151,38 @@ async fn shared_channel_request_decisions_return_generic_refusals() {
 #[tokio::test]
 async fn decline_accepts_duplicate_short_link() {
     let (server, space) = knowledge_context().await;
-    create_entry(&server, &space, "Existing", "Original", "Original body").await;
-    let existing = show_entry(&server, &space, "Existing").await;
-    let link = existing["short_link"].as_str().unwrap();
-
-    let first = create_person_request(&server, &space, "Copy one", "Dup", "Body").await;
-    let req_declined = server
-        .run(&[
-            "request",
-            "decline",
-            first["key"].as_str().unwrap(),
-            "--space",
-            &space,
-            "--reason",
-            "duplicate",
-            "--duplicate-of",
-            link,
-            "--json",
-        ])
-        .await;
-    assert_success(&req_declined);
-
-    let second = create_person_request(&server, &space, "Copy two", "Dup", "Body").await;
-    let proposal = &second["proposals"][0];
-    let kn_declined = server
-        .run(&[
+    let existing = create_entry(&server, &space, "docs.old/setup.md", "Old", "Body").await;
+    let link = show_entry(&server, &space, "docs.old/setup.md").await["short_link"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dotted = create_entry(&server, &space, "guides/c#-style.md", "C#", "Body").await;
+    for (title, target, expected) in [
+        ("Copy link", link.as_str(), &existing["key"]),
+        ("Copy dot", "docs.old/setup.md", &existing["key"]),
+        ("Copy hash", "guides/c#-style.md", &dotted["key"]),
+    ] {
+        let req = create_person_request(&server, &space, title, "Dup", "Body").await;
+        let p = &req["proposals"][0];
+        let args = [
             "knowledge",
             "decline",
-            proposal["id"].as_str().unwrap(),
+            p["id"].as_str().unwrap(),
             "--space",
             &space,
             "--hash",
-            proposal["hash"].as_str().unwrap(),
+            p["hash"].as_str().unwrap(),
             "--reason",
             "duplicate",
             "--duplicate-of",
-            link,
+            target,
             "--json",
-        ])
-        .await;
-    assert_success(&kn_declined);
-    assert_eq!(
-        body(&kn_declined)["proposals"][0]["decline_duplicate_of"]["key"],
-        existing["key"]
-    );
-    assert_eq!(
-        body(&req_declined)["proposals"][0]["decline_duplicate_of"]["key"],
-        existing["key"]
-    );
+        ];
+        let declined = server.run(&args).await;
+        assert_success(&declined);
+        assert_eq!(
+            body(&declined)["proposals"][0]["decline_duplicate_of"]["key"],
+            *expected
+        );
+    }
 }

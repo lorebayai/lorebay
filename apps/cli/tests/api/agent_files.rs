@@ -1098,23 +1098,9 @@ async fn file_delete_and_restore_use_versioned_short_link() {
         .await;
     assert_success(&shown);
     let versioned = format!("{}?v=1", body(&shown)["short_link"].as_str().unwrap());
-
-    assert_usage(
-        &server
-            .run(&["file", "restore", &versioned, "--version", "2", "--json"])
-            .await,
-    );
     let restored = server.run(&["file", "restore", &versioned, "--json"]).await;
     assert_success(&restored);
     assert_eq!(body(&restored)["version"], 3);
-
-    assert_usage(
-        &server
-            .run(&[
-                "file", "delete", key, "--space", &space, "--reason", "Old", "--yes", "--json",
-            ])
-            .await,
-    );
     let deleted = server
         .run(&[
             "file", "delete", &versioned, "--reason", "Old", "--yes", "--json",

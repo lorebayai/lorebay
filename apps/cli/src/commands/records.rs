@@ -6,7 +6,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, qualified_space, read_with_each};
+use crate::addressing::{Space, is_knowledge_key, qualified_space, read_with_each};
 use crate::constants::{
     CLI_USAGE, FILE_GROUP, GOAL_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, PIN_GROUP,
     PIN_TARGETS, PINS_SURFACE, REQUEST_GROUP, TASK_GROUP, WEB_API_SURFACE,
@@ -164,6 +164,9 @@ pub(super) async fn same_space_item(
     kind: RecordKind,
     flag: &str,
 ) -> Result<String> {
+    if kind == RecordKind::Entry && is_entry_path(&space.session.store, input) {
+        return Ok(input.to_owned());
+    }
     let named = named(&space.session.store, None, input, kind).await?;
     let (other, item) = match (named.space.as_deref(), named.item.split_once('#')) {
         (Some(other), _) => (Some(other), named.item.as_str()),
@@ -182,6 +185,22 @@ pub(super) async fn same_space_item(
         }
     }
     Ok(item.to_owned())
+}
+
+// A Knowledge path may contain dots, colons or '#', so treat it as a link or reference only when
+// it has a scheme, matches the signed-in server's host, or ends in a `#key`/`#id` reference.
+fn is_entry_path(store: &Store, input: &str) -> bool {
+    if input.contains("://") {
+        return false;
+    }
+    if let Ok(Given::Link { raw, url }) = links::given(input)
+        && links::on_server(store, raw, &url, None).is_ok()
+    {
+        return false;
+    }
+    !input
+        .split_once('#')
+        .is_some_and(|(prefix, key)| is_knowledge_key(key) && qualified_space(prefix).is_ok())
 }
 
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
