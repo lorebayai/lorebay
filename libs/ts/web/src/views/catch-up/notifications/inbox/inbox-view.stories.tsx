@@ -180,14 +180,15 @@ export const AllTaskRequests: Story = {
       if (actorLabel) {
         await expect(unisolate(button.textContent)).toContain(actorLabel);
       }
-      const rowText = unisolate(row.textContent);
+      const statusEl = row.querySelector<HTMLElement>("[data-row-status]");
+      await expect(statusEl).toBeVisible();
+      const statusText = unisolate(statusEl?.textContent ?? "").trim();
       if (item.receipt?.verb === "Approved") {
-        await expect(rowText).toContain("Approved");
+        await expect(statusText).toBe("Approved");
       } else if (item.receipt?.verb === "Declined") {
-        await expect(rowText).toMatch(/Declined|declined/u);
-        await expect(rowText).toMatch(/taken back/iu);
+        await expect(statusText).toBe("Taken back");
       } else if (item.waiting) {
-        await expect(rowText).toContain("Waiting on you");
+        await expect(statusText).toBe("Waiting on you");
       }
     }
     const declineItem = taskRequests.find(
@@ -245,13 +246,14 @@ export const AllTaskRequestsPhone: Story = {
             unisolate(element.textContent) === question,
         ),
       ).toBeVisible();
-      const rowText = unisolate(row.textContent);
+      const statusEl = row.querySelector<HTMLElement>("[data-row-status]");
+      await expect(statusEl).toBeVisible();
       if (item.receipt?.verb === "Approved") {
-        await expect(rowText).toContain("Approved");
+        await expect(statusEl).toHaveTextContent("Approved");
       } else if (item.receipt?.verb === "Declined") {
-        await expect(rowText).toMatch(/Taken back|declined/iu);
+        await expect(statusEl).toHaveTextContent(/Taken back/i);
       } else if (item.waiting) {
-        await expect(rowText).toContain("Waiting on you");
+        await expect(statusEl).toHaveAccessibleName("Waiting on you");
       }
       await userEvent.click(button);
       const record = await within(canvasElement.ownerDocument.body).findByRole(

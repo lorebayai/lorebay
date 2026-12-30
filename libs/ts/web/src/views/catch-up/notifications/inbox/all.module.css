@@ -427,11 +427,6 @@
   block-size: 12px;
 }
 
-.activityList .activityRow[data-task-request] {
-  block-size: auto;
-  padding-block: var(--space-xs);
-}
-
 .activityList :is(.activityDot, .activityMark),
 .activityList
   .activityRow:not(:has(.activityContext))
@@ -521,7 +516,6 @@
   text-overflow: ellipsis;
 }
 
-.activityList .activityRow[data-task-request] .activitySpace,
 [data-phone] .activityList .activityRow[data-task-title] .activitySpace {
   white-space: nowrap;
   overflow: hidden;

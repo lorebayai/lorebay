@@ -44,6 +44,7 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   unreadLabel?: string;
   waiting?: boolean;
   waitingLabel?: string;
+  phoneOutcome?: ReactNode;
   accessibleSuffix?: ReactNode;
   read?: boolean;
   reserveDot?: boolean;
@@ -96,6 +97,7 @@ export function QueueRow({
   unreadLabel,
   waiting,
   waitingLabel,
+  phoneOutcome,
   accessibleSuffix,
   read,
   reserveDot,
@@ -167,7 +169,7 @@ export function QueueRow({
             {phone && actor.name && (
               <VisuallyHidden> · {actor.name}</VisuallyHidden>
             )}
-            {phone && (accessibleSuffix ?? detailSuffix) && (
+            {phone && !phoneOutcome && (accessibleSuffix ?? detailSuffix) && (
               <VisuallyHidden>
                 {" · "}
                 {accessibleSuffix ?? detailSuffix}
@@ -198,9 +200,20 @@ export function QueueRow({
               role={detailError ? "alert" : undefined}
             >
               {detailError && <Icon icon={CircleAlert} />}
-              {(!phone || detailError || outcomeCue) && <span>{detail}</span>}
-              {(!phone || detailError || outcomeCue) && detailSuffix && (
-                <span className={css.quietSuffix}> · {detailSuffix}</span>
+              {(!phone || detailError || outcomeCue) && (
+                <span className={css.detailText}>{detail}</span>
+              )}
+              {!phone && detailSuffix && (
+                <span className={css.quietSuffix}>
+                  <span aria-hidden="true"> · </span>
+                  <span data-row-status="">{detailSuffix}</span>
+                </span>
+              )}
+              {phone && (detailError || outcomeCue) && detailSuffix && (
+                <span className={css.quietSuffix}>
+                  <span aria-hidden="true"> · </span>
+                  <span data-row-status="">{detailSuffix}</span>
+                </span>
               )}
               {showSpace && space && (
                 <span className={css.quietSuffix}>
@@ -234,7 +247,13 @@ export function QueueRow({
               className={css.waitingDot}
               role="img"
               aria-label={waitingLabel}
+              data-row-status=""
             />
+          )}
+          {phone && !waiting && phoneOutcome && (
+            <span className={css.phoneOutcome} data-row-status="">
+              {phoneOutcome}
+            </span>
           )}
           {!phone && showKind && (
             <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
@@ -278,7 +297,7 @@ export function QueueRow({
             {phone && actor.name && (
               <VisuallyHidden> · {actor.name}</VisuallyHidden>
             )}
-            {phone && (accessibleSuffix ?? detailSuffix) && (
+            {phone && !phoneOutcome && (accessibleSuffix ?? detailSuffix) && (
               <VisuallyHidden>
                 {" · "}
                 {accessibleSuffix ?? detailSuffix}

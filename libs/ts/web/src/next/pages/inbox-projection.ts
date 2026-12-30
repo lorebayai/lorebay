@@ -763,6 +763,7 @@ export function requestRowActivity(
     ...item,
     actor: row.resolution.by?.name,
     actorIsYou: undefined,
+    takenBack: target?.state === "voided" || undefined,
     noteKind: undefined,
     note: goalProvenance ? "" : (attribution ?? row.resolution.by?.name ?? ""),
     state: goalProvenance ? [item.state, " · ", goalProvenance] : item.state,

@@ -30,6 +30,8 @@ export type Activity = {
   account?: boolean;
   /** True when the viewer themselves performed this action. */
   actorIsYou?: boolean;
+  /** True when a resolved decision was taken back (structured voided state). */
+  takenBack?: boolean;
   /** True when an open request is still waiting on the viewer. */
   waiting?: boolean;
   /** True when the update reports removal from a space. */

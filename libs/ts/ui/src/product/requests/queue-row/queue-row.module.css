@@ -356,8 +356,29 @@
 }
 
 .indexAttribution {
+  display: flex;
+  align-items: baseline;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.detailText {
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quietSuffix {
+  flex: none;
+  white-space: nowrap;
+}
+
+.phoneOutcome {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
   white-space: nowrap;
 }
 
