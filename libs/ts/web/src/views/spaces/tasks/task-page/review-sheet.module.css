@@ -253,7 +253,7 @@
 
 .phoneChangesTextarea {
   min-block-size: 132px;
-  font-size: 16px;
+  font: var(--type-body-lg);
 }
 
 .phoneChangesButtons {

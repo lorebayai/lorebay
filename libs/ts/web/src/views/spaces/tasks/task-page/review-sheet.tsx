@@ -26,6 +26,7 @@ import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { ReasonField, type ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { Textarea } from "@lorebay/ui/textarea";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Check,
   ChevronRight,
@@ -522,6 +523,7 @@ export function ReviewSheetBody({
                   size="touch"
                   loading={pending}
                   disabled={!canSubmit}
+                  aria-describedby={blockedReason ? blockedId : undefined}
                 >
                   {t("web.tasks.taskReview.sendChanges", { agent })}
                 </Button>
@@ -535,6 +537,16 @@ export function ReviewSheetBody({
                   {t("web.tasks.taskPage.cancelAction")}
                 </Button>
               </div>
+              {blockedReason &&
+                (readOnly ? (
+                  <p id={blockedId} className={css.blockedReason}>
+                    {blockedReason}
+                  </p>
+                ) : (
+                  <VisuallyHidden id={blockedId}>
+                    {blockedReason}
+                  </VisuallyHidden>
+                ))}
               <Disclosure defaultOpen={Boolean(changeValue.selectedId)}>
                 <DisclosureTrigger
                   variant="detail"

@@ -827,7 +827,7 @@ export function ReviewDock({ view }: { view: TaskView }) {
   );
 }
 
-/** Centered desktop question card matching the drawing: no chip, no bottom chat hint, details behind disclosure. */
+/** Centered desktop question card keeping the prompt and fallback visible, with secondary metadata behind a disclosure. */
 export function DesktopQuestionCard({
   view,
   pager,
@@ -844,15 +844,31 @@ export function DesktopQuestionCard({
     ask.blocking !== false
       ? t("web.tasks.taskPage.phoneSpaceHoldsUp", { space: spaceName })
       : spaceName;
+  const hasRequestLink = Boolean(ask.requestKey && ask.requestHref);
+  const hasMeta = Boolean(hasRequestLink || ask.from || ask.age);
   const hasDetails = Boolean(
-    ask.answerer ||
-    ask.note ||
-    ask.meanwhile ||
-    ask.chatHint ||
-    ask.requestKey ||
-    ask.from ||
-    ask.age,
+    ask.answerer || ask.note || ask.meanwhile || ask.chatHint || hasMeta,
   );
+  const urgentFacts = scene.facts.filter(
+    ({ id, value, figure }) =>
+      (id.startsWith("wait-") &&
+        (!scene.ask?.id || id !== `wait-${scene.ask.id}`) &&
+        (!scene.ask?.requestKey || !value.includes(scene.ask.requestKey))) ||
+      figure === "off",
+  );
+  const metaItems = [
+    hasRequestLink ? (
+      <RequestKeyLink key="request" ask={ask} view={view} />
+    ) : null,
+    ask.from ? (
+      <Link key="from" href={ask.from.href}>
+        {ask.from.title}
+      </Link>
+    ) : null,
+    ask.age ? (
+      <bdi key="age">{t("web.tasks.taskPage.askedAgo", { age: ask.age })}</bdi>
+    ) : null,
+  ].filter(Boolean);
   return (
     <div className={css.desktopQuestionSlot}>
       {view.taskConflictNotice && (
@@ -870,6 +886,17 @@ export function DesktopQuestionCard({
             }}
           />
         </WaitingNotice>
+      )}
+      {urgentFacts.length > 0 && (
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...scene,
+              facts: urgentFacts,
+            },
+          }}
+        />
       )}
       <section
         className={css.questionCard}
@@ -927,17 +954,14 @@ export function DesktopQuestionCard({
                   </p>
                 )}
                 {ask.chatHint && <p dir="auto">{ask.chatHint}</p>}
-                {(ask.requestKey || ask.from || ask.age) && (
+                {metaItems.length > 0 && (
                   <p className={css.questionDetailsMeta}>
-                    <RequestKeyLink ask={ask} view={view} />
-                    {ask.from && (
-                      <Link href={ask.from.href}>{ask.from.title}</Link>
-                    )}
-                    {ask.age && (
-                      <bdi>
-                        {t("web.tasks.taskPage.askedAgo", { age: ask.age })}
-                      </bdi>
-                    )}
+                    {metaItems.map((item, index) => (
+                      <span key={index}>
+                        {index > 0 && <span aria-hidden="true"> · </span>}
+                        {item}
+                      </span>
+                    ))}
                   </p>
                 )}
               </div>

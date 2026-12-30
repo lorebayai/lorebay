@@ -11,7 +11,7 @@
   gap: var(--space-xs);
 }
 
-.result[data-phone-review]:not([data-expanded]) {
+.result[data-phone-review] {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -558,11 +558,15 @@
   }
 }
 
-.result[data-phone-review]:not([data-expanded]) .checksSlot {
+.result[data-phone-review][data-expanded] .phoneReviewPreview {
+  flex: 0 0 auto;
+}
+
+.result[data-phone-review] .checksSlot {
   margin-block-start: auto;
 }
 
-.result[data-phone-review]:not([data-expanded]) .pinnedFooter {
+.result[data-phone-review] .pinnedFooter {
   margin-block-start: 0;
 }
 
@@ -593,6 +597,12 @@
 
   .decisionRow > [data-main-action] {
     order: -1;
+  }
+}
+
+@container result (width < 520px) {
+  .paperSheet {
+    padding: var(--space-md) var(--space-lg);
   }
 }
 

@@ -1195,6 +1195,81 @@ export function FailedActivityDetails({
   return <ReasonRows rows={rows} />;
 }
 
+function nowBodyFlags(view: TaskView, content?: NowContent) {
+  if (!content) return null;
+  const { scene } = view;
+  const canCopy =
+    Boolean(view.quietPrompt) && (!view.phone || Boolean(scene.ask));
+  const askQuiet =
+    Boolean(content.quietPrompt) &&
+    view.canAct &&
+    !view.isSponsor &&
+    Boolean(view.onAskSponsor);
+  const historyChapter = outlineChapter(view);
+  const hasOutline =
+    historyChapter !== undefined || Boolean(content.chapters?.length);
+  const liveHref =
+    view.layout === "page" && !view.embedded
+      ? sceneRouteHref(view.webBase ?? "", view, "task_live", view.taskKey)
+      : undefined;
+  const asked = content.waitingFor && scene.ask;
+  const sentence = Boolean(asked || content.headline);
+  const canSuggest =
+    view.canAct &&
+    (Boolean(view.onSuggest) || Boolean(content.suggestions?.length));
+  const drafts = content.drafts ?? [];
+  const hasFigure = Boolean(
+    content.emails || content.steps || content.looking?.length,
+  );
+  const hasResultSoFar = Boolean(
+    content.result || content.notices?.length || drafts.length > 0,
+  );
+  const hasAny =
+    sentence ||
+    hasFigure ||
+    hasOutline ||
+    Boolean(liveHref) ||
+    canCopy ||
+    Boolean(view.quietSponsor) ||
+    askQuiet ||
+    canSuggest ||
+    hasResultSoFar;
+  return {
+    hasAny,
+    sentence,
+    hasFigure,
+    hasOutline,
+    liveHref: Boolean(liveHref),
+    canCopy,
+    quietSponsor: Boolean(view.quietSponsor),
+    askQuiet,
+    canSuggest,
+    draftsCount: drafts.length,
+    hasResultSoFar,
+    suggestionsCount: content.suggestions?.length ?? 0,
+  };
+}
+
+export function hasNowBody(view: TaskView, content?: NowContent): boolean {
+  return Boolean(nowBodyFlags(view, content)?.hasAny);
+}
+
+/** Counts visible items rendered inside Activity when there are no checkpoints yet. */
+export function nowActivityCount(view: TaskView, content?: NowContent): number {
+  const flags = nowBodyFlags(view, content);
+  if (!flags?.hasAny) return 0;
+  return (
+    Number(flags.sentence) +
+    Number(flags.hasFigure) +
+    Number(flags.hasOutline || flags.liveHref) +
+    Number(flags.canCopy || flags.quietSponsor || flags.askQuiet) +
+    (flags.suggestionsCount > 0
+      ? flags.suggestionsCount
+      : Number(flags.canSuggest)) +
+    (flags.draftsCount > 0 ? flags.draftsCount : Number(flags.hasResultSoFar))
+  );
+}
+
 /** Working status, live view action, suggestion box, and drafts tucked into Activity while a question waits. */
 export function NowActivityDetails({
   view,
@@ -1203,7 +1278,7 @@ export function NowActivityDetails({
   view: TaskView;
   content?: NowContent;
 }) {
-  if (!content) return null;
+  if (!hasNowBody(view, content)) return null;
   return <NowView view={view} content={content} />;
 }
 

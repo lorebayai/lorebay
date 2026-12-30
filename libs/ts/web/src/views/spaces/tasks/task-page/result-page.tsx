@@ -770,12 +770,11 @@ export function ResultPage({
         type="button"
         className={css.phoneFileButton}
         aria-haspopup="dialog"
-        aria-label={`${selectedItem.title}, ${phonePosition}`}
         onClick={() => {
           setFilePickerOpen(true);
         }}
       >
-        <span className={css.phoneFileName}>{selectedItem.title}</span>
+        <span className={css.phoneFileName}>{selectedItem.title}</span>{" "}
         <span className={css.phoneFilePosition}>{phonePosition}</span>
       </button>
     ) : (
@@ -801,7 +800,7 @@ export function ResultPage({
       </div>
       {!clipPhone && lead && <div className={css.phoneModeRow}>{lead}</div>}
     </div>
-  ) : !view.phone && !view.compareOpen ? (
+  ) : !view.phone && !view.compareOpen && content ? (
     <div className={css.paperSheet}>{content}</div>
   ) : (
     content

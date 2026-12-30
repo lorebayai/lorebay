@@ -46,7 +46,7 @@ export interface ReadingPlace {
 export interface ReviewReading {
   /** The file the review opens in. */
   fileId: string;
-  /** Every asked passage in document order; the first in `fileId` opens the review. */
+  /** Every asked passage in document order. */
   places: readonly ReadingPlace[];
 }
 

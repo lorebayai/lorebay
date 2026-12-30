@@ -16,6 +16,8 @@ import {
   FailedActivityDetails,
   failedActivityCount,
   FailedView,
+  hasNowBody,
+  nowActivityCount,
   NowActivityDetails,
   NowView,
   PlannedView,
@@ -142,12 +144,16 @@ export function TaskBody({
     !view.phone && kind === "failed"
       ? failedActivityCount(t, view.content.failed, compact ? 3 : 2)
       : 0;
-  const activityExtra =
-    questionWaiting && view.content.now ? (
-      <NowActivityDetails view={view} content={view.content.now} />
-    ) : failedRowCount > 0 ? (
-      <FailedActivityDetails view={view} content={view.content.failed} />
-    ) : undefined;
+  const showNowActivity = questionWaiting && hasNowBody(view, view.content.now);
+  const nowExtraCount = showNowActivity
+    ? nowActivityCount(view, view.content.now)
+    : 0;
+  const activityExtra = showNowActivity ? (
+    <NowActivityDetails view={view} content={view.content.now} />
+  ) : failedRowCount > 0 ? (
+    <FailedActivityDetails view={view} content={view.content.failed} />
+  ) : undefined;
+  const activityExtraCount = showNowActivity ? nowExtraCount : failedRowCount;
   const body = questionWaiting ? null : kind === "now" ? (
     <NowView
       view={view}
@@ -185,7 +191,7 @@ export function TaskBody({
         <TaskFolds
           view={view}
           activityExtra={activityExtra}
-          activityExtraCount={failedRowCount}
+          activityExtraCount={activityExtraCount}
         />
       )}
       {!phoneFull && <SeeDetailsLine view={view} />}
