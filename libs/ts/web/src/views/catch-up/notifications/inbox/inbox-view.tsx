@@ -2217,6 +2217,9 @@ function InboxContent(projection: InboxViewProps) {
                       <div
                         ref={answerScope}
                         className={css.split}
+                        data-no-pane={
+                          !phone && !pane && !emptyPage ? "" : undefined
+                        }
                         data-layout-columns
                       >
                         <AllList

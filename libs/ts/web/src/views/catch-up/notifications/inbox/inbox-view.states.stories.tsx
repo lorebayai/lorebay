@@ -33,6 +33,25 @@ export const StaleRequestAddress: Story = {
   },
 };
 
+export const StaleRequestAddressPhone: Story = {
+  name: "The request address no longer applies · phone",
+  ...onPhone(StaleRequestAddress),
+  play: StaleRequestAddress.play,
+};
+
+export const StaleRequestAddressAll: Story = {
+  name: "The request address no longer applies · All",
+  args: { ...StaleRequestAddress.args, tab: "all" },
+  async play(context) {
+    await StaleRequestAddress.play?.(context);
+    await expect(
+      context.canvas.getByRole("tab", { name: "All", selected: true }),
+    ).toBeVisible();
+    const list = context.canvasElement.querySelector("[data-no-pane]");
+    await expect(list).toBeVisible();
+  },
+};
+
 export const LongFilter: Story = {
   name: "A long filter label and many values",
   args: { filters: { space: ["field-operations"], kind: ["Question"] } },

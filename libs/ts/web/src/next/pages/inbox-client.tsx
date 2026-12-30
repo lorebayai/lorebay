@@ -1235,6 +1235,7 @@ export function InboxClient({
     const previous = latest.current.filters;
     const newAddress = addressed && lastAddress.current !== addressed;
     lastAddress.current = addressed;
+    if (newAddress) setLeftClosedAddress(undefined);
     const wanted = {
       ...filters,
       unread: previous.unread,
@@ -1540,6 +1541,7 @@ export function InboxClient({
       url.searchParams.delete("cursor");
       if (url.search !== window.location.search)
         window.history.pushState(null, "", url);
+      if (showLinkedNotice) setLeftClosedAddress(addressed);
       setClosedCard(undefined);
       select(undefined);
       void refresh(next, true);
@@ -1556,6 +1558,10 @@ export function InboxClient({
     const params = new URLSearchParams(window.location.search);
     const ns = params.get("namespace");
     if (ns && ns !== scope.namespace && ns !== scope.namespaceId) return;
+    if (linkedClosed !== undefined)
+      setLeftClosedAddress(
+        params.get("request") === addressed ? undefined : addressed,
+      );
     const rawView = params.get("view");
     const tab = rawView === "all" ? "all" : "waiting";
     const resolvedFilter =

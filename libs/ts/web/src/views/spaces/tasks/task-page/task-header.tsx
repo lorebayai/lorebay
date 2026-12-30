@@ -3,6 +3,7 @@ import { relayProvenance } from "../../../../relay-provenance";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
@@ -36,10 +37,10 @@ export function StaleResultNotice({
       <Notice tone="stale" role="status">
         {version === undefined
           ? t.rich("web.tasks.taskPage.staleResult", {
-              request: () => <bdi>{request}</bdi>,
+              request: () => <LtrValue>{request}</LtrValue>,
             })
           : t.rich("web.tasks.taskPage.replacedResult", {
-              request: () => <bdi>{request}</bdi>,
+              request: () => <LtrValue>{request}</LtrValue>,
               version,
             })}
         {replacement?.href && (
@@ -48,7 +49,7 @@ export function StaleResultNotice({
             {t.rich("web.tasks.taskPage.replacementResultLink", {
               request: () => (
                 <TaskLink href={replacement.href}>
-                  <bdi>{replacement.request}</bdi>
+                  <LtrValue>{replacement.request}</LtrValue>
                 </TaskLink>
               ),
             })}

@@ -851,7 +851,13 @@ export function EntryRemovalNotice({
     };
   }, [message]);
   return (
-    <Notice ref={notice} tone={tone} role="status" tabIndex={-1}>
+    <Notice
+      ref={notice}
+      tone={tone}
+      role="status"
+      tabIndex={-1}
+      className={css.removalNotice}
+    >
       {message}
     </Notice>
   );
