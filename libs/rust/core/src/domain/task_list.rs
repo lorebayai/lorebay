@@ -171,13 +171,7 @@ pub async fn list_task_groups(
     options: PageOptions,
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
-    TaskKeyword::check_length(
-        query.filters.keyword.as_ref(),
-        state.settings().core.texts.search,
-    )
-    .map_err(TaskFilterError::KeywordTooLong)?;
-    query.filters.validate()?;
-    options.validate(state.settings().core.pages.largest)?;
+    validate_task_list_query(state, &query.filters, &options)?;
     state
         .run_read(
             caller,
@@ -197,8 +191,7 @@ pub async fn list_web_task_groups(
     options: PageOptions,
     query: WebTaskGroupQuery,
 ) -> Result<WebTaskGroups, TaskError> {
-    query.filters.validate()?;
-    options.validate(state.settings().core.pages.largest)?;
+    validate_task_list_query(state, &query.filters, &options)?;
     state
         .run_read(
             caller,
@@ -209,6 +202,18 @@ pub async fn list_web_task_groups(
             },
         )
         .await
+}
+
+fn validate_task_list_query(
+    state: &LibraryState,
+    filters: &TaskFilters,
+    options: &PageOptions,
+) -> Result<(), TaskError> {
+    TaskKeyword::check_length(filters.keyword.as_ref(), state.settings().core.texts.search)
+        .map_err(TaskFilterError::KeywordTooLong)?;
+    filters.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
+    Ok(())
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

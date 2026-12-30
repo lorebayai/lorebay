@@ -614,6 +614,20 @@ async fn assert_group_refusals(world: &World, space: &str) {
     )
     .await;
     assert_eq!(refused["code"], "validation.failed");
+
+    let long_keyword = format!("{SPACES}/{space}/tasks?keyword={}", "a".repeat(201));
+    let too_long = json_call(
+        world.internal,
+        ("GET", &long_keyword),
+        &world.alice,
+        Value::Null,
+        422,
+    )
+    .await;
+    assert_eq!(too_long["code"], "validation.failed");
+    assert_eq!(too_long["errors"][0]["field"], "keyword");
+    assert!(too_long.to_string().contains("201"), "{too_long}");
+    assert!(too_long.to_string().contains("200"), "{too_long}");
 }
 
 #[tokio::test]
