@@ -110,15 +110,7 @@ export function useTaskUploads({
   const accountIdRef = useRef(accountId);
   const onRefreshRef = useRef(onRefresh);
   const webBaseRef = useRef(webBase);
-  const leftRef = useRef(false);
   const reportRetryMs = useWebSettings().forms.uploadReportRetryMs;
-
-  useEffect(() => {
-    leftRef.current = false;
-    return () => {
-      leftRef.current = true;
-    };
-  }, []);
 
   useEffect(() => {
     canAddRef.current = canAdd;
@@ -263,12 +255,11 @@ export function useTaskUploads({
         applyFailure(key, reported);
         return;
       }
-      deadline ??= Date.now() + reportRetryMs;
+      const now = Date.now();
+      deadline ??= now + reportRetryMs;
       const delay = retryDelayMs(reported.retryAfter);
-      if (Date.now() + delay >= deadline) break;
+      if (now + delay > deadline) break;
       await new Promise((resolve) => setTimeout(resolve, delay));
-      // The server adds a clean file on its own; only this page's row needs the answer.
-      if (leftRef.current) return;
     }
     await settleFromTaskFiles(key, size, store, meta);
   }
