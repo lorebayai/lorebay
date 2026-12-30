@@ -319,9 +319,7 @@ impl KnowledgeSearch {
             let (line_triggers, candidate) = self.score_line(rarity, &body_only, &folded);
             triggered |= line_triggers;
             if let Some(matched) = candidate
-                && best
-                    .as_ref()
-                    .is_none_or(|(_, prev)| matched.rank > prev.rank)
+                && best.as_ref().is_none_or(|(_, prev)| matched.0 > prev.0)
             {
                 best = Some((line, matched));
             }
@@ -329,7 +327,7 @@ impl KnowledgeSearch {
         triggered
             .then_some(best)
             .flatten()
-            .map(|(line, matched)| (line, matched.anchor))
+            .map(|(line, (_, anchor))| (line, anchor))
     }
 
     fn score_line(
@@ -362,18 +360,12 @@ impl KnowledgeSearch {
         let candidate = (finding_count > 0)
             .then_some(anchor)
             .flatten()
-            .map(|(_, term)| LineMatch {
-                anchor: term,
-                rank: (finding_count, weight_sum, strong_count),
-            });
+            .map(|(_, term)| ((finding_count, weight_sum, strong_count), term));
         (line_triggers, candidate)
     }
 }
 
-struct LineMatch<'a> {
-    anchor: &'a SearchTerm,
-    rank: (usize, i64, usize),
-}
+type LineMatch<'a> = ((usize, i64, usize), &'a SearchTerm);
 
 fn pack_sort_key(all_plain: bool, (matched, strong, near, plain): (i64, i64, i64, i64)) -> i64 {
     let exact = i64::from(all_plain);
