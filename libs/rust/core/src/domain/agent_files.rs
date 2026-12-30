@@ -16,11 +16,10 @@ use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::export_build::load_export_people;
 use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
-use super::people::people_names;
+use super::people::{PeopleFlags, people_with_former};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::require_stored_id;
@@ -121,6 +120,18 @@ pub enum AgentFileError {
         field: &'static str,
         error: AgentFileTextError,
     },
+    #[error("{}", self.message().english())]
+    TrimConfirm(Box<super::TrimPlan>),
+    #[error("{}", self.message().english())]
+    TrimPlanExpired,
+    #[error("{}", self.message().english())]
+    TrimReasonRequired,
+    #[error("{}", self.message().english())]
+    TrimRoleRequired { space: String },
+    #[error("{}", self.message().english())]
+    TrimRunning { space: String },
+    #[error("{}", self.message().english())]
+    TrimUnsupported,
     #[error("{}", tombstone.english())]
     VersionDeleted {
         tombstone: Message,
@@ -239,7 +250,7 @@ impl AgentFile {
         model: agent_file::Model,
         stored: Option<&version::Model>,
         agents: &HashMap<Uuid, String>,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         if model.link_address.is_some() {
@@ -258,7 +269,7 @@ impl AgentFile {
     fn link_from_row(
         model: agent_file::Model,
         agent_name: String,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let address = model
@@ -268,7 +279,7 @@ impl AgentFile {
             .recorded_for_person_id
             .ok_or_else(|| DbErr::Type("Missing link sponsor".into()))?
             .to_string();
-        let sponsor_name = people
+        let (sponsor_name, sponsor_former) = people
             .get(&sponsor_id)
             .cloned()
             .ok_or_else(|| DbErr::Type("Missing link sponsor name".into()))?;
@@ -287,6 +298,7 @@ impl AgentFile {
             .audience(audience)
             .recorded_for_person_id(sponsor_id)
             .recorded_for_name(sponsor_name)
+            .recorded_for_former(sponsor_former)
             .build();
         Ok(Self::builder()
             .id(model.id.to_string())
@@ -317,7 +329,7 @@ impl AgentFile {
     fn stored_from_row(
         model: agent_file::Model,
         stored: &version::Model,
-        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+        (agents, people): (&HashMap<Uuid, String>, &PeopleFlags),
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let file_name = model
@@ -418,7 +430,14 @@ impl AgentFileError {
             Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
                 "validation.failed"
             }
-            Self::DeleteConfirm(_) | Self::InvalidReason(_) => "validation.failed",
+            Self::DeleteConfirm(_)
+            | Self::InvalidReason(_)
+            | Self::TrimConfirm(_)
+            | Self::TrimReasonRequired => "validation.failed",
+            Self::TrimPlanExpired => "file.trim_plan_expired",
+            Self::TrimRoleRequired { .. } => "access.role_not_allowed",
+            Self::TrimRunning { .. } => "file.trim_running",
+            Self::TrimUnsupported => "server.feature_unsupported",
             Self::FileTooLarge { .. } => "file.too_large",
             Self::GoalRefused { .. } => "validation.failed",
             Self::InProgress => IDEMPOTENCY_IN_PROGRESS.code,
@@ -458,6 +477,12 @@ impl AgentFileError {
             }
             Self::Storage(_) => Message::default(),
             Self::DeleteConfirm(_) => message!(messages, "file-delete-confirm"),
+            Self::TrimConfirm(_) => message!(messages, "file-trim-confirm"),
+            Self::TrimPlanExpired => message!(messages, "file-trim-plan-expired"),
+            Self::TrimReasonRequired => message!(messages, "file-trim-reason"),
+            Self::TrimRoleRequired { space } => trim_role_message(space),
+            Self::TrimRunning { space } => trim_running_message(space),
+            Self::TrimUnsupported => message!(messages, "file-trim-unsupported"),
             Self::InvalidReason(Some(length)) => crate::TaskTextError::TooLong(*length).message(),
             Self::InvalidReason(None) => message!(messages, "file-delete-reason"),
             Self::FileTooLarge { name, size, limit } => message!(
@@ -800,23 +825,13 @@ pub(super) async fn file_person_names<'a>(
     tenant: &str,
     rows: &[agent_file::Model],
     versions: impl IntoIterator<Item = &'a version::Model>,
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
     let ids = file_person_ids(rows, versions);
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
     let keys: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
-    people_names(connection, tenant, &keys).await
-}
-
-pub(super) async fn export_file_person_names<'a>(
-    connection: &impl ConnectionTrait,
-    tenant: &str,
-    rows: &[agent_file::Model],
-    versions: impl IntoIterator<Item = &'a version::Model>,
-) -> Result<HashMap<String, String>, DbErr> {
-    let ids: Vec<Uuid> = file_person_ids(rows, versions).into_iter().collect();
-    load_export_people(connection, tenant, ids).await
+    people_with_former(connection, tenant, &keys).await
 }
 
 fn file_person_ids<'a>(
@@ -841,16 +856,20 @@ fn file_person_ids<'a>(
 
 pub(super) fn file_adder(
     person: Option<Uuid>,
-    people: &HashMap<String, String>,
+    people: &HashMap<String, (String, bool)>,
 ) -> Result<FileAdder, DbErr> {
     let id = person
         .ok_or_else(|| DbErr::Type("Missing file author".into()))?
         .to_string();
-    let name = people
+    let (name, former) = people
         .get(&id)
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing file author name".into()))?;
-    Ok(FileAdder::builder().id(id).name(name).build())
+    Ok(FileAdder::builder()
+        .id(id)
+        .name(name)
+        .former(former)
+        .build())
 }
 
 pub(crate) fn file_display_name(model: &agent_file::Model) -> String {
@@ -1066,6 +1085,22 @@ pub(super) fn deleted_file_names(
             },
         ),
     ])
+}
+
+fn trim_role_message(space: &str) -> Message {
+    message!(
+        messages,
+        "file-trim-role",
+        space = MessageValue::Text(space.to_owned())
+    )
+}
+
+fn trim_running_message(space: &str) -> Message {
+    message!(
+        messages,
+        "file-trim-running",
+        space = MessageValue::Text(space.to_owned())
+    )
 }
 
 #[cfg(test)]

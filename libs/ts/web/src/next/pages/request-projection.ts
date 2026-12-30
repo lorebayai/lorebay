@@ -33,6 +33,7 @@ import {
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
 import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
+import { movedReasonForRequest } from "./request-move";
 import {
   knowledgeBatchOutcome,
   withdrawnBatchDecisions,
@@ -808,6 +809,12 @@ export function projectFocusedRequest(
     blocking: req.blocking,
     taskFinished: req.task?.state === "done" || undefined,
     takenBackDecisions: takenBackWords(t, req.taken_back_decisions),
+    movedReason: movedReasonForRequest(
+      t,
+      req.status === "pending",
+      req.hand_offs,
+      ctx.reader,
+    ),
     target,
     question: questionText,
     composed: composed || undefined,

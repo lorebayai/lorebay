@@ -36,6 +36,7 @@ mod restore;
 mod search;
 mod slots;
 pub(crate) mod start;
+pub(crate) mod trim;
 mod upload;
 
 // The extractor's bound, at the largest `inline_upload`; the route's own limit follows the setting.
@@ -69,8 +70,22 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
             .media_types(vec!["application/octet-stream"])
             .build(),
     );
-    let changes = apply_limits(
+    start
+        .merge(upload)
+        .merge(change_routes())
+        .layer(idempotency_layer())
+        .merge(findings_route(files.inline_upload))
+        .merge(download_routes())
+        .layer(map_response(secure_response))
+}
+
+fn change_routes<S: WebApiState>() -> Router<S> {
+    apply_limits(
         Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/versions",
+                delete(trim::trim::<S>),
+            )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
                 post(link::link::<S>),
@@ -78,36 +93,16 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
                 delete(delete::delete::<S>),
-            ),
-        RouteLimits::builder().build(),
-    );
-    let remove = apply_limits(
-        Router::new().route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>)),
-        RouteLimits::builder().build(),
-    );
-    let restore = apply_limits(
-        Router::new().route(restore::RESTORE_ROUTE, post(restore::restore::<S>)),
-        RouteLimits::builder().build(),
-    );
-    let report = apply_limits(
-        Router::new()
+            )
+            .route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>))
+            .route(restore::RESTORE_ROUTE, post(restore::restore::<S>))
             .route(report::REPORT_ROUTE, post(report::report::<S>))
             .route(
                 report::WITHDRAW_REPORT_ROUTE,
                 post(report::withdraw_report::<S>),
             ),
         RouteLimits::builder().build(),
-    );
-    start
-        .merge(upload)
-        .merge(changes)
-        .merge(remove)
-        .merge(restore)
-        .merge(report)
-        .layer(idempotency_layer())
-        .merge(findings_route(files.inline_upload))
-        .merge(download_routes())
-        .layer(map_response(secure_response))
+    )
 }
 
 fn download_routes<S: WebApiState>() -> Router<S> {

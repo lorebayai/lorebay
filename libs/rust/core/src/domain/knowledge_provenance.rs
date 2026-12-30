@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::{
-    agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
+    agent_names, agent_names_for_caller, former_person_name, qualified_agent_name,
+    qualifies_for_caller,
 };
 use super::decision_channel::DecisionChannel;
 use super::export_build::load_export_people;
@@ -306,12 +307,7 @@ async fn read_export_lookups(
                 .flatten(),
         )
         .collect();
-    // Names are already export-formatted; mark former=false so nothing appends the suffix twice.
-    let people = load_export_people(tx, tenant, person_ids)
-        .await?
-        .into_iter()
-        .map(|(id, name)| (id, (name, false)))
-        .collect();
+    let people = load_export_people(tx, tenant, person_ids).await?;
     let by_an_agent = proposals.iter().any(|row| row.requester_agent_id.is_some());
     let agents = if by_an_agent || !relays.is_empty() {
         agent_names(tx, &[space]).await?
@@ -511,17 +507,18 @@ impl Lookups {
             return Ok(None);
         }
         let by = self.person(own.applied_by)?;
+        let shown_by = former_person_name(&by.name, by.former);
         let (change, version, line) = if let Some(version) = own.takes_back {
             (
                 KnowledgePutBackChange::TakenBack,
                 version,
-                taken_back_line(version, &by.name),
+                taken_back_line(version, &shown_by),
             )
         } else if let Some(version) = own.restored_from {
             (
                 KnowledgePutBackChange::Restored,
                 version,
-                restored_line(version, &by.name),
+                restored_line(version, &shown_by),
             )
         } else {
             return Ok(None);

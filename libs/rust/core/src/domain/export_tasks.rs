@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use lorebay_messages::{Value as MsgValue, message};
@@ -7,12 +7,15 @@ use lorebay_storage::ScopeKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_names::former_person_name;
 use super::export_build::{ExportPerson, build_export_people, exportable, load_export_people};
 use super::key::{KeyKind, format_key};
 use super::live_database_now;
+use super::people::PeopleFlags;
 use super::person_request_list::effective_requests;
 use super::request_reads::RequestRead;
 use super::space_hold::HoldEpisodes;
@@ -23,8 +26,8 @@ use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use super::task_verified::VerifiedActorKind;
 use super::tasks::{
-    TaskWaitingRequest, apply_returned_task_reason, current_result_versions, goals_for,
-    name_task_state_changer, named_checkpoint, named_task, parents_for,
+    apply_returned_task_reason, current_result_versions, goals_for, name_task_state_changer,
+    named_checkpoint, named_task, parents_for,
 };
 use crate::entity::{
     space_agent_file as file, space_checkpoint as checkpoint, space_person_request as request,
@@ -47,8 +50,10 @@ pub(super) struct ExportTask {
     pub result_ids: Vec<Uuid>,
     pub deliverable_scopes: Vec<(ScopeKind, Uuid)>,
     pub task: Task,
-    pub agent_sponsor: Option<String>,
-    pub planner_agent_sponsor: Option<String>,
+    pub agent_sponsor: Option<ExportPerson>,
+    pub planner_agent_sponsor: Option<ExportPerson>,
+    pub planner_person: Option<ExportPerson>,
+    pub state_changed_person: Option<ExportPerson>,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
     pub people: Vec<ExportPerson>,
@@ -118,7 +123,8 @@ async fn project_tasks(
     let now = state.now_millis()?;
     let (agents, agent_sponsors) = load_agents(tx, space).await?;
     let mut results = TaskResults::load(tx, state, (tenant, space, db_now), &rows, &agents).await?;
-    let people = load_people(tx, tenant, &rows, &results, &agent_sponsors).await?;
+    let people_map = load_people(tx, tenant, &rows, &results, &agent_sponsors).await?;
+    let (people, former) = split_people(&people_map);
     let mut names = people.clone();
     names.extend(
         agents
@@ -134,6 +140,7 @@ async fn project_tasks(
         .unwrap_or_default();
     let context = TaskContext {
         names,
+        former,
         agent_sponsors,
         parents,
         goals,
@@ -154,12 +161,98 @@ async fn project_tasks(
             let history = checkpoints.remove(&row.id).unwrap_or_default();
             let last_call = row.holder.and_then(|id| last_calls.get(&id).copied());
             let mut entry =
-                results.project(row, history, last_call, (&context, &people, &agents))?;
+                results.project(row, history, last_call, (&context, &people_map, &agents))?;
             linked.apply(&mut entry.task);
             Ok(entry)
         })
         .collect::<Result<_>>()?;
     Ok((entries, Some(next)))
+}
+
+fn split_people(
+    people_map: &HashMap<String, (String, bool)>,
+) -> (HashMap<String, String>, HashSet<String>) {
+    let mut names = HashMap::with_capacity(people_map.len());
+    let mut former = HashSet::new();
+    for (id, (name, is_former)) in people_map {
+        names.insert(id.clone(), name.clone());
+        if *is_former {
+            former.insert(id.clone());
+        }
+    }
+    (names, former)
+}
+
+fn parse_opt_uuid(value: Option<&str>) -> Option<Uuid> {
+    Uuid::parse_str(value?).ok()
+}
+
+fn collect_verdict_person_ids(verdicts: &[TaskVerdict], ids: &mut Vec<Uuid>) {
+    for verdict in verdicts {
+        ids.extend(parse_opt_uuid(Some(&verdict.by.id)));
+        ids.extend(
+            verdict
+                .voided_by
+                .as_ref()
+                .and_then(|p| parse_opt_uuid(Some(&p.id))),
+        );
+        ids.extend(
+            verdict
+                .relay
+                .as_ref()
+                .and_then(|r| parse_opt_uuid(Some(&r.sponsor.id))),
+        );
+    }
+}
+
+fn collect_result_person_ids(result: &TaskResult, ids: &mut Vec<Uuid>) {
+    for deliverable in &result.deliverables {
+        match deliverable {
+            ResultDeliverable::File(f) => {
+                ids.extend(
+                    f.file
+                        .added_by
+                        .as_ref()
+                        .and_then(|p| parse_opt_uuid(Some(&p.id))),
+                );
+                ids.extend(
+                    f.file
+                        .link
+                        .as_ref()
+                        .and_then(|l| parse_opt_uuid(Some(&l.recorded_for_person_id))),
+                );
+            }
+            ResultDeliverable::Tombstone(t) => {
+                ids.extend(parse_opt_uuid(
+                    t.tombstone_values.get("by_id").and_then(Value::as_str),
+                ));
+            }
+        }
+    }
+    for item in &result.verified {
+        for outcome in &item.outcomes {
+            if outcome.by.kind == VerifiedActorKind::Person {
+                ids.extend(parse_opt_uuid(Some(&outcome.by.id)));
+            }
+        }
+        let by = item
+            .evidence_tombstone
+            .as_ref()
+            .and_then(|t| t.tombstone_values.get("by_id"))
+            .and_then(Value::as_str);
+        ids.extend(parse_opt_uuid(by));
+    }
+}
+
+fn collect_loaded_person_ids(results: &TaskResults) -> Vec<Uuid> {
+    let mut ids = Vec::new();
+    for verdicts in results.verdicts.values() {
+        collect_verdict_person_ids(verdicts, &mut ids);
+    }
+    for hydrated in results.hydrated.values() {
+        collect_result_person_ids(hydrated, &mut ids);
+    }
+    ids
 }
 
 async fn load_people(
@@ -168,7 +261,7 @@ async fn load_people(
     tasks: &[task::Model],
     results: &TaskResults,
     agent_sponsors: &HashMap<Uuid, Uuid>,
-) -> Result<HashMap<String, String>> {
+) -> Result<HashMap<String, (String, bool)>> {
     let ids: Vec<Uuid> = tasks
         .iter()
         .flat_map(|row| {
@@ -190,6 +283,7 @@ async fn load_people(
                 .filter_map(|r| r.waits_on),
         )
         .chain(results.rows.values().flatten().map(|row| row.person_id))
+        .chain(collect_loaded_person_ids(results))
         .collect();
     Ok(load_export_people(tx, &tenant.to_string(), ids).await?)
 }
@@ -233,6 +327,7 @@ async fn load_checkpoints(
 
 struct TaskContext<'a> {
     names: HashMap<String, String>,
+    former: HashSet<String>,
     agent_sponsors: HashMap<Uuid, Uuid>,
     parents: HashMap<Uuid, ParentTask>,
     goals: HashMap<Uuid, TaskGoal>,
@@ -286,6 +381,7 @@ struct TaskExtras {
     deliverable_scopes: Vec<(ScopeKind, Uuid)>,
     open_questions: Vec<String>,
     links: Vec<(String, String)>,
+    person_ids: Vec<Uuid>,
 }
 
 async fn load_open_extras(
@@ -396,11 +492,7 @@ impl TaskResults {
         row: task::Model,
         checkpoints: Vec<Checkpoint>,
         last_call: Option<DateTimeWithTimeZone>,
-        (context, people, agents): (
-            &TaskContext<'_>,
-            &HashMap<String, String>,
-            &HashMap<Uuid, String>,
-        ),
+        (context, people_map, agents): (&TaskContext<'_>, &PeopleFlags, &HashMap<Uuid, String>),
     ) -> Result<ExportTask> {
         let rows = self.rows.remove(&row.id).unwrap_or_default();
         let open_result = self.requests.remove(&row.id);
@@ -411,6 +503,53 @@ impl TaskResults {
             .map(|row| row.version);
         let id = row.random_id;
         let link_token = row.link_token.clone();
+        let task = self.build_base_task(
+            (&row, &rows),
+            (open_result.as_ref(), last_accepted),
+            (last_call, context),
+        )?;
+        let version_context = ResultVersionContext {
+            names: &context.names,
+            former: &context.former,
+            agents,
+            open_result: open_result.as_ref(),
+            last_accepted,
+        };
+        let (agent_sponsor, planner_agent_sponsor, planner_person, state_changed_person) =
+            task_export_actors(&row, &task, people_map, &context.agent_sponsors);
+        let extras = self.take_task_extras(row.id, &rows, people_map);
+        let result_ids = rows.iter().map(|row| row.id).collect();
+        let results = self.project_versions(&row, rows, &version_context)?;
+        let mut person_ids = collect_task_person_ids(&row, &task, &results);
+        person_ids.extend(agent_sponsor.as_ref().map(|p| p.id));
+        person_ids.extend(planner_agent_sponsor.as_ref().map(|p| p.id));
+        person_ids.extend(extras.person_ids);
+        let people = build_export_people(person_ids, people_map);
+        Ok(ExportTask {
+            db_id: row.id,
+            id,
+            link_token,
+            result_ids,
+            deliverable_scopes: extras.deliverable_scopes,
+            task,
+            agent_sponsor,
+            planner_agent_sponsor,
+            planner_person,
+            state_changed_person,
+            people,
+            checkpoints,
+            results,
+            open_questions: extras.open_questions,
+            links: extras.links,
+        })
+    }
+
+    fn build_base_task(
+        &self,
+        (row, rows): (&task::Model, &[result::Model]),
+        (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
+        (last_call, context): (Option<DateTimeWithTimeZone>, &TaskContext<'_>),
+    ) -> Result<Task> {
         let (mut task, _) = named_task(
             row.clone(),
             &context.names,
@@ -423,44 +562,14 @@ impl TaskResults {
             true,
             (&context.parents, &context.goals),
         )?;
+        task.person_former = context.former.contains(&task.person_id);
         self.apply_task_state(
             &mut task,
-            (&row, &rows),
-            (open_result.as_ref(), last_accepted),
+            (row, rows),
+            (open_result, last_accepted),
             (last_call, context),
         )?;
-        let version_context = ResultVersionContext {
-            names: people,
-            agents,
-            open_result: open_result.as_ref(),
-            last_accepted,
-        };
-        let sponsor_of = |id: Option<&str>| {
-            let id = Uuid::parse_str(id?).ok()?;
-            let person = context.agent_sponsors.get(&id)?;
-            people.get(&person.to_string()).cloned()
-        };
-        let agent_sponsor = sponsor_of(task.agent_id.as_deref());
-        let planner_agent_sponsor = sponsor_of(task.planner_agent_id.as_deref());
-        let extras = self.take_task_extras(row.id, &rows, people);
-        let result_ids = rows.iter().map(|row| row.id).collect();
-        let results = self.project_versions(&row, rows, &version_context)?;
-        let people_list = collect_task_people(&task, &results);
-        Ok(ExportTask {
-            db_id: row.id,
-            id,
-            link_token,
-            result_ids,
-            deliverable_scopes: extras.deliverable_scopes,
-            task,
-            agent_sponsor,
-            planner_agent_sponsor,
-            checkpoints,
-            results,
-            people: people_list,
-            open_questions: extras.open_questions,
-            links: extras.links,
-        })
+        Ok(task)
     }
 
     fn apply_task_state(
@@ -479,7 +588,12 @@ impl TaskResults {
         {
             task.flags.push(flag);
         }
-        self.apply_review(task, rows, context, (open_result, last_accepted))?;
+        self.apply_review(
+            task,
+            rows,
+            context,
+            (open_result, last_accepted, row.planner_person_id),
+        )?;
         name_task_state_changer(task, &context.names)?;
         Ok(())
     }
@@ -488,7 +602,7 @@ impl TaskResults {
         &mut self,
         task_id: Uuid,
         rows: &[result::Model],
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
     ) -> TaskExtras {
         let mut deliverable_scopes = self.take_deliverable_scopes(rows);
         let links: Vec<_> = self
@@ -502,11 +616,9 @@ impl TaskResults {
                 (label, address)
             })
             .collect();
-        let open_questions: Vec<_> = self
-            .open
-            .requests
-            .remove(&task_id)
-            .unwrap_or_default()
+        let open_reqs = self.open.requests.remove(&task_id).unwrap_or_default();
+        let person_ids: Vec<Uuid> = open_reqs.iter().filter_map(|req| req.waits_on).collect();
+        let open_questions: Vec<_> = open_reqs
             .into_iter()
             .map(|req| format_open_question(req, people))
             .collect();
@@ -514,6 +626,7 @@ impl TaskResults {
             .deliverable_scopes(deliverable_scopes)
             .open_questions(open_questions)
             .links(links)
+            .person_ids(person_ids)
             .build()
     }
 
@@ -554,7 +667,11 @@ impl TaskResults {
         task: &mut Task,
         rows: &[result::Model],
         context: &TaskContext<'_>,
-        (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
+        (open_result, last_accepted, planner_person_id): (
+            Option<&request::Model>,
+            Option<i64>,
+            Option<Uuid>,
+        ),
     ) -> Result<()> {
         let Some(row) = rows
             .iter()
@@ -575,8 +692,9 @@ impl TaskResults {
                     last_accepted_version: last_accepted,
                     used_by,
                     settings: context.settings,
+                    planner_person_id,
                 },
-                &context.names,
+                (&context.names, &context.former),
                 true,
             )?;
         } else if matches!(task.state, TaskState::Working | TaskState::Waiting)
@@ -632,18 +750,82 @@ async fn load_export_verdicts(
     Ok((verdicts, latest))
 }
 
-fn format_open_question(row: request::Model, people: &HashMap<String, String>) -> String {
+type TaskExportActors = (
+    Option<ExportPerson>,
+    Option<ExportPerson>,
+    Option<ExportPerson>,
+    Option<ExportPerson>,
+);
+
+fn task_export_actors(
+    row: &task::Model,
+    task: &Task,
+    people_map: &HashMap<String, (String, bool)>,
+    agent_sponsors: &HashMap<Uuid, Uuid>,
+) -> TaskExportActors {
+    let export_person = |id: Uuid| {
+        let (name, former) = people_map.get(&id.to_string())?;
+        Some(
+            ExportPerson::builder()
+                .id(id)
+                .name(name.clone())
+                .former(*former)
+                .build(),
+        )
+    };
+    let sponsor_of = |id: Option<&str>| {
+        let id = Uuid::parse_str(id?).ok()?;
+        let person = agent_sponsors.get(&id)?;
+        export_person(*person)
+    };
+    (
+        sponsor_of(task.agent_id.as_deref()),
+        sponsor_of(task.planner_agent_id.as_deref()),
+        row.planner_person_id.and_then(export_person),
+        row.state_changed_by.and_then(export_person),
+    )
+}
+
+fn collect_task_person_ids(
+    row: &task::Model,
+    task: &Task,
+    results: &[TaskResultVersion],
+) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = [
+        Some(row.person_id),
+        row.planner_person_id,
+        row.state_changed_by,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if let Some(RequestRead::Full(req)) = &task.review_request {
+        ids.extend(
+            req.waits_on
+                .as_ref()
+                .and_then(|p| parse_opt_uuid(Some(&p.id))),
+        );
+    }
+    for version in results {
+        ids.extend(parse_opt_uuid(Some(&version.person_id)));
+        collect_verdict_person_ids(&version.verdicts, &mut ids);
+        collect_result_person_ids(&version.result, &mut ids);
+    }
+    ids
+}
+
+fn format_open_question(row: request::Model, people: &HashMap<String, (String, bool)>) -> String {
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
     let prompt = row.prompt.unwrap_or(row.kind);
     match row.waits_on.and_then(|id| people.get(&id.to_string())) {
-        Some(name) => message!(
+        Some((name, former)) => message!(
             messages,
             "export-task-open-question-waiting",
             key = MsgValue::Text(key),
             prompt = MsgValue::Text(prompt),
-            name = MsgValue::Text(name.clone())
+            name = MsgValue::Text(former_person_name(name, *former))
         ),
         None => message!(
             messages,
@@ -653,86 +835,6 @@ fn format_open_question(row: request::Model, people: &HashMap<String, String>) -
         ),
     }
     .english()
-}
-
-fn collect_task_people(task: &Task, results: &[TaskResultVersion]) -> Vec<ExportPerson> {
-    let mut entries = Vec::new();
-    let mut push = |id: &str, name: &str| {
-        if let Ok(uuid) = Uuid::parse_str(id) {
-            entries.push((uuid, name.to_owned()));
-        }
-    };
-    push(&task.person_id, &task.person);
-    for request in [&task.review_request, &task.waiting_request]
-        .into_iter()
-        .flatten()
-    {
-        if let RequestRead::Full(TaskWaitingRequest {
-            waits_on: Some(person),
-            ..
-        }) = request
-        {
-            push(&person.id, &person.name);
-        }
-    }
-    collect_verdict_people(&task.verdicts, &mut push);
-    if let Some(result) = &task.result {
-        collect_result_people(result, &mut push);
-    }
-    for version in results {
-        push(&version.person_id, &version.person);
-        collect_verdict_people(&version.verdicts, &mut push);
-        collect_result_people(&version.result, &mut push);
-    }
-    build_export_people(entries)
-}
-
-fn collect_verdict_people(verdicts: &[TaskVerdict], push: &mut impl FnMut(&str, &str)) {
-    for verdict in verdicts {
-        push(&verdict.by.id, &verdict.by.name);
-        if let Some(voided) = &verdict.voided_by {
-            push(&voided.id, &voided.name);
-        }
-        if let Some(relay) = &verdict.relay {
-            push(&relay.sponsor.id, &relay.sponsor.name);
-        }
-    }
-}
-
-fn collect_result_people(result: &TaskResult, push: &mut impl FnMut(&str, &str)) {
-    for item in &result.verified {
-        for outcome in &item.outcomes {
-            if outcome.by.kind == VerifiedActorKind::Person {
-                push(&outcome.by.id, &outcome.by.name);
-            }
-        }
-    }
-    for deliverable in &result.deliverables {
-        match deliverable {
-            ResultDeliverable::File(file) => {
-                if let Some(adder) = &file.file.added_by {
-                    push(&adder.id, &adder.name);
-                }
-                if let Some(link) = &file.file.link {
-                    push(&link.recorded_for_person_id, &link.recorded_for_name);
-                }
-            }
-            ResultDeliverable::Tombstone(tombstone) => {
-                if let (Some(id), Some(name)) = (
-                    tombstone
-                        .tombstone_values
-                        .get("by_id")
-                        .and_then(|v| v.as_str()),
-                    tombstone
-                        .tombstone_values
-                        .get("by")
-                        .and_then(|v| v.as_str()),
-                ) {
-                    push(id, name);
-                }
-            }
-        }
-    }
 }
 
 fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {

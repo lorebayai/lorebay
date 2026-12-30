@@ -10,20 +10,22 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
-    CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, Export,
-    ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
-    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText,
-    NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestTarget,
-    RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
-    accept_task, add_person, add_space_member, answer_request, approve_person_request,
-    ask_question, change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry,
-    decline_task, decode_task_id, delete_knowledge_entry, export_location_owners,
-    export_purge_functions, finish_task, get_export, link_agent_file, plan_task,
-    read_export_content, read_task, reject_person_request, remove_person, savable_exports_in,
-    submit_person_requests, withdraw_person_request,
+    CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, DisplayNameChange,
+    Export, ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
+    KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails,
+    PersonRequest, PersonRequestContent, PersonRequestFilters, PersonRequestRejection,
+    PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestRead, RequestWords, SpaceRole,
+    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_person, add_space_member,
+    answer_request, approve_person_request, ask_question, change_knowledge_entry,
+    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, decline_task,
+    decode_task_id, delete_knowledge_entry, export_location_owners, export_purge_functions,
+    finish_task, get_export, leave_person, link_agent_file, list_person_requests, plan_task,
+    read_export_content, read_task, reject_person_request, remove_person, remove_person_as,
+    roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
+    withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -50,13 +52,14 @@ use zip::ZipArchive;
 
 use super::helpers::RefuseRead;
 use crate::agent_file_stores::uploaded_as;
+use crate::goals::input as goal_input;
 use crate::helpers::delete;
 
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, change_space_member_role,
-    org_member, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
+    new_task, org_member, page, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
 use super::person_requests::{backdate, control_changes};
@@ -154,7 +157,7 @@ async fn check_former_member_export(store: &StoreFixture, state: &LibraryState, 
     assert!(
         people
             .iter()
-            .any(|p| p["id"] == bob_id && p["name"] == "Bob · former member")
+            .any(|p| p["id"] == bob_id && p["name"] == "Bob" && p["former"] == true)
     );
     assert!(
         people
@@ -1883,6 +1886,469 @@ async fn deleting_file_version_revokes_ready_export() {
         )
         .await;
         assert!(matches!(refused, Err(ExportError::Voided { .. })));
+    })
+    .await;
+}
+
+async fn add_named_member(
+    state: &LibraryState,
+    owner: &Caller,
+    name: &str,
+    username: &str,
+) -> Caller {
+    let id = Uuid::now_v7().to_string();
+    let details = PersonDetails::new(username.to_owned(), name.to_owned()).unwrap();
+    state
+        .run_write(async |w| add_person(w, &owner.tenant_id, TenantKind::Org, &id, details).await)
+        .await
+        .unwrap();
+    add_space_member(state, owner, SPACE, username, SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let mut caller = owner.clone();
+    caller.person_id = id;
+    caller.org_role = Some(OrgRole::Member);
+    caller
+}
+
+fn zip_json(zip: &mut ZipArchive<Cursor<Vec<u8>>>, name: &str) -> Value {
+    serde_json::from_reader(zip.by_name(name).unwrap()).unwrap()
+}
+
+fn zip_text(zip: &mut ZipArchive<Cursor<Vec<u8>>>, name: &str) -> String {
+    let mut text = String::new();
+    zip.by_name(name)
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+fn find_export_person<'a>(people: &'a Value, id: &str) -> &'a Value {
+    people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(id))
+        .unwrap_or_else(|| panic!("missing person {id} in {people}"))
+}
+
+struct FormerExportRefs<'a> {
+    ana_old: &'a str,
+    sam_left: &'a str,
+    ana_new: &'a str,
+    old_task_key: &'a str,
+    new_task_key: &'a str,
+    request_id: &'a str,
+    comments: &'a [String],
+}
+
+async fn add_entry_comment(
+    state: &LibraryState,
+    who: &Caller,
+    entry_key: &str,
+    body: &str,
+) -> String {
+    use lorebay_core::{
+        CommentCall, CommentRecordRef, CommentTarget, NewComment, WriteOperation, add_comment,
+        prepare_comment_call,
+    };
+    let target_comment = CommentTarget {
+        space: SPACE,
+        record: CommentRecordRef::Entry(entry_key),
+    };
+    let ids = prepare_comment_call(
+        state,
+        who,
+        CommentCall {
+            target: target_comment,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    state
+        .run_write(async |w| {
+            add_comment(
+                w,
+                who,
+                target_comment,
+                NewComment::builder().body(body).build(),
+                &ids,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .comment
+        .id
+        .to_string()
+}
+
+fn assert_manifest_and_tasks_former(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    refs: &FormerExportRefs<'_>,
+) {
+    let old_m = find_export_person(&manifest["people"], refs.ana_old);
+    let sam_m = find_export_person(&manifest["people"], refs.sam_left);
+    let new_m = find_export_person(&manifest["people"], refs.ana_new);
+    assert_eq!(old_m["name"], "Ana Ruiz");
+    assert_eq!(old_m["former"], true);
+    assert_eq!(sam_m["former"], true);
+    assert_eq!(new_m["name"], "Ana Ruiz");
+    assert!(new_m.get("former").is_none());
+
+    let space = &manifest["spaces"][0];
+    let task_item = |key: &str| {
+        space["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["key"].as_str() == Some(key))
+            .unwrap()
+    };
+    let old_item = task_item(refs.old_task_key);
+    let task_old_json = zip_json(zip, old_item["path"].as_str().unwrap());
+    assert_eq!(task_old_json["task"]["person_former"], true);
+    assert_eq!(task_old_json["task"]["state_changed_by_id"], refs.ana_old);
+    assert_eq!(task_old_json["task"]["state_changed_by_former"], true);
+    assert!(
+        task_old_json["task"]["review_words"]
+            .as_str()
+            .is_some_and(|w| w.contains("Ana Ruiz · former member")),
+        "{}",
+        task_old_json["task"]["review_words"]
+    );
+    assert!(
+        task_old_json["results"][0]["review_words"]
+            .as_str()
+            .is_some_and(|w| w.contains("Ana Ruiz · former member")),
+        "{}",
+        task_old_json["results"][0]["review_words"]
+    );
+    assert_eq!(
+        find_export_person(&task_old_json["people"], refs.ana_old)["former"],
+        true
+    );
+    let task_old_md = zip_text(zip, old_item["markdown_path"].as_str().unwrap());
+    assert!(
+        task_old_md.contains("Ana Ruiz · former member"),
+        "{task_old_md}"
+    );
+
+    let new_item = task_item(refs.new_task_key);
+    let task_new_json = zip_json(zip, new_item["path"].as_str().unwrap());
+    assert!(task_new_json["task"].get("person_former").is_none());
+    assert!(
+        find_export_person(&task_new_json["people"], refs.ana_new)
+            .get("former")
+            .is_none()
+    );
+    let task_new_md = zip_text(zip, new_item["markdown_path"].as_str().unwrap());
+    assert!(!task_new_md.contains("former member"), "{task_new_md}");
+}
+
+fn assert_request_and_comments_former(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    refs: &FormerExportRefs<'_>,
+) {
+    let space = &manifest["spaces"][0];
+    let req_item = space["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"].as_str() == Some(refs.request_id))
+        .unwrap();
+    let req_json = zip_json(zip, req_item["path"].as_str().unwrap());
+    assert_eq!(
+        find_export_person(&req_json["people"], refs.ana_old)["former"],
+        true
+    );
+    let req_md = zip_text(zip, req_item["markdown_path"].as_str().unwrap());
+    assert!(
+        req_md.contains("Requested by Ana Ruiz · former member at "),
+        "{req_md}"
+    );
+
+    let comment_path = space["comments"][0]["path"].as_str().unwrap();
+    let comments_json = zip_json(zip, comment_path);
+    let comments = comments_json["comments"].as_array().unwrap();
+    let old_c = comments
+        .iter()
+        .find(|c| c["id"].as_str() == Some(&refs.comments[0]))
+        .unwrap();
+    let sam_c = comments
+        .iter()
+        .find(|c| c["id"].as_str() == Some(&refs.comments[1]))
+        .unwrap();
+    assert_eq!(old_c["author"]["name"], "Ana Ruiz");
+    assert_eq!(old_c["author"]["former"], true);
+    assert_eq!(sam_c["author"]["former"], true);
+}
+
+async fn seed_draft_request(state: &LibraryState, caller: &Caller) -> String {
+    let proposal = PersonRequestContent::Create {
+        entry: NewKnowledgeEntry::new(
+            "Ana draft".into(),
+            None,
+            "Draft summary".into(),
+            "Body".into(),
+        )
+        .unwrap(),
+        rationale: None,
+    };
+    state
+        .run_write(async |w| {
+            let src = PersonRequestSource::Space(SPACE);
+            submit_person_requests(w, caller, src, vec![proposal]).await
+        })
+        .await
+        .unwrap()
+        .remove(0)
+        .person_request
+        .details
+        .id
+}
+
+async fn create_release_entry(state: &LibraryState, owner: &Caller) -> String {
+    let entry = NewKnowledgeEntry::new(
+        "Release".to_owned(),
+        None,
+        "Release notes".to_owned(),
+        "Body".to_owned(),
+    )
+    .unwrap();
+    let KnowledgeWriteOutcome::Direct(entry) = state
+        .run_write(async |w| create_knowledge_entry(w, owner, SPACE, entry).await)
+        .await
+        .unwrap()
+    else {
+        panic!("expected direct knowledge entry");
+    };
+    entry.entry.key
+}
+
+async fn finish_old_task(state: &LibraryState, agent: &Caller, task: &CreatedTask) {
+    let draft = TaskResultDraft::builder()
+        .headline(Some("Old Ana result".to_owned()))
+        .build();
+    let ending = TaskFinishInput::builder()
+        .result(Some(TaskResultInput::try_new(draft).unwrap()))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |w| finish_task(w, agent, target(task), ending).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_former_restorer_and_mention(
+    state: &LibraryState,
+    owner: &Caller,
+    entry_key: &str,
+) -> (String, String) {
+    let mia_id = Uuid::now_v7().to_string();
+    let mia_details = PersonDetails::new("mia".to_owned(), "Mia Restorer".to_owned()).unwrap();
+    state
+        .run_write(async |w| {
+            add_person(w, &owner.tenant_id, TenantKind::Org, &mia_id, mia_details).await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, owner, SPACE, "mia", SpaceRole::Owner)
+        .await
+        .unwrap();
+    let mut mia = owner.clone();
+    mia.person_id = mia_id.clone();
+    mia.org_role = Some(OrgRole::Member);
+    let nina = add_named_member(state, owner, "Nina Mention", "nina").await;
+    let v1 = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry_key.into())).unwrap(),
+        1,
+    )
+    .unwrap();
+    let change = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some("Updated".into()),
+        None,
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |w| change_knowledge_entry(w, owner, SPACE, v1, change).await)
+        .await
+        .unwrap();
+    let v2 = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry_key.into())).unwrap(),
+        2,
+    )
+    .unwrap();
+    state
+        .run_write(async |w| roll_back_knowledge_entry(w, &mia, SPACE, v2, 1).await)
+        .await
+        .unwrap();
+    add_entry_comment(state, owner, entry_key, "@nina please check").await;
+    state
+        .run_write(async |w| leave_person(w, &owner.tenant_id, &mia_id).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| leave_person(w, &owner.tenant_id, &nina.person_id).await)
+        .await
+        .unwrap();
+    (mia_id, nina.person_id)
+}
+
+fn assert_restorer_and_mention_former(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    entry_key: &str,
+    (mia_id, nina_id): (&str, &str),
+) {
+    let mia = find_export_person(&manifest["people"], mia_id);
+    assert_eq!(mia["name"], "Mia Restorer");
+    assert_eq!(mia["former"], true);
+    let nina = find_export_person(&manifest["people"], nina_id);
+    assert_eq!(nina["name"], "Nina Mention");
+    assert_eq!(nina["former"], true);
+    let entry = manifest["spaces"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["key"].as_str() == Some(entry_key))
+        .unwrap();
+    let md = zip_text(zip, entry["path"].as_str().unwrap());
+    assert!(
+        md.contains("restored by Mia Restorer · former member from v1"),
+        "{md}"
+    );
+}
+
+async fn seed_erased_goal_offer(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    to: &Caller,
+) -> String {
+    let mut terms = goal_input();
+    terms.title = "Erased Goal Title".into();
+    terms.offer_to = Some(to.person_id().into());
+    let goal = state
+        .run_write(async |w| set_goal(w, owner, SPACE, terms).await)
+        .await
+        .unwrap();
+    let req_id = list_person_requests(
+        state,
+        owner,
+        SPACE,
+        page(),
+        PersonRequestFilters::new(None, None).unwrap(),
+    )
+    .await
+    .unwrap()
+    .items
+    .into_iter()
+    .find(|item| item.kind == "ownership")
+    .unwrap()
+    .id;
+    let tx = begin_write(&store.fixture.database).await;
+    erase(
+        &tx,
+        &export_registry(),
+        &[Erasure {
+            scope: Scope {
+                kind: ScopeKind::Record,
+                id: goal.id,
+            },
+            tenant_id: Some(Uuid::parse_str(&owner.tenant_id).unwrap()),
+            space_id: Some(goal.space.id),
+            cause: ErasureCause::Deletion,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    req_id
+}
+
+fn assert_erased_goal_omitted(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    request_id: &str,
+) {
+    let item = manifest["spaces"][0]["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"].as_str() == Some(request_id))
+        .unwrap();
+    assert_eq!(item["title"], "ownership");
+    let req_json = zip_json(zip, item["path"].as_str().unwrap());
+    let req_md = zip_text(zip, item["markdown_path"].as_str().unwrap());
+    assert_eq!(req_json["title"], "ownership");
+    assert!(!req_md.contains("Erased Goal Title"), "{req_md}");
+}
+
+#[tokio::test]
+async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account() {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let state = fresh_state(store, Gates::default());
+        let mut owner = browser(&f.person);
+        owner.org_role = Some(OrgRole::Admin);
+        let ana_old = add_named_member(&state, &owner, "Ana Ruiz", "ana-old").await;
+        let sam_left = add_named_member(&state, &owner, "Sam Patel", "sam-left").await;
+        let entry_key = create_release_entry(&state, &owner).await;
+        let (mia_id, nina_id) = seed_former_restorer_and_mention(&state, &owner, &entry_key).await;
+        let comments = vec![
+            add_entry_comment(&state, &ana_old, &entry_key, "Old Ana note").await,
+            add_entry_comment(&state, &sam_left, &entry_key, "Sam note").await,
+        ];
+        let ana_old_agent = f.agent_named(&ana_old, "Old Quill").await;
+        f.join_agent(&ana_old_agent, SPACE).await;
+        let task_old = new_task(&state, &ana_old_agent, "Old Ana plan").await;
+        finish_old_task(&state, &ana_old_agent, &task_old).await;
+        let request_id = seed_draft_request(&state, &ana_old).await;
+        let erased_goal_req_id = seed_erased_goal_offer(store, &state, &owner, &sam_left).await;
+        state
+            .run_write(async |w| remove_person_as(w, &owner, &ana_old.person_id).await)
+            .await
+            .unwrap();
+        state
+            .run_write(async |w| leave_person(w, &owner.tenant_id, &sam_left.person_id).await)
+            .await
+            .unwrap();
+        let ana_new = add_named_member(&state, &owner, "Ana Ruiz", "ana-new").await;
+        let ana_new_agent = f.agent_named(&ana_new, "New Quill").await;
+        f.join_agent(&ana_new_agent, SPACE).await;
+        let task_new = new_task(&state, &ana_new_agent, "New Ana plan").await;
+        let export = build_export(store, &state, &owner, ExportScope::Namespace).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        let manifest = zip_json(&mut zip, "manifest.json");
+        let refs = FormerExportRefs {
+            ana_old: &ana_old.person_id,
+            sam_left: &sam_left.person_id,
+            ana_new: &ana_new.person_id,
+            old_task_key: &task_old.key,
+            new_task_key: &task_new.key,
+            request_id: &request_id,
+            comments: &comments,
+        };
+        assert_manifest_and_tasks_former(&mut zip, &manifest, &refs);
+        assert_request_and_comments_former(&mut zip, &manifest, &refs);
+        assert_restorer_and_mention_former(&mut zip, &manifest, &entry_key, (&mia_id, &nina_id));
+        assert_erased_goal_omitted(&mut zip, &manifest, &erased_goal_req_id);
     })
     .await;
 }

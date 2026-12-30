@@ -703,7 +703,7 @@ pub(super) fn make_change<'a>(
     .boxed()
 }
 
-async fn lock_in_space(
+pub(super) async fn lock_in_space(
     write: &Write<'_>,
     caller: &Caller,
     observed: &ControlRequest,
