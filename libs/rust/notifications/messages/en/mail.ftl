@@ -56,6 +56,7 @@ notifications-why-relay = You're receiving this email because it's a copy of wha
 
 # Account security notices.
 notifications-account-email-changed = Your Lorebay email address changed
+notifications-account-exported = The server's operator exported a copy of your account. Reason: { $reason }
 notifications-account-new-sign-in = New sign-in to your Lorebay account
 notifications-account-passkey-added = A passkey was added to your Lorebay account
 notifications-account-passkey-removed = A passkey was removed from your Lorebay account
@@ -221,6 +222,7 @@ notifications-task-canceled = { $form ->
         [activity] { $actor } canceled { $agent }’s task · { $space }
        *[sentence] { $actor } canceled { $agent }'s { $task } · { $space }
     }
+notifications-link-cant-open = { $actor } can't open { $agent }'s link { $link } · { $space }
 notifications-result-accepted = { $form ->
         [activity] { $decider } accepted { $agent }'s result v{ $version } · { $space }
        *[sentence] { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }

@@ -411,7 +411,7 @@ enum JsonShape {
 }
 
 #[derive(Clone, Debug)]
-struct PlainText(String);
+pub(crate) struct PlainText(pub String);
 
 impl Render for PlainText {
     fn human(&self) -> String {

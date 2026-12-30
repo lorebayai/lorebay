@@ -97,22 +97,17 @@ export function CliSignInView({
       : available.find((option) => option.id === namespace)?.id;
   return (
     <AccountFocused
+      pinPhoneActions
       title={
-        step ? (
-          step.question
-        ) : (
-          <>
-            {t.rich("web.accountAccess.cliCode.title", {
+        step
+          ? step.question
+          : t.rich("web.accountAccess.cliCode.title", {
               brand,
               device: () => <bdi>{computerWords(t, device)}</bdi>,
-            })}{" "}
-            {t.rich("web.accountAccess.cliCode.titleCode", {
-              code: () => <bdi dir="ltr">{code}</bdi>,
-            })}
-          </>
-        )
+            })
       }
       titleSize="section"
+      description={t("web.accountAccess.cliCode.checkTerminal")}
       primaryAction={
         <Button
           size="lg"
@@ -176,46 +171,52 @@ export function CliSignInView({
         <strong>
           <bdi dir="ltr">{code}</bdi>
         </strong>
-        <span>{t("web.accountAccess.cliCode.checkTerminal")}</span>
+        {asked ? (
+          <span>
+            {t("web.accountAccess.cliCode.askedAt", { when: isolate(asked) })}
+          </span>
+        ) : expires ? (
+          <span>
+            {t("web.accountAccess.cliCode.expiresAt", {
+              when: isolate(expires),
+            })}
+          </span>
+        ) : null}
       </div>
-      <FocusedPageFacts
-        rows={[
-          [
-            t("web.accountAccess.cliCode.facts.device"),
-            <bdi key="device">{device}</bdi>,
-          ],
-          ...(asked
-            ? ([
-                [
-                  t("web.accountAccess.cliCode.facts.asked"),
-                  <bdi key="asked" dir="ltr">
-                    {asked}
-                  </bdi>,
-                ],
-              ] as const)
-            : []),
-          ...(expires
-            ? ([
-                [
-                  t("web.accountAccess.cliCode.facts.expires"),
-                  <bdi key="expires" dir="ltr">
-                    {expires}
-                  </bdi>,
-                ],
-              ] as const)
-            : []),
-          ...(email
-            ? ([
-                [
-                  t("web.accountAccess.cliCode.facts.signedInAs"),
-                  <bdi key="email" dir="ltr">
-                    {email}
-                  </bdi>,
-                ],
-              ] as const)
-            : []),
-        ]}
-      />
+      {(email || available.length === 1) && (
+        <FocusedPageFacts
+          variant="rows"
+          rows={[
+            ...(email
+              ? ([
+                  [
+                    t("web.accountAccess.cliCode.facts.signedInAs"),
+                    <bdi key="email" dir="ltr">
+                      {email}
+                    </bdi>,
+                  ],
+                ] as const)
+              : []),
+            ...(available.length === 1 && available[0]
+              ? ([
+                  [
+                    t("web.accountAccess.cliCode.worksIn"),
+                    <span key="org" className={styles.namespaceValue}>
+                      <strong>
+                        <bdi>{available[0].name}</bdi>
+                      </strong>
+                      {available[0].address && (
+                        <bdi dir="ltr" className={styles.address}>
+                          {available[0].address}
+                        </bdi>
+                      )}
+                    </span>,
+                  ],
+                ] as const)
+              : []),
+          ]}
+        />
+      )}
       {available.length > 1 && (
         <fieldset className={styles.namespaces} disabled={busy || offline}>
           <legend id={namespaceLabel}>

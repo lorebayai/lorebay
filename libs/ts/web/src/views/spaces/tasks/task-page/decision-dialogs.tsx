@@ -129,7 +129,9 @@ export function CancelTaskDialog({
       finalFocus={() => {
         const root = focusRoot.current;
         const opener = root?.querySelector<HTMLElement>("[data-cancel-task]");
-        const status = root?.querySelector<HTMLElement>("[data-task-status]");
+        const status =
+          root?.querySelector<HTMLElement>("[data-task-status]") ??
+          root?.querySelector<HTMLElement>("[data-task-heading]");
         if (status && !opener) return status;
         return origin.current instanceof HTMLElement &&
           origin.current.isConnected &&
@@ -180,6 +182,7 @@ export function CancelTaskDialog({
         </div>
       }
       reasonFilled={Boolean(trimmedReason)}
+      keepOnOutsidePress={reason.length > 0}
       blockedLabel={t("web.tasks.cancelTask.addReason")}
       cancelLabel={t("web.tasks.cancelTask.keep")}
       confirmLabel={confirmLabel}

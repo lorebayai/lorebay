@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
+    ExprTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -20,6 +21,35 @@ pub(crate) struct RequestRelayRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
+    pub async fn person_page(
+        &self,
+        (tenant, person): (Uuid, Uuid),
+        (space, agents): (Option<Uuid>, Option<&[Uuid]>),
+        after: Option<(DateTimeWithTimeZone, Uuid)>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::PersonId.eq(person));
+        if let Some(space) = space {
+            query = query.filter(Column::SpaceId.eq(space));
+        }
+        if let Some(agents) = agents {
+            query = query.filter(Column::AgentId.is_in(agents.iter().copied()));
+        }
+        if let Some((at, id)) = after {
+            query = query.filter(
+                Expr::tuple([Expr::col(Column::CreatedAt), Expr::col(Column::Id)])
+                    .lt(Expr::tuple([Expr::val(at), Expr::val(id)])),
+            );
+        }
+        query
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .limit(super::RESULT_BATCH as u64)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }

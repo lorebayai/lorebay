@@ -1388,6 +1388,7 @@ export function inboxPreset(state: string) {
     )[state] ?? "R-31";
   const receipt = [
     "resolved",
+    "relayed",
     "receipt",
     "taken-back",
     "not-me-effects",
@@ -1523,6 +1524,8 @@ type BaseInboxState =
   | "already-holds"
   | "pick-error"
   | "resolved"
+  | "relayed"
+  | "relayed-empty"
   | "receipt"
   | "taken-back"
   | "not-me-effects"

@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
@@ -17,13 +16,8 @@ use crate::repository::{AgentFileVersionRepository, NamedVersion, RenderJobRepos
 use crate::{LibrarySettings, LibraryState, PREVIEWS_SURFACE};
 
 const PREVIEW_BACKFILL_LEASE: LeaseKey = LeaseKey::new(23);
-// A later pass takes an upload that an older server applied during a rolling restart.
-const PASS_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-const PAGE: u64 = 100;
-// One fewer than dispatch runs at once, so an upload's job finds a free place.
-const PENDING_LIMIT: u64 = 3;
 
-/// Makes the preview jobs that retained versions lack, at start and once a day.
+/// Makes the preview jobs that retained versions lack, at start and once a day by default.
 pub(crate) struct PreviewBackfillJob;
 
 impl Job for PreviewBackfillJob {
@@ -37,11 +31,25 @@ impl Job for PreviewBackfillJob {
         RunMode::Leased(PREVIEW_BACKFILL_LEASE)
     }
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
-        let tick = context.clone();
-        Box::pin(every(context, PASS_INTERVAL, async move || {
-            pass(&tick).await
-        }))
+        Box::pin(async move {
+            let state = context
+                .parts()
+                .get::<LibraryState>()
+                .context("Core state is missing")?;
+            let tick = context.clone();
+            every(
+                context,
+                state.settings().core.paces.preview_backfill,
+                async move || pass(&tick).await,
+            )
+            .await
+        })
     }
+}
+
+/// One fewer than `capacity.previews_at_once`, or 1 when only one preview runs at once (so backfill does not stall).
+fn pending_limit(previews_at_once: usize) -> usize {
+    previews_at_once.saturating_sub(1).max(1)
 }
 
 async fn pass(context: &JobContext) -> Result<()> {
@@ -76,7 +84,7 @@ async fn versions_page(
             let versions = AgentFileVersionRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .newest_named(before, PAGE)
+                .newest_named(before, state.settings().core.preview_backfill_batch)
                 .await?;
             Ok(versions)
         })
@@ -146,11 +154,12 @@ fn missing_jobs(
     Ok((number, kinds))
 }
 
-/// Waits until fewer than `PENDING_LIMIT` jobs are pending; `false` when the job is stopping.
+/// Waits until fewer than `pending_limit` jobs are pending; `false` when the job is stopping.
 async fn wait_for_room(context: &JobContext, state: &LibraryState) -> Result<bool> {
     let pairs = converted_pairs(&state.settings().preview_kinds);
+    let limit = pending_limit(state.settings().core.previews_at_once.get());
     while !context.is_stopping() {
-        if context.step(pending_jobs(state, &pairs)).await? < PENDING_LIMIT as usize {
+        if context.step(pending_jobs(state, &pairs, limit)).await? < limit {
             return Ok(true);
         }
         tokio::select! {
@@ -161,13 +170,13 @@ async fn wait_for_room(context: &JobContext, state: &LibraryState) -> Result<boo
     Ok(false)
 }
 
-async fn pending_jobs(state: &LibraryState, pairs: &[(&str, &str)]) -> Result<usize> {
+async fn pending_jobs(state: &LibraryState, pairs: &[(&str, &str)], limit: usize) -> Result<usize> {
     state
         .run_server_read(async |handle| {
             let count = RenderJobRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .pending_count(pairs, PENDING_LIMIT)
+                .pending_count(pairs, limit as u64)
                 .await?;
             Ok(count)
         })

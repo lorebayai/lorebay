@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
 use lorebay_messages::message;
-use sea_orm::{DbErr, Set};
+use sea_orm::{ActiveValue, DbErr, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -41,6 +41,7 @@ pub(super) struct HealthFacts<'a> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Derived {
     pub rules: Vec<HealthRule>,
+    pub ready: bool,
     pub fallback: Option<GoalHealthValue>,
     pub due_at: Option<DateTime<Utc>>,
 }
@@ -50,17 +51,38 @@ pub(super) struct Derived {
 pub(super) enum HealthRule {
     Blocked,
     CheckFailed { number: i64, at: DateTime<Utc> },
+    FailedInRow { number: i64 },
+    NoCheckPassed,
     NoPursuer,
     OverBudget,
     PastDeadline,
+    QuestionWaiting { request: Uuid },
+    SilentPursuer,
+    SpendAhead,
     UpdateMissing,
 }
 
 impl HealthRule {
+    pub(super) const fn waits_for_first_due(self) -> bool {
+        matches!(
+            self,
+            Self::FailedInRow { .. }
+                | Self::NoCheckPassed
+                | Self::QuestionWaiting { .. }
+                | Self::SilentPursuer
+                | Self::SpendAhead
+        )
+    }
+
     pub(super) const fn health(self) -> GoalHealthValue {
         match self {
             Self::Blocked => GoalHealthValue::BlockedGoal,
-            Self::NoPursuer => GoalHealthValue::AtRisk,
+            Self::FailedInRow { .. }
+            | Self::NoCheckPassed
+            | Self::QuestionWaiting { .. }
+            | Self::SilentPursuer
+            | Self::SpendAhead
+            | Self::NoPursuer => GoalHealthValue::AtRisk,
             Self::UpdateMissing => GoalHealthValue::UpdateMissing,
             Self::CheckFailed { .. } | Self::OverBudget | Self::PastDeadline => {
                 GoalHealthValue::OffTrack
@@ -77,7 +99,12 @@ impl HealthRule {
             ),
             Self::Blocked => String::new(),
             Self::NoPursuer => format!("No agent is working on {key}"),
-            Self::OverBudget => String::new(),
+            Self::FailedInRow { .. }
+            | Self::NoCheckPassed
+            | Self::QuestionWaiting { .. }
+            | Self::SilentPursuer
+            | Self::SpendAhead
+            | Self::OverBudget => String::new(),
             Self::UpdateMissing => message!(messages, "goal-health-update-missing").english(),
             Self::PastDeadline => format!(
                 "{} d past deadline",
@@ -131,6 +158,7 @@ pub(super) fn derive(
         }
     }
     Derived {
+        ready: false,
         fallback: None,
         rules,
         due_at: pending.into_iter().min(),
@@ -173,6 +201,7 @@ impl Derived {
     pub(super) fn health(&self) -> Option<String> {
         self.rules
             .iter()
+            .filter(|rule| self.ready || !rule.waits_for_first_due())
             .map(|rule| rule.health())
             .chain(self.fallback)
             .max_by_key(|health| health.severity())
@@ -203,7 +232,11 @@ pub(super) fn apply(
         let operation = write
             .current_operation()
             .context("Missing goal operation")?;
-        record_change(write, operation, before, &derived);
+        let after_state = match &row.state {
+            ActiveValue::Set(state) | ActiveValue::Unchanged(state) => state,
+            ActiveValue::NotSet => &before.state,
+        };
+        record_change(write, operation, before, after_state, &derived);
     }
     Ok(changed)
 }
@@ -213,6 +246,7 @@ pub(super) fn record_change(
     write: &mut Write<'_>,
     operation: WriteOperation,
     before: &space_goal::Model,
+    after_state: &str,
     derived: &Derived,
 ) {
     let refs = Refs::builder()
@@ -240,15 +274,7 @@ pub(super) fn record_change(
     if !failed.is_empty() {
         metadata.insert("failed_checks".into(), json!(failed));
     }
-    // Only active goals notify health changes; ending, returning to proposed, or activating/reactivating one does not.
-    if before.state == "active"
-        && !matches!(
-            operation,
-            WriteOperation::BlockGoal
-                | WriteOperation::ConfirmGoal
-                | WriteOperation::DropGoal
-                | WriteOperation::NotMeRequest
-        )
+    if before.state == "active" && after_state == "active" && operation != WriteOperation::BlockGoal
     {
         metadata.insert("recipients".into(), json!([before.owner_person_id]));
     }
@@ -268,6 +294,8 @@ pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct LoadedFacts {
     terms: HashMap<Uuid, space_goal_terms::Model>,
+    inputs: super::health_inputs::RuleInputs,
+    settings: crate::TaskSettings,
     reset_times: HashMap<Uuid, DateTime<chrono::FixedOffset>>,
     standings: HashMap<Uuid, Vec<CheckStanding>>,
     waiting: BTreeSet<Uuid>,
@@ -313,6 +341,12 @@ impl LoadedFacts {
             ),
             at,
         );
+        self.inputs.apply(
+            (row, terms, latest.filter(|p| p.ended_at.is_none())),
+            self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
+            (at.0, &self.settings),
+            &mut derived,
+        );
         apply_periods(
             (
                 self.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
@@ -350,6 +384,7 @@ pub(super) fn apply_periods(
                 && u.stopped_reason.is_none()
         });
         let ready = active.first().is_some_and(|p| p.due_at <= now);
+        derived.ready = ready;
         derived.fallback = update
             .and_then(|u| super::words::enum_value(&u.health).ok())
             .or(ready.then_some(GoalHealthValue::OnTrack));
@@ -428,6 +463,8 @@ pub(super) async fn load_facts(
     let rests = super::requests::rest_until(tx, &ids, now).await?;
     let blocked = rests.keys().copied().collect();
     Ok(LoadedFacts {
+        inputs: super::health_inputs::RuleInputs::load((tx, write.state()), goals).await?,
+        settings: write.task_settings().clone(),
         rests,
         blocked,
         periods,
@@ -491,4 +528,14 @@ async fn load_spend_totals(
         }
     }
     Ok(totals)
+}
+
+pub(super) fn reason_rule(
+    rules: &[HealthRule],
+    health: Option<&str>,
+    ready: bool,
+) -> Option<usize> {
+    rules
+        .iter()
+        .position(|r| Some(r.health().as_str()) == health && (ready || !r.waits_for_first_due()))
 }

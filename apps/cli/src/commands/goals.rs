@@ -19,7 +19,7 @@ use crate::constants::{
 };
 use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
@@ -85,6 +85,94 @@ pub(super) async fn run(
         GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
         command => run_existing(command, store, mode, matches).await,
     }
+}
+
+pub(super) fn gate_lines(body: &Value) -> Vec<String> {
+    body["terms"]["gates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, gate)| {
+            format!(
+                "{}. {} · asks {}",
+                index + 1,
+                attributed_text(&gate["wording"]),
+                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
+            )
+        })
+        .collect()
+}
+
+pub(super) fn health_line(health: &Value) -> String {
+    match health["health"].as_str() {
+        Some(name) => format!(
+            "{}: {}",
+            state_words(name),
+            display_value(&health["reason"])
+        ),
+        None => display_value(&health["reason"]),
+    }
+}
+
+pub(super) fn check_lines(terms: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for check in terms["checks"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "{} · {} · {} · wording version {}",
+            display_value(&check["key"]),
+            attributed_text(&check["wording"]),
+            display_value(&check["state_line"]),
+            display_value(&check["wording_version"])
+        );
+        if check["reset"].is_string()
+            && let Some(decider) = check["decider"]["name"].as_str()
+        {
+            let role = check["decider"]["in_place"]["by"]["name"]
+                .as_str()
+                .map_or_else(
+                    || format!("{decider} decides"),
+                    |by| format!("{by} decides in {decider}'s place"),
+                );
+            line.push_str(&format!(
+                " · {} · {role}",
+                display_value(&check["state"]).replace('_', " ")
+            ));
+        }
+        lines.push(line);
+        if check["evidence_needed"].is_object() {
+            let evidence = attributed_text(&check["evidence_needed"]);
+            if !evidence.is_empty() {
+                lines.push(format!("  Evidence: {evidence}"));
+            }
+        }
+        if check["target"].is_object() {
+            let target = &check["target"];
+            let direction = if target["direction"] == "at_most" {
+                "at most"
+            } else {
+                "at least"
+            };
+            lines.push(format!(
+                "  Target: {}: {} → {} {} ({direction})",
+                display_value(&target["name"]),
+                display_value(&target["baseline"]),
+                display_value(&target["target"]),
+                display_value(&target["unit"])
+            ));
+        }
+        for finding in check["findings"].as_array().into_iter().flatten() {
+            let file = &finding["evidence"]["file"];
+            if file.is_object() {
+                let shown = file["removed"]
+                    .as_str()
+                    .or_else(|| file["name"].as_str())
+                    .unwrap_or_default();
+                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
+            }
+        }
+    }
+    lines
 }
 
 async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
@@ -614,7 +702,10 @@ async fn drop_goal(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let http = Http::new()?;
-    let path = space.path(&[GOALS, goal, "drop"])?;
+    let (space, id) =
+        super::pin_target(&http, space, Some((&space.path(&[GOALS, goal])?, "id"))).await?;
+    let id = id.ok_or_else(invalid_response)?;
+    let path = space.path(&[GOALS, &id, "drop"])?;
     let result = http
         .authorized_without_key(
             &space.session,
@@ -708,33 +799,16 @@ async fn confirm_bound(
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::new()?;
+    let mut space = space.clone();
     let target = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => target,
         None => {
-            let current = http
-                .authorized(
-                    &space.session,
-                    Method::GET,
-                    &space.path(&[GOALS, goal])?,
-                    None,
-                )
-                .await?;
-            let id = current["id"]
-                .as_str()
-                .and_then(|id| Uuid::parse_str(id).ok())
-                .ok_or_else(invalid_response)?;
-            let preview = match previewed(&http, space, (&id.to_string(), request, quote)).await? {
-                Previewed::Ready(preview) => preview,
-                Previewed::Waiting(body) => return Ok(goal_outcome(body, Vec::new())),
-            };
-            print_confirm_preview(&preview, mode, yes)?;
-            let revision = preview[0]["revision"]
-                .as_i64()
-                .ok_or_else(invalid_response)?;
-            let key = current["key"].as_str().unwrap_or(goal);
-            confirm_or_preview("Confirm", key, preview, yes, mode)?;
-            let observed = WriteTarget::builder().id(id).version(Some(revision));
-            observed.build()
+            match observe_confirm_target(&http, (&mut space, goal), request, (yes, quote, mode))
+                .await?
+            {
+                PreviewedTarget::Ready(target) => target,
+                PreviewedTarget::Waiting(waiting) => return Ok(waiting),
+            }
         }
     };
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -759,6 +833,52 @@ async fn confirm_bound(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     result
+}
+
+enum PreviewedTarget {
+    Ready(WriteTarget),
+    Waiting(Outcome),
+}
+
+async fn observe_confirm_target(
+    http: &Http,
+    (space, goal): (&mut Space, &str),
+    request: Option<&str>,
+    (yes, quote, mode): (bool, Option<&str>, OutputMode),
+) -> Result<PreviewedTarget> {
+    let current = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[GOALS, goal])?,
+            None,
+        )
+        .await?;
+    let id = current["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    *space =
+        super::knowledge_health::space_by_ids(http, space, required_text(&current["space"], "id")?)
+            .await?;
+    let preview = match previewed(http, space, (&id.to_string(), request, quote)).await? {
+        Previewed::Ready(preview) => preview,
+        Previewed::Waiting(body) => {
+            return Ok(PreviewedTarget::Waiting(goal_outcome(body, Vec::new())));
+        }
+    };
+    print_confirm_preview(&preview, mode, yes)?;
+    let revision = preview[0]["revision"]
+        .as_i64()
+        .ok_or_else(invalid_response)?;
+    let key = current["key"].as_str().unwrap_or(goal);
+    confirm_or_preview("Confirm", key, preview, yes, mode)?;
+    Ok(PreviewedTarget::Ready(
+        WriteTarget::builder()
+            .id(id)
+            .version(Some(revision))
+            .build(),
+    ))
 }
 
 fn confirm_body(
@@ -1181,23 +1301,6 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
     line
 }
 
-fn gate_lines(body: &Value) -> Vec<String> {
-    body["terms"]["gates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .map(|(index, gate)| {
-            format!(
-                "{}. {} · asks {}",
-                index + 1,
-                attributed_text(&gate["wording"]),
-                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
-            )
-        })
-        .collect()
-}
-
 async fn member_pages(space: &Space) -> Result<Vec<Value>> {
     let listing = Listing::builder()
         .path(space.path(&[MEMBERS])?)
@@ -1552,17 +1655,6 @@ fn goal_field(item: &Value, field: &str) -> String {
     }
 }
 
-fn health_line(health: &Value) -> String {
-    match health["health"].as_str() {
-        Some(name) => format!(
-            "{}: {}",
-            state_words(name),
-            display_value(&health["reason"])
-        ),
-        None => display_value(&health["reason"]),
-    }
-}
-
 fn state_words(state: &str) -> String {
     let text = state.replace('_', " ");
     let mut chars = text.chars();
@@ -1593,37 +1685,13 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .flatten()
         .map(
             |part| match (part["quoted"].as_str(), part["inferred"].as_str()) {
-                (Some(quoted), _) => quoted.to_owned(),
-                (_, Some(inferred)) => format!("[inferred: {inferred}]"),
+                (Some(quoted), _) => escape_markers(quoted),
+                (_, Some(inferred)) => format!("[inferred: {}]", escape_markers(inferred)),
                 _ => String::new(),
             },
         )
         .collect::<Vec<_>>()
         .join("")
-}
-
-fn check_lines(terms: &Value) -> Vec<String> {
-    let mut lines = Vec::new();
-    for check in terms["checks"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "{} · {} · {} · wording version {}",
-            display_value(&check["key"]),
-            attributed_text(&check["wording"]),
-            display_value(&check["state_line"]),
-            display_value(&check["wording_version"])
-        ));
-        for finding in check["findings"].as_array().into_iter().flatten() {
-            let file = &finding["evidence"]["file"];
-            if file.is_object() {
-                let shown = file["removed"]
-                    .as_str()
-                    .or_else(|| file["name"].as_str())
-                    .unwrap_or_default();
-                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
-            }
-        }
-    }
-    lines
 }
 
 pub(super) fn goal_lines(body: &Value) -> Vec<String> {
@@ -1803,6 +1871,12 @@ pub(super) async fn decide_proposal(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     result
+}
+
+fn escape_markers(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
 }
 
 async fn proposal_target(

@@ -40,6 +40,18 @@ pub struct AdvancedTasksConfig {
     pub goals_done_shown_for: Option<DurationText>,
     /// The Done tasks, and the open questions, one goal read gives: 1 to 100, 20 by default.
     pub goal_items_shown: Option<i64>,
+    /// Budget share allowed ahead of time, in percentage points, 0 to 100; 10 by default.
+    pub goal_spend_margin: Option<i64>,
+    /// Share of the deadline span before a check must pass, 1 to 100; 75 by default.
+    pub goal_late_share: Option<i64>,
+    /// Failed tasks in a row serving a check, 1 to 20; 3 by default.
+    pub goal_failures_in_row: Option<i64>,
+    /// Minimum question wait before At risk, `1m` to `30d`; `4h` by default.
+    pub goal_question_wait: Option<DurationText>,
+    /// Pursuer silence before At risk, `1h` to `30d`; `3d` by default.
+    pub goal_silent_after: Option<DurationText>,
+    /// Spend freshness and Working task age for coverage, `1h` to `30d`; `2d` by default.
+    pub goal_spend_fresh_for: Option<DurationText>,
     /// The active goals a start without a goal offers to file under: 1 to 50, 5 by default.
     pub start_goals_offered: Option<i64>,
     /// The tasks a plan is blocked by, the entries it links, and the tasks a read says it blocks: 1 to 1,000, 100 by default.
@@ -78,6 +90,18 @@ pub struct TaskSettings {
     pub goals_done_shown_for: Duration,
     #[builder(default = 20_u64)]
     pub goal_items_shown: u64,
+    #[builder(default = 10_u32)]
+    pub goal_spend_margin: u32,
+    #[builder(default = 75_u32)]
+    pub goal_late_share: u32,
+    #[builder(default = 3_usize)]
+    pub goal_failures_in_row: usize,
+    #[builder(default = Duration::from_secs(4 * 3600))]
+    pub goal_question_wait: Duration,
+    #[builder(default = Duration::from_secs(3 * 86_400))]
+    pub goal_silent_after: Duration,
+    #[builder(default = Duration::from_secs(2 * 86_400))]
+    pub goal_spend_fresh_for: Duration,
     #[builder(default = 5_u64)]
     pub start_goals_offered: u64,
     #[builder(default = 100_usize)]
@@ -105,6 +129,7 @@ impl TasksConfig {
         self.advanced
             .check_times(&mut advanced, &quiet, &mut settings);
         self.advanced.check_counts(&mut advanced, &mut settings);
+        self.advanced.check_health(&mut advanced, &mut settings);
         settings
     }
 
@@ -230,6 +255,57 @@ impl AdvancedTasksConfig {
             )
             .value;
         self.check_plan_counts(group, settings);
+    }
+
+    fn check_health(&self, group: &mut Group<'_>, settings: &mut TaskSettings) {
+        settings.goal_spend_margin = group
+            .count(
+                "goal_spend_margin",
+                self.goal_spend_margin,
+                settings.goal_spend_margin,
+                0..=100,
+            )
+            .value;
+        settings.goal_late_share = group
+            .count(
+                "goal_late_share",
+                self.goal_late_share,
+                settings.goal_late_share,
+                1..=100,
+            )
+            .value;
+        settings.goal_failures_in_row = group
+            .count(
+                "goal_failures_in_row",
+                self.goal_failures_in_row,
+                settings.goal_failures_in_row,
+                1..=20,
+            )
+            .value;
+        settings.goal_question_wait = group
+            .duration(
+                "goal_question_wait",
+                self.goal_question_wait.as_ref(),
+                settings.goal_question_wait,
+                Duration::from_secs(60)..=Duration::from_secs(30 * 86_400),
+            )
+            .value;
+        settings.goal_silent_after = group
+            .duration(
+                "goal_silent_after",
+                self.goal_silent_after.as_ref(),
+                settings.goal_silent_after,
+                STALLED_AFTER_RANGE,
+            )
+            .value;
+        settings.goal_spend_fresh_for = group
+            .duration(
+                "goal_spend_fresh_for",
+                self.goal_spend_fresh_for.as_ref(),
+                settings.goal_spend_fresh_for,
+                STALLED_AFTER_RANGE,
+            )
+            .value;
     }
 
     fn check_plan_counts(&self, group: &mut Group<'_>, settings: &mut TaskSettings) {

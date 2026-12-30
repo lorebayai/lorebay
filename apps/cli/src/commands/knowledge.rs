@@ -46,9 +46,12 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         Command::Erase {
             space,
             entry,
+            proposal,
             name,
             yes,
-        } => super::knowledge_erase::erase(store, (space, entry), name, (yes, mode)).await,
+        } => {
+            super::knowledge_erase::erase(store, (space, entry, proposal), name, (yes, mode)).await
+        }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
         Command::Health { .. }
         | Command::NotMe { .. }

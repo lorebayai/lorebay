@@ -400,6 +400,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::RevokeExports
             | WriteOperation::FinishTask
             | WriteOperation::LinkFile
+            | WriteOperation::ReportFile
+            | WriteOperation::WithdrawReport
             | WriteOperation::MarkInboxRead
             | WriteOperation::MarkSeen
             | WriteOperation::AddHomeOpen

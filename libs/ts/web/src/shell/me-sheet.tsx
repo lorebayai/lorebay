@@ -4,7 +4,6 @@ import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
-import { Link } from "@lorebay/ui/link";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
 
 import { isReleased } from "../capabilities";
@@ -12,7 +11,6 @@ import type { RouteId } from "../routes";
 import type { NavEntry } from "../slots";
 import type { SettingsNavExternal } from "@lorebay/ui/settings-nav";
 import type { FramePersonalLinks } from "./app-frame";
-import { EmailUs } from "./email-us";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -20,7 +18,7 @@ import {
   routeIsVisible,
 } from "./route-navigation";
 import { usePageRoutes } from "./page-routes";
-import { SettingsSheet } from "./settings-sheet";
+import styles from "./me-sheet.module.css";
 
 const notificationSettingsSchema = z.object({
   waiting_on_you: z.enum(["on", "off"]),
@@ -41,6 +39,7 @@ const meTabDataSchema = z.object({
       notifications: z.string().optional(),
       sessions: z.string().optional(),
       sessionCount: z.number().int().nonnegative().optional(),
+      agentsWaitingCount: z.number().int().nonnegative().optional(),
     })
     .optional(),
 });
@@ -317,10 +316,52 @@ function avatarInitials(name: string): string {
     .toUpperCase();
 }
 
+export function meOrgSection({
+  webBase,
+  namespace,
+  settingsNamespace,
+  navigation,
+  membersLabel,
+}: {
+  webBase: string;
+  namespace: { id: string; slug?: string; name: string };
+  settingsNamespace?: {
+    slug?: string;
+    kind: string;
+    permissions: ReadonlySet<string>;
+  };
+  navigation: {
+    released: ReadonlySet<string>;
+    restrictedTo?: readonly string[] | null;
+    namespace?: string;
+    namespaceId: string;
+  };
+  membersLabel: string;
+}): {
+  orgHeading?: string;
+  orgRows?: { id: string; label: string; href: string }[];
+} {
+  const slug = settingsNamespace?.slug ?? namespace.slug;
+  if (
+    !slug ||
+    settingsNamespace?.kind !== "org" ||
+    !settingsNamespace.permissions.has("read_tenant") ||
+    !routeIsVisible(navigation, "members")
+  ) {
+    return {};
+  }
+  const href = basedRouteHref(webBase, "members", {
+    namespace: slug,
+  });
+  if (!href) return {};
+  return {
+    orgHeading: namespace.name,
+    orgRows: [{ id: "members", label: membersLabel, href }],
+  };
+}
+
 export function MeSheet({
   open,
-  onOpenChange,
-  finalFocus,
   fetchSummaries = true,
   base,
   viewer,
@@ -330,6 +371,9 @@ export function MeSheet({
   personalLinks,
   personalSettingsNavItems,
   namespace,
+  namespaceId,
+  orgHeading,
+  orgRows,
   current,
   summaries,
   helpEmail,
@@ -338,8 +382,6 @@ export function MeSheet({
   onSignOut,
 }: {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
-  finalFocus?: () => HTMLElement | null;
   fetchSummaries?: boolean;
   base: string;
   viewer: {
@@ -354,6 +396,9 @@ export function MeSheet({
   personalLinks: Partial<FramePersonalLinks>;
   personalSettingsNavItems?: readonly NavEntry[];
   namespace?: string;
+  namespaceId?: string;
+  orgHeading?: string;
+  orgRows?: readonly { id: string; label: string; href: string }[];
   current?: string;
   summaries?: Partial<Record<"agents" | "notifications" | "sessions", string>>;
   helpEmail?: string;
@@ -396,7 +441,10 @@ export function MeSheet({
     if (!open || !fetchSummaries || !isReleased("me_tab", released)) return;
     const cycle = ++cycleRef.current;
     const controller = new AbortController();
-    const url = `${base.replace(/\/+$/u, "")}/web/me-tab`;
+    const basePath = `${base.replace(/\/+$/u, "")}/web/me-tab`;
+    const url = namespaceId
+      ? `${basePath}?namespace=${encodeURIComponent(namespaceId)}`
+      : basePath;
 
     void fetch(url, {
       credentials: "same-origin",
@@ -418,7 +466,7 @@ export function MeSheet({
       controller.abort();
       cycleRef.current += 1;
     };
-  }, [base, fetchSummaries, open, released]);
+  }, [base, fetchSummaries, namespaceId, open, released]);
 
   const activeLive = open ? live : undefined;
   const displayName = activeLive?.name ?? viewer.name;
@@ -462,22 +510,6 @@ export function MeSheet({
     helpEmail !== undefined ||
     apiReferenceHref !== undefined ||
     isReleased("single_key_shortcuts", released);
-  const helpLine =
-    helpEmail || apiReferenceHref ? (
-      <>
-        {helpEmail && <EmailUs address={helpEmail} />}
-        {apiReferenceHref && (
-          <Link
-            href={apiReferenceHref}
-            onClick={(event) => {
-              onNavigate(event, apiReferenceHref);
-            }}
-          >
-            {t("web.shell.apiReference.title")}
-          </Link>
-        )}
-      </>
-    ) : undefined;
   const sessionsSummary = personalLinks.sessions
     ? activeLive?.summaries?.sessionCount !== undefined
       ? t("web.shell.meSheet.activeBrowsers", {
@@ -498,7 +530,14 @@ export function MeSheet({
         })
       : (activeLive?.summaries?.notifications ?? summaries?.notifications)
     : undefined;
-  const agentsSummary = personalLinks.agents ? summaries?.agents : undefined;
+  const agentsWaitingCount = activeLive?.summaries?.agentsWaitingCount;
+  const agentsSummary = personalLinks.agents
+    ? agentsWaitingCount !== undefined
+      ? agentsWaitingCount > 0
+        ? t("web.shell.meSheet.agentsWaiting", { count: agentsWaitingCount })
+        : undefined
+      : summaries?.agents
+    : undefined;
   const entries = (personalSettingsNavItems ?? []).map(
     ({ id, label, href }) => ({
       id: `host:${id}`,
@@ -507,13 +546,10 @@ export function MeSheet({
     }),
   );
 
+  if (!open) return null;
+
   return (
-    <SettingsSheet
-      title={t("web.shell.frame.me")}
-      open={open}
-      onOpenChange={onOpenChange}
-      finalFocus={finalFocus}
-    >
+    <div className={styles.page} data-phone-header="">
       <UserMenuMe
         name={displayName}
         initials={initials}
@@ -525,9 +561,10 @@ export function MeSheet({
           profileLabel: t("web.shell.pageNames.settings_profile"),
           profileHref: personalLinks.profile ?? "",
           appearanceHref: personalLinks.appearance,
+          orgHeading,
+          orgRows: orgRows && orgRows.length > 0 ? orgRows : undefined,
           entries: entries.length > 0 ? entries : undefined,
           developer: developer.length > 0 ? developer : undefined,
-          helpLine,
           onNavigate,
         }}
         summaries={{
@@ -543,6 +580,6 @@ export function MeSheet({
           signOut: { onSelect: onSignOut },
         }}
       />
-    </SettingsSheet>
+    </div>
   );
 }

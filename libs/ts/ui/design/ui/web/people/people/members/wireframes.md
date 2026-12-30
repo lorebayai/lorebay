@@ -46,22 +46,24 @@ head.
 
 ## Remove a member
 
-Jordan opens Priya Shah's record and chooses Remove. The confirmation gives
-her loss of access, what stops and where eligible goals and requests go,
-with counts for the effects that apply. Her work stays in Rowanfield as a
-former member's. With access alone, the confirmation is short. Giving
-Priya a server's own role that caps her Space roles at Viewer keeps her
-read access and shows the effects of the change before Jordan confirms.
-Lifting that role says her higher Space roles apply again under Now and
-lists each restored space (and any agent lines the server sends) under
-Returns, without Stops or Passes unless the server also passes work or
-sends its own lines.
+Jordan opens Priya Shah's record and chooses Remove. The question sheet gives
+her title, one sentence about losing access (including her agents), up to three
+fact rows for lost access/work, new Owners, unassigned requests and passing
+work, and a closed "See what changes" disclosure holding the per-agent,
+per-recipient and credential breakdown. Any server line stays in sight under
+the rows on every width. Her work stays in Rowanfield as a former member's.
+With access alone, there are no rows and no disclosure. Giving Priya a server's
+own role that caps her Space roles at Viewer keeps her read access and uses the
+same question sheet: summary rows in sight, full space and private breakdowns
+behind "See what changes", and server lines always in sight. Lifting that role
+says her higher Space roles apply again and keeps the restored spaces behind
+"See what changes".
 
 Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles · Lift a role that caps Space roles · Lift a role that caps Space roles on a phone.
 
 Phone confirmation states: Remove a member · Remove a member with no work · Give a role that caps Space roles.
 
-Each agent is one entry, with what stops for it under its name.
+Each agent is one section inside "See what changes", with what stops for it.
 
 Storybook: Remove a member with many effects.
 
@@ -114,12 +116,12 @@ record can't load on a phone.
 Rowanfield's settings index offers Members, the audit log, Agents and
 each section a server adds, as the reader's access permits. Back in the
 Members header opens the index. On a phone the index lists the sections
-in the computer's order, and each opens full screen with Back. An opened
-record fills the screen, keeps the desktop fact labels and has its own
-Back, with the role as a touch button and Remove at the foot of the
-record. The role picker, role change and removal confirmations each fill
-the screen, with their actions stacked at the foot, the main action first.
-A server's fill at the head of Members keeps its place on a phone.
+in the computer's order, and each opens full screen with Back. An opened record fills the screen, keeps the desktop fact labels and has its
+own Back, with the role as a touch button and Remove at the foot of the record.
+The role picker fills the screen, while role change and removal confirmations
+open as bottom sheets with stacked actions at the foot (main action on top)
+and "See what changes" opening a second "What changes" view with Back. A
+server's fill at the head of Members keeps its place on a phone.
 Decisions for the org stay in the Inbox.
 
 Storybook: Org settings on a phone · Member details on a phone · Role

@@ -17,6 +17,7 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
+import { OtpInput } from "@lorebay/ui/otp-input";
 import { ProviderMark } from "@lorebay/ui/provider-mark";
 import { QrCode } from "@lorebay/ui/qr-code";
 import { SecretOnceField } from "@lorebay/ui/secret-once-field";
@@ -47,6 +48,7 @@ function AuthenticatorField({
   value,
   verification,
   codeRule,
+  codeFormat,
   busy,
   phone,
   onEdit,
@@ -55,12 +57,40 @@ function AuthenticatorField({
   value: string;
   verification?: CodeFeedback;
   codeRule?: string;
+  codeFormat?: "six-digits";
   busy?: boolean;
   phone: boolean;
   onEdit: (next: string) => void;
 }) {
   const t = useTranslations();
   const status = verification?.status;
+  if (codeFormat === "six-digits") {
+    return (
+      <div className={styles.codeField} data-phone={phone || undefined}>
+        <label>{label}</label>
+        <OtpInput
+          name="code"
+          autoComplete="one-time-code"
+          aria-label={label}
+          value={value}
+          size={phone ? "phone" : "default"}
+          status={
+            status === "verifying"
+              ? "verifying"
+              : status === "locked"
+                ? "locked"
+                : status === "wrong"
+                  ? "wrong"
+                  : "idle"
+          }
+          message={verification?.message}
+          readOnly={busy || status === "verifying" || status === "locked"}
+          onValueChange={onEdit}
+        />
+        {codeRule && <p className={styles.muted}>{codeRule}</p>}
+      </div>
+    );
+  }
   return (
     <div className={styles.codeField} data-phone={phone || undefined}>
       <AccountTextField
@@ -235,22 +265,50 @@ export function AuthenticatorSetupView({
               </div>
             )}
             <div className={styles.manual} data-alone={keyOnly || undefined}>
-              <span>
-                {t(
-                  keyOnly
-                    ? "web.account.security.setup.enterKey"
-                    : "web.account.security.setup.orEnterKey",
-                )}
-              </span>
-              <div className={styles.manualRow}>
-                <code ref={key}>{setup.key.match(/.{1,4}/gu)?.join(" ")}</code>
-                <CopyButton
-                  iconOnly
-                  label={t("web.account.security.setup.copyKey")}
-                  text={setup.key}
-                  selectionRef={key}
-                />
-              </div>
+              {!phone && !recovery && symbol ? (
+                <Disclosure>
+                  <DisclosureTrigger
+                    variant="inline"
+                    className={styles.qrTrigger}
+                  >
+                    {t("web.account.security.setup.cantScan")}
+                  </DisclosureTrigger>
+                  <DisclosurePanel>
+                    <div className={styles.manualRow}>
+                      <code ref={key}>
+                        {setup.key.match(/.{1,4}/gu)?.join(" ")}
+                      </code>
+                      <CopyButton
+                        iconOnly
+                        label={t("web.account.security.setup.copyKey")}
+                        text={setup.key}
+                        selectionRef={key}
+                      />
+                    </div>
+                  </DisclosurePanel>
+                </Disclosure>
+              ) : (
+                <>
+                  <span>
+                    {t(
+                      keyOnly
+                        ? "web.account.security.setup.enterKey"
+                        : "web.account.security.setup.orEnterKey",
+                    )}
+                  </span>
+                  <div className={styles.manualRow}>
+                    <code ref={key}>
+                      {setup.key.match(/.{1,4}/gu)?.join(" ")}
+                    </code>
+                    <CopyButton
+                      iconOnly
+                      label={t("web.account.security.setup.copyKey")}
+                      text={setup.key}
+                      selectionRef={key}
+                    />
+                  </div>
+                </>
+              )}
             </div>
             {phone && symbol && (
               <Disclosure
@@ -277,6 +335,7 @@ export function AuthenticatorSetupView({
           <AuthenticatorField
             label={t("web.account.security.code.label")}
             codeRule={setup.codeRule}
+            codeFormat={setup.codeFormat}
             value={code}
             verification={feedback}
             busy={busy}
@@ -313,6 +372,7 @@ export function AuthenticatorSetupView({
     );
   return (
     <ActionDialog
+      className={styles.setupDialog}
       backLabel={t("web.account.security.setup.backLabel")}
       appearance="form"
       title={title}
@@ -393,6 +453,8 @@ function ManageCodes({
         />
       }
       reasonFilled={code.trim().length > 0 && verification?.status !== "locked"}
+      keepOnOutsidePress={code.length > 0}
+      confirmLoading={verification?.status === "verifying"}
       confirmDisabled={verification?.status === "verifying"}
       blockedLabel={t("web.account.security.code.enter")}
       tone="danger"
@@ -854,7 +916,14 @@ export function SecurityOverlay({
           title={t.rich("web.account.security.signOut.browserTitle", {
             name: () => <bdi>{dialog.session.name}</bdi>,
           })}
-          description={t("web.account.security.signOut.browserDescription")}
+          description={
+            <>
+              {t("web.account.security.signOut.browserDescription")}{" "}
+              {t("web.account.security.sessions.signedInAt", {
+                date: dialog.session.lastSignIn,
+              })}
+            </>
+          }
           consequences={
             <>
               <ConsequenceList

@@ -488,6 +488,7 @@ export function AgentView({
         selection={disconnect}
         phone={phone}
         offline={!!offline}
+        navigation={navigation}
       />
       {modal && (
         <ActionDialog

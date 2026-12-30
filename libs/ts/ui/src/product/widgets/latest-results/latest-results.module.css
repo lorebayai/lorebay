@@ -181,9 +181,10 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   min-inline-size: 0;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .goal {
@@ -196,7 +197,7 @@
 }
 
 .agent {
-  overflow: hidden;
+  overflow: visible;
 }
 
 .resultAge {

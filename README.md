@@ -50,15 +50,15 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 - `unit` runs library unit tests in the crates named in
   [the workflow](.github/workflows/pull-request.yml) when a Rust test task is affected.
 - `build` runs web `:build` and `:build-storybook` tasks (`language!=rust`) and the action lockfile check.
-- `lint` passes when `lint-crates`, `lint-root`, `lint-web` and `entities` pass: `lint-crates`
-  runs workspace Clippy on Rust changes, plus `crate-layers` and `request-card`;
-  `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm key-management SDK ban)
+- `lint-crates` runs workspace Clippy on Rust changes, plus `crate-layers` and `request-card`.
+- `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm key-management SDK ban)
   and affected non-Rust `:lint`, `:check`, `:plugin` and `:stylelint` tasks outside `libs/ts`, whose
-  `:lint` and `:stylelint` run in `lint-web`; `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
-- `integration` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
+  `:lint` and `:stylelint` run in `lint-web`.
+- `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
+- `integration-shard` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
   with `root:integration-batch` (`cli` also runs `cargo test --package lorebay-cli --bins --locked`).
-  `integration-postgres` runs `server`, `core` and `libs` on Postgres 18 with
-  `root:integration-postgres-batch` and adds the four daemon parts in the merge queue.
+- `integration-postgres-shard` runs `server` and `libs` on Postgres 18 with
+  `root:integration-postgres-batch` and adds the two daemon parts in the merge queue.
 - `deny` runs `moon run services/daemon:deny apps/cli:deny` with `CI` empty and
   `bash ci/check-ring-ban.sh` (no `ring` in the workspace), then
   `bash ci/check-converter-c-ban.sh` (no C/C++ builds in preview converters).

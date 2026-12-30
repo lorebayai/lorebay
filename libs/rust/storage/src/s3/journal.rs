@@ -14,7 +14,6 @@ use typed_builder::TypedBuilder;
 use super::{client, reader};
 use crate::{JOURNAL_ENTRY_MAX_BYTES, JournalEntry, JournalPage, Settings, StorageError};
 
-const JOURNAL_PAGE_LIMIT: i32 = 32;
 const RETENTION_DAYS: u64 = 42;
 // S3 counts a year of default retention as 365 days.
 const YEAR_DAYS: i32 = 365;
@@ -58,11 +57,12 @@ impl Cursor {
     }
 }
 
-/// The journal bucket one call reads, and how long each request may take.
+/// The journal bucket one call reads, its page size, and how long each request may take.
 pub(super) struct Journal<'a> {
     pub(super) client: &'a Client,
     pub(super) bucket: &'a str,
     pub(super) timeout: Duration,
+    pub(super) page_limit: i32,
 }
 
 /// A bucket that holds the journal, and how long it keeps each entry locked.
@@ -176,7 +176,7 @@ pub(super) async fn list(
         .client
         .list_object_versions()
         .bucket(journal.bucket)
-        .max_keys(JOURNAL_PAGE_LIMIT)
+        .max_keys(journal.page_limit)
         .set_key_marker((!state.key_marker.is_empty()).then(|| state.key_marker.clone()))
         .set_version_id_marker(state.version_id_marker.take());
     let page = timeout(journal.timeout, request.send())

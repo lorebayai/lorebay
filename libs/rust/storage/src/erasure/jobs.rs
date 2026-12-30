@@ -27,7 +27,7 @@ use crate::entity::purge_rows::{Column as P, Entity as Rows, Model};
 use crate::entity::{erasure_entries, erasure_tombstones};
 use crate::{
     BlobStore, DeletionLate, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass,
-    PurgeFunction, PurgeRequest, Scope, Settings, StorageError,
+    PurgeFunction, PurgeRequest, Scope, Settings, StorageError, restore_keep_until,
 };
 
 // A claim outlasts the delete and the write it covers, so no second process takes live work.
@@ -274,6 +274,11 @@ impl PurgeJob {
             .limit(1);
         if self.store.capabilities().erasure_journal.is_some() {
             query = query.filter(journaled());
+        }
+        if let Some(keep_until) = restore_keep_until(tx).await.map_err(database_error)?
+            && due < keep_until
+        {
+            query = query.filter(P::Cause.ne(BYTES));
         }
         if tx.get_database_backend() == DbBackend::Postgres {
             query = query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
