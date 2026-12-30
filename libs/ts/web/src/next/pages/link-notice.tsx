@@ -822,8 +822,9 @@ export default async function LinkNoticePage() {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
             (ruleStepUp.kind === "goal" ||
-              ruleStepUp.kind === "goal-change" ||
-              ruleStepUp.kind === "goal-proposal" ||
+              ((ruleStepUp.kind === "goal-change" ||
+                ruleStepUp.kind === "goal-proposal") &&
+                !ruleStepUp.readOnly) ||
               ruleStepUp.changes.some((item) => item.kind === "open"));
           const normalHref =
             resumed && !isOpenStepUp

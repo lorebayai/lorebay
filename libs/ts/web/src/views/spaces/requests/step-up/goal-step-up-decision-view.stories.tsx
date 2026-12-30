@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn } from "storybook/test";
+import { readToEnd } from "../../../../sample/story-read-first";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
   goalDecisionReceipt,
@@ -68,7 +69,10 @@ export const ProposedGoal: Story = {
   args: { model: sampleGoalProposalStepUp },
   play: async ({ canvas }) => {
     await expect(canvas.getByText("Proposed terms · version 2")).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Approve" })).toBeVisible();
+    await readToEnd(canvas);
+    await expect(
+      await canvas.findByRole("button", { name: "Approve" }),
+    ).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Decline" })).toBeVisible();
   },
 };
@@ -85,7 +89,10 @@ export const ProposedChangeWithoutStepUp: Story = {
   args: { model: sampleGoalChangeNoStepUp },
   play: async ({ canvas }) => {
     await expect(canvas.getByText(/claim/i)).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Approve" })).toBeVisible();
+    await readToEnd(canvas);
+    await expect(
+      await canvas.findByRole("button", { name: "Approve" }),
+    ).toBeVisible();
   },
 };
 
@@ -105,7 +112,10 @@ export const RewordedCheckPasswordStep: Story = {
     await expect(
       canvas.getByLabelText("Password", { exact: true }),
     ).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Approve" })).toBeVisible();
+    await readToEnd(canvas);
+    await expect(
+      await canvas.findByRole("button", { name: "Approve" }),
+    ).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Back" })).toBeVisible();
   },
 };
@@ -218,5 +228,18 @@ export const GoalDroppedReceipt: Story = {
       channel: "on the step-up page",
       outcome: "Goal dropped",
     }),
+  },
+};
+
+export const DeclineReasonOpen: Story = {
+  name: "Decline reason form open",
+  args: {
+    model: sampleGoalChangeNoStepUp,
+    card: { ...initialCardState, mode: "declining" },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByLabelText("Reason (optional)")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Decline" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Back" })).toBeVisible();
   },
 };

@@ -11,6 +11,7 @@ import {
   declineKnowledge,
   dismissKnowledge,
 } from "../../api/knowledge";
+import { goalEdits } from "../../api/decision-review";
 import { targetWrites } from "../../api/inbox-decisions";
 import { createStepUp } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -100,6 +101,7 @@ async function runStepUpAction(
     | "web.requestStepUp.dialog.approveUnavailable"
     | "web.requestStepUp.dialog.declineUnavailable"
     | "web.goalStepUp.approveUnavailable"
+    | "web.goalStepUp.decisionApproveUnavailable"
     | "web.goalStepUp.declineUnavailable",
   expectedViewerId?: string,
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
@@ -623,6 +625,8 @@ const approveGoalChangeSchema = z.strictObject({
   goal: z.uuidv7(),
   version: z.int().positive(),
   requiresStepUp: z.boolean(),
+  edit: goalEdits.optional(),
+  editHash: z.string().min(1).optional(),
   stepUpKey: z.uuidv7(),
   approveKey: z.uuidv7(),
   password: z.string().min(1).optional(),
@@ -639,6 +643,8 @@ export async function approveGoalChangeAction(
     goal,
     version,
     requiresStepUp,
+    edit,
+    editHash,
     stepUpKey,
     approveKey,
     password,
@@ -666,6 +672,7 @@ export async function approveGoalChangeAction(
               request: link.requestId,
               decision: "approve",
               version,
+              ...(editHash ? { edit_hash: editHash } : {}),
               ...(password ? { password } : {}),
             },
             { idempotencyKey: stepUpKey },
@@ -689,6 +696,7 @@ export async function approveGoalChangeAction(
             goal,
             request: link.requestId,
             version,
+            ...(edit ?? {}),
           },
           { idempotencyKey: approveKey, channel: "step-up" },
         );
@@ -712,7 +720,7 @@ export async function approveGoalChangeAction(
       }
       return rereadAfterDecision(token, []);
     },
-    "web.goalStepUp.approveUnavailable",
+    "web.goalStepUp.decisionApproveUnavailable",
     checked.data.viewerId,
   );
 }

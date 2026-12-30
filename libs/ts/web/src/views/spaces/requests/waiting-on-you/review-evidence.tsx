@@ -1831,6 +1831,7 @@ export function GoalProposal({
   sheet,
   approved = false,
   handoffAvailable = false,
+  proposalVersion,
 }: {
   /** Heads terms that are already approved. */
   approved?: boolean;
@@ -1841,6 +1842,8 @@ export function GoalProposal({
   showPreview?: boolean;
   /** Mentions the step-up page only when the link can open it. */
   handoffAvailable?: boolean;
+  /** Overrides terms.version when a revised goal proposal keeps terms v1+. */
+  proposalVersion?: number;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -1849,6 +1852,7 @@ export function GoalProposal({
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
+    const shownVersion = proposalVersion ?? terms.version;
     return (
       <section
         aria-label={t(
@@ -1865,8 +1869,8 @@ export function GoalProposal({
                 ? "web.requestReview.evidence.goal.approvedTermsTitle"
                 : "web.requestReview.evidence.goal.termsTitle",
               {
-                version: terms.version,
-                showVersion: terms.version >= 2 ? "yes" : "no",
+                version: shownVersion,
+                showVersion: shownVersion >= 2 ? "yes" : "no",
               },
             ),
           )}

@@ -319,6 +319,80 @@ export const requestGoalProposal = z.object({
   }),
 });
 
+const newGoalBudget = z.strictObject({
+  amount: z.number(),
+  unit: z.string(),
+  words: z.string().nullable(),
+});
+
+const newGoalTarget = z.strictObject({
+  name: z.string(),
+  unit: z.string(),
+  direction: z.enum(["at_least", "at_most"]),
+  baseline: z.number(),
+  baseline_unit: z.string().nullable(),
+  target: z.number(),
+});
+
+const goalCheckChange = z.strictObject({
+  check: z.string().nullish(),
+  wording: z.string().nullish(),
+  evidence_needed: z.string().nullable().optional(),
+  kind: z.enum(["judgment", "pass_fail", "target"]).nullish(),
+  target: newGoalTarget.nullish(),
+  decider: z.string().nullish(),
+});
+
+const goalGateChanges = z.strictObject({
+  add: z.strictObject({ wording: z.string(), person: z.string() }).nullish(),
+  edit: z
+    .strictObject({
+      gate: z.string(),
+      wording: z.string().nullish(),
+      person: z.string().nullish(),
+    })
+    .nullish(),
+  remove: z.string().nullish(),
+});
+
+export const goalEdits = z.strictObject({
+  title: z.string().nullish(),
+  outcome: z.string().nullish(),
+  constraints: z.string().nullable().optional(),
+  due: z.string().nullish(),
+  cadence: z.string().nullish(),
+  budget: newGoalBudget.nullable().optional(),
+  checks: z.array(goalCheckChange).optional(),
+  remove: z.array(z.string()).optional(),
+  gates: goalGateChanges.nullish(),
+});
+
+export type GoalEdits = z.output<typeof goalEdits>;
+
+export const stepUpEditReview = z.object({
+  difference: lines,
+  effects: lines,
+  preview: selectedGoalChange.shape.preview
+    .omit({ checks: true })
+    .extend({
+      stated: z.string().nullable().optional(),
+      fired: z.array(z.unknown()).optional(),
+      history: z.array(z.unknown()).optional(),
+    })
+    .nullable(),
+  requires_step_up: z.boolean(),
+  edit_hash: z.string().min(1).nullable(),
+});
+
+export const stepUpEdit = goalEdits
+  .extend({
+    request: z.string().nullable().optional(),
+    version: positive,
+    quote: z.string().nullable().optional(),
+    review: stepUpEditReview,
+  })
+  .loose();
+
 type SelectedGoalChange = z.output<typeof selectedGoalChange>;
 type InboxGoalChange = Omit<
   SelectedGoalChange,

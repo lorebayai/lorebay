@@ -1,5 +1,6 @@
 "use client";
 
+import { goalEdits, type GoalEdits } from "../../api/decision-review";
 import {
   clearResumesWhere,
   dropResume,
@@ -40,6 +41,8 @@ export type RuleStepUpResumeEntry = RuleStepUpScope & {
         readonly goal: string;
         readonly version: number;
         readonly requiresStepUp: boolean;
+        readonly edit?: GoalEdits;
+        readonly editHash?: string;
       }
   );
 
@@ -77,7 +80,11 @@ function isHeldApproval(raw: unknown): raw is RuleStepUpResumeEntry {
           typeof entry.version === "number" &&
           Number.isSafeInteger(entry.version) &&
           entry.version > 0 &&
-          typeof entry.requiresStepUp === "boolean";
+          typeof entry.requiresStepUp === "boolean" &&
+          (entry.edit === undefined ||
+            goalEdits.safeParse(entry.edit).success) &&
+          (entry.editHash === undefined ||
+            (typeof entry.editHash === "string" && entry.editHash.length > 0));
   return (
     target &&
     typeof entry.key === "string" &&

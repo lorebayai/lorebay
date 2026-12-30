@@ -257,15 +257,20 @@ export function RequestStepUpClient({
     return idempotencyKey;
   }
 
+  const approveUnavailableKey =
+    model.kind === "goal-change" || model.kind === "goal-proposal"
+      ? "web.goalStepUp.decisionApproveUnavailable"
+      : model.kind === "goal"
+        ? "web.goalStepUp.approveUnavailable"
+        : "web.requestStepUp.dialog.approveUnavailable";
+
   function showNotRecorded(changeId: string, mode: "idle" | "confirming") {
     updateCard(changeId, () => ({
       ...initialCardState,
       mode,
       refusal: {
         code: "not_recorded",
-        fallbackKey: isGoalStepUp(model)
-          ? "web.goalStepUp.approveUnavailable"
-          : "web.requestStepUp.dialog.approveUnavailable",
+        fallbackKey: approveUnavailableKey,
       },
     }));
   }
@@ -399,6 +404,8 @@ export function RequestStepUpClient({
                 goal: attempt.goal,
                 version: attempt.version,
                 requiresStepUp: attempt.requiresStepUp,
+                ...(attempt.edit ? { edit: attempt.edit } : {}),
+                ...(attempt.editHash ? { editHash: attempt.editHash } : {}),
                 stepUpKey: attempt.key,
                 approveKey: attempt.approveKey,
                 ...(password ? { password } : {}),
@@ -441,9 +448,6 @@ export function RequestStepUpClient({
       if (resumed && unknownOutcome) {
         heldRetries.current.set(changeId, attempt);
       }
-      const approveUnavailableKey = isGoalStepUp(model)
-        ? "web.goalStepUp.approveUnavailable"
-        : "web.requestStepUp.dialog.approveUnavailable";
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
@@ -521,9 +525,7 @@ export function RequestStepUpClient({
           refusal: {
             code: outcome.code,
             detail: outcome.detail,
-            fallbackKey: isGoalStepUp(model)
-              ? "web.goalStepUp.approveUnavailable"
-              : "web.requestStepUp.dialog.approveUnavailable",
+            fallbackKey: approveUnavailableKey,
             retryAtLabel: outcome.retryAtLabel,
           },
         }));
@@ -777,6 +779,7 @@ export function RequestStepUpClient({
       held &&
       held.action === "approveGoalChange" &&
       held.version === model.proposalVersion &&
+      held.editHash === model.editHash &&
       held.goal === model.goal &&
       held.viewerId === viewerId &&
       matchesRuleStepUpScope(held, scopeOf(model))
@@ -785,7 +788,7 @@ export function RequestStepUpClient({
       return;
     }
     heldRetries.current.delete(model.requestId);
-    const versionKey = `${model.requestId}:${model.goal}:${String(model.proposalVersion)}`;
+    const versionKey = `${model.requestId}:${model.goal}:${String(model.proposalVersion)}:${model.editHash ?? ""}`;
     const approveKey =
       approveKeys.current.get(versionKey) ?? newIdempotencyKey();
     approveKeys.current.set(versionKey, approveKey);
@@ -804,6 +807,8 @@ export function RequestStepUpClient({
         goal: model.goal,
         version: model.proposalVersion,
         requiresStepUp: model.requiresStepUp,
+        ...(model.edit ? { edit: model.edit } : {}),
+        ...(model.editHash ? { editHash: model.editHash } : {}),
         key: newIdempotencyKey(),
         approveKey,
         viewerId,
@@ -852,17 +857,20 @@ export function RequestStepUpClient({
   const runResume = useEffectEvent(() => {
     const scope = scopeOf(model);
     const params = new URL(window.location.href).searchParams;
+    const openGoalStepUp =
+      model.status === "pending" &&
+      (model.kind === "goal" ||
+        ((model.kind === "goal-change" || model.kind === "goal-proposal") &&
+          !model.readOnly));
     const isOpenStepUp =
       model.status === "pending" &&
-      (isGoalStepUp(model) ||
-        model.changes.some((item) => item.kind === "open"));
+      (openGoalStepUp || model.changes.some((item) => item.kind === "open"));
     const open = new Set(
       model.changes
         .filter((item) => item.kind === "open")
         .map((item) => item.id),
     );
-    if (isGoalStepUp(model) && model.status === "pending")
-      open.add(model.requestId);
+    if (openGoalStepUp) open.add(model.requestId);
     const decided = new Set(
       model.changes
         .filter((item) => item.kind === "decided")

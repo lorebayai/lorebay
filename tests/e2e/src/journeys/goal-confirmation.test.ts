@@ -492,7 +492,7 @@ test("core/spaces/goals: Approve a proposed goal directly on its step-up link", 
     connect,
   });
   if (!ctx || !test.needs("surface.step_up")) return;
-  const { org, session, agent, space, inSpace, show } = ctx;
+  const { session, agent, space, inSpace, show } = ctx;
   const proposed = toolRecord<Goal & { key: string }>(
     await toolWrite(agent, "propose_goal", {
       space_id: space.id,
@@ -518,5 +518,4 @@ test("core/spaces/goals: Approve a proposed goal directly on its step-up link", 
     session.page.getByText("on the web", { exact: false }),
   ).toBeVisible();
   expect((await show(proposed.key)).state).toBe("active");
-  expect(org.slug).toBeTruthy();
 });

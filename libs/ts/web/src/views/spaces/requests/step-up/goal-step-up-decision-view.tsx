@@ -4,13 +4,18 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Notice } from "@lorebay/ui/notice";
+import {
+  isTextRead,
+  ReadFirstButton,
+  showRest,
+  TextEnd,
+} from "@lorebay/ui/read-first";
 import type { Translate } from "@lorebay/ui/messages";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { ReasonForm } from "../waiting-on-you/decision-reason";
 import { GoalProposal } from "../waiting-on-you/review-evidence";
 import { channelWords } from "../goal-outcome";
 import { initials } from "../../../people/members/model";
-import { SheetDetails } from "./evidence";
 import type {
   GoalDecisionStepUpModel,
   RuleStepUpCardState,
@@ -106,16 +111,19 @@ export function GoalStepUpDecisionView({
     model.review?.kind !== "goal-terms"
       ? t("web.goalStepUp.proposalVersion", { version: model.proposalVersion })
       : undefined;
+  const readKey = `${model.requestId}:${String(model.proposalVersion)}:${model.editHash ?? ""}`;
   const goalReview = model.review?.kind === "goal" ? model.review : undefined;
   const proposer = goalReview?.change.proposed_by;
   const claim =
     goalReview && proposer && goalReview.change.rationale.trim() ? (
       <p className={cardCss.batchFollows}>
-        <strong>
-          {t("web.goalStepUp.agentClaimLabel", { agent: proposer.agent.name })}
-        </strong>
-        {" · "}
-        <q dir="auto">{goalReview.change.rationale}</q>
+        {t.rich("web.goalStepUp.agentClaimLabel", {
+          agent: proposer.agent.name,
+          text: goalReview.change.rationale,
+          strong: (chunks) => <strong>{chunks}</strong>,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+          q: (chunks) => <q dir="auto">{chunks}</q>,
+        })}
       </p>
     ) : undefined;
   const declineDetail =
@@ -146,10 +154,15 @@ export function GoalStepUpDecisionView({
           {pending && model.readOnly && (
             <Notice tone="warning">{t("web.goalStepUp.readOnlyNotice")}</Notice>
           )}
-          {model.review && (
+          {model.review && model.status !== "withdrawn" && (
             <GoalProposal
               review={model.review}
               headingLevel={2}
+              proposalVersion={
+                model.review.kind === "goal-terms"
+                  ? model.proposalVersion
+                  : undefined
+              }
               sheet={
                 model.review.kind === "goal"
                   ? { why: claim, claim: model.review.change.rationale }
@@ -157,13 +170,9 @@ export function GoalStepUpDecisionView({
               }
             />
           )}
+          {pending && !model.readOnly && <TextEnd textKey={readKey} />}
           {pending && detailRows.length > 0 && (
             <FactList variant="sheet" facts={detailRows} />
-          )}
-          {!pending && detailRows.length > 0 && (
-            <SheetDetails phone={phone} backLabel={t("web.stepUp.back")}>
-              <FactList variant="sheet" facts={detailRows} />
-            </SheetDetails>
           )}
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
           {!pending ? (
@@ -224,6 +233,10 @@ export function GoalStepUpDecisionView({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (disabled || !model.canApprove) return;
+                if (!isTextRead(readKey)) {
+                  showRest(readKey);
+                  return;
+                }
                 move("settled");
                 onApprove();
               }}
@@ -234,7 +247,8 @@ export function GoalStepUpDecisionView({
               {(model.canApprove || model.canDecline) && (
                 <SheetActions>
                   {model.canApprove && (
-                    <Button
+                    <ReadFirstButton
+                      textKey={readKey}
                       type="submit"
                       variant="primary"
                       size="page-action"
@@ -243,7 +257,7 @@ export function GoalStepUpDecisionView({
                       data-continue-action=""
                     >
                       {t("web.goalStepUp.approve")}
-                    </Button>
+                    </ReadFirstButton>
                   )}
                   {card.needsPassword ? (
                     <Button

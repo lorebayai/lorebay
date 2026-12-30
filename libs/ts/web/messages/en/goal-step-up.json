@@ -1,5 +1,5 @@
 {
-  "agentClaimLabel": "{agent}’s claim",
+  "agentClaimLabel": "<strong><bdi>{agent}</bdi>’s claim</strong> · <q>{text}</q>",
   "approve": "Approve",
   "approveChangeTitle": "Approve change to {goal}?",
   "approveProposalTitle": "Approve {goal}?",
@@ -7,6 +7,7 @@
   "changeApproved": "Goal change approved",
   "changeDismissed": "Dismissed",
   "confirmAchieved": "Confirm",
+  "decisionApproveUnavailable": "{brand} couldn’t record this approval. Try again.",
   "decisionSignInCantApprove": "This change can’t be approved this way: {brand} couldn’t confirm that your sign-in was new. Nothing was recorded. You can still {refusal, select, dismiss {dismiss} other {decline}}.",
   "decisionSignInCheckRequest": "Check this request to see if your approval was recorded.",
   "decisionSignInCheckRequestExpired": "That sign-in took too long. Check this request for your approval.",
@@ -35,5 +36,5 @@
   "signInOtherAccountSent": "You signed in as someone else. Check this request for your confirmation.",
   "toCheck": "{count} to check",
   "whatRemains": "What remains?",
-  "whyDecline": "Reason (optional)"
+  "whyDecline": "Reason"
 }

@@ -7,6 +7,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
+import type { GoalEdits } from "../api/decision-review";
 import { getLink } from "../api/keys";
 import { targetWrites } from "../api/inbox-decisions";
 import { goalConfirmationPreview } from "../api/goal-confirmation";
@@ -401,7 +402,7 @@ async function readRuleStepUpImpl(
     const declineDecision = request.decisions.find(
       (decision) => decision.operation === "decline_goal",
     );
-    if ((!closed && !stepUpApprove) || (closed && !options.allowClosed)) {
+    if (!options.allowClosed && (closed || !stepUpApprove)) {
       return {
         kind: "redirect",
         href: requestLinkDestination(
@@ -460,14 +461,45 @@ async function readRuleStepUpImpl(
         : undefined;
     let review: GoalDecisionStepUpModel["review"];
     let termsVersion: number | undefined;
-    if (isGoalChange && proposal && "rationale" in proposal) {
+    let carriedEdit: GoalEdits | undefined;
+    let editHash: string | undefined;
+    if (!closed && isGoalChange && proposal && "rationale" in proposal) {
       termsVersion = proposal.base_version;
-      const preview =
-        "preview" in proposal &&
-        proposal.preview &&
-        "goal" in proposal &&
-        proposal.goal &&
-        "terms" in proposal.goal
+      const serverEdit = request.step_up?.edit ?? undefined;
+      if (serverEdit) {
+        const edits: GoalEdits = {};
+        if (serverEdit.title !== null && serverEdit.title !== undefined)
+          edits.title = serverEdit.title;
+        if (serverEdit.outcome !== null && serverEdit.outcome !== undefined)
+          edits.outcome = serverEdit.outcome;
+        if ("constraints" in serverEdit && serverEdit.constraints !== undefined)
+          edits.constraints = serverEdit.constraints;
+        if (serverEdit.due !== null && serverEdit.due !== undefined)
+          edits.due = serverEdit.due;
+        if (serverEdit.cadence !== null && serverEdit.cadence !== undefined)
+          edits.cadence = serverEdit.cadence;
+        if ("budget" in serverEdit && serverEdit.budget !== undefined)
+          edits.budget = serverEdit.budget;
+        if (serverEdit.checks?.length) edits.checks = serverEdit.checks;
+        if (serverEdit.remove?.length) edits.remove = serverEdit.remove;
+        if (serverEdit.gates !== null && serverEdit.gates !== undefined)
+          edits.gates = serverEdit.gates;
+        carriedEdit = edits;
+        editHash = serverEdit.review.edit_hash ?? undefined;
+      }
+      const preview = serverEdit
+        ? serverEdit.review.preview
+          ? {
+              health: serverEdit.review.preview.health,
+              reason: serverEdit.review.preview.reason,
+              checks: [],
+            }
+          : null
+        : "preview" in proposal &&
+            proposal.preview &&
+            "goal" in proposal &&
+            proposal.goal &&
+            "terms" in proposal.goal
           ? {
               ...proposal.preview,
               checks: proposal.goal.terms.checks.filter(
@@ -504,15 +536,21 @@ async function readRuleStepUpImpl(
           version: proposalVersion,
           termsVersion: proposal.base_version,
           rationale: proposal.rationale,
-          difference: proposal.difference,
-          effects:
-            "effects" in proposal && proposal.effects ? proposal.effects : [],
+          difference: serverEdit
+            ? serverEdit.review.difference
+            : proposal.difference,
+          effects: serverEdit
+            ? serverEdit.review.effects
+            : "effects" in proposal && proposal.effects
+              ? proposal.effects
+              : [],
           preview,
           proposed_by: proposedBy,
           freshSignIn: requiresStepUp,
         },
       };
     } else if (
+      !closed &&
       !isGoalChange &&
       proposal &&
       "goal" in proposal &&
@@ -537,6 +575,8 @@ async function readRuleStepUpImpl(
       canApprove,
       canDecline,
       readOnly,
+      edit: carriedEdit,
+      editHash,
       review,
       token,
       namespaceId: resolved.namespaceId,

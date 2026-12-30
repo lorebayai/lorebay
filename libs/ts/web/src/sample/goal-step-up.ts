@@ -119,7 +119,7 @@ export const sampleGoalProposalStepUp: GoalDecisionStepUpModel = {
     ...reviewRequests.terms.review,
     terms: {
       ...reviewRequests.terms.review.terms,
-      version: 2,
+      version: 1,
     },
   },
 };
@@ -203,6 +203,7 @@ export const sampleGoalDecisionStale: GoalDecisionStepUpModel = {
   ...sampleGoalChangeStepUp,
   status: "stale",
   reason: "G-1 is at terms v5",
+  opener: null,
   canApprove: false,
   canDecline: false,
   hears: null,
@@ -220,6 +221,7 @@ export function goalDecisionReceipt(
   return {
     ...base,
     status: "resolved",
+    opener: null,
     canApprove: false,
     canDecline: false,
     hears: null,

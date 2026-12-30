@@ -6,6 +6,7 @@ import {
   requestGoalChange,
   requestGoalProposal,
   requestKnowledgeReview,
+  stepUpEdit,
   vendor,
 } from "./decision-review";
 import type { Endpoint } from "./endpoint";
@@ -641,6 +642,7 @@ const stepUpDecision = requestDecision.extend({
 const requestStepUp = z.object({
   decisions: z.array(stepUpDecision),
   opener: stepUpOpener.nullable(),
+  edit: stepUpEdit.nullish(),
 });
 
 const requestKnowledgeProposal = z.object({
@@ -840,6 +842,7 @@ export const createStepUp = {
       request: z.string().min(1),
       decision: z.literal("approve"),
       version: z.int().positive(),
+      edit_hash: z.string().min(1).optional(),
       password: z.string().min(1).optional(),
     }),
     z.object({
