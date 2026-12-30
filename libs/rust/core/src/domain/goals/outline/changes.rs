@@ -13,7 +13,9 @@ use crate::domain::task_outline::changes::{
 use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
 use crate::events::{Event, TASK_PLANNED};
-use crate::repository::{PersonRequestRepository, RESULT_BATCH, TaskRepository, TaskResultRepository};
+use crate::repository::{
+    PersonRequestRepository, RESULT_BATCH, TaskRepository, TaskResultRepository,
+};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -120,8 +122,7 @@ impl Changes {
             self.ids.insert(task);
             self.ids.extend(sources.tasks.get(&task));
             self.tasks.insert(task);
-            if request.is_none()
-                && matches!(event.operation.as_str(), "ChangeTask" | "FinishTask")
+            if request.is_none() && matches!(event.operation.as_str(), "ChangeTask" | "FinishTask")
             {
                 self.renamed_tasks.insert(task);
             }
@@ -130,6 +131,39 @@ impl Changes {
             }
         }
         Ok(())
+    }
+
+    async fn refresh_related(
+        &mut self,
+        read: &Read<'_>,
+        sources: &Sources,
+        tasks: &[space_task::Model],
+    ) -> Result<BTreeSet<Uuid>, GoalError> {
+        if !self.renamed_tasks.is_empty() {
+            let task_ids = self.renamed_tasks.iter().copied().collect::<Vec<_>>();
+            let requests = PersonRequestRepository::builder()
+                .connection(read.cursor.handle.transaction())
+                .build();
+            for chunk in task_ids.chunks(RESULT_BATCH) {
+                let rows = requests.for_tasks(read.goal.tenant_id, chunk).await?;
+                self.ids.extend(
+                    rows.into_iter()
+                        .filter(|r| matches!(r.kind.as_str(), "question" | "approval" | "result"))
+                        .map(|r| r.id),
+                );
+            }
+        }
+        let mut summary_tasks = self.tasks.clone();
+        for row in tasks.iter().filter(|row| self.planned.contains(&row.id)) {
+            if let Some(parent) = row.parent_id
+                && let Some(random_id) = sources.tasks.get(&parent)
+            {
+                self.ids.insert(parent);
+                self.ids.insert(*random_id);
+                summary_tasks.insert(parent);
+            }
+        }
+        Ok(summary_tasks)
     }
 
     fn filter(
@@ -188,22 +222,6 @@ pub(super) async fn select(
     }) {
         changes.event(event, read.goal.id, &sources, (chapters, records, objects))?;
     }
-    if !changes.renamed_tasks.is_empty() {
-        let task_ids = changes.renamed_tasks.iter().copied().collect::<Vec<_>>();
-        let requests = PersonRequestRepository::builder()
-            .connection(read.cursor.handle.transaction())
-            .build();
-        for chunk in task_ids.chunks(RESULT_BATCH) {
-            let rows = requests
-                .for_tasks(read.goal.tenant_id, chunk)
-                .await?;
-            changes.ids.extend(
-                rows.into_iter()
-                    .filter(|r| matches!(r.kind.as_str(), "question" | "approval" | "result"))
-                    .map(|r| r.id),
-            );
-        }
-    }
     changes.ids.extend(
         TaskResultRepository::builder()
             .connection(read.cursor.handle.transaction())
@@ -218,18 +236,7 @@ pub(super) async fn select(
             })
             .map(|r| r.id),
     );
-    let mut summary_tasks = changes.tasks.clone();
-    if !changes.planned.is_empty() {
-        for row in tasks.iter().filter(|row| changes.planned.contains(&row.id)) {
-            if let Some(parent) = row.parent_id
-                && let Some(random_id) = sources.tasks.get(&parent)
-            {
-                changes.ids.insert(parent);
-                changes.ids.insert(*random_id);
-                summary_tasks.insert(parent);
-            }
-        }
-    }
+    let summary_tasks = changes.refresh_related(read, &sources, tasks).await?;
     super::work::tasks(read, chapters, objects, tasks, Some(&summary_tasks)).await?;
     changes.filter(chapters, objects, headings);
     Ok(())

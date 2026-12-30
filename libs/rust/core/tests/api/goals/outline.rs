@@ -2,16 +2,17 @@ use std::sync::Arc;
 
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    ActorChannel, AgentFileName, AgentFileSummary, AskQuestion, Caller, CancelTaskInput, FileAt,
-    GoalAccept, GoalAnswer, GoalBlock, GoalDecline, GoalError, GoalHealthValue, GoalOffer,
-    GoalOutlineContent as Content, GoalOutlineInput as Input, NewAgentFile, NewAgentFileStore,
-    NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed, NotePassageInput, OpenNoteInput,
-    PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
-    answer_request, ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal,
-    finish_task, get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
-    read_person_request, report_agent_file, start_agent_file_store,
+    ActorChannel, AgentFileName, AgentFileSummary, AskQuestion, Caller, CancelTaskInput,
+    CreatedTask, FileAt, GoalAccept, GoalAnswer, GoalBlock, GoalDecline, GoalError,
+    GoalHealthValue, GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input,
+    LibraryState, NewAgentFile, NewAgentFileStore, NewPlanItem, NewPlanRevision, NewRoundFinding,
+    NewRoundUsed, NotePassageInput, OpenNoteInput, PersonRequestTarget, RequestAnswer,
+    ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskState, TaskTitle, accept_goal, answer_goal, answer_request, ask_question, block_goal,
+    cancel_task, change_task, claim_task, decline_goal, finish_task, get_goal_outline as outline,
+    not_me_request, offer_goal, put_agent_file_part, read_person_request, report_agent_file,
+    start_agent_file_store,
 };
 use serde_json::json;
 
@@ -24,7 +25,7 @@ use super::rounds::{
     claim_and_finish_task, finish_planned_task, goal_parent, round_input, send_round,
 };
 use super::updates::{report, send};
-use crate::helpers::{Gates, RefuseRead, SPACE, target};
+use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target};
 use crate::person_requests::backdate;
 use crate::person_requests::relays::relay_state;
 use crate::wait_for_outline;
@@ -485,10 +486,7 @@ async fn outline_changes_require_a_full_read_when_a_task_changes_goal() {
                 .run_write(async |w| change_task(w, &f.person, target(&task), changes).await)
                 .await
                 .unwrap();
-            for (goal, revision) in revisions
-                .iter()
-                .filter(|(goal, _)| affected.contains(goal))
-            {
+            for (goal, revision) in revisions.iter().filter(|(goal, _)| affected.contains(goal)) {
                 wait_for_outline("since reset after task goal change", async || {
                     let delta = outline(
                         &t.state,
@@ -629,38 +627,98 @@ async fn outline_keeps_missed_chapter_task_counts_at_boundary() {
     .await;
 }
 
+async fn upload_goal_file(
+    f: &Fixture,
+    (state, agent): (&LibraryState, &Caller),
+    task: &CreatedTask,
+) -> String {
+    let content = b"a\nb\nc\n";
+    let store = NewAgentFileStore {
+        file: NewAgentFile::builder()
+            .file_name(AgentFileName::try_from("notes.md".to_owned()).unwrap())
+            .summary(AgentFileSummary::try_from("Notes".to_owned()).unwrap())
+            .build(),
+        size: content.len() as u64,
+    };
+    let file = state
+        .run_write(async |w| {
+            start_agent_file_store(w, &f.streams, agent, target(task), store).await
+        })
+        .await
+        .unwrap();
+    let part = StorePart {
+        at: FileAt {
+            space: SPACE,
+            file: &file.file_id,
+        },
+        store: &file.id,
+        offset: 0,
+    };
+    put_agent_file_part(
+        state,
+        &f.streams,
+        agent,
+        part,
+        crate::agent_file_stores::support::body(content.to_vec()),
+    )
+    .await
+    .unwrap();
+    report_agent_file(
+        state,
+        &f.streams,
+        agent,
+        StoreReport {
+            at: None,
+            store: &file.id,
+            sent: content.len() as u64,
+        },
+    )
+    .await
+    .unwrap();
+    file.key
+}
+
+async fn finish_with_file_note(
+    f: &Fixture,
+    (state, agent): (&LibraryState, &Caller),
+    task: &CreatedTask,
+) {
+    let file_key = upload_goal_file(f, (state, agent), task).await;
+    let passage = NotePassageInput::builder()
+        .file(file_key)
+        .version(1)
+        .start(2)
+        .end(2)
+        .quote("b")
+        .build();
+    let note = OpenNoteInput::builder()
+        .text("Quoted")
+        .passage(Some(passage))
+        .build();
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Done".to_owned()))
+            .open(vec![note])
+            .build(),
+    )
+    .unwrap();
+    let finish = TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(result))
+        .build();
+    state
+        .run_write(async |w| finish_task(w, agent, target(task), finish).await)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn outline_hides_result_files_and_resets_since_when_file_read_is_refused() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
         let task = goal_parent(&t.state, &t.quill, "File task").await;
-        let content = b"a\nb\nc\n";
-        let store = NewAgentFileStore {
-            file: NewAgentFile::builder()
-                .file_name(AgentFileName::try_from("notes.md".to_owned()).unwrap())
-                .summary(AgentFileSummary::try_from("Notes".to_owned()).unwrap())
-                .build(),
-            size: content.len() as u64,
-        };
-        let file = t
-            .state
-            .run_write(async |w| {
-                start_agent_file_store(w, &f.streams, &t.quill, target(&task), store).await
-            })
-            .await
-            .unwrap();
-        let part = StorePart { at: FileAt { space: SPACE, file: &file.file_id }, store: &file.id, offset: 0 };
-        put_agent_file_part(&t.state, &f.streams, &t.quill, part, crate::agent_file_stores::support::body(content.to_vec())).await.unwrap();
-        report_agent_file(&t.state, &f.streams, &t.quill, StoreReport { at: None, store: &file.id, sent: content.len() as u64 }).await.unwrap();
-        let passage = NotePassageInput::builder().file(file.key.clone()).version(1).start(2).end(2).quote("b").build();
-        let note = OpenNoteInput::builder().text("Quoted").passage(Some(passage)).build();
-        let result = TaskResultInput::try_new(TaskResultDraft::builder().headline(Some("Done".to_owned())).open(vec![note]).build()).unwrap();
-        let finish = TaskFinishInput::builder().ending(TaskEnding::Done).result(Some(result)).build();
-        t.state
-            .run_write(async |w| finish_task(w, &t.quill, target(&task), finish).await)
-            .await
-            .unwrap();
+        finish_with_file_note(f, (&t.state, &t.quill), &task).await;
         let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
             .await
             .unwrap();
@@ -694,7 +752,11 @@ async fn outline_hides_result_files_and_resets_since_when_file_read_is_refused()
             })
             .unwrap();
         assert!(redacted.deliverables.is_empty());
-        assert!(redacted.empty_sections.contains(&ResultSection::Deliverables));
+        assert!(
+            redacted
+                .empty_sections
+                .contains(&ResultSection::Deliverables)
+        );
         assert!(redacted.open[0].passage.is_none());
         let reset = outline(
             &denied,
@@ -729,7 +791,9 @@ async fn outline_changes_refresh_task_requests_when_task_is_renamed() {
             .await
             .unwrap();
         let rename = TaskChanges::builder()
-            .title(Some(TaskTitle::try_from("Renamed task".to_owned()).unwrap()))
+            .title(Some(
+                TaskTitle::try_from("Renamed task".to_owned()).unwrap(),
+            ))
             .build();
         t.state
             .run_write(async |w| change_task(w, &t.quill, target(&task), rename).await)

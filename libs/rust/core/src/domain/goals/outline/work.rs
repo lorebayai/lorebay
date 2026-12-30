@@ -41,9 +41,13 @@ pub(super) async fn records(
     let tx = c.handle.transaction();
     let db_now = live_database_now(tx).await?;
     let timers = &c.state.settings().core.tasks;
-    let snapshot =
-        TaskSnapshot::for_goals(tx, (read.goal.tenant_id, &[read.goal.id]), db_now, timers.claim_lease)
-            .await?;
+    let snapshot = TaskSnapshot::for_goals(
+        tx,
+        (read.goal.tenant_id, &[read.goal.id]),
+        db_now,
+        timers.claim_lease,
+    )
+    .await?;
     let rows = TaskRepository::builder()
         .connection(tx)
         .snapshot(Some(snapshot))
