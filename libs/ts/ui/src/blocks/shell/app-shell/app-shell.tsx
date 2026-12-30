@@ -83,6 +83,8 @@ export interface AppShellProps {
   phoneWorkspaceFooter?: ReactNode;
   /** Hides the shell's phone header and space sections where the page draws, or is loading, its own header. */
   phonePage?: "full";
+  /** Marks the covered workspace inert while phone Search is open above the dock. */
+  phoneSearchOpen?: boolean;
 }
 
 function NavigationItem({
@@ -260,9 +262,11 @@ export function AppShell({
   hideDesktopHeader,
   phoneWorkspaceFooter,
   phonePage,
+  phoneSearchOpen,
 }: AppShellProps) {
   const t = useTranslations();
   const frame = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
   const [compact, setCompact] = useState(false);
   const hasDockOverflow = phoneTabs.length > 5;
   const visibleTabs = hasDockOverflow ? phoneTabs.slice(0, 4) : phoneTabs;
@@ -281,19 +285,32 @@ export function AppShell({
   useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
+    const dock = dockRef.current;
+    const rootStyle = document.documentElement.style;
     const measure = () => {
-      setCompact(
+      const isCompact =
         getComputedStyle(element)
           .getPropertyValue("--app-shell-compact")
-          .trim() === "1",
-      );
+          .trim() === "1";
+      setCompact(isCompact);
+      if (isCompact && dock) {
+        const height =
+          getComputedStyle(dock).display === "none"
+            ? 0
+            : Math.round(dock.getBoundingClientRect().height);
+        rootStyle.setProperty("--app-shell-dock-height", `${String(height)}px`);
+      } else {
+        rootStyle.setProperty("--app-shell-dock-height", "0px");
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
     if (element.parentElement) observer.observe(element.parentElement);
     observer.observe(element);
+    if (dock) observer.observe(dock);
     return () => {
       observer.disconnect();
+      rootStyle.removeProperty("--app-shell-dock-height");
     };
   }, []);
 
@@ -329,6 +346,7 @@ export function AppShell({
           className={styles.workspace}
           data-footer={phoneWorkspaceFooter != null || undefined}
           data-page-frame=""
+          inert={compact && phoneSearchOpen ? true : undefined}
         >
           <TopBar
             className={hideDesktopHeader ? styles.phoneHeader : undefined}
@@ -357,6 +375,7 @@ export function AppShell({
           )}
         </div>
         <nav
+          ref={dockRef}
           className={styles.dock}
           data-shell-nav="sections"
           aria-label={phoneTabsLabel ?? t("ui.blocks.appShell.sections")}

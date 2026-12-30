@@ -421,9 +421,12 @@
 }
 
 .content[data-layout="phone"][data-slot] {
-  inset: 0 0 68px;
+  inset: 0 0 var(--app-shell-dock-height, 0px);
   width: 100%;
-  height: calc(min(100dvh, var(--visual-viewport-height, 100dvh)) - 68px);
+  height: calc(
+    min(100dvh, var(--visual-viewport-height, 100dvh)) -
+      var(--app-shell-dock-height, 0px)
+  );
   max-height: none;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0
     env(safe-area-inset-left);
@@ -502,6 +505,10 @@
   inset-inline-end: var(--space-xs);
   block-size: var(--space-border);
   background: var(--color-outline-subtle);
+}
+
+.content[data-layout="phone"] .list > div:last-child .item:last-child::after {
+  display: none;
 }
 
 .content[data-layout="phone"] .item[aria-selected="true"]:not(:active) {

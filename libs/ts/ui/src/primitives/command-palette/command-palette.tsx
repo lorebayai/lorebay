@@ -586,7 +586,7 @@ function PaletteBody({
               <CommandGroup className={styles.group}>
                 <CommandGroupLabel
                   className={
-                    phone && ranked.alsoAfterFirst
+                    phone && hasQuery && !page
                       ? styles.srOnly
                       : ranked.alsoAfterFirst && group.id !== "best-match"
                         ? styles.srOnly
@@ -626,7 +626,7 @@ function PaletteBody({
                     archivedLabel={text.archived}
                     showKey={showKeys}
                     phone={phone}
-                    hideDescription={phone && Boolean(ranked.alsoAfterFirst)}
+                    hideDescription={phone && !page && !group.commands}
                   />
                 ))}
               </CommandGroup>
@@ -638,7 +638,7 @@ function PaletteBody({
                   archivedLabel={text.archived}
                   showKey={showKeys}
                   phone={phone}
-                  hideDescription={phone && Boolean(ranked.alsoAfterFirst)}
+                  hideDescription={phone && !page && !group.commands}
                 />
               ))
             )}

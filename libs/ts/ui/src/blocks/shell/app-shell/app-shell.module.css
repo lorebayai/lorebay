@@ -353,16 +353,20 @@
   flex: none;
 }
 
+.moreSheet {
+  --menu-sheet-height: 56px;
+}
+
 .moreSheet .moreHeading {
   padding: var(--space-xs) var(--space-md) var(--space-xs);
   color: var(--color-on-surface);
-  font: var(--type-headline-md);
-  font-variation-settings: var(--type-headline-md-variation);
-  font-size: 20px;
+  font: var(--type-headline-sm);
 }
 
-.moreSheet[data-presentation="sheet"]:not([data-variant="compact"]) .moreItem {
+.moreSheet[data-presentation="sheet"]:not([data-variant="compact"])
+  [role="menuitem"].moreItem {
   position: relative;
+  gap: var(--space-sm);
   min-block-size: 56px;
   padding-inline: var(--space-md);
   border-radius: 0;
@@ -370,8 +374,8 @@
 }
 
 .moreSheet[data-presentation="sheet"]:not([data-variant="compact"])
-  .moreItem
-  + .moreItem::before {
+  [role="menuitem"].moreItem
+  + [role="menuitem"].moreItem::before {
   content: "";
   position: absolute;
   inset-block-start: 0;
