@@ -33,7 +33,7 @@ use crate::bases::{base_authority, join, request_authority};
 use crate::discovery::DISCOVERY_PATH;
 use crate::release_gate::{
     gate, gate_any, gate_entry_comments, gate_feed, gate_method, gate_methods,
-    gate_notification_settings, gate_other_session, gate_returned_failed,
+    gate_notification_settings, gate_other_session, gate_returned_failed, gate_trim,
 };
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::skill::SKILL_PATH;
@@ -552,7 +552,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     // These set limits of their own, which the server's must not also bound.
-    let mut own_limits = file_routes(state, &state.request_sizes);
+    let mut own_limits = gate_trim(file_routes(state, &state.request_sizes), state);
     if listener == Listener::Internal {
         bounded = bounded.merge(internal_web_api_routes(state));
         own_limits = own_limits.merge(live_api_routes(state));

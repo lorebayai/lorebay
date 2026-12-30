@@ -31,9 +31,9 @@ use crate::domain::live_database_now;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::person_request_input::DeclineReason;
 use crate::domain::person_request_list::{
-    computed_requests, duplicate_entries, expired_voids, format_decline_reason,
-    join_approval_action, knowledge_decision_outcome, project_picks, request_blocking,
-    request_wire_kind,
+    computed_requests, duplicate_entries, erase_request_titles, expired_voids,
+    format_decline_reason, join_approval_action, knowledge_decision_outcome, project_picks,
+    request_blocking, request_wire_kind,
 };
 use crate::domain::person_requests::{is_party, withhold_change_words};
 use crate::domain::request_decide::{decision_outcome, relay_outcome};
@@ -849,10 +849,14 @@ impl Records {
         if loaded.is_empty() {
             return Ok(());
         }
-        let readable =
-            policy_readable_entries(access.state, access.tx, Some(access.caller), loaded)
-                .await
-                .map_err(FeedError::Internal)?;
+        let readable = policy_readable_entries(
+            access.state.caller_policy(),
+            access.tx,
+            Some(access.caller),
+            loaded,
+        )
+        .await
+        .map_err(FeedError::Internal)?;
         self.proposal_entries = by_id!(readable);
         Ok(())
     }
@@ -1750,10 +1754,11 @@ impl Records {
             .and_then(|id| self.goals.get(&id))
             .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
-        let goal_label = goal_title.or(prompt).unwrap_or("a goal");
         if request.kind == "ownership" {
+            let goal_label = goal_title.unwrap_or("a goal");
             return format!("Offered ownership of {goal_label}{suffix}");
         }
+        let goal_label = goal_title.or(prompt).unwrap_or("a goal");
         if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
             return format!("Proposed {goal_label}{suffix}");
         }
@@ -1921,7 +1926,12 @@ impl Records {
                     .and_then(|id| self.goals.get(&id))
                     .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
                     .map(|goal| goal.title.as_str());
-                match goal.or(prompt) {
+                let title = if request.kind == "ownership" {
+                    goal
+                } else {
+                    goal.or(prompt)
+                };
+                match title {
                     Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
                     Some(title) => format!("{answer} {title}"),
                     None => format!("{answer} a request"),
@@ -1999,6 +2009,8 @@ impl Records {
             .filter(|text| !text.trim().is_empty());
         let title = if request.kind == "knowledge" {
             knowledge_title.as_deref()
+        } else if request.kind == "ownership" {
+            self.request_goal_title(request)
         } else {
             self.request_goal_title(request).or(prompt)
         };
@@ -2217,9 +2229,19 @@ async fn load_requests(
         voiders.extend(expired_voids(&holds, &picks));
         effective.extend(computed_requests(access.tx, chunk, &holds, &picks).await?);
     }
+    let mut erase_titles = erase_request_titles(
+        access.tx,
+        (access.state.caller_policy(), access.caller),
+        access.tenant,
+        &effective,
+    )
+    .await?;
     for row in &mut effective {
         let party = is_party(access.caller, row);
         withhold_change_words(row, party);
+        if let Some(title) = erase_titles.remove(&row.id) {
+            row.prompt = Some(title);
+        }
     }
     Ok((by_id!(effective), voiders))
 }

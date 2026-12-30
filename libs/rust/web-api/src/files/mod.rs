@@ -38,6 +38,7 @@ mod restore;
 mod search;
 mod slots;
 pub(crate) mod start;
+pub(crate) mod trim;
 mod upload;
 
 /// Authenticated content routes, relative to the API's `/v1` base, taking the body sizes of `state`'s settings.
@@ -92,6 +93,10 @@ pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
 fn action_routes<S: WebApiState>() -> Router<S> {
     apply_limits(
         Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/versions",
+                delete(trim::trim::<S>),
+            )
             .route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>))
             .route(restore::RESTORE_ROUTE, post(restore::restore::<S>))
             .route(report::REPORT_ROUTE, post(report::report::<S>))

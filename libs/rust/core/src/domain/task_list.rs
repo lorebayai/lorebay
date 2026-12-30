@@ -1,6 +1,6 @@
 use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
-use super::task_leases::task_episodes;
+use super::task_leases::{TaskFlag, task_episodes};
 use super::task_links::blocked_flags;
 use super::task_marks::{add_agent_marks, summary_slots};
 use crate::{TaskFilterError, TaskKeyword};
@@ -23,9 +23,9 @@ use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_ti
 use super::task_offers::claimable_exclusions;
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
-    LIST_TASKS, conceal_task_request, filter_goal, filter_person_id, goals_for, listing_filter,
-    listing_space, named_task, names_for_with_former, open_requests_for_web_tasks, parents_for,
-    waiting_holding_for, waiting_request_record,
+    LIST_TASKS, ParentTask, TaskGoal, conceal_task_request, filter_goal, filter_person_id,
+    goals_for, listing_filter, listing_space, named_task, names_for_with_former,
+    open_requests_for_web_tasks, parents_for, waiting_holding_for, waiting_request_record,
 };
 use super::{Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary, WebTaskGroup};
 use crate::entity::{
@@ -756,17 +756,76 @@ pub(super) async fn summaries(
     .await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SummaryLookups {
+    parents: HashMap<Uuid, ParentTask>,
+    goals: HashMap<Uuid, TaskGoal>,
+    open_results: HashMap<Uuid, space_person_request::Model>,
+    latest_results: HashMap<Uuid, space_task_result::Model>,
+    last_accepted: HashMap<Uuid, i64>,
+    latest_verdicts: HashMap<Uuid, space_task_verdict::Model>,
+    waiting_holding: HashMap<Uuid, space_person_request::Model>,
+    names: HashMap<String, String>,
+    former: HashSet<String>,
+    episodes: HashMap<Uuid, HoldEpisodes>,
+    blocked: HashMap<Uuid, Vec<TaskFlag>>,
+    empty: HoldEpisodes,
+}
+
+impl SummaryLookups {
+    fn build_one(
+        &mut self,
+        record: task::Model,
+        (now, timers, settings): (i64, &TaskSettings, &LibrarySettings),
+    ) -> Result<TaskSummary, TaskError> {
+        let id = record.id;
+        let planner_person_id = record.planner_person_id;
+        let pause = self.episodes.get(&record.space_id).unwrap_or(&self.empty);
+        let (mut task, _) = named_task(
+            record,
+            &self.names,
+            (now, pause, timers, settings),
+            true,
+            (&self.parents, &self.goals),
+        )?;
+        task.person_former = self.former.contains(&task.person_id);
+        if let Some(request) = self.waiting_holding.remove(&id) {
+            task.waiting_request = Some(waiting_request_record(
+                request,
+                (&self.names, &self.former),
+                settings,
+            )?);
+        }
+        let result_row = self.latest_results.get(&id);
+        let latest_verdict = result_row.and_then(|row| self.latest_verdicts.get(&row.id));
+        let context = TaskReviewContext {
+            result_row,
+            open_result: self.open_results.remove(&id),
+            latest_verdict,
+            last_accepted_version: self.last_accepted.get(&id).copied(),
+            used_by: used_by_name(result_row.and_then(|row| row.used_by_agent_id), &self.names)?,
+            settings,
+            planner_person_id,
+        };
+        apply_task_review(&mut task, context, (&self.names, &self.former), true)?;
+        task.flags
+            .extend(self.blocked.remove(&id).into_iter().flatten());
+        Ok(TaskSummary::from(task))
+    }
+}
+
 async fn hydrate_summaries(
     handle: OperationHandle<'_>,
     (state, caller): (&LibraryState, &Caller),
     records: Vec<task::Model>,
     (now, timers): (i64, &TaskSettings),
-    mut waiting_holding: HashMap<Uuid, space_person_request::Model>,
+    waiting_holding: HashMap<Uuid, space_person_request::Model>,
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let space = records.first().map(|row| row.space_id);
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
-    let (mut open_results, latest_results, last_accepted, latest_verdicts) =
+    let (open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;
     let (names, former) = names_for_with_former(
         caller,
@@ -779,39 +838,24 @@ async fn hydrate_summaries(
     )
     .await?;
     let episodes = task_episodes(handle.transaction(), &records).await?;
-    let empty = HoldEpisodes::default();
-    let mut blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
+    let blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
+    let mut lookups = SummaryLookups::builder()
+        .parents(parents)
+        .goals(goals)
+        .open_results(open_results)
+        .latest_results(latest_results)
+        .last_accepted(last_accepted)
+        .latest_verdicts(latest_verdicts)
+        .waiting_holding(waiting_holding)
+        .names(names)
+        .former(former)
+        .episodes(episodes)
+        .blocked(blocked)
+        .empty(HoldEpisodes::default())
+        .build();
     let mut tasks = records
         .into_iter()
-        .map(|record| {
-            let id = record.id;
-            let pause = episodes.get(&record.space_id).unwrap_or(&empty);
-            let (mut task, _) = named_task(
-                record,
-                &names,
-                (now, pause, timers, state.settings()),
-                true,
-                (&parents, &goals),
-            )?;
-            task.person_former = former.contains(&task.person_id);
-            if let Some(request) = waiting_holding.remove(&id) {
-                task.waiting_request =
-                    Some(waiting_request_record(request, &names, state.settings())?);
-            }
-            let result_row = latest_results.get(&id);
-            let latest_verdict = result_row.and_then(|row| latest_verdicts.get(&row.id));
-            let context = TaskReviewContext {
-                result_row,
-                open_result: open_results.remove(&id),
-                latest_verdict,
-                last_accepted_version: last_accepted.get(&id).copied(),
-                used_by: used_by_name(result_row.and_then(|row| row.used_by_agent_id), &names)?,
-                settings: state.settings(),
-            };
-            apply_task_review(&mut task, context, &names, true)?;
-            task.flags.extend(blocked.remove(&id).into_iter().flatten());
-            Ok(TaskSummary::from(task))
-        })
+        .map(|record| lookups.build_one(record, (now, timers, state.settings())))
         .collect::<Result<Vec<_>, TaskError>>()?;
     conceal_summaries((state, caller), handle, space, &mut tasks).await?;
     let slots = summary_slots(&mut tasks);

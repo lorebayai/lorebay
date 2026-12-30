@@ -274,6 +274,17 @@ impl ApiProblem {
         self.1
     }
 
+    pub(crate) fn retry_smaller_batch(self, batch: &mut u64) -> Result<(), Self> {
+        let Self(response, stale_plan, departure) = self;
+        let problem = response.into_problem();
+        if *batch > 1 && problem.code.code == server_timeout().code.code {
+            *batch /= 2;
+            Ok(())
+        } else {
+            Err(Self(problem.into(), stale_plan, departure))
+        }
+    }
+
     pub(crate) fn new(code: ErrorCode, detail: impl Into<Message>) -> Self {
         Problem::builder().code(code).detail(detail).build().into()
     }

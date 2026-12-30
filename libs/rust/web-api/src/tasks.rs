@@ -1232,7 +1232,7 @@ pub(crate) struct TaskOfferResponse {
 
 impl From<TaskOffer> for TaskOfferResponse {
     fn from(offer: TaskOffer) -> Self {
-        let TaskWaitingPerson { id, name } = offer.to;
+        let TaskWaitingPerson { id, name, .. } = offer.to;
         Self {
             request_id: offer.request_id,
             key: offer.key,
