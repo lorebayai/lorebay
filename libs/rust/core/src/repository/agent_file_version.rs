@@ -454,8 +454,13 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .map(|file| file.id)
             .collect();
         if !missing.is_empty() {
-            self.extend_latest_fallback(tenant, &missing, without_renditions_select(), &mut current)
-                .await?;
+            self.extend_latest_fallback(
+                tenant,
+                &missing,
+                without_renditions_select(),
+                &mut current,
+            )
+            .await?;
         }
         Ok(current)
     }
