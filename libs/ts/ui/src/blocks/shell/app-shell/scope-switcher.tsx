@@ -157,7 +157,14 @@ export function AppShellScopeSwitcher({
             </span>
             {compact && parentLabel && <small>{parentLabel}</small>}
           </span>
-          {!compact && <Badge count={current.count} aria-hidden="true" />}
+          {!compact &&
+            current.count != null &&
+            Number.isInteger(current.count) &&
+            current.count > 0 && (
+              <span className={styles.scopeCount} aria-hidden="true">
+                {current.count}
+              </span>
+            )}
           {!compact && <Icon icon={ChevronsUpDown} size="sm" />}
         </MenuTrigger>
       )}

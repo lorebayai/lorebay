@@ -34,7 +34,6 @@ import {
 import { useFormats } from "../../format";
 import { Icon, type IconProps } from "../../icon";
 import { Button } from "../button";
-import { Kbd } from "../kbd";
 import { Tag } from "../tag";
 import { VisuallyHidden } from "../visually-hidden";
 import {
@@ -288,7 +287,13 @@ export function CommandPalette({
           }
         }}
       >
-        <DialogTitle className={styles.title}>{resolvedLabel}</DialogTitle>
+        <DialogTitle
+          className={
+            layout === "phone" ? styles.phoneTitleHidden : styles.title
+          }
+        >
+          {resolvedLabel}
+        </DialogTitle>
         <PaletteBody
           {...body}
           label={resolvedLabel}
@@ -355,7 +360,7 @@ function PaletteBody({
   const trimmedQuery = query.trim();
   const hasQuery = !!trimmedQuery;
   const queryKey = parseCompleteKey(trimmedQuery);
-  const showKeys = !!queryKey;
+  const showKeys = !!queryKey || isPartialKey(trimmedQuery);
   const matches = keyMode && hasQuery ? searchKey(groups, query) : undefined;
   const showCounts = !keyMode && hasQuery && !page;
   const matched = hasQuery && !page ? (found ?? []) : [];
@@ -447,15 +452,18 @@ function PaletteBody({
         }
       }}
     >
-      <div className={styles.bar}>
-        {phone && (
+      {phone && (
+        <div className={styles.phoneHeader}>
           <DialogClose
             className={styles.back}
             aria-label={t("ui.primitives.commandPalette.back")}
           >
             <Icon icon={ArrowLeft} size="md" />
           </DialogClose>
-        )}
+          <span className={styles.phoneHeading}>{label}</span>
+        </div>
+      )}
+      <div className={styles.bar}>
         <label className={styles.field}>
           <Icon icon={Search} className={styles.searchIcon} />
           {page && <Tag>{page.label}</Tag>}
@@ -483,9 +491,6 @@ function PaletteBody({
               }
             }}
           />
-          <Kbd className={styles.escape} aria-hidden="true">
-            {t("ui.primitives.commandPalette.escapeKey")}
-          </Kbd>
         </label>
       </div>
       {items.length === 0 && (page || (hasQuery && !pending)) && (
@@ -553,7 +558,13 @@ function PaletteBody({
             )}
             {group.label ? (
               <CommandGroup className={styles.group}>
-                <CommandGroupLabel className={styles.groupLabel}>
+                <CommandGroupLabel
+                  className={
+                    ranked.alsoAfterFirst && group.id !== "best-match"
+                      ? styles.srOnly
+                      : styles.groupLabel
+                  }
+                >
                   {showCounts && group.id !== "best-match" ? (
                     <>
                       <span aria-hidden="true">{group.label}</span>
@@ -599,32 +610,9 @@ function PaletteBody({
           </div>
         ))}
       </CommandList>
-      <div className={styles.footer}>
-        <span className={styles.hints} aria-hidden="true">
-          <span>
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd>
-            {text.move}
-          </span>
-          ·
-          <span>
-            <Kbd>↵</Kbd>
-            {text.open}
-          </span>
-          ·
-          <span>
-            <Kbd>{t("ui.primitives.commandPalette.escapeKey")}</Kbd>
-            {text.close}
-          </span>
-        </span>
-        <span
-          className={styles.resultCount}
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {hasQuery && results > 0 ? text.resultCount(results) : null}
-        </span>
-      </div>
+      <VisuallyHidden aria-live="polite" aria-atomic="true">
+        {hasQuery && results > 0 ? text.resultCount(results) : null}
+      </VisuallyHidden>
     </Command>
   );
 }
@@ -666,16 +654,21 @@ function PaletteItem({
       </span>
       {(item.trailing || item.archived) && (
         <span className={styles.trailing}>
-          {item.trailing}
+          {item.trailing && (
+            <span
+              className={styles.trailingText}
+              title={
+                typeof item.trailing === "string" ? item.trailing : undefined
+              }
+            >
+              {item.trailing}
+            </span>
+          )}
           {item.archived && <Tag>{archivedLabel}</Tag>}
         </span>
       )}
-      {phone ? (
+      {phone && (
         <Icon icon={ChevronRight} size="sm" className={styles.phoneChevron} />
-      ) : (
-        <Kbd className={styles.enter} aria-hidden="true">
-          ↵
-        </Kbd>
       )}
     </CommandItem>
   );

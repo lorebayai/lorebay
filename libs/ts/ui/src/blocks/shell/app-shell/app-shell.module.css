@@ -316,7 +316,7 @@
 .sectionList {
   display: flex;
   align-items: stretch;
-  gap: var(--space-xs);
+  gap: 20px;
   inline-size: 100%;
   min-inline-size: 0;
   padding-inline: var(--shell-inset-left) var(--shell-inset-right);
@@ -324,7 +324,7 @@
 
 .section {
   display: inline-flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: center;
   justify-content: center;
   gap: var(--space-3xs);
@@ -351,6 +351,33 @@
 
 .sectionChevron {
   flex: none;
+}
+
+.moreSheet .moreHeading {
+  padding: var(--space-xs) var(--space-sm) var(--space-sm);
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.moreSheet .moreItem {
+  min-block-size: 52px;
+  padding-inline: var(--space-sm);
+  border-radius: 0;
+}
+
+.moreSheet .moreItem + .moreItem {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.moreSheet .moreIconTile {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--space-control-md);
+  block-size: var(--space-control-md);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
 }
 
 .moreSheet .moreLabel {
@@ -557,11 +584,19 @@ a:is(.area, .tab, .section) {
 
 .scopeTrigger[data-size="desktop"] {
   flex-shrink: 0;
+  gap: 8px;
   width: 100%;
   min-height: var(--space-target-touch);
   border: var(--space-border) solid var(--color-outline);
-  padding: 0 10px 0 var(--space-xs);
+  padding: 0 8px 0 6px;
   background: var(--color-surface-raised);
+}
+
+.scopeCount {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .scopeTrigger[data-size="phone"] {

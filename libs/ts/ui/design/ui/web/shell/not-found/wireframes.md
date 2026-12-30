@@ -123,10 +123,15 @@ Stories in Storybook
 ## Decision link as another account
 
 When a person returns to a decision link signed in as an account that cannot
-open the request, the outside-the-app unknown-address page adds one sentence in
-its lead slot for a matching unsent wrong-account return (or asks them to check
-the request if the call was already sent). Nothing about the request is
-revealed.
+open the request, the server responds with the generic unavailable-address page
+without blocking on a profile lookup. Only after the browser matches a held
+return whose stored viewer differs from the current session does the page fetch
+the signed-in viewer's email (when profiles are released) and show the
+wrong-account state with Change account (which signs out and returns to the
+decision link with its `resume` parameter stripped) and Go to Home. If the
+email is unavailable or the return does not match, it falls back to the generic
+outside-the-app page (keeping the sent/other-account lead sentence only for a
+matching held return). Nothing about the request is revealed.
 
 Stories in Storybook
 

@@ -192,12 +192,17 @@ export function AppShellSections({
               className={styles.moreSheet}
             >
               <MenuGroup>
-                {spaceName && <MenuGroupLabel>{spaceName}</MenuGroupLabel>}
+                {spaceName && (
+                  <MenuGroupLabel className={styles.moreHeading}>
+                    {spaceName}
+                  </MenuGroupLabel>
+                )}
                 {overflow.map(
                   ({ id, label: name, icon, href, onClick, current }) => (
                     <MenuItem
                       key={id}
                       value={id}
+                      className={styles.moreItem}
                       aria-current={current ? "page" : undefined}
                       render={
                         href ? (
@@ -207,7 +212,11 @@ export function AppShellSections({
                         )
                       }
                     >
-                      {icon && <Icon icon={icon} size="sm" />}
+                      {icon && (
+                        <span className={styles.moreIconTile}>
+                          <Icon icon={icon} size="sm" />
+                        </span>
+                      )}
                       <span className={styles.moreLabel}>{name}</span>
                       <Icon
                         icon={ChevronRight}

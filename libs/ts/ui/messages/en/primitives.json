@@ -40,8 +40,7 @@
     "archived": "Archived",
     "move": "move",
     "open": "open",
-    "close": "close",
-    "escapeKey": "esc"
+    "close": "close"
   },
   "copyButton": {
     "copy": "Copy",

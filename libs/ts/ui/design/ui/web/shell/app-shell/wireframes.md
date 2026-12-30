@@ -49,7 +49,7 @@ choosing one opens it and shows it as the fourth tab with a chevron to reopen
 the same sheet. Every section stays within two taps. The bottom bar also bounds
 its tabs with an overflow More sheet when extra route or host entries are added.
 
-Stories: Phone space tabs · Phone More sheet · Phone fourth active tab.
+Stories: A contributor's space shell · Many server entries on a phone · The space sheet for a lead.
 
 ## Search
 
@@ -60,10 +60,11 @@ under "Best match" and "Also found", keeping kind labels, folder paths, archive
 tags, and per-kind "More" links. Keys show only when the query is key-shaped.
 The space name appears at the end only when it is another space than the open
 one (outside a space: always). Nothing found shows no seal: "Nothing found for
-“<query>”" and "Try another word." On a phone, search is full-screen with a back
-arrow header and no keyboard footer.
+“<query>”" and "Try another word." On a phone, search is full-screen over the
+dock with a back arrow header, a separate 48 px boxed field, divided single-line
+rows, and no keyboard footer.
 
-Stories: Opened lately · Best match and also found · Nothing found · Search on a phone.
+Stories: Search, recent visits · Search by name · Search, no match · Search archived records.
 
 ## Phone, the space sheet
 

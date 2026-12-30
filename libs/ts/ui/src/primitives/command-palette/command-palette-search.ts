@@ -11,7 +11,6 @@ export function parseCompleteKey(value: string): string {
   const trimmed = value.trim();
   const hash = trimmed.lastIndexOf("#");
   const raw = hash >= 0 ? trimmed.slice(hash + 1) : trimmed;
-  if (hash >= 0 && !trimmed.slice(0, hash).trim()) return "";
   const match = keyPattern.exec(fold(raw));
   const [, letter, digits] = match ?? [];
   return letter && digits
