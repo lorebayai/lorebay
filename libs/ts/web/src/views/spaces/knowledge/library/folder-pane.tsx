@@ -40,12 +40,11 @@ export function ReadFigures({
           compareNames(a, b, format.compare),
       )
     : [];
+  // Rules sorts first and repeats other folders' entries, whose own color must win.
   const hueByEntry = new Map(
-    children
-      .flatMap((child) =>
-        entriesIn(child).map(({ id }) => [id, child.hue] as const),
-      )
-      .reverse(),
+    children.flatMap((child) =>
+      entriesIn(child).map(({ id }) => [id, child.hue] as const),
+    ),
   );
   const hues = [...new Set([folder.hue, ...children.map(({ hue }) => hue)])];
   const days = hues.map((hue) => ({
