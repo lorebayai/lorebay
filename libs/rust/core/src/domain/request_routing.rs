@@ -1181,6 +1181,23 @@ async fn take_back_lost_holds(
     Ok(())
 }
 
+async fn pending_departure_requests(
+    transaction: &DatabaseTransaction,
+    spaces: &[Uuid],
+    person: Uuid,
+) -> Result<(Vec<space_person_request::Model>, BTreeSet<Uuid>), DbErr> {
+    // Read held gates first so a concurrent settlement is seen here or in pending_waiting_on.
+    let held = RequestHoldRepository::builder()
+        .connection(transaction)
+        .build()
+        .held_gate_approvals(spaces)
+        .await?;
+    let (mut pending, waiting) = departing_requests(transaction, spaces, person).await?;
+    let ids: BTreeSet<_> = pending.iter().map(|row| row.id).collect();
+    pending.extend(held.into_iter().filter(|row| !ids.contains(&row.id)));
+    Ok((pending, waiting))
+}
+
 async fn pending_rosters(
     write: &Write<'_>,
     tenant: &str,
@@ -1194,7 +1211,7 @@ async fn pending_rosters(
 )> {
     let transaction = write.transaction();
     let members = MemberRepository::builder().connection(transaction).build();
-    let (pending, waiting) = departing_requests(transaction, spaces, person).await?;
+    let (pending, waiting) = pending_departure_requests(transaction, spaces, person).await?;
     if pending.is_empty() {
         return Ok((Vec::new(), waiting, HashMap::new(), HashSet::new()));
     }

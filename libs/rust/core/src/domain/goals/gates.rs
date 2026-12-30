@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -127,6 +127,24 @@ pub(in crate::domain) async fn gate_recipient(
             goal.owner_person_id
         },
     )
+}
+
+pub(in crate::domain) async fn lock_gate_approval_tasks(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+) -> Result<(), DbErr> {
+    let rows = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .gate_approvals_to_stale(goal)
+        .await?;
+    let ids: Vec<_> = rows.iter().filter_map(|row| row.from_task_id).collect();
+    // Task maintenance can reopen a gate without holding its goal lock.
+    TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_ids(&ids)
+        .await
 }
 
 pub(super) async fn stale_gate_approvals(

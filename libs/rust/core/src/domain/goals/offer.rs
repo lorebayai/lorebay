@@ -212,6 +212,7 @@ pub async fn accept_goal(
             "goal-offer-viewer"
         )));
     }
+    super::lock_gate_approval_tasks(write.transaction(), goal.id).await?;
     let request = requests::find_waiting(
         write,
         caller,

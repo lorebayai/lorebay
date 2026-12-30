@@ -143,6 +143,18 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             .await
     }
 
+    pub async fn held_gate_approvals(&self, spaces: &[Uuid]) -> Result<Vec<request::Model>, DbErr> {
+        request::Entity::find()
+            .filter(request::Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(request::Column::Kind.eq("approval"))
+            .filter(request::Column::Gate.is_not_null())
+            .filter(request::Column::Status.eq("resolved"))
+            .filter(request::Column::Id.in_subquery(held_not_me(Column::RequestId)))
+            .order_by_asc(request::Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn for_requests(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::RequestId.is_in(ids.iter().copied()))

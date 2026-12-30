@@ -95,7 +95,7 @@ mod block;
 mod change;
 mod gates;
 pub(in crate::domain) use gates::{
-    approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
+    approval_gate, approval_goal, gate_recipient, lock_gate_approval_tasks, stale_reopened_gate,
 };
 mod chapters;
 mod history;
