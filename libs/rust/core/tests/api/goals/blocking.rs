@@ -533,9 +533,11 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
 }
 
 #[tokio::test]
-async fn handing_off_block_clears_previous_persons_promise_in_response() {
+async fn handing_off_block_clears_previous_persons_promise_and_refreshes_health() {
     databases(async |f| {
         let r = relay_setup(f, input().checks, (true, false)).await;
+        r.clock.advance(9 * 24 * 3600);
+        tick(&r.state).await;
         let key = block_for(&r.state, &r.quill, &r.sam).await;
         acknowledge(
             &r.state,
@@ -545,6 +547,9 @@ async fn handing_off_block_clears_previous_persons_promise_in_response() {
         )
         .await
         .unwrap();
+        let missing = GoalHealthValue::UpdateMissing;
+        let fired = read(&r.state, &r.sam, "G-1").await.health.fired;
+        assert!(fired.iter().any(|r| r.health == missing));
         let before = read_person_request(&r.state, &r.sam, SPACE, &key)
             .await
             .unwrap();
@@ -578,6 +583,8 @@ async fn handing_off_block_clears_previous_persons_promise_in_response() {
             .unwrap();
         assert!(after.details.acknowledged.is_none());
         assert!(after.details.due.is_none());
+        let fired = read(&r.state, &f.person, "G-1").await.health.fired;
+        assert!(!fired.iter().any(|r| r.health == missing));
     })
     .await;
 }

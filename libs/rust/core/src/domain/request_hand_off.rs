@@ -64,7 +64,7 @@ pub async fn hand_off_request(
     open_request_spaces(write, &row, entry, Some(caller)).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, HoldAction::Keep)).await?;
-    let had_hold = hold.is_some();
+    let refresh_goals = hold.is_some() || row.acknowledged_for.is_some();
     Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
     check_closed_request(write, caller, &row).await?;
     validate_decider(write, caller, &row, WriteOperation::HandOffRequest).await?;
@@ -76,7 +76,7 @@ pub async fn hand_off_request(
     }
     let actor = require_stored_id(caller.person_id())?;
     commit_move(write, caller, &mut row, (to, actor), reason).await?;
-    if had_hold {
+    if refresh_goals {
         super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     decided_response(write, caller, &row, Vec::new()).await
