@@ -731,15 +731,19 @@ impl Records {
     }
 
     fn goal_passed_words(&self, row: &change::Model, key: String) -> Option<String> {
-        let owner = self.person(value_id(row, "owner")?)?;
-        let previous = self.person(value_id(row, "previous_owner")?)?;
+        let name = |id| {
+            self.person(id).map_or_else(
+                || message!(messages, "core-feed-removed").english(),
+                |person| former_person_name(&person.name, person.former),
+            )
+        };
         Some(
             message!(
                 messages,
                 "core-feed-goal-passed-on",
                 goal = MessageValue::Text(key),
-                owner = MessageValue::Text(former_person_name(&owner.name, owner.former)),
-                previous = MessageValue::Text(former_person_name(&previous.name, previous.former)),
+                owner = MessageValue::Text(name(value_id(row, "owner")?)),
+                previous = MessageValue::Text(name(value_id(row, "previous_owner")?)),
                 cause = MessageValue::Text(row.values.get("cause")?.as_str()?.to_owned())
             )
             .english(),

@@ -6,13 +6,14 @@ use lorebay_core::{
     LibraryState, RemovalConfirmation, SeenMark, SeenObject, SeenRead, SpaceRole,
     get_since_you_looked, leave_space, list_feed, mark_seen,
 };
+use lorebay_storage::{ErasureCause, Scope as ErasureScope, ScopeKind};
 use lorebay_types::Clock;
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::offers::{accept, offer};
 use super::{databases, input, member, set};
-use crate::catch_up::{index_change_at, index_feed};
+use crate::catch_up::{index_change_at, index_feed, mark};
 use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, org_member, wait_for_events};
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
@@ -100,6 +101,58 @@ async fn list_feed_shows_accepted_handover_once_as_goal_update() {
         );
         assert_eq!(live_count(&state, &ana, &goal.key).await, 1);
         assert_eq!(counts(&state, &ana).await["by_kind"]["goal_updates"], 1);
+        open(&state, &ana, &goal).await;
+        assert_eq!(live_count(&state, &ana, &goal.key).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_feed_keeps_handover_when_owner_names_are_removed() {
+    databases(async |f| {
+        f.space().await;
+        let ana = reader(member(f, "ana", SpaceRole::Contributor).await);
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        offer(&f.state, &f.person, &dana, None).await.unwrap();
+        let (state, clock) = seen_state(f);
+        let since = clock.now().into();
+        let accepted = accept(&state, &dana, None).await.unwrap();
+        index_at(f, "request.resolved", 1, since).await;
+        let events = wait_for_events(&f.database, 1, |e| e.kind == "goal.owner_changed")
+            .await
+            .unwrap();
+        for (person, text) in [
+            (
+                goal.owner.id,
+                format!(
+                    "G-1 passed to {} · handed over by Removed",
+                    accepted.owner.name
+                ),
+            ),
+            (
+                accepted.owner.id,
+                "G-1 passed to Removed · handed over by Removed".into(),
+            ),
+        ] {
+            mark(
+                f,
+                &events[0],
+                ErasureScope {
+                    kind: ScopeKind::Record,
+                    id: person,
+                },
+                ErasureCause::Removal,
+            )
+            .await;
+            let page = feed(&state, &ana, Some(since), None).await;
+            assert_eq!((page.total, page.items.len()), (1, 1));
+            let card = &page.items[0];
+            assert_eq!((card.count, card.lines.len()), (1, 1));
+            assert_eq!(card.lines[0].text, text);
+            assert_eq!(card.lines[0].counts["goal_passed_on"], 1);
+            assert_eq!(live_count(&state, &ana, &goal.key).await, 1);
+        }
         open(&state, &ana, &goal).await;
         assert_eq!(live_count(&state, &ana, &goal.key).await, 0);
     })
