@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { useDisplayChoice } from "@lorebay/ui/display-menu";
 import type { FileCoverPreview } from "@lorebay/ui/file-thumbnail";
 import { useFormats } from "@lorebay/ui/format";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -732,6 +733,9 @@ export function FilesClient({
       files: group.files.map((file) => {
         const version = file.match.version ?? file.version ?? undefined;
         const href = spaceFileHref(webBase, scene, file.id, version);
+        const cantOpenText = file.link
+          ? formatLinkReports(t, format, file.link.reports)
+          : undefined;
         return {
           id: file.id,
           title: file.title,
@@ -744,6 +748,7 @@ export function FilesClient({
                   amount: format.decimalSize(file.match.searched_bytes),
                 })
               : undefined,
+          cantOpen: cantOpenText ? { text: cantOpenText } : undefined,
           warnings: fileWarnings(t, file, {
             scanned: file.match.scanned,
             state: file.match.state,
@@ -822,11 +827,15 @@ export function FilesClient({
         : undefined,
       displayFacts.kind ? fileKindLabel(t, item.kind) : undefined,
     ].filter((value): value is string => Boolean(value));
+    const cantOpenText = item.link
+      ? formatLinkReports(t, format, item.link.reports)
+      : undefined;
     return {
       id: item.id,
       title: item.title,
       age: format.age(minutes),
       toReview: item.to_review,
+      cantOpen: cantOpenText ? { text: cantOpenText } : undefined,
       warnings: fileWarnings(t, item),
       facts,
       cover: fileCover(webBase, scene, item, item.version),

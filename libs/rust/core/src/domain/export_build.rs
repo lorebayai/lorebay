@@ -1728,6 +1728,7 @@ async fn read_goals(
         entries.push(Entry::Text(Box::new(TextEntry {
             scopes: once(goal.id)
                 .chain(rendered.tasks)
+                .chain(rendered.requests)
                 .map(|id| (ScopeKind::Record, id).into())
                 .collect(),
             parts,
