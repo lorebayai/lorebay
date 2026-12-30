@@ -372,19 +372,25 @@
 }
 
 .sheetRow[data-layout="fit"] {
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, auto) auto auto;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
 }
 
 .sheetRow[data-layout="fit"] .rowTitle {
-  flex: 1 1 8rem;
-  min-inline-size: 6rem;
+  grid-column: 1;
+  min-inline-size: 0;
   text-align: start;
   unicode-bidi: isolate;
 }
 
 .sheetRow[data-layout="fit"] .rowFacts {
-  flex: 0 1 auto;
+  grid-column: 2;
+  display: flex;
   flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-sm);
   block-size: auto;
   min-inline-size: 0;
   overflow: hidden;
@@ -394,18 +400,40 @@
 .sheetRow[data-layout="fit"] .rowFact {
   flex: 0 1 auto;
   min-inline-size: 0;
+  max-inline-size: min(18ch, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sheetRow[data-layout="fit"] .rowReason {
+  grid-column: 3;
   flex: none;
-  max-inline-size: 100%;
+  max-inline-size: none;
+  white-space: nowrap;
   font: var(--type-body-md);
 }
 
 .sheetRow[data-layout="fit"] .rowTrailing {
-  flex: 0 0 auto;
-  margin-inline-start: auto;
-  max-inline-size: 100%;
+  grid-column: 4;
+  justify-self: end;
+  flex: none;
+}
+
+@container (inline-size < 46rem) {
+  .sheetRow[data-layout="fit"] {
+    grid-template-columns: minmax(6rem, 1fr) minmax(0, auto) auto;
+  }
+
+  .sheetRow[data-layout="fit"] .rowReason {
+    white-space: normal;
+  }
+
+  .sheetRow[data-layout="fit"] .rowTrailing {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
 }
 
 .sheetFooter {

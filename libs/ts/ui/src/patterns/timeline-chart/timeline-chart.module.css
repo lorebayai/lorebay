@@ -1045,6 +1045,12 @@
   font: var(--type-body-sm);
 }
 
+@media (width < 640px) {
+  .datesFact {
+    display: none;
+  }
+}
+
 .datesWordGroup {
   display: inline-flex;
   flex: 0 1 auto;
