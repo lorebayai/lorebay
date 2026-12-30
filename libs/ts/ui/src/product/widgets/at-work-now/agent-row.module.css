@@ -30,7 +30,7 @@
 
 .face[data-size="large"] .tile {
   --tile-radius: var(--radius-xl);
-  --tile-type: var(--type-headline-md);
+  --tile-type: var(--agent-face-large-typography);
 }
 
 .tile.tile {

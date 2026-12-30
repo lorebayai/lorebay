@@ -118,11 +118,9 @@
 
 .menu[data-presentation="popover"] {
   min-width: min(var(--filter-bar-menu-size), var(--available-width));
-  max-height: min(
-    var(--filter-bar-menu-height-size),
-    60dvh,
-    var(--available-height)
-  );
+  max-height: min(32rem, 75dvh, var(--available-height));
+  overflow-y: auto;
+  scrollbar-width: auto;
 }
 
 .option {

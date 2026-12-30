@@ -2878,7 +2878,7 @@ components:
   agent-row-undo-timer: {width: "{spacing.target-touch}", height: 3px}
   agent-face-quiet: {size: 32px}
   agent-face-quiet-badge: {size: 16px}
-  agent-face-large: {size: 56px}
+  agent-face-large: {size: 56px, typography: "600 1.375rem/1 var(--font-instrument-sans)"}
   agent-face-large-badge: {size: 22px}
   agent-row-quiet: {height: 50px}
   agent-row-quiet-phone: {height: 56px}
