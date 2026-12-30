@@ -1123,22 +1123,8 @@ async fn file_report_shows_reporters_and_withdraw_leaves_other() {
     let owner = reports[0]["name"].as_str().unwrap();
     let viewer = reports[1]["name"].as_str().unwrap();
     let expected = format!("{owner} and {viewer} can't open this · reported ");
-    for args in [
-        vec!["file", "show", key, "--space", &space],
-        vec!["file", "list", "--space", &space],
-        vec![
-            "task",
-            "show",
-            task["key"].as_str().unwrap(),
-            "--space",
-            &space,
-        ],
-    ] {
-        let out = server.run(&args).await;
-        assert_success(&out);
-        let text = String::from_utf8_lossy(&out.stdout);
-        assert!(text.contains(&expected), "missing {expected} in:\n{text}");
-    }
+    let task_key = task["key"].as_str().unwrap();
+    assert_report_views(&server, &space, (key, task_key), &expected).await;
     let withdrawn = server
         .run_as(
             SECOND_USERNAME,
@@ -1156,6 +1142,24 @@ async fn file_report_shows_reporters_and_withdraw_leaves_other() {
         !line.contains("reported ") && !line.contains(viewer),
         "{line}"
     );
+}
+
+async fn assert_report_views(
+    server: &Server,
+    space: &str,
+    (file_key, task_key): (&str, &str),
+    expected: &str,
+) {
+    for args in [
+        vec!["file", "show", file_key, "--space", space],
+        vec!["file", "list", "--space", space],
+        vec!["task", "show", task_key, "--space", space],
+    ] {
+        let out = server.run(&args).await;
+        assert_success(&out);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(expected), "missing {expected} in:\n{text}");
+    }
 }
 
 #[tokio::test]
