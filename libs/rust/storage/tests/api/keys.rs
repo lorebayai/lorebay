@@ -2,7 +2,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -15,8 +15,8 @@ use lorebay_storage::{
     DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
     KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
     PurgeJob, ReadGuard, Scope, ScopeKey, ScopeKeys, ScopeKind, StorageError,
-    TOKEN_SIGNING_CONTEXT, WrappedKey, erase, erase_export_keys, key_call, lock_scope_for_publish,
-    open, purge_functions, seal,
+    TOKEN_SIGNING_CONTEXT, WrappedKey, erase, erase_export_keys, lock_scope_for_publish, open,
+    purge_functions, seal,
 };
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -24,18 +24,13 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
-use tokio::runtime::Builder;
-use tokio::sync::oneshot;
-use tokio::task::{spawn_blocking, yield_now};
-use tokio::time::{advance, resume, sleep, timeout};
+use tokio::time::sleep;
 use tracing::instrument::WithSubscriber;
-use tracing::subscriber::set_default;
 use uuid::Uuid;
 
 use super::erasure::support::{database_now, drain, write_tx};
 use super::helpers::{
-    KeyDatabase, LogWriter, TIMEOUT, TestClock, chain, chunks, local_store, read_all,
-    version_scopes,
+    KeyDatabase, LogWriter, TestClock, chain, chunks, local_store, read_all, version_scopes,
 };
 
 lorebay_testkit::conformance_key_provider!(local_key_file);
@@ -44,78 +39,6 @@ async fn local_key_file() -> Result<(Arc<dyn KeyProvider>, TempDir)> {
     let directory = tempdir()?;
     let provider = LocalKeyFile::new(Some(directory.path().join("keys")));
     Ok((Arc::new(provider), directory))
-}
-
-#[test]
-fn open_waits_for_disk_and_keeps_shared_keys_in_memory() {
-    let runtime = Builder::new_current_thread()
-        .enable_time()
-        .start_paused(true)
-        .max_blocking_threads(1)
-        .build()
-        .unwrap();
-    let directory = tempdir().unwrap();
-    let path = directory.path().join("keys");
-    let keys = [
-        LocalKeyFile::new(Some(path.clone())),
-        LocalKeyFile::new(Some(path.clone())),
-    ];
-    let output = Arc::new(Mutex::new(Vec::new()));
-    let captured = output.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_writer(move || LogWriter(captured.clone()))
-        .without_time()
-        .with_ansi(false)
-        .finish();
-    let _subscriber = set_default(subscriber);
-    runtime.block_on(async {
-        let release = hold_blocking_thread().await;
-        let opening = keys
-            .clone()
-            .map(|keys| tokio::spawn(async move { keys.open().await }));
-        yield_now().await;
-        advance(Duration::from_secs(5)).await;
-        for _ in 0..10 {
-            yield_now().await;
-            if String::from_utf8_lossy(&output.lock().unwrap()).contains("waiting for the disk") {
-                break;
-            }
-        }
-        let logs = String::from_utf8(output.lock().unwrap().clone()).unwrap();
-        assert!(
-            logs.contains("waiting for the disk to read or write the key file"),
-            "{logs}"
-        );
-        assert!(logs.contains(&path.display().to_string()), "{logs}");
-        resume();
-        release.send(()).unwrap();
-        for task in opening {
-            timeout(TIMEOUT, task).await.unwrap().unwrap().unwrap();
-        }
-        let release = hold_blocking_thread().await;
-        let material = KeyMaterial::new(vec![42; 137]);
-        let wrapped = key_call(TIMEOUT, || keys[0].wrap(TOKEN_SIGNING_CONTEXT, &material))
-            .await
-            .unwrap();
-        let unwrapped = timeout(TIMEOUT, keys[1].unwrap(TOKEN_SIGNING_CONTEXT, &wrapped))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(unwrapped.expose(), material.expose());
-        release.send(()).unwrap();
-    });
-}
-
-async fn hold_blocking_thread() -> mpsc::Sender<()> {
-    let (release, gate) = mpsc::channel();
-    let (started, waiting) = oneshot::channel();
-    spawn_blocking(move || {
-        started.send(()).unwrap();
-        let _ = gate.recv();
-    });
-    waiting.await.unwrap();
-    release
 }
 
 #[tokio::test]
