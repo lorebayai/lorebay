@@ -46,7 +46,7 @@ head.
 
 ## Remove a member
 
-Jordan opens Priya Shah's record and chooses Remove. The 460px dialog (bottom
+Jordan opens Priya Nair's record and chooses Remove. The 460px dialog (bottom
 sheet below 600px) asks "Remove Priya Nair?" with short lead sentences:
 the server's access line (or losing access now), which agents stop / how many
 tasks are canceled, and any pending requests that are withdrawn or left
@@ -64,10 +64,9 @@ to the first newly revealed row. On a phone below 600px, rows stay one line
 when both parts fit; only pairs that don't fit wrap the person onto a second
 line, and numbers never wrap. Any server line stays in sight on every width.
 With access alone, there are no lists and no expand button. Giving Priya a
-server's own role that caps her Space roles at Viewer keeps her read access and
-uses the existing question sheet with its "See what changes" disclosure.
-Lifting that role says her higher Space roles apply again and keeps the
-restored spaces behind "See what changes".
+server's own role that caps her Space roles at Viewer keeps her read access.
+Lifting that role says her higher Space roles apply again. The role change
+confirmation also shows details about the affected spaces.
 
 Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles · Lift a role that caps Space roles · Lift a role that caps Space roles on a phone.
 
@@ -127,9 +126,9 @@ Members header opens the index. On a phone the index lists the sections
 in the computer's order, and each opens full screen with Back. An opened record fills the screen, keeps the desktop fact labels and has its
 own Back, with the role as a touch button and Remove at the foot of the record.
 The role picker fills the screen, while role change and removal confirmations
-open as bottom sheets with stacked actions at the foot (main action on top)
-and "See what changes" opening a second "What changes" view with Back. A
-server's fill at the head of Members keeps its place on a phone.
+open as bottom sheets with stacked actions at the foot (main action on top).
+Role change details open a second view with Back. A server's fill at the head
+of Members keeps its place on a phone.
 Decisions for the org stay in the Inbox.
 
 Storybook: Org settings on a phone · Member details on a phone · Role
