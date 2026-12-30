@@ -181,7 +181,7 @@ async fn verify_outside_session(
     parts: &VerifierParts,
     token: OutsideToken,
 ) -> Result<Option<Verified>> {
-    let Some(session_key) = token.session_key else {
+    let Some(ref session_key) = token.session_key else {
         return Ok(None);
     };
     let transaction = parts.connection.begin().await?;
