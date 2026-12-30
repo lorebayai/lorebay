@@ -828,8 +828,17 @@ export function InboxClient({
     selected.row.kind === "question" &&
     (selected.row.state === "open" || isClosedCard) &&
     (closedCard?.id !== selected.row.id || closedCard.reason !== "no-access")
-  )
+  ) {
+    if (selection?.position.id !== selected.row.id)
+      select({
+        position: {
+          id: selected.row.id,
+          section: query.tab === "all" ? "all" : "queue",
+        },
+        source: selected,
+      });
     setClosedCard(closedCardFor(selected.row.id, "no-access"));
+  }
   if (
     lostSelectedSpace &&
     ((focus?.detail.kind === "request" && focus.detail.row.id === selectedId) ||
@@ -998,10 +1007,14 @@ export function InboxClient({
       return;
     let active = true;
     const generation = focusSequence.current;
+    const openedItem =
+      selection && selection.position.id === selectedId
+        ? selection.source
+        : selected;
     const startedOpen =
-      "row" in selected &&
-      selected.row.kind === "question" &&
-      selected.row.state === "open";
+      "row" in openedItem &&
+      openedItem.row.kind === "question" &&
+      openedItem.row.state === "open";
     void networkResult(() => focusInbox(scope, readFocus(selected))).then(
       (result) => {
         if (!active || generation !== focusSequence.current) return;
@@ -1099,6 +1112,8 @@ export function InboxClient({
     lostSelectedSpace,
     isClosedCard,
     heldNotes.lost,
+    selection,
+    selectedId,
   ]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
@@ -1215,6 +1230,41 @@ export function InboxClient({
     if (changedSelection) {
       setClosedCard(undefined);
       select(addressedRecord(data, wanted.tab, addressed, linked));
+    } else {
+      const prevItem = selectedRef.current;
+      if (
+        prevItem &&
+        "row" in prevItem &&
+        prevItem.row.kind === "question" &&
+        prevItem.row.state === "open"
+      ) {
+        const prevId = prevItem.row.id;
+        const nextRow = requestRowsOf(data).find((row) => row.id === prevId);
+        const heldNow = Object.values(holds).some(
+          (entry) =>
+            entry.state !== "undone" &&
+            !entry.target &&
+            entry.requestId === prevId,
+        );
+        if (
+          (!nextRow || nextRow.state !== "open") &&
+          !answeredHere.current.has(prevId) &&
+          !heldNotes.lost.has(prevId) &&
+          !heldNow
+        ) {
+          select((before) =>
+            before?.position.id === prevId
+              ? before
+              : {
+                  position: {
+                    id: prevId,
+                    section: wanted.tab === "all" ? "all" : "queue",
+                  },
+                  source: prevItem,
+                },
+          );
+        }
+      }
     }
     // The page an action sends back may predate a lost reply; only a new read settles one.
     const unknown = Object.values(heldNotes.notes).includes("unknown");

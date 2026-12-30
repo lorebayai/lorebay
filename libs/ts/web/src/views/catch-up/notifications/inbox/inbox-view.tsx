@@ -1536,6 +1536,18 @@ function InboxContent(projection: InboxViewProps) {
         paneRequest && sentHere(paneRequest.id) && !heldPicks[paneRequest.id],
       )}
       onWrite={(id, text) => {
+        if (
+          text &&
+          !written[id] &&
+          (projection.selected?.id === id ||
+            (!projection.selected && current?.id === id))
+        )
+          projection.onSelect(
+            projection.selected ?? {
+              id,
+              section: tab === "all" ? "all" : "queue",
+            },
+          );
         setWritten((prior) => ({
           ...prior,
           [id]: { requestId: id, selectedId: null, text },
