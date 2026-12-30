@@ -682,6 +682,22 @@ export const stepUpRecords = {
   },
 } satisfies Record<string, StepUpRequest>;
 
+const resultSubject = stepUpRecords.result.subject;
+export const stepUpResultAgentGone: StepUpRequest = {
+  ...stepUpRecords.result,
+  subject: {
+    ...resultSubject,
+    result: {
+      ...resultSubject.result,
+      task: {
+        ...resultSubject.result.task,
+        agent_active: false,
+        sponsor_can_rework: false,
+      },
+    },
+  },
+};
+
 export const stepUpQuestion: StepUpQuestion = {
   id: relayedRequest.id,
   namespace: world.org.slug,

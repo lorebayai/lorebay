@@ -272,6 +272,8 @@ export interface Scene {
   spaceName?: string;
   viewer: string;
   agent: string;
+  agentGone?: boolean;
+  nextAttemptPrompt?: string;
   harness?: string;
   sponsor: string;
   sponsorFormer?: boolean;

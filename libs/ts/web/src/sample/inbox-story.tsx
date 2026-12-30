@@ -94,6 +94,7 @@ import {
   type RequestAssignment,
 } from "./request-assignment";
 import { rosterFixtures } from "./space-members";
+import { reviewRequests } from "./review-evidence";
 import { PersonalNamespaceStory } from "./personal-first-space-story";
 import {
   accessLost,
@@ -455,9 +456,23 @@ export function InboxStory({
   const [closed, setClosed] = useState<{ row: string; message: string }>();
   const [order, setOrder] = useState<InboxOrder>("default");
   const [storySource, setSource] = useState<readonly InboxSampleRequest[]>(() =>
-    stateRequests(baseState, state === "worst-case", true).map((request) =>
-      request.id === preset.target ? { ...request, ...replacement } : request,
-    ),
+    stateRequests(baseState, state === "worst-case", true).map((request) => {
+      if (request.id !== preset.target) return request;
+      const selected = { ...request, ...replacement };
+      if (!demo?.agentGone) return selected;
+      const review = reviewRequests.noChecks.review;
+      return {
+        ...selected,
+        review: {
+          ...review,
+          task: {
+            ...review.task,
+            agent_active: false,
+            sponsor_can_rework: false,
+          },
+        },
+      };
+    }),
   );
   const [confirming, setConfirming] = useState(!!confirmation);
   useImperativeHandle(

@@ -520,6 +520,8 @@ const taskDetail = z.object({
     .nullable()
     .optional(),
   hears_next_chat: z.literal(true).optional(),
+  agent_active: z.boolean().optional(),
+  sponsor_can_rework: z.boolean().optional(),
   return_reason: z.string().nullable(),
   return_tag: z.enum(taskReturnTags).nullable(),
   failure: taskFailure.nullable().optional(),

@@ -260,6 +260,16 @@
 
 .taskChangeHint {
   margin: 0;
+  text-wrap: balance;
+}
+
+.editor[data-phone] .tagDisclosure {
+  --disclosure-height: var(--space-target-touch);
+}
+
+.editor[data-phone] .tagDisclosureTrigger {
+  font: var(--type-label-button);
+  text-align: start;
 }
 
 .fullChoice {
