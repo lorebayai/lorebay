@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    ActorChannel, AskQuestion, Caller, CancelTaskInput, GoalAnswer, GoalBlock, GoalError,
-    GoalHealthValue, GoalOutlineContent as Content, GoalOutlineInput as Input, NewPlanItem,
-    NewPlanRevision, NewRoundFinding, NewRoundUsed, PersonRequestTarget, RequestAnswer,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason, TaskState,
-    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_task, claim_task,
-    get_goal_outline as outline, not_me_request, read_person_request,
+    ActorChannel, AskQuestion, Caller, CancelTaskInput, GoalAccept, GoalAnswer, GoalBlock,
+    GoalDecline, GoalError, GoalHealthValue, GoalOffer, GoalOutlineContent as Content,
+    GoalOutlineInput as Input, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
+    PersonRequestTarget, RequestAnswer, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskGoalChange, TaskReason, TaskState, accept_goal, answer_goal, answer_request, ask_question,
+    block_goal, cancel_task, change_task, claim_task, decline_goal, get_goal_outline as outline,
+    not_me_request, offer_goal, read_person_request,
 };
 use serde_json::json;
 
@@ -98,6 +99,20 @@ async fn outline_hides_block_words_when_request_read_is_refused() {
         let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         let hidden = format!("{hidden:?}");
         assert!(!hidden.contains("Vendor login") && !hidden.contains("Use the team vault"), "{hidden}");
+        let offer = GoalOffer { to: t.dana.person_id().into(), quote: None };
+        t.state.run_write(async |w| offer_goal(w, &f.person, at("G-1"), offer.clone()).await).await.unwrap();
+        let decline = GoalDecline {
+            from_step_up_page: false, request: None, version: None,
+            reason: "Capacity this week".into(), quote: None,
+        };
+        t.state.run_write(async |w| decline_goal(w, &t.dana, at("G-1"), decline).await).await.unwrap();
+        t.state.run_write(async |w| offer_goal(w, &f.person, at("G-1"), offer).await).await.unwrap();
+        let accept = GoalAccept { request: None, quote: None };
+        t.state.run_write(async |w| accept_goal(w, &t.dana, at("G-1"), accept).await).await.unwrap();
+        let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+        assert!(!full.objects.iter().any(|o| matches!(&o.content, Content::Event(e) if matches!(e.kind.as_str(), "offered" | "offer_declined" | "owner_changed"))));
+        let hidden = format!("{:?}", outline(&denied, &t.sam, at("G-1"), Input::builder().build()).await.unwrap());
+        assert!(!hidden.contains("offered ownership") && !hidden.contains("declined ownership") && !hidden.contains("took over from"), "{hidden}");
     }).await;
 }
 

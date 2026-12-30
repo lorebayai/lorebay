@@ -171,7 +171,15 @@ fn chapter_objects(
     ) {
         if !matches!(
             event.kind.as_str(),
-            "round" | "plan_revision" | "check_changed" | "update" | "blocked" | "unblocked"
+            "round"
+                | "plan_revision"
+                | "check_changed"
+                | "update"
+                | "blocked"
+                | "unblocked"
+                | "offered"
+                | "owner_changed"
+                | "offer_declined"
         ) {
             push(
                 objects,
