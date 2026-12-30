@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::resolved_display_name;
+use super::knowledge_files::scrub_proposal_file_names;
 use super::knowledge_hash::resolved_proposal_title;
 use super::person_request_apply::{
     lock_batch_tasks, lock_proposal_parent, observed_rows, reload_entry, reload_proposal,
@@ -62,6 +63,7 @@ impl ProposalTextErasure {
         let parent = child.request_id;
         self.take_back_holds(tx).await?;
         scrub_placeholder(tx, self.tenant, child.knowledge_id).await?;
+        scrub_proposal_file_names(tx, &child).await?;
         let mut model = child.into_active_model();
         model.rationale = Set(None);
         model.new_content = Set(None);

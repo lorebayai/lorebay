@@ -23,6 +23,7 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
+use super::erase_proposal::erase_text;
 use super::{Fixture, SPACE, create, member, person, with_postgres, with_sqlite};
 use crate::helpers::{
     JournalingBlobStore, target as task_target, wait_for_database_lock_waiters, wait_for_events,
@@ -334,6 +335,28 @@ async fn assert_declined_file_history(fixture: &Fixture) {
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains(&attachment.file.name));
     assert!(!lines[0].contains("]("));
+
+    let file = attachment.file.id.parse().unwrap();
+    let proposed = Some(attachment.file.name.clone());
+    assert_eq!(
+        stored_names(fixture, file).await,
+        [proposed.clone(), proposed]
+    );
+    erase_text(&fixture.state, owner, (&child.id, "Guide"))
+        .await
+        .unwrap();
+    let key = Some(attachment.file.key.clone());
+    assert_eq!(stored_names(fixture, file).await, [key.clone(), key]);
+}
+
+async fn stored_names(fixture: &Fixture, file: Uuid) -> [Option<String>; 2] {
+    let query = Query::select()
+        .columns([Alias::new("file_name"), Alias::new("proposal_name")])
+        .from(Alias::new("space_agent_file"))
+        .and_where(Expr::col(Alias::new("id")).eq(file))
+        .to_owned();
+    let row = fixture.database.query_one(&query).await.unwrap().unwrap();
+    ["file_name", "proposal_name"].map(|column| row.try_get("", column).unwrap())
 }
 
 #[tokio::test]

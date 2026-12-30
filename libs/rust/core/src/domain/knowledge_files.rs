@@ -756,6 +756,30 @@ pub(super) async fn unpublish_proposal_files(
     Ok(())
 }
 
+// An unpublished file name is the proposer's words; text erasure leaves only the key.
+pub(super) async fn scrub_proposal_file_names(
+    tx: &DatabaseTransaction,
+    proposal: &proposal::Model,
+) -> Result<(), DbErr> {
+    let ids = file_ids(proposal.attached_file_ids.as_ref())?;
+    let files = AgentFileRepository::builder().connection(tx).build();
+    for row in files
+        .in_tenant(proposal.tenant_id, &ids)
+        .await?
+        .into_iter()
+        .filter(|file| {
+            file.proposal_id == Some(proposal.id) && file.knowledge_reserved_name.is_none()
+        })
+    {
+        let key = format_key(KeyKind::File, row.number);
+        let mut model = row.into_active_model();
+        model.proposal_name = Set(Some(key.clone()));
+        model.file_name = Set(Some(key));
+        files.update(model).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn resolve_removed_files(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
