@@ -19,6 +19,7 @@ const handOffNeeds = [
   "surface.step_up",
   "surface.short_links",
   "surface.account_deletion",
+  "surface.profile",
 ] as const;
 
 async function deletionLink(session: Session): Promise<string> {
