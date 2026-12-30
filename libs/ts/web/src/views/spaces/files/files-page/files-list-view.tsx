@@ -533,7 +533,7 @@ export function FilesListView(props: FilesListViewProps) {
       props.searchValue.length > 0);
 
   const hasPhoneFilter =
-    Boolean(props.showFilterControl) &&
+    props.showFilterControl &&
     props.onSelectTask !== undefined &&
     ((props.taskChoices?.length ?? 0) > 0 || Boolean(props.activeTask));
 
