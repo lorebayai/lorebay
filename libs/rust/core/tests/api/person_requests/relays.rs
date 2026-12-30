@@ -10,11 +10,10 @@ use lorebay_core::{
     PageOptions, PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, TextSettings,
-    VersionedKnowledgeTarget, WaitingRequestFilters, add_space_member, answer_request,
-    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
-    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
-    read_events, read_not_me_states, read_person_request, reject_person_request,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    VersionedKnowledgeTarget, WaitingRequestFilters, answer_request, answer_request_in_namespace,
+    delete_knowledge_entry, list_agent_waiting_requests, list_person_requests, not_me_knowledge,
+    not_me_request, read_events, read_not_me_states, read_person_request, reject_person_request,
+    submit_person_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -22,8 +21,8 @@ use uuid::Uuid;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::{questions, writes};
 
