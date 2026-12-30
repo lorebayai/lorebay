@@ -1870,16 +1870,12 @@ async fn goal_names(
     tx: &DatabaseTransaction,
     rows: &[request::Model],
 ) -> Result<HashMap<Uuid, String>> {
-    let ids: BTreeSet<_> = rows.iter().filter_map(|row| row.goal_id).collect();
-    Ok(GoalRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&ids.into_iter().collect::<Vec<_>>())
+    Ok(live_goals(tx, rows.iter().filter_map(|row| row.goal_id))
         .await?
         .into_iter()
-        .map(|goal| {
+        .map(|(id, goal)| {
             let key = format_key(KeyKind::Goal, goal.number);
-            (goal.id, format!("{key} {}", goal.title))
+            (id, format!("{key} {}", goal.title))
         })
         .collect())
 }

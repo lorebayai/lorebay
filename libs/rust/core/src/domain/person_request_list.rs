@@ -3022,7 +3022,7 @@ impl RequestProjection<'_> {
                         .transpose()?,
                     by: assignment
                         .by_person_id
-                        .map(|id| person(self.names, id))
+                        .map(|id| self.marked_person(id))
                         .transpose()?,
                     cause: assignment.cause.clone(),
                     reason: assignment.reason.clone(),

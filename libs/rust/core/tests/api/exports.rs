@@ -14,17 +14,17 @@ use lorebay_core::{
     Export, ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
     KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
     LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails,
-    PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
-    accept_task, add_person, add_space_member, answer_request, approve_person_request,
-    ask_question, change_knowledge_entry, change_lapsed_claims, claim_task, create_export_in,
-    create_knowledge_entry, decline_task, decode_task_id, delete_knowledge_entry,
+    PersonRequest, PersonRequestContent, PersonRequestFilters, PersonRequestRejection,
+    PersonRequestSource, RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput,
+    VersionedKnowledgeTarget, accept_task, add_person, add_space_member, answer_request,
+    approve_person_request, ask_question, change_knowledge_entry, change_lapsed_claims, claim_task,
+    create_export_in, create_knowledge_entry, decline_task, decode_task_id, delete_knowledge_entry,
     export_location_owners, export_purge_functions, finish_task, get_export, leave_person,
-    link_agent_file, plan_task, read_export_content, read_task, reject_person_request,
-    remove_person, remove_person_as, roll_back_knowledge_entry, savable_exports_in,
-    submit_person_requests,
+    link_agent_file, list_person_requests, plan_task, read_export_content, read_task,
+    reject_person_request, remove_person, remove_person_as, roll_back_knowledge_entry,
+    savable_exports_in, set_goal, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -56,7 +56,7 @@ use crate::helpers::delete;
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, new_task, org_member,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, new_task, org_member, page,
     space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
@@ -2088,6 +2088,73 @@ fn assert_restorer_and_mention_former(
     );
 }
 
+async fn seed_erased_goal_offer(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    to: &Caller,
+) -> String {
+    let mut terms = crate::goals::input();
+    terms.title = "Erased Goal Title".into();
+    terms.offer_to = Some(to.person_id().into());
+    let goal = state
+        .run_write(async |w| set_goal(w, owner, SPACE, terms).await)
+        .await
+        .unwrap();
+    let req_id = list_person_requests(
+        state,
+        owner,
+        SPACE,
+        page(),
+        PersonRequestFilters::new(None, None).unwrap(),
+    )
+    .await
+    .unwrap()
+    .items
+    .into_iter()
+    .find(|item| item.kind == "ownership")
+    .unwrap()
+    .id;
+    let tx = begin_write(&store.fixture.database).await;
+    erase(
+        &tx,
+        &export_registry(),
+        &[Erasure {
+            scope: Scope {
+                kind: ScopeKind::Record,
+                id: goal.id,
+            },
+            tenant_id: Some(Uuid::parse_str(&owner.tenant_id).unwrap()),
+            space_id: Some(goal.space.id),
+            cause: ErasureCause::Deletion,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    req_id
+}
+
+fn assert_erased_goal_omitted(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    request_id: &str,
+) {
+    let item = manifest["spaces"][0]["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"].as_str() == Some(request_id))
+        .unwrap();
+    assert_eq!(item["title"], "ownership");
+    let req_json = zip_json(zip, item["path"].as_str().unwrap());
+    let req_md = zip_text(zip, item["markdown_path"].as_str().unwrap());
+    assert_eq!(req_json["title"], "ownership");
+    assert!(!req_md.contains("Erased Goal Title"), "{req_md}");
+}
+
 #[tokio::test]
 async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account() {
     with_local_blob_stores(async |store| {
@@ -2109,6 +2176,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         let task_old = new_task(&state, &ana_old_agent, "Old Ana plan").await;
         finish_old_task(&state, &ana_old_agent, &task_old).await;
         let request_id = seed_draft_request(&state, &ana_old).await;
+        let erased_goal_req_id = seed_erased_goal_offer(store, &state, &owner, &sam_left).await;
         state
             .run_write(async |w| remove_person_as(w, &owner, &ana_old.person_id).await)
             .await
@@ -2140,6 +2208,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         assert_manifest_and_tasks_former(&mut zip, &manifest, &refs);
         assert_request_and_comments_former(&mut zip, &manifest, &refs);
         assert_restorer_and_mention_former(&mut zip, &manifest, &entry_key, (&mia_id, &nina_id));
+        assert_erased_goal_omitted(&mut zip, &manifest, &erased_goal_req_id);
     })
     .await;
 }
