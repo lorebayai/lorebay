@@ -500,7 +500,8 @@ with `member` and `role`, and `sponsor` when the member is someone's agent;
 `remove_member` with `member`; `leave_space` with optional `goals` (goal ID
 or key to recipient username or person ID) and `requests` (recipient username
 or person ID); `archive_space`, which only an Owner's agent may ask; or
-`delete_file` with `file` (file ID), `version` and `reason`. An
+`delete_file` with `file` (file ID), `version` and `reason`, or
+`superseded: true` and `reason` to trim a space's older versions. An
 agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
