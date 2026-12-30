@@ -411,6 +411,10 @@ async fn approve_request_is_refused_when_removal_gains_a_private_successor() -> 
             .downcast_ref::<PersonRequestError>()
             .context("refusal")?;
         assert_eq!(refusal.code(), "request.preview_changed");
+        let shown = format!("{refusal} {refusal:?}");
+        for hidden in ["Board", "Launch", board.id.as_str()] {
+            assert!(!shown.contains(hidden), "{shown}");
+        }
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         assert_eq!(read.details.status, PersonRequestStatus::Pending);
         Ok(())

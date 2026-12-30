@@ -12,7 +12,7 @@ use super::control_operations::{
     parse, row_space,
 };
 use super::key::{KeyKind, format_key};
-use super::knowledge::{readable_entry, resolved_display_name};
+use super::knowledge::{policy_readable_entries, readable_entry, resolved_display_name};
 use super::knowledge_erase::{
     EraseKnowledgePreview, confirm_name, erase_knowledge_locked, erase_preview, erased_reason,
     require_erase_owner,
@@ -358,7 +358,7 @@ impl ControlOperation for EraseKnowledge {
             let space = row_space(row)?.to_string();
             // The entry may be renamed after the ask; the reading holds the approver to today's name.
             let current = current_preview(write.transaction(), &space, &args).await?;
-            let name = current.map_or(args.name, |(_, name, _)| name);
+            let name = current.map_or(args.name, |current| current.name);
             let result = erase_knowledge_locked(
                 write,
                 approver,
@@ -386,39 +386,57 @@ impl ControlOperation for EraseKnowledge {
     fn reading<'a>(
         &'a self,
         write: &'a Write<'_>,
-        _approver: &'a Caller,
+        approver: &'a Caller,
         row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
         async move {
             let args = stored_arguments(row)?;
             let space = row_space(row)?.to_string();
             let current = current_preview(write.transaction(), &space, &args).await?;
-            let Some((id, name, preview)) = current else {
+            let Some(current) = current else {
                 return Ok(None);
             };
-            // The card's title shows the name only to who may read the entry, so it stays.
-            let subject = erasure_subject(&name, args.version);
+            let policy = write.state().caller_policy();
+            let entry = vec![current.entry];
+            let tx = write.transaction();
+            let readable = policy_readable_entries(policy, tx, Some(approver), entry).await?;
+            // A refusal, like the card's title, names the entry only to who may read it.
+            let subject = erasure_subject(&current.name, args.version);
+            let unseen = (!readable.is_empty()).then(|| ReadingLine::stated("Erases", subject));
             let reading = ChangeReading::builder()
-                .lines(erase_lines(id, &preview))
-                .unseen(ReadingLine::stated("Erases", subject));
+                .lines(erase_lines(current.id, &current.preview))
+                .unseen(unseen);
             Ok(Some(reading.build()))
         }
         .boxed()
     }
 }
 
+struct CurrentErasure {
+    /// The entry's ID, or the proposal's when only that is erased.
+    id: Uuid,
+    name: String,
+    preview: EraseKnowledgePreview,
+    entry: space_knowledge::Model,
+}
+
 async fn current_preview(
     tx: &DatabaseTransaction,
     space: &str,
     args: &StoredEraseArguments,
-) -> Result<Option<(Uuid, String, EraseKnowledgePreview)>, PersonRequestError> {
+) -> Result<Option<CurrentErasure>, PersonRequestError> {
     if let Some(id) = args.proposal.as_deref() {
         let Some((child, entry)) = read_proposal(tx, space, id).await? else {
             return Ok(None);
         };
         let preview = super::knowledge_proposal_erase::proposal_preview(tx, &child).await?;
         let name = super::knowledge_proposal_erase::proposal_name(&child, &entry);
-        return Ok(Some((child.id, name, preview)));
+        return Ok(Some(CurrentErasure {
+            id: child.id,
+            name,
+            preview,
+            entry,
+        }));
     }
     let reference = args.entry.clone().ok_or(KnowledgeError::NotFound)?;
     let target = KnowledgeTarget::from_reference(reference).map_err(KnowledgeError::from)?;
@@ -426,7 +444,12 @@ async fn current_preview(
         return Ok(None);
     };
     let preview = erase_preview(tx, &entry, args.version).await?;
-    Ok(Some((entry.id, resolved_display_name(&entry), preview)))
+    Ok(Some(CurrentErasure {
+        id: entry.id,
+        name: resolved_display_name(&entry),
+        preview,
+        entry,
+    }))
 }
 
 // What an erasure takes may be less than read, never more.

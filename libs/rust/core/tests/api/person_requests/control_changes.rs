@@ -983,13 +983,7 @@ async fn refuses_renamed_entry(fixture: &Fixture) -> anyhow::Result<()> {
     let id = asked.request.details.id;
     let person = browser(owner);
     let preview = read_preview(state, &person, &id).await;
-    let renamed = DisplayNameChange::Set("Handbook".into());
-    let changes = KnowledgeChanges::new(None, renamed, None, None, None)?;
-    let found = KnowledgeTarget::from_reference(entry.id.clone())?;
-    let target = VersionedKnowledgeTarget::new(found, 1)?;
-    state
-        .run_write(async |w| change_knowledge_entry(w, owner, SPACE, target, changes).await)
-        .await?;
+    rename_entry(fixture, &entry.id, "Handbook").await?;
 
     let error = approve_as_read(state, &person, (&id, preview))
         .await
@@ -998,6 +992,52 @@ async fn refuses_renamed_entry(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(error.to_string().contains("Erases: Handbook"), "{error}");
     let preview = read_preview(state, &person, &id).await;
     assert_resolved(&approve_as_read(state, &person, (&id, preview)).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_refusal_omits_the_entry_name_where_entry_reads_are_denied() {
+    with_postgres(async |fixture| refuses_unreadable_entry(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_unreadable_entry(fixture).await.unwrap()).await;
+}
+
+async fn refuses_unreadable_entry(fixture: &Fixture) -> anyhow::Result<()> {
+    let (entry, id) = pending_milk_erase(fixture).await;
+    let policy = Arc::new(RefuseReadTarget {
+        operation: "get_knowledge",
+        target: entry.id.clone(),
+        agent_only: false,
+    });
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(policy),
+        ..Gates::default()
+    });
+    let person = browser(&fixture.person);
+    let read = read_preview(&denied, &person, &id).await;
+    rename_entry(fixture, &entry.id, "Cream").await?;
+
+    for preview in [Some("{}".to_owned()), read] {
+        let error = approve_as_read(&denied, &person, (&id, preview))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "request.preview_changed");
+        let shown = format!("{error} {error:?}");
+        assert!(!shown.contains("Cream"), "{shown}");
+        assert!(!shown.contains("Milk"), "{shown}");
+    }
+    Ok(())
+}
+
+async fn rename_entry(fixture: &Fixture, entry: &str, name: &str) -> anyhow::Result<()> {
+    let renamed = DisplayNameChange::Set(name.to_owned());
+    let changes = KnowledgeChanges::new(None, renamed, None, None, None)?;
+    let found = KnowledgeTarget::from_reference(entry.to_owned())?;
+    let target = VersionedKnowledgeTarget::new(found, 1)?;
+    let owner = &fixture.person;
+    fixture
+        .state
+        .run_write(async |w| change_knowledge_entry(w, owner, SPACE, target, changes).await)
+        .await?;
     Ok(())
 }
 
