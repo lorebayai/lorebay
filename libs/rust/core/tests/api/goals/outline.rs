@@ -24,6 +24,7 @@ use super::updates::{report, send};
 use crate::helpers::{Gates, RefuseRead, SPACE, target};
 use crate::person_requests::backdate;
 use crate::person_requests::relays::relay_state;
+use crate::wait_for_outline;
 
 #[tokio::test]
 async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
@@ -102,7 +103,7 @@ async fn outline_hides_block_words_when_request_read_is_refused() {
         let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         let offer = GoalOffer { to: t.dana.person_id().into(), quote: None };
         t.state.run_write(async |w| offer_goal(w, &f.person, at("G-1"), offer.clone()).await).await.unwrap();
-        let offered = crate::wait_for_outline("offered request in outline", async || {
+        let offered = wait_for_outline("offered request in outline", async || {
             let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
             page.objects.iter().any(|o| matches!(&o.content, Content::Request(_))).then_some(page)
         }).await;
@@ -111,7 +112,7 @@ async fn outline_hides_block_words_when_request_read_is_refused() {
             reason: "Capacity this week".into(), quote: None,
         };
         t.state.run_write(async |w| decline_goal(w, &t.dana, at("G-1"), decline).await).await.unwrap();
-        crate::wait_for_outline("declined offer outcome in outline", async || {
+        wait_for_outline("declined offer outcome in outline", async || {
             let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(offered.revision.clone()))).build()).await.unwrap();
             page.objects.iter().any(|o| matches!(&o.content, Content::Outcome(_))).then_some(())
         }).await;
@@ -250,21 +251,24 @@ async fn outline_freezes_closed_counts_and_checks_after_canceling_planned_tasks(
         assert_eq!(before.chapters[0].checks[0].state, "passed");
         assert_eq!(before.chapters[0].tasks.open, 2);
         drop_key(&t.state, &f.person, "G-1").await;
-        let delta = outline(
-            &t.state,
-            &f.person,
-            at("G-1"),
-            Input::builder()
-                .since(Some(Text(before.revision.clone())))
-                .build(),
-        )
-        .await
-        .unwrap();
-        let canceled = delta.objects.iter().find(|o| {
-            matches!(&o.content,
-            Content::Task(task) if task.state == TaskState::Canceled)
-        });
-        assert_eq!(canceled.unwrap().chapter, 2);
+        let canceled = wait_for_outline("the canceled planned task", async || {
+            let delta = outline(
+                &t.state,
+                &f.person,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(before.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            delta.objects.into_iter().find(|o| {
+                matches!(&o.content,
+                Content::Task(task) if task.state == TaskState::Canceled)
+            })
+        })
+        .await;
+        assert_eq!(canceled.chapter, 2);
         let after = outline(&t.state, &f.person, at("G-1"), input)
             .await
             .unwrap();
@@ -297,24 +301,32 @@ async fn outline_changes_include_round_finding_used_result_and_answer() {
         let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         let block = GoalBlock { on: t.sam.person_id().into(), needs: "Vendor login".into() };
         t.state.run_write(async |w| block_goal(w, &t.quill, at("G-1"), block).await).await.unwrap();
-        let blocked = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
+        let blocked = wait_for_outline("blocked request in outline", async || {
+            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
+            (!page.objects.is_empty()).then_some(page)
+        }).await;
         assert_eq!(blocked.objects.len(), 1);
         assert!(matches!(&blocked.objects[0].content, Content::Request(_)));
         let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
         t.state.run_write(async |w| answer_goal(w, &t.sam, at("G-1"), answer).await).await.unwrap();
-        let answered = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(blocked.revision))).build()).await.unwrap();
-        assert!(answered.objects.iter().any(|o| matches!(&o.content, Content::Outcome(_))));
+        wait_for_outline("answered block outcome in outline", async || {
+            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(blocked.revision.clone()))).build()).await.unwrap();
+            page.objects.iter().any(|o| matches!(&o.content, Content::Outcome(_))).then_some(())
+        }).await;
         let answer = RequestAnswer::builder().text(Some("Start with Europe".into())).build();
         t.state.run_write(async |w| answer_request(w, &t.sam, SPACE, &request.details.id, answer).await).await.unwrap();
         let mut round = round_input("Used the draft");
         round.findings = vec![NewRoundFinding { check: "C-1".into(), finding: pass() }];
         round.used = vec![NewRoundUsed { task: task.key, version: 1 }];
         send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
-        let delta = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision))).build()).await.unwrap();
-        assert!(delta.objects.iter().any(|o| matches!(o.content, Content::Round(_))));
-        assert!(delta.objects.iter().any(|o| matches!(o.content, Content::Finding(_))));
-        assert!(delta.objects.iter().any(|o| matches!(o.content, Content::Result { used_at: Some(_), .. })));
-        assert!(delta.objects.iter().any(|o| matches!(o.content, Content::Outcome(_))));
+        let delta = wait_for_outline("round, finding, used result, and outcome", async || {
+            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
+            (page.objects.iter().any(|o| matches!(o.content, Content::Round(_)))
+                && page.objects.iter().any(|o| matches!(o.content, Content::Finding(_)))
+                && page.objects.iter().any(|o| matches!(o.content, Content::Result { used_at: Some(_), .. }))
+                && page.objects.iter().any(|o| matches!(o.content, Content::Outcome(_))))
+            .then_some(page)
+        }).await;
         assert!(!delta.objects.iter().any(|o| matches!(o.content, Content::Event(_))));
     }).await;
 }
@@ -326,8 +338,12 @@ async fn outline_changes_return_only_pursuit_end_at_same_timestamp() {
         start(f, &t, vec![pass_fail("Ready")]).await;
         let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         super::pursuit::release(&t.state, &t.quill, "G-1", "Handing over").await.unwrap();
-        let input = Input::builder().since(Some(Text(before.revision))).build();
-        let delta = outline(&t.state, &t.sam, at("G-1"), input).await.unwrap();
+        let delta = wait_for_outline("pursuit_ended event in outline", async || {
+            let input = Input::builder().since(Some(Text(before.revision.clone()))).build();
+            let page = outline(&t.state, &t.sam, at("G-1"), input).await.unwrap();
+            (!page.objects.is_empty()).then_some(page)
+        })
+        .await;
         assert_eq!(delta.objects.len(),1);
         assert!(matches!(&delta.objects[0].content,Content::Event(event) if event.kind == "pursuit_ended"));
         assert!(delta.header.unwrap().goal.goal.pursuer.is_none());
@@ -356,10 +372,15 @@ async fn outline_changes_refresh_records_when_chapter_closes() {
             } else {
                 send(&t.state, &t.quill, report(GoalHealthValue::OnTrack)).await.unwrap();
             }
-            let delta = outline(
-                &t.state, &t.sam, at("G-1"),
-                Input::builder().since(Some(Text(before.revision))).build(),
-            ).await.unwrap();
+            let delta = wait_for_outline("closed chapter records in outline", async || {
+                let page = outline(
+                    &t.state, &t.sam, at("G-1"),
+                    Input::builder().since(Some(Text(before.revision.clone()))).build(),
+                ).await.unwrap();
+                (page.chapters.len() == 2
+                    && (!missed || page.objects.iter().any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_)))))
+                .then_some(page)
+            }).await;
             assert_eq!(delta.chapters.iter().map(|c| c.heading.number).collect::<Vec<_>>(), vec![1, 2]);
             let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
             for object in full.objects.iter().filter(|o| o.chapter == 1) {
@@ -456,21 +477,40 @@ async fn outline_changes_require_a_full_read_when_a_task_changes_goal() {
                 .run_write(async |w| change_task(w, &f.person, target(&task), changes).await)
                 .await
                 .unwrap();
-            for (goal, revision) in revisions {
+            for (goal, revision) in revisions
+                .iter()
+                .filter(|(goal, _)| affected.contains(goal))
+            {
+                wait_for_outline("since reset after task goal change", async || {
+                    let delta = outline(
+                        &t.state,
+                        &f.person,
+                        at(goal),
+                        Input::builder().since(Some(Text(revision.clone()))).build(),
+                    )
+                    .await;
+                    assert!(
+                        delta.is_ok()
+                            || matches!(&delta,
+                        Err(GoalError::Validation { field, .. }) if field == "since"),
+                        "{delta:?}"
+                    );
+                    delta.is_err().then_some(())
+                })
+                .await;
+            }
+            for (goal, revision) in revisions
+                .iter()
+                .filter(|(goal, _)| !affected.contains(goal))
+            {
                 let delta = outline(
                     &t.state,
                     &f.person,
                     at(goal),
-                    Input::builder().since(Some(Text(revision))).build(),
+                    Input::builder().since(Some(Text(revision.clone()))).build(),
                 )
                 .await;
-                assert!(
-                    delta.is_ok()
-                        || matches!(&delta,
-                    Err(GoalError::Validation { field, .. }) if field == "since"),
-                    "{delta:?}"
-                );
-                assert_eq!(delta.is_err(), affected.contains(&goal), "{delta:?}");
+                assert!(delta.is_ok(), "{delta:?}");
             }
         }
     })
@@ -497,14 +537,24 @@ async fn outline_changes_return_a_task_that_was_canceled() {
             .run_write(async |w| cancel_task(w, &t.quill, target(&task), cancel).await)
             .await
             .unwrap();
-        let delta = outline(
-            &t.state,
-            &f.person,
-            at("G-1"),
-            Input::builder().since(Some(Text(before.revision))).build(),
-        )
-        .await
-        .unwrap();
+        let delta = wait_for_outline("canceled task in outline", async || {
+            let page = outline(
+                &t.state,
+                &f.person,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(before.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            page.objects
+                .iter()
+                .any(|o| matches!(&o.content, Content::Task(summary)
+                if summary.task_id.expose() == task.task_id.expose() && summary.state == TaskState::Canceled))
+                .then_some(page)
+        })
+        .await;
         assert!(
             delta
                 .objects
