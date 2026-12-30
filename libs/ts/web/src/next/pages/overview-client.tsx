@@ -450,6 +450,13 @@ export function OverviewClient(props: OverviewClientProps) {
             );
           }
         })
+        .catch(() => {
+          setReceipt(
+            t("web.spaceOverview.overview.addToHomeFailed", {
+              widget: title,
+            }),
+          );
+        })
         .finally(() => {
           setAddingToHome((prev) => {
             const next = new Set(prev);
