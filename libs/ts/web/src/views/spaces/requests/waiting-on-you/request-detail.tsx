@@ -442,7 +442,7 @@ export function RequestDetail({
   const approvalAsker = request.askerLabel ?? request.asker;
   const isolatedApprovalAsker = `\u2068${approvalAsker}\u2069`;
   const stickyCardHead =
-    !closed && isCard && !isQuestionCard && request.question.length <= 200;
+    !closed && isCard && !isQuestionCard && request.question.length <= 80;
   const normalizeTitle = (value: string) => value.trim().replace(/\.$/u, "");
   const resultMatchesQuestion =
     Boolean(request.result) &&
@@ -864,27 +864,29 @@ export function RequestDetail({
         {secondaryDetails}
       </details>
     ) : !phone && isCard ? (
-      <button
-        type="button"
-        className={css.detailsSummary}
-        aria-expanded={desktopDetailsOpen}
-        onClick={() => {
-          setDesktopDetailsOpen((open) => {
-            const next = !open;
-            if (next) {
-              requestAnimationFrame(() => {
-                desktopDetailsRef.current?.scrollIntoView({
-                  block: "nearest",
+      <div className={css.detailsRow}>
+        <button
+          type="button"
+          className={css.detailsSummary}
+          aria-expanded={desktopDetailsOpen}
+          onClick={() => {
+            setDesktopDetailsOpen((open) => {
+              const next = !open;
+              if (next) {
+                requestAnimationFrame(() => {
+                  desktopDetailsRef.current?.scrollIntoView({
+                    block: "nearest",
+                  });
                 });
-              });
-            }
-            return next;
-          });
-        }}
-      >
-        <span>{t("web.requests.requestDetail.seeDetails")}</span>
-        <Icon icon={ChevronDown} size="sm" />
-      </button>
+              }
+              return next;
+            });
+          }}
+        >
+          <span>{t("web.requests.requestDetail.seeDetails")}</span>
+          <Icon icon={ChevronDown} size="sm" />
+        </button>
+      </div>
     ) : null;
   const footer =
     !inlineDesktopQuestionActions &&

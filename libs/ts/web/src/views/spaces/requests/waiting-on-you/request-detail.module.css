@@ -200,7 +200,7 @@
   background: transparent;
 }
 
-@media (height > 40rem) and (width > 640px) {
+@media (height > 36rem) {
   .cardHead[data-sticky-head] {
     position: sticky;
     inset-block-start: calc(-1 * var(--request-pane-top-padding));
@@ -288,7 +288,12 @@
   gap: var(--space-xs);
 }
 
-:global([data-wide-card]) .detailsSummary {
+.detailsRow {
+  display: flex;
+  justify-content: flex-start;
+}
+
+:global([data-wide-card]) .detailsRow {
   margin-block-end: var(--space-xs);
 }
 

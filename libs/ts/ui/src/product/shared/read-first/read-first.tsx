@@ -329,7 +329,7 @@ export function ReadFirstButton({
   disabled,
   type,
   className,
-  trailingIcon,
+  leadingIcon,
   children,
   "aria-label": ariaLabel,
   ...props
@@ -397,7 +397,7 @@ export function ReadFirstButton({
       type={unread ? "button" : type}
       disabled={unread ? false : disabled}
       aria-label={unread ? undefined : ariaLabel}
-      trailingIcon={unread && showRestCue ? ArrowDown : trailingIcon}
+      leadingIcon={unread && showRestCue ? ArrowDown : leadingIcon}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >
