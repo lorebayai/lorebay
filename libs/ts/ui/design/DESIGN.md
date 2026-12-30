@@ -2519,7 +2519,7 @@ components:
   display-menu: {width: 280px}
   space-member-row: {height: 50px}
   space-member-row-inset: {height: 52px}
-  space-member-row-name: {typography: member-name}
+  space-member-row-name: {typography: "{typography.member-name}"}
   space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
