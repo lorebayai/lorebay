@@ -44,7 +44,6 @@ import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readDeletionPreview } from "../../server/account-deletion";
 import { readFrameTimeZone, readProfile } from "../../server/frame";
-import { signOutTarget } from "../../shell/sign-out-signal";
 import { actedBy } from "../../server/knowledge";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -793,13 +792,17 @@ export default async function LinkNoticePage() {
             );
             returnUrl.searchParams.delete("resume");
             const safeNext = returnUrl.pathname + returnUrl.search;
+            const changeAccountUrl = webAddress(
+              host.bases,
+              routePath("sign_in"),
+            );
+            changeAccountUrl.searchParams.set("next", safeNext);
             return {
               kind: "rule_step_up_lost" as const,
               viewerId: viewer.userId,
               token: match.params.token,
               webBase: host.bases.web,
-              changeAccountHref: signOutTarget(host.bases.web, safeNext)
-                .signInHref,
+              changeAccountHref: changeAccountUrl.href,
               homeHref: routeIsVisible({ released }, "home")
                 ? webAddress(host.bases, routePath("home")).href
                 : undefined,
