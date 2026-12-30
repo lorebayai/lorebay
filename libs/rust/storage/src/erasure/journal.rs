@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
 
 use anyhow::anyhow;
@@ -563,6 +564,21 @@ fn parse_entry(entry: &JournalEntry) -> Result<(EntryForm, DateTimeWithTimeZone)
     Ok((form, created_at.into()))
 }
 
+tokio::task_local! {
+    static REPLAY_ERASURES: RefCell<Vec<Erasure>>;
+}
+
+/// Registers extra tombstones discovered while replaying an erasure part.
+pub fn record_replay_erasures(
+    erasures: impl IntoIterator<Item = Erasure>,
+) -> Result<(), StorageError> {
+    REPLAY_ERASURES
+        .try_with(|cell| cell.borrow_mut().extend(erasures))
+        .map_err(|_| {
+            StorageError::InvalidScope("replay erasures require an active journal replay".into())
+        })
+}
+
 async fn apply_entry(
     tx: &DatabaseTransaction,
     registry: &ErasureRegistry,
@@ -590,19 +606,25 @@ async fn apply_entry(
         TryInsertResult::Empty => return Err(StorageError::Corrupt),
         TryInsertResult::Inserted(_) => (),
     }
-    let erasures = replay_erasures(registry, form)?;
-    let reserved = registry.personal_context_name();
-    if let Some(name) = reserved
-        && let Some(part) = form.parts.get(name)
-    {
-        replay_part(tx, registry, name, part).await?;
-    }
-    for (name, part) in &form.parts {
-        if reserved == Some(name.as_str()) {
-            continue;
-        }
-        replay_part(tx, registry, name, part).await?;
-    }
+    let mut erasures = replay_erasures(registry, form)?;
+    let extra = REPLAY_ERASURES
+        .scope(RefCell::new(Vec::new()), async {
+            let reserved = registry.personal_context_name();
+            if let Some(name) = reserved
+                && let Some(part) = form.parts.get(name)
+            {
+                replay_part(tx, registry, name, part).await?;
+            }
+            for (name, part) in &form.parts {
+                if reserved == Some(name.as_str()) {
+                    continue;
+                }
+                replay_part(tx, registry, name, part).await?;
+            }
+            Ok::<_, StorageError>(REPLAY_ERASURES.with(|cell| std::mem::take(&mut *cell.borrow_mut())))
+        })
+        .await?;
+    merge_replay_erasures(registry, &mut erasures, extra)?;
     lock_erasure_scopes(tx, erasures.iter().map(|(_, erasure)| erasure.scope), false).await?;
     // Each tombstone locks its key root to leaf before recording the dependent purge row.
     for (id, erasure) in erasures {
@@ -613,6 +635,47 @@ async fn apply_entry(
         record_tombstone(tx, &erasure, form.id, stamp, registry.purge_delay()).await?;
     }
     Ok(true)
+}
+
+fn merge_replay_erasures(
+    registry: &ErasureRegistry,
+    erasures: &mut Vec<(Uuid, Erasure)>,
+    extra: Vec<Erasure>,
+) -> Result<(), StorageError> {
+    if extra.is_empty() {
+        return Ok(());
+    }
+    let mut seen: BTreeSet<(&'static str, Uuid, &'static str)> = erasures
+        .iter()
+        .map(|(_, erasure)| {
+            (
+                erasure.scope.kind.as_str(),
+                erasure.scope.id,
+                erasure.cause.as_str(),
+            )
+        })
+        .collect();
+    for erasure in extra {
+        if matches!(
+            erasure.scope.kind,
+            ScopeKind::Export | ScopeKind::PersonalContext
+        ) || registry.functions(&erasure.scope, erasure.cause).is_none()
+        {
+            return Err(StorageError::InvalidScope(
+                "unregistered erasure pair".to_owned(),
+            ));
+        }
+        let key = (
+            erasure.scope.kind.as_str(),
+            erasure.scope.id,
+            erasure.cause.as_str(),
+        );
+        if seen.insert(key) {
+            erasures.push((Uuid::now_v7(), erasure));
+        }
+    }
+    erasures.sort_by_key(|(_, erasure)| (lock_order(erasure.scope.kind), erasure.scope.id));
+    Ok(())
 }
 
 async fn replay_part(

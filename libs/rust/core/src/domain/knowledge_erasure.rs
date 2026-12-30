@@ -28,7 +28,8 @@ use crate::entity::{
 };
 
 use crate::repository::{
-    KnowledgeProposalRepository, NameKind, PersonRequestRepository, SearchNameRepository,
+    KnowledgeProposalRepository, NameKind, PersonRequestRepository, PinLockRepository,
+    SearchNameRepository,
 };
 
 const PART: &str = "core.knowledge_erasure";
@@ -236,14 +237,8 @@ impl KnowledgeErasure {
         Ok(())
     }
 
-    pub(super) async fn record(
-        &self,
-        write: &mut Write<'_>,
-        entry: &entry::Model,
-    ) -> anyhow::Result<Uuid> {
-        let journal = write.personal_context_erasure()?;
-        let scopes = self
-            .proposals
+    pub(super) fn erasures(&self, entry: &entry::Model) -> Vec<Erasure> {
+        self.proposals
             .iter()
             .chain(&self.requests)
             .copied()
@@ -255,8 +250,7 @@ impl KnowledgeErasure {
             .chain(self.versions.iter().map(|id| Scope {
                 kind: ScopeKind::Version,
                 id: *id,
-            }));
-        let erasures = scopes
+            }))
             .map(|scope| {
                 Erasure::builder()
                     .scope(scope)
@@ -266,7 +260,16 @@ impl KnowledgeErasure {
                     .class(PurgeClass::Hour)
                     .build()
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    pub(super) async fn record(
+        &self,
+        write: &mut Write<'_>,
+        entry: &entry::Model,
+    ) -> anyhow::Result<Uuid> {
+        let journal = write.personal_context_erasure()?;
+        let erasures = self.erasures(entry);
         let parts = ErasureParts::from([(PART.into(), serde_json::to_value(self)?)]);
         let record = erase(write.transaction(), journal.registry(), &erasures, &parts).await?;
         let entry_id = record.entry_id;
@@ -450,7 +453,12 @@ impl KnowledgeVersionErasure {
             Err(crate::KnowledgeError::NotFound) => {
                 let rows = KnowledgeErasure::read(tx, &entry).await?;
                 rows.settle_requests(tx).await?;
+                PinLockRepository(tx)
+                    .lock_existing(entry.tenant_id, entry.space_id)
+                    .await?;
+                super::pins::remove_entry_pins(tx, &entry).await?;
                 rows.remove(tx).await?;
+                lorebay_storage::record_replay_erasures(rows.erasures(&entry))?;
             }
             Err(error) => return Err(error.into()),
         }

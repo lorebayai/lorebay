@@ -1,13 +1,15 @@
 use std::env;
 
 use lorebay_core::{
-    ActorChannel, Caller, DeclineReason, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
-    KnowledgeMarkTarget, KnowledgeTarget, LibraryState, NewKnowledgeEntry, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, SpaceRole, SubmittedPersonRequest, VersionedKnowledgeTarget,
-    approve_person_request, erase_knowledge, mark_knowledge_up_to_date, not_me_request,
-    read_person_request, reject_person_request, submit_person_requests,
+    ActorChannel, Caller, CommentRecordRef, CommentTarget, DeclineReason, DisplayNameChange,
+    EraseKnowledgeInput, KnowledgeChanges, KnowledgeMarkTarget, KnowledgeTarget, LibraryState,
+    NewKnowledgeEntry, PersonRequest, PersonRequestContent, PersonRequestRejection,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestWords, SpaceRole,
+    SubmittedPersonRequest, VersionedKnowledgeTarget, add_pin, approve_person_request,
+    erase_knowledge, mark_knowledge_up_to_date, not_me_request, read_person_request,
+    reject_person_request, submit_person_requests,
 };
+use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 
 use chrono::{Duration, Utc};
 use sea_orm::ConnectionTrait;
@@ -551,4 +553,92 @@ async fn restore_proposal_text(f: &Fixture, decided: bool) {
     ] {
         assert!(!serde_json::to_string(&after).unwrap().contains(word));
     }
+}
+
+#[tokio::test]
+async fn backup_restore_version_erasure_fallback_purges_entry_scopes_and_pins() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (_, mut snaps) = Snaps::setup(f);
+        let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+            .await
+            .unwrap();
+        f.state
+            .run_write(async |w| add_pin(w, &f.person, SPACE, (entry.key.as_str(), None), None).await)
+            .await
+            .unwrap();
+        let pending = submit(f, vec![change(&entry.key)]).await;
+        let request_id = Uuid::parse_str(&pending.person_request.details.id).unwrap();
+        let proposal_id = Uuid::parse_str(&pending.person_request.details.proposals[0].id).unwrap();
+        crate::helpers::add_test_comment(
+            f,
+            CommentTarget {
+                space: SPACE,
+                record: CommentRecordRef::Proposal(&proposal_id.to_string()),
+            },
+        )
+        .await;
+        let (restored, state) = snaps.take(&f.database).await;
+        let target = KnowledgeTarget::from_reference(entry.key).unwrap();
+        f.state
+            .run_write(async |w| {
+                lorebay_core::change_knowledge_entry(
+                    w,
+                    &f.person,
+                    SPACE,
+                    VersionedKnowledgeTarget::new(target.clone(), 1).unwrap(),
+                    KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        None,
+                        Some("Revised".into()),
+                        None,
+                    )
+                    .unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        f.state
+            .run_write(async |w| {
+                erase_knowledge(
+                    w,
+                    &f.person,
+                    SPACE,
+                    EraseKnowledgeInput {
+                        target: Some(target),
+                        proposal: None,
+                        version: Some(1),
+                        confirm: true,
+                        name: Some("Guide".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(snaps.replay(&restored).await, 1);
+        snaps.drain(&restored).await;
+        let entry_id = Uuid::parse_str(&entry.id).unwrap();
+        let scopes = [entry_id, proposal_id, request_id].map(|id| Scope {
+            kind: ScopeKind::Record,
+            id,
+        });
+        let tombstones = covering_tombstones(restored.connection(), &scopes)
+            .await
+            .unwrap();
+        assert_eq!(tombstones.len(), 3);
+        let after = read_person_request(&state, &f.person, SPACE, &request_id.to_string())
+            .await
+            .unwrap();
+        let RequestWords::Proposal(words) = after.details.words.unwrap() else {
+            panic!("expected proposal words");
+        };
+        assert!(words.erased_at.is_some());
+    })
+    .await;
 }
