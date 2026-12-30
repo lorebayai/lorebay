@@ -1671,7 +1671,14 @@ async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_fr
             agent["access_token"].as_str(),
         )
         .await;
-    assert!(arrivals["items"].is_array());
+    let keys: Vec<_> = arrivals["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "suggestion")
+        .map(|item| item["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["S-2", "S-3", "S-4"]);
     assert_cli_goal_suggestion_responses(&server, &space, &env).await;
 }
 

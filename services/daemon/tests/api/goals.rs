@@ -979,7 +979,14 @@ async fn goal_suggestions_round_read_backs_and_plan_addresses_parity() {
     let s2_id = s2["id"].as_str().unwrap();
 
     let arrived = call(&server, &agent, "list_arrivals", json!({})).await;
-    assert!(arrived["items"].is_array());
+    let keys: Vec<_> = arrived["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "suggestion")
+        .map(|item| item["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["S-1", "S-2"]);
 
     assert_daemon_goal_suggestion_cycle(&server, &person, &agent, &goal_id, (s1_id, s2_id)).await;
     server.stop().await;
