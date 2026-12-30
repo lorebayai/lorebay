@@ -32,7 +32,8 @@ export interface Entry {
   writtenBy?: ProvenanceFact;
   markedUpToDateBy?: ProvenanceFact;
   putBack?: (
-    { change: "restored" } | { change: "taken_back"; version: number }
+    | { change: "restored" }
+    | { change: "taken_back"; version: number; fromVersion: number }
   ) & {
     name: string;
     former?: boolean;

@@ -259,14 +259,21 @@ fn approve_path(id: &str) -> String {
 async fn erase_knowledge_waits_for_owner_browser_approval() {
     let (server, owner, agent) = setup_agent(two_people().await).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    for selector in ["id", "key", "path"] {
+    for (selector, suffix) in [
+        ("id", "history"),
+        ("key", "versions/1"),
+        ("path", "history"),
+    ] {
         let name = format!("Discounts-{selector}");
         let mut entry = knowledge::seed(&server, &owner, &name).await;
         let path = knowledge::by_key(entry[selector].as_str().unwrap());
+        if selector == "key" {
+            entry = knowledge::change(&server, &owner, &path, json!({"summary":"Current"})).await;
+        }
         if selector == "path" {
             entry = knowledge::change(&server, &owner, &path, json!({"path":"Moved"})).await;
         }
-        let erase = format!("{path}/history");
+        let erase = format!("{path}/{suffix}");
         let key = Uuid::now_v7().to_string();
         let body = json!({"confirm":true,"name":entry["name"]});
         let asked = waiting(
@@ -293,12 +300,7 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
                 .status(),
             StatusCode::OK
         );
-        assert_problem(
-            request(&server, &owner, Method::GET, &path, Value::Null).await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
+        assert_erasure_target(&server, &owner, &path, suffix).await;
         let replay =
             waiting(send(&server, &agent, (Method::DELETE, &erase, &key), body).await).await;
         assert_eq!(replay["request"]["id"], id);
@@ -306,6 +308,19 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
     }
     assert_mcp_erase_approval(&server, &owner, &agent, &browser).await;
     server.stop().await;
+}
+
+async fn assert_erasure_target(server: &Server, owner: &Value, path: &str, suffix: &str) {
+    if suffix == "history" {
+        assert_problem(
+            request(server, owner, Method::GET, path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    } else {
+        assert_eq!(knowledge::read(server, owner, path).await["version"], 2);
+    }
 }
 
 async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value, browser: &Value) {
