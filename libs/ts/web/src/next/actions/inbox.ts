@@ -633,9 +633,16 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       isReleased("profile", access.released)
         ? (await call(getProfile, {})).time_zone
         : undefined;
+    const focusedRow =
+      row.kind === "achievement" && row.target && target?.kind === "goal"
+        ? {
+            ...row,
+            target: { ...row.target, title: target.title },
+          }
+        : row;
     return {
       kind: "request" as const,
-      row,
+      row: focusedRow,
       target,
       review,
       removedKnowledge,
@@ -1299,7 +1306,11 @@ export async function deliverInboxSubmission(
       if (challenge) (await cookies()).set(challenge);
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
-      if (error.code === "goal.version_changed")
+      if (
+        error.code === "goal.version_changed" &&
+        intent.kind === "decision" &&
+        intent.operation === "not_yet_goal"
+      )
         throw localError(
           409,
           "goal.version_changed",

@@ -169,8 +169,13 @@ async function changedOutcome(
   error: WebApiError,
 ): Promise<RuleStepUpActionOutcome> {
   const goalChanged = error.code === "goal.version_changed";
-  const refusal = goalChanged
+  const changedRefusal = goalChanged
     ? { messageKey: "web.goalStepUp.goalChanged" as const }
+    : error.status === 409 && error.detail
+      ? { detail: error.detail }
+      : {};
+  const failedRefreshRefusal = goalChanged
+    ? { messageKey: "web.goalStepUp.goalChangedRefreshFailed" as const }
     : error.status === 409 && error.detail
       ? { detail: error.detail }
       : {};
@@ -179,7 +184,7 @@ async function changedOutcome(
     if (!page) return { kind: "not_found" };
     if (page.kind === "redirect") return page;
     return error.status === 409
-      ? { kind: "changed", page, ...refusal }
+      ? { kind: "changed", page, ...changedRefusal }
       : { kind: "changed", page };
   } catch (readError) {
     const redirectOutcome = await sessionRedirect(readError);
@@ -187,7 +192,7 @@ async function changedOutcome(
     // Keep the write refusal intact when the follow-up read fails.
     return {
       kind: "refused_refresh_failed",
-      ...refusal,
+      ...failedRefreshRefusal,
     };
   }
 }
