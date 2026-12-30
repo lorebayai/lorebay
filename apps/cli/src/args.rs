@@ -1102,6 +1102,13 @@ pub(crate) enum KnowledgeCommand {
         space: Option<String>,
         #[arg(help = "Folder path; omit to list the root")]
         folder: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "folder",
+            allow_hyphen_values = true,
+            help = "Search entries across the space by keyword"
+        )]
+        keyword: Option<String>,
         #[command(flatten)]
         page: Page,
     },

@@ -70,6 +70,11 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "rt", "rt-multi-thread"] }
 
 [[bin]]
+name = "dump-reference"
+path = "src/bin/dump-reference.rs"
+required-features = ["sqlite"]
+
+[[bin]]
 name = "prepare-entity-database"
 path = "src/bin/prepare-entity-database.rs"
 required-features = ["entity-generation"]

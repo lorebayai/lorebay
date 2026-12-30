@@ -22,12 +22,6 @@ const marks = [
     title: "ui.knowledge.rowMark.fixTitle",
     tone: "risk",
   },
-  {
-    id: "new",
-    label: "ui.knowledge.rowMark.newLabel",
-    title: "ui.knowledge.rowMark.newTitle",
-    tone: "info",
-  },
 ] as const;
 
 export function RowMark({ counts }: { counts: MarkCounts }) {
