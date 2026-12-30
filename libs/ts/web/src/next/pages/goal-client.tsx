@@ -45,8 +45,10 @@ import {
 import {
   achievementRequestFor,
   defaultGoalTab,
+  goalCanConfirm,
   goalIsReady,
   projectGoalChecks,
+  projectGoalClaimText,
   projectGoalDetails,
   projectGoalStatus,
   projectGoalUpdates,
@@ -79,13 +81,44 @@ export interface GoalClientProps {
   clock: { locale: string; now: number; timeZone: string };
 }
 
+type CheckSnap = { id: string; state: string; wording_version: number };
+type RetryPayload =
+  | {
+      kind: "confirm";
+      requestId: string;
+      reviewedGoalRevision: number;
+      requestRevision: number;
+      checks: CheckSnap[];
+      passes: string[];
+    }
+  | {
+      kind: "not-yet";
+      requestId: string;
+      reviewedGoalRevision: number;
+      checks: CheckSnap[];
+      reason: string;
+    };
+
 type Attempt = {
-  requestId: string;
+  payload: RetryPayload;
   key: string;
   pending: boolean;
   dialogId: string;
   outcome?: GoalDecisionOutcome;
 };
+
+function samePayload(a: RetryPayload, b: RetryPayload): boolean {
+  if (a.kind !== b.kind || a.requestId !== b.requestId) return false;
+  if (a.reviewedGoalRevision !== b.reviewedGoalRevision) return false;
+  if (JSON.stringify(a.checks) !== JSON.stringify(b.checks)) return false;
+  if (a.kind === "confirm" && b.kind === "confirm") {
+    return (
+      a.requestRevision === b.requestRevision &&
+      JSON.stringify(a.passes) === JSON.stringify(b.passes)
+    );
+  }
+  return a.kind === "not-yet" && b.kind === "not-yet" && a.reason === b.reason;
+}
 
 export function GoalClient({
   namespaceId,
@@ -114,6 +147,9 @@ export function GoalClient({
   const [previewState, setPreviewState] = useState<
     { dialogId: string; value: GoalConfirmation } | undefined
   >();
+  const [dialogOutcome, setDialogOutcome] = useState<
+    { dialogId: string; outcome: GoalDecisionOutcome } | undefined
+  >();
   const [notice, setNotice] = useState<string | undefined>();
   const [manual, setManual] = useState<
     { label: string; value: string } | undefined
@@ -137,6 +173,7 @@ export function GoalClient({
   ) {
     setDialogState(undefined);
     setPreviewState(undefined);
+    setDialogOutcome(undefined);
     setNotice(t("web.goalPages.page.decisionChanged"));
   }
 
@@ -146,6 +183,7 @@ export function GoalClient({
   const canAct = canWrite && goal.owner.id === reader;
   const achievement = achievementRequestFor(goal, reader);
   const ready = goalIsReady(goal);
+  const confirmable = goalCanConfirm(goal);
   const claimedCount = goal.checks.filter(
     (c) => c.state === "claimed_pass",
   ).length;
@@ -158,7 +196,7 @@ export function GoalClient({
   const inboxBase = isReleased("inbox", scene.navigation.released)
     ? basedRouteHref(webBase, "inbox")
     : undefined;
-  const checksSnap = () =>
+  const checksSnap = (): CheckSnap[] =>
     goal.checks.map(({ id, state, wording_version }) => ({
       id,
       state,
@@ -166,19 +204,24 @@ export function GoalClient({
     }));
 
   function openDialog(next: GoalDialog) {
-    if (attempt?.pending && attempt.requestId === achievement?.request.id) {
+    if (
+      attempt?.pending &&
+      attempt.payload.requestId === achievement?.request.id
+    ) {
       setNotice(t("web.goalPages.page.pendingDecision"));
       return undefined;
     }
     const nextId = newIdempotencyKey();
     setNotice(undefined);
     setPreviewState(undefined);
+    setDialogOutcome(undefined);
     setDialogState({ id: nextId, revision: goal.revision, dialog: next });
     return nextId;
   }
   function closeDialog() {
     setDialogState(undefined);
     setPreviewState(undefined);
+    setDialogOutcome(undefined);
   }
   function copyValue(value: string, copied: string, manualLabel: string) {
     setManual(undefined);
@@ -210,21 +253,59 @@ export function GoalClient({
     };
   }
   async function sendDecision(
-    requestId: string,
-    call: (key: string) => Promise<ActionResult<{ done: true }>>,
+    payload: RetryPayload,
   ): Promise<GoalDecisionOutcome | undefined> {
-    if (attempt?.pending && attempt.requestId === requestId) {
+    if (attempt?.pending && attempt.payload.requestId === payload.requestId) {
       return {
         kind: "refused",
         message: t("web.goalPages.page.pendingDecision"),
       };
     }
-    const reuse =
-      attempt?.requestId === requestId && attempt.outcome?.kind === "unknown";
-    const key = reuse ? attempt.key : newIdempotencyKey();
+    if (
+      attempt?.outcome?.kind === "unknown" &&
+      attempt.payload.requestId === payload.requestId &&
+      !samePayload(attempt.payload, payload)
+    ) {
+      const outcome: GoalDecisionOutcome = {
+        kind: "refused",
+        message: t("web.goalPages.page.retryPendingDecision"),
+      };
+      setDialogOutcome({ dialogId, outcome });
+      refresh();
+      return outcome;
+    }
+    const key =
+      attempt?.outcome?.kind === "unknown" &&
+      samePayload(attempt.payload, payload)
+        ? attempt.key
+        : newIdempotencyKey();
     const currentDialog = dialogId;
-    setAttempt({ requestId, key, pending: true, dialogId: currentDialog });
-    const answer = await call(key).catch(() => undefined);
+    setDialogOutcome(undefined);
+    setAttempt({ payload, key, pending: true, dialogId: currentDialog });
+    const req =
+      payload.kind === "confirm"
+        ? confirmGoalAction({
+            namespace: namespaceId,
+            space: scene.spaceId,
+            goal: goal.id,
+            request: payload.requestId,
+            reviewedGoalRevision: payload.reviewedGoalRevision,
+            requestRevision: payload.requestRevision,
+            checks: payload.checks,
+            passes: payload.passes,
+            idempotencyKey: key,
+          })
+        : notYetGoalAction({
+            namespace: namespaceId,
+            space: scene.spaceId,
+            goal: goal.id,
+            request: payload.requestId,
+            reason: payload.reason,
+            reviewedGoalRevision: payload.reviewedGoalRevision,
+            checks: payload.checks,
+            idempotencyKey: key,
+          });
+    const answer = await req.catch(() => undefined);
     if (answer?.ok) {
       setAttempt(undefined);
       setDialogState((current) =>
@@ -233,13 +314,17 @@ export function GoalClient({
       setPreviewState((current) =>
         current?.dialogId === currentDialog ? undefined : current,
       );
+      setDialogOutcome((current) =>
+        current?.dialogId === currentDialog ? undefined : current,
+      );
       refresh();
       return undefined;
     }
     const outcome = classifyFailure(answer);
+    setDialogOutcome({ dialogId: currentDialog, outcome });
     setAttempt(
       outcome.kind === "unknown"
-        ? { requestId, key, pending: false, dialogId: currentDialog, outcome }
+        ? { payload, key, pending: false, dialogId: currentDialog, outcome }
         : undefined,
     );
     return outcome;
@@ -281,7 +366,7 @@ export function GoalClient({
     canWrite && goal.no_agent && goal.state === "active" && !goal.pursuer;
   let waiting:
     (WaitingAction & { spaceId: string; goalId: string }) | undefined;
-  if (canAct && ready && achievement) {
+  if (canAct && confirmable && achievement) {
     const canConfirmAction = claimedCount === 0 || Boolean(stepUpToken);
     const doneReport = goal.latest_update?.done
       ? goal.latest_update
@@ -303,6 +388,8 @@ export function GoalClient({
         byline: doneReport?.agent.name ?? "",
         checkCount: goal.checks.length,
         unconfirmed: claimedCount,
+        claimText: claimedCount > 0 ? projectGoalClaimText(goal) : undefined,
+        hideFigure: true,
         phone,
         onReview: () => {
           void openConfirm();
@@ -326,7 +413,7 @@ export function GoalClient({
       );
     }
   } else if (showNoAgent && goal.no_agent) {
-    const { needs_connect, read_only, prompt, line } = goal.no_agent;
+    const { needs_connect, read_only, prompt } = goal.no_agent;
     const agentsHref = basedRouteHref(webBase, "my_agents");
     const canConnect =
       needs_connect &&
@@ -335,14 +422,17 @@ export function GoalClient({
     const promptAddress = shortLinksOn && prompt ? prompt.short_link : goalHref;
     const promptText = prompt ? `${prompt.words} ${promptAddress}` : undefined;
     if (canConnect || promptText) {
+      const actionTitle = canConnect
+        ? t("web.goalPages.page.connectATool")
+        : t("web.goalPages.page.startAnAgent");
       waiting = {
         spaceId: scene.spaceId,
         goalId: goal.id,
         id: "no-agent",
         offer: true,
         heading: t("web.goalPages.page.noAgentHeading"),
-        title: line,
-        short: line,
+        title: actionTitle,
+        short: actionTitle,
         openLabel: canConnect
           ? t("web.goalPages.page.connectYourTool")
           : t("web.goalPages.page.copyPrompt"),
@@ -413,12 +503,7 @@ export function GoalClient({
           limit: goal.spend.budget?.amount,
           currency: goal.spend.budget?.unit ?? goal.spend.total?.unit,
         }
-      : goal.spend.other_units[0]
-        ? {
-            used: goal.spend.other_units[0].amount,
-            currency: goal.spend.other_units[0].unit,
-          }
-        : undefined;
+      : undefined;
 
   const checkTabLabel =
     ready ||
@@ -451,6 +536,8 @@ export function GoalClient({
         {manual && <ManualCopy label={manual.label} value={manual.value} />}
       </>
     ) : undefined;
+  const currentOutcome =
+    dialogOutcome?.dialogId === dialogId ? dialogOutcome.outcome : undefined;
 
   return (
     <>
@@ -464,10 +551,10 @@ export function GoalClient({
         now={clock.now}
         title={goal.title}
         status={projectGoalStatus(t, goal, clock.locale, clock.timeZone, {
-          omitNoAgentLine: waiting?.id === "no-agent",
           onCheckAgain: notYetPresent
             ? () => {
                 setTab("checks");
+                if (goal.checks[0]) setOpenCheck(goal.checks[0].id);
               }
             : undefined,
         })}
@@ -504,7 +591,7 @@ export function GoalClient({
           inboxBase,
           namespaceId,
         )}
-        details={projectGoalDetails(t, goal, clock.locale)}
+        details={projectGoalDetails(t, goal, clock.locale, clock.timeZone)}
         onNavigate={(href) => {
           router.push(href);
         }}
@@ -536,39 +623,29 @@ export function GoalClient({
           }
           authority={{ confirm: canAct, notYet: canAct }}
           context={`${goal.key} ${goal.title}`}
-          agent={goal.latest_update?.done ? goal.latest_update.agent.name : ""}
+          agent={goal.pursuer?.agent.name ?? ""}
           preview={preview}
           retryOnUnknown
           phone={phone}
           onClose={closeDialog}
           onConfirm={({ passes }) =>
-            sendDecision(achievement.request.id, (idempotencyKey) =>
-              confirmGoalAction({
-                namespace: namespaceId,
-                space: scene.spaceId,
-                goal: goal.id,
-                request: achievement.request.id,
-                reviewedGoalRevision: dialogRevision,
-                requestRevision: preview.revision,
-                checks: checksSnap(),
-                passes: [...passes],
-                idempotencyKey,
-              }),
-            )
+            sendDecision({
+              kind: "confirm",
+              requestId: achievement.request.id,
+              reviewedGoalRevision: dialogRevision,
+              requestRevision: preview.revision,
+              checks: checksSnap(),
+              passes: [...passes],
+            })
           }
           onNotYet={({ reason }) =>
-            sendDecision(achievement.request.id, (idempotencyKey) =>
-              notYetGoalAction({
-                namespace: namespaceId,
-                space: scene.spaceId,
-                goal: goal.id,
-                request: achievement.request.id,
-                reason,
-                reviewedGoalRevision: dialogRevision,
-                checks: checksSnap(),
-                idempotencyKey,
-              }),
-            )
+            sendDecision({
+              kind: "not-yet",
+              requestId: achievement.request.id,
+              reviewedGoalRevision: dialogRevision,
+              checks: checksSnap(),
+              reason,
+            })
           }
         />
       )}
@@ -588,31 +665,21 @@ export function GoalClient({
           }
           phone={phone}
           disabled={
-            attempt?.pending && attempt.requestId === achievement.request.id
+            attempt?.pending &&
+            attempt.payload.requestId === achievement.request.id
           }
           onClose={closeDialog}
           onSend={(reason) => {
-            void sendDecision(achievement.request.id, (idempotencyKey) =>
-              notYetGoalAction({
-                namespace: namespaceId,
-                space: scene.spaceId,
-                goal: goal.id,
-                request: achievement.request.id,
-                reason,
-                reviewedGoalRevision: dialogRevision,
-                checks: checksSnap(),
-                idempotencyKey,
-              }),
-            );
+            void sendDecision({
+              kind: "not-yet",
+              requestId: achievement.request.id,
+              reviewedGoalRevision: dialogRevision,
+              checks: checksSnap(),
+              reason,
+            });
           }}
         >
-          <GoalDecisionNotice
-            outcome={
-              attempt?.requestId === achievement.request.id
-                ? attempt.outcome
-                : undefined
-            }
-          />
+          <GoalDecisionNotice outcome={currentOutcome} />
         </ReasonDecision>
       )}
     </>

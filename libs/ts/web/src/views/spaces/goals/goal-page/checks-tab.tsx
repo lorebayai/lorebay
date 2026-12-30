@@ -214,6 +214,11 @@ function CheckEvidence({
               </Link>
             ))}
           {proofLink}
+          {check.proofLinks?.map((extra, index) => (
+            <Link key={`${extra.href}-${String(index)}`} href={extra.href}>
+              {extra.label}
+            </Link>
+          ))}
           {!!check.history?.length && (
             <Link
               variant="ink"
@@ -231,8 +236,8 @@ function CheckEvidence({
       </div>
       {earlier && (
         <ul className={css.history}>
-          {check.history?.map((item) => (
-            <li key={item}>{item}</li>
+          {check.history?.map((item, index) => (
+            <li key={index}>{item}</li>
           ))}
         </ul>
       )}
@@ -291,20 +296,9 @@ export function CheckSubView({
     !check.proofWords &&
     check.defaultFinding !== "not_checked_yet";
   const proof = check.proof ? (
-    <>
-      <Link href={check.proof.href}>{check.proof.label}</Link>
-      {check.proofNeeded && (
-        <>
-          <br />
-          {check.proofNeeded}
-        </>
-      )}
-    </>
+    <Link href={check.proof.href}>{check.proof.label}</Link>
   ) : (
-    check.proofNeeded ||
-    check.proofWords ||
-    (findingIsProof ? finding : "") ||
-    undefined
+    check.proofWords || (findingIsProof ? finding : "") || undefined
   );
   return (
     <CheckPage

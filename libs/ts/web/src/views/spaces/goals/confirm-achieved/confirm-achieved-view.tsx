@@ -244,9 +244,13 @@ function ScopedConfirmation({
         title={t("web.goals.confirmAchieved.notYetTitle")}
         label={t("web.goals.confirmAchieved.whatRemains")}
         submit={t("web.goals.confirmAchieved.keepGoalOpen")}
-        hint={t("web.goals.confirmAchieved.notYetHint", {
-          agent: isolate(agent),
-        })}
+        hint={
+          agent
+            ? t("web.goals.confirmAchieved.notYetHint", {
+                agent: isolate(agent),
+              })
+            : undefined
+        }
         context={context}
         phone={phone}
         focused={focused}

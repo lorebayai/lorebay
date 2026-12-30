@@ -55,6 +55,9 @@
     "reviewInInbox": "Review in Inbox",
     "checkAgain": "Check again",
     "noAgentHeading": "Next step",
+    "startAnAgent": "Start an agent",
+    "connectATool": "Connect a tool",
+    "reportedHealthPrefix": "Reported: {health}",
     "connectYourTool": "Connect your tool",
     "copyPrompt": "Copy prompt",
     "promptCopied": "Prompt copied",
@@ -65,7 +68,8 @@
     "decisionChanged": "This goal changed. Review the latest state before trying again.",
     "decisionUnknown": "Couldn’t tell if that went through. Refreshing to check.",
     "decisionUnavailable": "{brand} couldn’t save that. Try again.",
-    "pendingDecision": "Still sending your previous decision. Wait for it to finish."
+    "pendingDecision": "Still sending your previous decision. Wait for it to finish.",
+    "retryPendingDecision": "A previous decision got no reply. Retry it or refresh before changing it."
   },
   "details": {
     "agentSpend": "Agent spend",

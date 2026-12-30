@@ -321,6 +321,15 @@ function GoalPage(input: GoalPageViewProps) {
         return {
           ...check,
           proof: check.proof && href ? { ...check.proof, href } : undefined,
+          proofLinks: check.proofLinks
+            ?.map((item) => {
+              const allowed = source(item.href);
+              return allowed ? { ...item, href: allowed } : undefined;
+            })
+            .filter(
+              (item): item is { href: string; label: string } =>
+                item !== undefined,
+            ),
           proofWords: href
             ? check.proofWords
             : (check.proof?.label ?? check.proofWords),

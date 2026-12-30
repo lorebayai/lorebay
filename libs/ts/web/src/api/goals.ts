@@ -30,6 +30,7 @@ const goalWaiting = z.object({
 const goalFinding = z.object({
   id: z.string(),
   wording_version: z.number().int().positive(),
+  independent: z.boolean(),
   verdict: z.string(),
   reading: z
     .object({ value: z.number(), unit: z.string(), meets_target: z.boolean() })
@@ -63,6 +64,15 @@ const goalCheck = z.object({
   wording: goalText,
   wording_version: z.number().int().positive(),
   evidence_needed: goalText.nullable(),
+  target: z
+    .object({
+      name: z.string(),
+      unit: z.string(),
+      direction: z.enum(["at_least", "at_most"]),
+      baseline: z.number(),
+      target: z.number(),
+    })
+    .nullable(),
   decider: z
     .object({
       name: z.string(),
@@ -171,6 +181,7 @@ export const goalRead = z.object({
       agent,
       sponsor: person,
       plan: z.string().nullable(),
+      verified: z.array(z.object({ check: z.string(), text: z.string() })),
       remaining: z.string().nullable(),
       next: z.string().nullable(),
       done: z.boolean(),

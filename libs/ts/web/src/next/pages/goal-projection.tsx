@@ -12,6 +12,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import type { GoalText } from "../../api/decision-review";
 import type { GoalRead, GoalReadCheck, GoalReadWaiting } from "../../api/goals";
 import { routePath } from "../../routes";
@@ -28,6 +29,13 @@ const plain = (value: GoalText) =>
   value.parts.map((p) => ("quoted" in p ? p.quoted : p.inferred)).join(" ");
 const isFull = (item: GoalRead["waiting"][number]): item is GoalReadWaiting =>
   "request" in item;
+const hasEvidence = (f: GoalReadCheck["findings"][number]) =>
+  Boolean(f.evidence?.link || f.evidence?.note || f.evidence?.file);
+const isWarningHealth = (h: GoalRead["health"]["health"]) =>
+  h === "off_track" ||
+  h === "blocked_goal" ||
+  h === "at_risk" ||
+  h === "update_missing";
 
 export const achievementRequestFor = (
   goal: GoalRead,
@@ -55,6 +63,12 @@ export const defaultGoalTab = (goal: GoalRead): GoalTab =>
   goal.state === "proposed" ? "details" : "checks";
 
 export const goalIsReady = (goal: GoalRead) =>
+  goal.state === "active" &&
+  goal.kind === "finite" &&
+  goal.checks.length > 0 &&
+  goal.checks.every((c) => c.state === "passed");
+
+export const goalCanConfirm = (goal: GoalRead) =>
   goal.state === "active" &&
   goal.kind === "finite" &&
   goal.checks.length > 0 &&
@@ -89,12 +103,79 @@ const healthMeta = {
   ],
 } as const;
 
+function additionalReasons(t: Translate, goal: GoalRead) {
+  const fired = goal.health.fired;
+  return {
+    additional:
+      fired.length > 0 ? (
+        <ul>
+          {fired.map((f, i) => (
+            <li key={i}>{f.reason}</li>
+          ))}
+        </ul>
+      ) : undefined,
+    additionalLabel:
+      fired.length > 1
+        ? t("web.goalPages.page.moreReasons", { count: fired.length })
+        : undefined,
+  };
+}
+
+function targetTermsText(
+  t: Translate,
+  target: NonNullable<GoalReadCheck["target"]>,
+) {
+  const direction = t(
+    target.direction === "at_least"
+      ? "web.goals.setup.directionAtLeast"
+      : "web.goals.setup.directionAtMost",
+  );
+  return t("web.goals.setup.targetTerms", {
+    direction,
+    target: target.target,
+    baseline: target.baseline,
+    unit: target.unit,
+  });
+}
+
+function determiningFinding(check: GoalReadCheck) {
+  let state: "not_checked" | "claimed_pass" | "passed" | "failed" =
+    "not_checked";
+  let setter: GoalReadCheck["findings"][number] | undefined;
+  const current = check.findings
+    .filter((f) => f.wording_version === check.wording_version)
+    .slice()
+    .sort((a, b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at));
+  for (const f of current) {
+    const failed = f.verdict === "fail";
+    if (!f.sets_state || (!failed && !hasEvidence(f))) continue;
+    if (failed) {
+      state = "failed";
+      setter = f;
+    } else if (f.independent) {
+      state = "passed";
+      setter = f;
+    } else if (state === "not_checked" || state === "claimed_pass") {
+      state = "claimed_pass";
+      setter = f;
+    }
+  }
+  return setter && state === check.state ? setter : undefined;
+}
+
+export function projectGoalClaimText(goal: GoalRead): string | undefined {
+  if (goal.confirmation && "label" in goal.confirmation) {
+    return goal.confirmation.label;
+  }
+  return undefined;
+}
+
 export function projectGoalStatus(
   t: Translate,
   goal: GoalRead,
   locale: string,
   timeZone: string,
-  options?: { omitNoAgentLine?: boolean; onCheckAgain?: () => void },
+  options?: { onCheckAgain?: () => void },
 ): StatusLineProps {
   const fmt = formats(locale, timeZone);
   if (goal.state === "achieved") {
@@ -136,6 +217,9 @@ export function projectGoalStatus(
   if (goal.state === "proposed") {
     const proposed =
       goal.proposed && "by" in goal.proposed ? goal.proposed : undefined;
+    const when = proposed
+      ? `${fmt.monthDay(proposed.at)} ${fmt.time(proposed.at)}`
+      : undefined;
     return {
       word: t("web.goalPages.words.healthProposed"),
       tone: "neutral",
@@ -144,19 +228,30 @@ export function projectGoalStatus(
         ? `${t("web.goalPages.page.proposedBy", {
             agent: proposed.by.agent.name,
             person: proposed.by.person.name,
-          })} · ${fmt.monthDay(proposed.at)}`
+          })} · ${when ?? ""}`
         : undefined,
     };
   }
+  const extra = additionalReasons(t, goal);
+  const warning = isWarningHealth(goal.health.health)
+    ? healthMeta[goal.health.health]
+    : undefined;
   const notYet =
     goal.confirmation && "not_yet" in goal.confirmation
       ? goal.confirmation.not_yet
       : undefined;
   if (notYet) {
+    const [wordKey, tone, , icon] = warning ?? [
+      "web.goalPages.waiting.notYet",
+      "risk",
+      "warning",
+      TriangleAlert,
+    ];
     return {
-      word: t("web.goalPages.waiting.notYet"),
-      tone: "risk",
-      icon: TriangleAlert,
+      word: t(wordKey),
+      tone,
+      icon,
+      ...extra,
       reason: (
         <>
           {notYet.words}
@@ -175,45 +270,31 @@ export function projectGoalStatus(
       ),
     };
   }
-  if (goalIsReady(goal)) {
+  if (goalIsReady(goal) && !warning) {
     return {
       word: t("web.goalPages.page.healthReady"),
       tone: "on",
       icon: CircleCheck,
       reason: goal.health.reason || undefined,
+      ...extra,
     };
   }
-  const [key, tone, , icon] = goal.health.health
-    ? healthMeta[goal.health.health]
-    : ([
-        "web.goalPages.words.stateActive",
-        "neutral",
-        "positive",
-        Circle,
-      ] as const);
-  const reason =
-    goal.health.reason ||
-    (goal.no_agent && !options?.omitNoAgentLine
-      ? goal.no_agent.line
-      : undefined);
-  const fired = goal.health.fired;
+  const [key, tone, , icon] =
+    warning ??
+    (goal.health.health
+      ? healthMeta[goal.health.health]
+      : ([
+          "web.goalPages.words.stateActive",
+          "neutral",
+          "positive",
+          Circle,
+        ] as const));
   return {
     word: t(key),
     tone,
     icon,
-    reason,
-    additional:
-      fired.length > 0 ? (
-        <ul>
-          {fired.map((f, i) => (
-            <li key={i}>{f.reason}</li>
-          ))}
-        </ul>
-      ) : undefined,
-    additionalLabel:
-      fired.length > 1
-        ? t("web.goalPages.page.moreReasons", { count: fired.length })
-        : undefined,
+    reason: goal.health.reason || undefined,
+    ...extra,
   };
 }
 
@@ -228,13 +309,29 @@ function checkState(
   return check.state === "claimed_pass" ? "claimed" : "unchecked";
 }
 
-function findingEvidenceLines(
-  finding: GoalReadCheck["findings"][number],
-): string[] {
-  const ev = finding.evidence;
-  return [ev?.link, ev?.note, ev?.file?.removed, ev?.file?.short_link].filter(
-    (v): v is string => Boolean(v),
-  );
+function historyNode(f: GoalReadCheck["findings"][number]): ReactNode {
+  const ev = f.evidence;
+  const liveFile = ev?.file && !ev.file.removed ? ev.file : null;
+  const parts: ReactNode[] = [f.words];
+  if (ev?.link) {
+    parts.push(
+      " · ",
+      <Link key="link" href={ev.link}>
+        {ev.link}
+      </Link>,
+    );
+  }
+  if (liveFile?.short_link) {
+    parts.push(
+      " · ",
+      <Link key="file" href={liveFile.short_link}>
+        {liveFile.name}
+      </Link>,
+    );
+  }
+  if (ev?.note) parts.push(` · ${ev.note}`);
+  if (ev?.file?.removed) parts.push(` · ${ev.file.removed}`);
+  return <>{parts}</>;
 }
 
 export function projectGoalChecks(
@@ -245,15 +342,20 @@ export function projectGoalChecks(
 ): GoalCheck[] {
   const fmt = formats(locale, timeZone);
   return goal.checks.map((check) => {
-    const setter = check.findings.find(
-      (f) => f.sets_state && f.wording_version === check.wording_version,
-    );
+    const setter = determiningFinding(check);
     const others = check.findings.filter((f) => f !== setter);
     const ev = setter?.evidence;
-    const file = ev?.file;
-    const link = ev?.link ?? (file && !file.removed ? file.short_link : null);
-    const label = file?.name ?? ev?.link ?? undefined;
-    const extra = [ev?.note, file?.removed].filter((v): v is string =>
+    const liveFile = ev?.file && !ev.file.removed ? ev.file : null;
+    const proof = ev?.link
+      ? { href: ev.link, label: ev.link }
+      : liveFile?.short_link
+        ? { href: liveFile.short_link, label: liveFile.name }
+        : undefined;
+    const proofLinks =
+      ev?.link && liveFile?.short_link
+        ? [{ href: liveFile.short_link, label: liveFile.name }]
+        : undefined;
+    const extra = [ev?.note, ev?.file?.removed].filter((v): v is string =>
       Boolean(v),
     );
     const src = setter?.source;
@@ -267,10 +369,31 @@ export function projectGoalChecks(
           }
         : { kind: "text", text: src.by.name }
       : undefined;
-    const history = others.flatMap((f) => {
-      const lines = findingEvidenceLines(f);
-      return lines.length ? [`${f.words} (${lines.join(" · ")})`] : [f.words];
-    });
+    const target = check.target
+      ? {
+          name: check.target.name,
+          unit: check.target.unit,
+          direction: check.target.direction,
+          baseline: check.target.baseline,
+          target: check.target.target,
+          version: check.wording_version,
+          lines: [targetTermsText(t, check.target)],
+          readings: check.findings
+            .filter(
+              (f): f is typeof f & { reading: NonNullable<typeof f.reading> } =>
+                f.reading !== null,
+            )
+            .map((f) => ({
+              at: f.recorded_at,
+              value: f.reading.value,
+              unit: f.reading.unit,
+              source: f.source.by.name,
+              independent: f.independent,
+              setsState: f === setter,
+              version: f.wording_version,
+            })),
+        }
+      : undefined;
     return {
       id: check.id,
       number: check.key,
@@ -281,7 +404,8 @@ export function projectGoalChecks(
       summary: check.state_line,
       observedOn: setter ? fmt.monthDay(setter.recorded_at) : undefined,
       wordingVersion: String(check.wording_version),
-      proof: link && label ? { href: link, label } : undefined,
+      proof,
+      proofLinks,
       proofWords: check.evidence_needed
         ? plain(check.evidence_needed)
         : undefined,
@@ -292,8 +416,9 @@ export function projectGoalChecks(
         </>
       ) : undefined,
       evidence: extra.length > 0 ? extra : undefined,
-      history: history.length > 0 ? history : undefined,
-      decider: check.decider?.in_place?.words ?? check.decider?.name,
+      history: others.length > 0 ? others.map(historyNode) : undefined,
+      target,
+      decider: check.decider?.in_place?.by.name ?? check.decider?.name,
     };
   });
 }
@@ -311,8 +436,15 @@ export function projectGoalUpdates(
     : undefined;
   const u = goal.latest_update;
   if (!u) return { current, updates: [] };
-  const [labelKey, , tone] = healthMeta[u.health];
-  const body = [u.plan, u.remaining, u.next, u.stopped]
+  const derived = goal.health.health ?? u.health;
+  const [derivedKey, , derivedTone] = healthMeta[derived];
+  const [statedKey] = healthMeta[u.health];
+  const checkById = new Map(goal.checks.map((c) => [c.id, c.key]));
+  const verified = u.verified.map((v) => {
+    const key = checkById.get(v.check);
+    return key ? `${key}: ${v.text}` : v.text;
+  });
+  const body = [u.plan, ...verified, u.remaining, u.next, u.stopped]
     .filter((part): part is string => Boolean(part))
     .join(" · ");
   return {
@@ -330,7 +462,13 @@ export function projectGoalUpdates(
         date: u.at,
         title: u.headline,
         text: body || (u.done ? u.words : ""),
-        health: { label: t(labelKey), tone },
+        health: { label: t(derivedKey), tone: derivedTone },
+        reportedHealth:
+          u.health !== derived
+            ? t("web.goalPages.page.reportedHealthPrefix", {
+                health: t(statedKey),
+              })
+            : undefined,
       },
     ],
     next: u.next_update_due ?? undefined,
@@ -383,100 +521,24 @@ export function projectGoalDetails(
   t: Translate,
   goal: GoalRead,
   locale: string,
+  timeZone: string,
 ): DetailsTabProps {
   const utc = formats(locale, "UTC");
+  const local = formats(locale, timeZone);
   const isProposed = goal.state === "proposed";
   const proposed =
     goal.proposed && "by" in goal.proposed ? goal.proposed : undefined;
+  const otherUnits = goal.spend.other_units.map((u) => u.words);
   const spendLines = [
     goal.spend.words,
-    ...goal.spend.figures.map((f) => f.words),
+    ...otherUnits.filter((line) => !goal.spend.words.includes(line)),
+    ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
     ...(goal.spend.coverage === false
       ? [t("web.goalPages.page.spendCoverageMissing")]
       : []),
   ].filter(Boolean);
-  const terms: DetailsTabProps["terms"][number][] = [
-    ...(isProposed
-      ? [
-          {
-            label: t("web.goalPages.details.outcome"),
-            value: <TermWords value={goal.terms.outcome} />,
-          },
-        ]
-      : []),
-    {
-      id: "owner",
-      label: t("web.goalPages.page.ownerLabel"),
-      value: goal.owner.name,
-    },
-    { id: "key", label: t("web.goalPages.page.keyLabel"), value: goal.key },
-    ...(isProposed && goal.checks.length > 0
-      ? [
-          {
-            label: t("web.goalPages.page.checksLabel"),
-            value: (
-              <ul>
-                {goal.checks.map((c) => (
-                  <li key={c.id}>
-                    <TermWords value={c.wording} />
-                    {c.evidence_needed && (
-                      <>
-                        {" · "}
-                        <TermWords value={c.evidence_needed} />
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ),
-          },
-        ]
-      : []),
-    ...(goal.terms.budget
-      ? [
-          {
-            label: t("web.goalPages.page.budgetLabel"),
-            value: <TermWords value={goal.terms.budget.words} />,
-          },
-        ]
-      : []),
-    ...(goal.terms.deadline
-      ? [
-          {
-            id: "due" as const,
-            label: t("web.goalPages.page.dueLabel"),
-            value: utc.monthDay(goal.terms.deadline),
-          },
-        ]
-      : goal.terms.period
-        ? [
-            {
-              id: "due" as const,
-              label: t("web.goalPages.page.repeatsLabel"),
-              value: t("web.goalPages.record.everyPeriod", {
-                code: goal.terms.period,
-                value: goal.terms.period,
-              }),
-            },
-          ]
-        : []),
-    {
-      id: "check_in",
-      label: t("web.goalPages.page.cadenceLabel"),
-      value: t("web.goalPages.timeline.cadence", {
-        code: goal.terms.cadence,
-        value: goal.terms.cadence,
-      }),
-    },
-    ...(goal.terms.constraints
-      ? [
-          {
-            label: t("web.goalPages.page.constraintsLabel"),
-            value: <TermWords value={goal.terms.constraints} />,
-          },
-        ]
-      : []),
-    ...(goal.terms.gates.length > 0
+  const gatesRow =
+    goal.terms.gates.length > 0
       ? [
           {
             id: "ask_before" as const,
@@ -498,35 +560,146 @@ export function projectGoalDetails(
               ),
           },
         ]
-      : []),
-    ...(proposed
+      : [];
+  const dueRow = goal.terms.deadline
+    ? [
+        {
+          id: "due" as const,
+          label: t("web.goalPages.page.dueLabel"),
+          value: utc.monthDay(goal.terms.deadline),
+        },
+      ]
+    : goal.terms.period
       ? [
           {
-            label: t("web.goalPages.page.proposedAtLabel"),
-            value: `${proposed.by.agent.name} → ${proposed.by.person.name} · v${String(proposed.version)} · ${utc.monthDay(proposed.at)}`,
+            id: "due" as const,
+            label: t("web.goalPages.page.repeatsLabel"),
+            value: t("web.goalPages.record.everyPeriod", {
+              code: goal.terms.period,
+              value: goal.terms.period,
+            }),
           },
         ]
-      : [
-          {
-            label: t("web.goalPages.page.recordedAtLabel"),
-            value: `${goal.terms.made.by.name} · ${goal.terms.made.channel} · v${String(goal.terms.version)} · ${utc.monthDay(goal.terms.made.at)}`,
-          },
-        ]),
-    ...(!isProposed && spendLines.length > 0
+      : [];
+  const cadenceRow = {
+    id: "check_in" as const,
+    label: t("web.goalPages.page.cadenceLabel"),
+    value: t("web.goalPages.timeline.cadence", {
+      code: goal.terms.cadence,
+      value: goal.terms.cadence,
+    }),
+  };
+  const checksRow =
+    isProposed && goal.checks.length > 0
       ? [
           {
-            label: t("web.goalPages.page.spendLabel"),
+            label: t("web.goalPages.page.checksLabel"),
             value: (
               <ul>
-                {spendLines.map((line, i) => (
-                  <li key={i}>{line}</li>
+                {goal.checks.map((c) => (
+                  <li key={c.id}>
+                    <TermWords value={c.wording} />
+                    {c.target ? ` · ${targetTermsText(t, c.target)}` : ""}
+                    {c.evidence_needed && (
+                      <>
+                        {" · "}
+                        <TermWords value={c.evidence_needed} />
+                      </>
+                    )}
+                  </li>
                 ))}
               </ul>
             ),
           },
         ]
-      : []),
-  ];
+      : [];
+  const budgetRow = goal.terms.budget
+    ? [
+        {
+          label: t("web.goalPages.page.budgetLabel"),
+          value: <TermWords value={goal.terms.budget.words} />,
+        },
+      ]
+    : [];
+  const constraintsRow = goal.terms.constraints
+    ? [
+        {
+          label: t("web.goalPages.page.constraintsLabel"),
+          value: <TermWords value={goal.terms.constraints} />,
+        },
+      ]
+    : [];
+  const proposedMeta = proposed
+    ? [
+        {
+          label: t("web.goalPages.page.proposedAtLabel"),
+          value: [
+            `${proposed.by.agent.name} → ${proposed.by.person.name}`,
+            ...(proposed.version >= 2 ? [`v${String(proposed.version)}`] : []),
+            `${local.monthDay(proposed.at)} ${local.time(proposed.at)}`,
+            ...(proposed.not_started ? [proposed.not_started] : []),
+          ].join(" · "),
+        },
+      ]
+    : [];
+  const recordedMeta = !proposed
+    ? [
+        {
+          label: t("web.goalPages.page.recordedAtLabel"),
+          value: [
+            `${goal.terms.made.by.name} · ${goal.terms.made.channel}`,
+            ...(goal.terms.version >= 2
+              ? [`v${String(goal.terms.version)}`]
+              : []),
+            `${local.monthDay(goal.terms.made.at)} ${local.time(goal.terms.made.at)}`,
+          ].join(" · "),
+        },
+      ]
+    : [];
+  const ownerRow = {
+    id: "owner" as const,
+    label: t("web.goalPages.page.ownerLabel"),
+    value: goal.owner.name,
+  };
+  const terms: DetailsTabProps["terms"][number][] = isProposed
+    ? [
+        ownerRow,
+        ...budgetRow,
+        ...gatesRow,
+        ...checksRow,
+        ...dueRow,
+        cadenceRow,
+        {
+          label: t("web.goalPages.details.outcome"),
+          value: <TermWords value={goal.terms.outcome} />,
+        },
+        ...constraintsRow,
+        ...proposedMeta,
+      ]
+    : [
+        ownerRow,
+        { id: "key", label: t("web.goalPages.page.keyLabel"), value: goal.key },
+        ...budgetRow,
+        ...dueRow,
+        cadenceRow,
+        ...constraintsRow,
+        ...gatesRow,
+        ...recordedMeta,
+        ...(spendLines.length > 0
+          ? [
+              {
+                label: t("web.goalPages.page.spendLabel"),
+                value: (
+                  <ul>
+                    {spendLines.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                ),
+              },
+            ]
+          : []),
+      ];
   return {
     outcome: <TermWords value={goal.terms.outcome} />,
     recorded: isProposed,
