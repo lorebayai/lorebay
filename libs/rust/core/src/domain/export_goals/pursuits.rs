@@ -1,12 +1,13 @@
 use std::fmt::Write as _;
 
 use anyhow::Result;
-use lorebay_messages::{Value as MsgValue, message};
+use lorebay_messages::{Catalogs, Value as MsgValue, message};
 use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::GoalExportBatch;
+use crate::StoredReason;
 use crate::entity::{space_goal_pursuit as pursuit, space_goal_verifier as verifier};
 use crate::messages;
 use crate::repository::{GoalPursuitRepository, GoalVerifierRepository};
@@ -35,8 +36,12 @@ pub(super) async fn load_verifiers(
         .await?)
 }
 
+fn end_reason(row: &pursuit::Model, catalogs: &Catalogs) -> Option<String> {
+    StoredReason::pursuit(row).map(|reason| reason.message(catalogs).english())
+}
+
 impl GoalExportBatch {
-    pub(super) fn pursuit_data(&self, row: &pursuit::Model) -> Value {
+    pub(super) fn pursuit_data(&self, row: &pursuit::Model, catalogs: &Catalogs) -> Value {
         json!({
             "id": row.id,
             "agent_id": row.agent_id,
@@ -44,7 +49,7 @@ impl GoalExportBatch {
             "sponsor_person_id": row.sponsor_person_id,
             "started_at": row.started_at,
             "ended_at": row.ended_at,
-            "end_reason": row.end_reason,
+            "end_reason": end_reason(row, catalogs),
             "end_reason_code": row.end_reason_code,
             "end_reason_values": row.end_reason_values,
             "goal_mode": row.goal_mode,
@@ -52,7 +57,12 @@ impl GoalExportBatch {
         })
     }
 
-    pub(super) fn write_pursuits(&self, md: &mut String, rows: &[pursuit::Model]) -> Result<()> {
+    pub(super) fn write_pursuits(
+        &self,
+        md: &mut String,
+        rows: &[pursuit::Model],
+        catalogs: &Catalogs,
+    ) -> Result<()> {
         if !rows.is_empty() {
             writeln!(md, "\n{}\n", msg!("export-goal-pursuits"))?;
         }
@@ -73,7 +83,7 @@ impl GoalExportBatch {
                 ),
             };
             writeln!(md, "- {line}")?;
-            if let Some(reason) = &row.end_reason {
+            if let Some(reason) = end_reason(row, catalogs) {
                 writeln!(
                     md,
                     "  - {}",

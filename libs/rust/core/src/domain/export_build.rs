@@ -1543,7 +1543,16 @@ async fn read_batch(
     let tx = handle.transaction();
     let limit = state.settings().core.export_batch;
     match contents {
-        Contents::Goals => read_goals(tx, (tenant, scope), after, limit, &space_files.paths).await,
+        Contents::Goals => {
+            let catalogs = handle.catalogs();
+            read_goals(
+                tx,
+                (tenant, scope),
+                (after, limit),
+                (&space_files.paths, catalogs),
+            )
+            .await
+        }
         Contents::Knowledge => read_knowledge(tx, scope, after, limit).await,
         Contents::Tasks => {
             let (rows, next) = read_tasks(handle, state, scope, after, limit).await?;
@@ -1656,9 +1665,8 @@ async fn read_requests(
 async fn read_goals(
     tx: &DatabaseTransaction,
     (tenant, space): (Uuid, Uuid),
-    after: Option<Uuid>,
-    limit: u64,
-    file_paths: &HashMap<(Uuid, u64), String>,
+    (after, limit): (Option<Uuid>, u64),
+    (file_paths, catalogs): (&HashMap<(Uuid, u64), String>, &lorebay_messages::Catalogs),
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let query = goal_rows(tenant).filter(space_goal::Column::SpaceId.eq(space));
     let rows = page(query, space_goal::Column::Id, after, limit)
@@ -1672,7 +1680,7 @@ async fn read_goals(
     let mut entries = Vec::with_capacity(rows.len());
     for goal in rows {
         let key = format_key(KeyKind::Goal, goal.number);
-        let (data, markdown, tasks) = batch.render(&goal, &key)?;
+        let (data, markdown, tasks) = batch.render(&goal, &key, catalogs)?;
         let parts = vec!["goals".to_owned(), key.clone()];
         let mut item = manifest_item(goal.id, key, goal.title);
         item.token = Some(goal.link_token);

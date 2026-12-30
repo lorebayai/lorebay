@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use anyhow::Result;
-use lorebay_messages::{Value as MsgValue, message};
+use lorebay_messages::{Catalogs, Value as MsgValue, message};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -136,6 +136,7 @@ impl GoalExportBatch {
         &mut self,
         row: &goal::Model,
         key: &str,
+        catalogs: &Catalogs,
     ) -> Result<(Vec<u8>, String, BTreeSet<Uuid>)> {
         let history = self.history.remove(&row.id).unwrap_or_default();
         let mut markdown = self.goal_header(row, key)?;
@@ -149,7 +150,7 @@ impl GoalExportBatch {
             versions.push(terms_data(version, wordings, &self.check_keys));
         }
         self.write_findings(&mut markdown, &history.findings)?;
-        self.write_pursuits(&mut markdown, &history.pursuits)?;
+        self.write_pursuits(&mut markdown, &history.pursuits, catalogs)?;
         self.write_verifiers(&mut markdown, &history.verifiers)?;
         self.write_periods(&mut markdown, &history.periods)?;
         self.write_plans(&mut markdown, &history.plans)?;
@@ -166,7 +167,7 @@ impl GoalExportBatch {
             "goal": goal_data(row, key),
             "terms": versions,
             "findings": history.findings.iter().map(|row| self.finding_data(row)).collect::<Vec<_>>(),
-            "pursuits": history.pursuits.iter().map(|row| self.pursuit_data(row)).collect::<Vec<_>>(),
+            "pursuits": history.pursuits.iter().map(|row| self.pursuit_data(row, catalogs)).collect::<Vec<_>>(),
             "verifiers": history.verifiers.iter().map(|row| self.verifier_data(row)).collect::<Vec<_>>(),
             "periods": history.periods.iter().map(|row| self.period_data(row)).collect::<Vec<_>>(),
             "plans": history.plans.iter().map(|row| self.plan_data(row)).collect::<Vec<_>>(),
@@ -215,7 +216,33 @@ impl GoalExportBatch {
         if let Some(reason) = &row.drop_reason {
             writeln!(md, "\n{reason}")?;
         }
+        self.write_not_yet(&mut md, row)?;
         Ok(md)
+    }
+
+    fn write_not_yet(&self, md: &mut String, row: &goal::Model) -> Result<()> {
+        if row.not_yet_reason.is_none() && row.not_yet_at.is_none() && row.not_yet_by.is_none() {
+            return Ok(());
+        }
+        let line = match (row.not_yet_at, row.not_yet_by) {
+            (Some(at), Some(by)) => msg!(
+                "export-goal-not-yet-by-at",
+                person = self.person(by),
+                at = at.to_rfc3339(),
+            ),
+            (Some(at), None) => msg!("export-goal-not-yet-at", at = at.to_rfc3339()),
+            (None, Some(by)) => msg!("export-goal-not-yet-by", person = self.person(by)),
+            (None, None) => msg!("export-goal-not-yet"),
+        };
+        writeln!(md, "\n{line}")?;
+        if let Some(reason) = &row.not_yet_reason {
+            writeln!(
+                md,
+                "{}",
+                msg!("export-goal-not-yet-reason", reason = reason)
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -306,6 +333,7 @@ fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
     let mut ids = text_person_ids(history);
     ids.extend([row.owner_person_id]);
     ids.extend(row.finished_by_person_id);
+    ids.extend(row.not_yet_by);
     ids.extend(history.terms.iter().map(|terms| terms.made_by_person_id));
     ids.extend(
         history
@@ -443,6 +471,10 @@ fn goal_data(row: &goal::Model, key: &str) -> Value {
         "finished_at": row.finished_at,
         "finished_by": row.finished_by_person_id,
         "drop_reason": row.drop_reason,
+        "confirmation_state": row.confirmation_state,
+        "not_yet_reason": row.not_yet_reason,
+        "not_yet_at": row.not_yet_at,
+        "not_yet_by": row.not_yet_by,
     })
 }
 

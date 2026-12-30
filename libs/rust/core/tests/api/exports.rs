@@ -114,22 +114,8 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
         .await
         .unwrap();
     let task = record_goal_evidence(&state, &owner, &store.fixture.agent, &active).await;
-    let released = create_released_goal(&state, &owner, &store.fixture.agent).await;
-    let mut input = goal_input();
-    input.title = "Old launch plan".into();
-    let old = state
-        .run_write(async |write| set_goal(write, &owner, SPACE, input).await)
-        .await
-        .unwrap();
-    let drop = GoalDrop {
-        reason: "The release was canceled".into(),
-        confirm: true,
-        revision: Some(old.revision),
-    };
-    state
-        .run_write(async |write| drop_goal(write, &owner, SPACE, &old.key, drop).await)
-        .await
-        .unwrap();
+    let released = create_released_goal(store, &state, &owner, &store.fixture.agent).await;
+    let old = create_dropped_goal(&state, &owner, &store.fixture.agent).await;
     let export = build_export(store, &state, &owner, scope).await;
     let content = read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
         .await
@@ -151,7 +137,12 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
     }
 }
 
-async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
+async fn create_released_goal(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    agent: &Caller,
+) -> Goal {
     let mut input = goal_input();
     input.title = "Released launch plan".into();
     let released = state
@@ -162,6 +153,33 @@ async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Call
         path_space: Some(SPACE),
         goal_id: &released.key,
     };
+    let owner_id = Uuid::parse_str(&owner.person_id).unwrap();
+    store
+        .fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_goal"))
+                .values([
+                    (
+                        Alias::new("confirmation_state"),
+                        SimpleExpr::from("not_yet"),
+                    ),
+                    (
+                        Alias::new("not_yet_reason"),
+                        SimpleExpr::from("Waiting on final sign-off"),
+                    ),
+                    (
+                        Alias::new("not_yet_at"),
+                        SimpleExpr::from(Utc::now().fixed_offset()),
+                    ),
+                    (Alias::new("not_yet_by"), SimpleExpr::from(owner_id)),
+                ])
+                .and_where(Expr::col(Alias::new("id")).eq(released.id))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
     state
         .run_write(async |write| pursue_goal(write, agent, target).await)
         .await
@@ -173,6 +191,33 @@ async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Call
         .await
         .unwrap();
     released
+}
+
+async fn create_dropped_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
+    let mut input = goal_input();
+    input.title = "Old launch plan".into();
+    let old = state
+        .run_write(async |write| set_goal(write, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &old.key,
+    };
+    let pursued = state
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await
+        .unwrap();
+    let drop = GoalDrop {
+        reason: "The release was canceled".into(),
+        confirm: true,
+        revision: Some(pursued.goal.revision),
+    };
+    state
+        .run_write(async |write| drop_goal(write, owner, SPACE, &old.key, drop).await)
+        .await
+        .unwrap();
+    old
 }
 
 fn assert_goal_files(
@@ -204,12 +249,17 @@ fn assert_goal_files(
     if let Some(task) = work {
         assert_active_goal_details(&data, &markdown, task);
     } else if expected_state == "active" {
-        assert_goal_pursuits(&data, &markdown, false);
+        assert_goal_pursuits(&data, &markdown, PursuitExpect::Released);
+        assert_eq!(data["goal"]["confirmation_state"], "not_yet");
+        assert_eq!(data["goal"]["not_yet_reason"], "Waiting on final sign-off");
+        assert!(data["goal"]["not_yet_at"].is_string());
+        assert_eq!(data["goal"]["not_yet_by"], data["people"][0]["id"]);
+        assert!(markdown.contains("Not yet by alice at "));
+        assert!(markdown.contains("Reason: Waiting on final sign-off"));
         assert_eq!(data["rounds"], json!([]));
         assert_eq!(data["updates"], json!([]));
     } else {
-        assert_eq!(data["pursuits"], json!([]));
-        assert!(!markdown.contains("## Pursuits"));
+        assert_goal_pursuits(&data, &markdown, PursuitExpect::CodedDrop);
         assert_goal_periods(&data, &markdown, false);
         assert_eq!(data["plans"], json!([]));
         assert!(!markdown.contains("## Plans"));
@@ -222,7 +272,7 @@ fn assert_goal_files(
 }
 
 fn assert_active_goal_details(data: &Value, markdown: &str, task: &CreatedTask) {
-    assert_goal_pursuits(data, markdown, true);
+    assert_goal_pursuits(data, markdown, PursuitExpect::Active);
     assert_goal_periods(data, markdown, true);
     assert_goal_plans(data, markdown);
     assert_goal_rounds(data, markdown);
@@ -250,7 +300,14 @@ fn assert_active_goal_details(data: &Value, markdown: &str, task: &CreatedTask) 
     assert!(markdown.contains(&format!("Result: {} v1", task.key)));
 }
 
-fn assert_goal_pursuits(data: &Value, markdown: &str, active: bool) {
+#[derive(Clone, Copy)]
+enum PursuitExpect {
+    Active,
+    CodedDrop,
+    Released,
+}
+
+fn assert_goal_pursuits(data: &Value, markdown: &str, expect: PursuitExpect) {
     let pursuits = data["pursuits"].as_array().unwrap();
     assert_eq!(pursuits.len(), 1);
     let pursuit = &pursuits[0];
@@ -259,17 +316,28 @@ fn assert_goal_pursuits(data: &Value, markdown: &str, active: bool) {
     assert!(pursuit["started_at"].is_string());
     assert!(markdown.contains("## Pursuits"));
     assert!(markdown.contains("research (for alice)"));
-    if active {
-        assert_eq!(pursuit["ended_at"], Value::Null);
-        assert_eq!(pursuit["id"], data["rounds"][0]["pursuit_id"]);
-        assert!(markdown.contains("(active)"));
-    } else {
-        assert!(pursuit["ended_at"].is_string());
-        assert_eq!(pursuit["end_reason"], "Handing off to another agent");
-        assert_eq!(pursuit["end_reason_code"], Value::Null);
-        assert!(pursuit.as_object().unwrap().contains_key("end_reason_code"));
-        assert!(markdown.contains(" to "));
-        assert!(markdown.contains("Reason: Handing off to another agent"));
+    match expect {
+        PursuitExpect::Active => {
+            assert_eq!(pursuit["ended_at"], Value::Null);
+            assert_eq!(pursuit["id"], data["rounds"][0]["pursuit_id"]);
+            assert!(markdown.contains("(active)"));
+        }
+        PursuitExpect::Released => {
+            assert!(pursuit["ended_at"].is_string());
+            assert_eq!(pursuit["end_reason"], "Handing off to another agent");
+            assert_eq!(pursuit["end_reason_code"], Value::Null);
+            assert!(pursuit.as_object().unwrap().contains_key("end_reason_code"));
+            assert!(markdown.contains(" to "));
+            assert!(markdown.contains("Reason: Handing off to another agent"));
+        }
+        PursuitExpect::CodedDrop => {
+            let reason = pursuit["end_reason"].as_str().unwrap();
+            assert!(!reason.is_empty());
+            assert_eq!(pursuit["end_reason_code"], "work_end.goal_dropped");
+            assert!(pursuit["end_reason_values"].is_object());
+            assert!(markdown.contains(" to "));
+            assert!(markdown.contains(&format!("Reason: {reason}")));
+        }
     }
 }
 
