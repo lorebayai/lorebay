@@ -384,6 +384,7 @@ pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
 pub(super) const DROP_TASK_NOT_ME: u8 = 76;
 const LOSE_PROPOSAL_APPROVAL: u8 = 77;
 pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
+pub(super) const LOSE_FILE_TRIM: u8 = 83;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -618,7 +619,9 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
     let path = headers.lines().next().unwrap_or_default();
     (headers.starts_with("DELETE ")
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
-            || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))))
+            || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
+            || (path.contains("/files/versions?superseded=true")
+                && take_fault(&state.fault, LOSE_FILE_TRIM))))
         || (headers.starts_with("POST ")
             && ((headers.contains("/personal-context")
                 && take_fault(&state.fault, LOSE_CONTEXT_WRITE))

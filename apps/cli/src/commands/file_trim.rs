@@ -3,14 +3,16 @@ use std::time::Duration;
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::{signal::ctrl_c, time::sleep};
+use uuid::Uuid;
 
 use crate::addressing::Space;
 use crate::args::OutputMode;
 use crate::constants::{CLI_CANCELLED, FILE_GROUP, VALIDATION_FAILED};
-use crate::credentials::Store;
+use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::Outcome;
+use crate::writes::{WriteKey, bound_elsewhere};
 
 pub(super) async fn run(
     store: &Store,
@@ -35,18 +37,71 @@ async fn trim(
 ) -> Result<Outcome> {
     let space = Space::required(store, input.or_else(|| store.agent_space()), FILE_GROUP).await?;
     let http = Http::new()?;
-    let path = format!("{}?superseded=true", space.path(&["files", "versions"])?);
-    let body = json!({"reason":reason});
     if store.agent.is_some() {
+        let path = format!("{}?superseded=true", space.path(&["files", "versions"])?);
         let response = http
-            .authorized(&space.session, Method::DELETE, &path, Some(&body))
+            .authorized(
+                &space.session,
+                Method::DELETE,
+                &path,
+                Some(&json!({"reason":reason})),
+            )
             .await?;
         return Ok(Outcome::sentence(response, "Trim approval requested."));
     }
+    let target = match WriteKey::saved_target(store, &space.session.sign_in).await? {
+        Some(target) => target,
+        None => match preview_target(&http, &space, &reason, confirm).await? {
+            TrimTarget::Empty(outcome) => return Ok(outcome),
+            TrimTarget::Ready(target) => target,
+        },
+    };
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.path != target.path {
+        return Err(bound_elsewhere());
+    }
+    let result = async {
+        let path = target.path.as_deref().ok_or_else(invalid_response)?;
+        let name = target.label.as_deref().ok_or_else(invalid_response)?;
+        let body = json!({"plan":target.id, "reason":reason, "confirm":true});
+        let mut run = http
+            .authorized_write(&space.session, (Method::DELETE, path), &body, &write)
+            .await?;
+        while run["state"] == "running" {
+            sleep(POLL_INTERVAL).await;
+            run = http
+                .authorized_without_key(&space.session, Method::DELETE, path, Some(&body))
+                .await?;
+        }
+        finish(run, name)
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+enum TrimTarget {
+    Empty(Outcome),
+    Ready(WriteTarget),
+}
+
+async fn preview_target(
+    http: &Http,
+    space: &Space,
+    reason: &str,
+    confirm: (OutputMode, bool),
+) -> Result<TrimTarget> {
     let detail = http
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
+    let space_id = detail["id"].as_str().ok_or_else(invalid_response)?;
     let name = detail["name"].as_str().ok_or_else(invalid_response)?;
+    let pinned = super::knowledge_health::space_by_ids(http, space, space_id).await?;
+    let path = format!("{}?superseded=true", pinned.path(&["files", "versions"])?);
+    let body = json!({"reason":reason});
     let preview = match http
         .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
         .await
@@ -61,12 +116,12 @@ async fn trim(
     };
     let versions = preview["versions"].as_u64().ok_or_else(invalid_response)?;
     if versions == 0 {
-        return Ok(Outcome::sentence(
+        return Ok(TrimTarget::Empty(Outcome::sentence(
             preview,
             format!(
                 "Nothing to trim in {name}: a check, a result or a pin holds every older version."
             ),
-        ));
+        )));
     }
     let line = plan_line(&preview, name, versions)?;
     super::space_members::confirm_list(
@@ -75,17 +130,17 @@ async fn trim(
         "",
         ("Trim older versions in", name),
     )?;
-    let body = json!({"plan":preview["plan"], "reason":reason, "confirm":true});
-    let mut run = http
-        .authorized(&space.session, Method::DELETE, &path, Some(&body))
-        .await?;
-    while run["state"] == "running" {
-        sleep(POLL_INTERVAL).await;
-        run = http
-            .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
-            .await?;
-    }
-    finish(run, name)
+    let plan = preview["plan"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    Ok(TrimTarget::Ready(
+        WriteTarget::builder()
+            .id(plan)
+            .path(Some(path))
+            .label(Some(name.to_owned()))
+            .build(),
+    ))
 }
 
 fn finish(run: Value, name: &str) -> Result<Outcome> {
