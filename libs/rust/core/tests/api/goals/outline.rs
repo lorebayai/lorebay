@@ -10,9 +10,9 @@ use lorebay_core::{
     GoalBlock, GoalDecline, GoalError, GoalHealthValue, GoalOffer, GoalOutlineContent as Content,
     GoalOutlineInput as Input, LibraryState, NewAgentFile, NewAgentFileStore, NewPlanItem,
     NewPlanRevision, NewRoundFinding, NewRoundUsed, NotePassageInput, OpenNoteInput,
-    PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
+    PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
     answer_request, ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal,
     finish_task, get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
     read_person_request, report_agent_file, start_agent_file_store,
@@ -37,33 +37,45 @@ use crate::wait_for_outline;
 #[tokio::test]
 async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
     for reopen in [false, true] {
-        databases(async |f| {
-            let t = team(f).await;
-            start(f, &t, vec![pass_fail("Ready")]).await;
-            let (state, relay) = relay_state(f, Gates { clock: Some(t.clock.clone()), ..Gates::default() });
-            let relay = Caller { agent_sign_in_id: relay.agent_sign_in_id, channel: relay.channel, ..t.quill.clone() };
-            let task = goal_parent(&t.state, &t.quill, "Choose launch region").await;
-            let web = Caller { channel: Some(ActorChannel::Web), ..t.sam.clone() };
-            let question = serde_json::from_value(json!({
-                "to": web.person_id(), "question": "Which region?", "task_id": task.task_id.expose(),
-                "wait": true, "options": [{"label": "Europe"}, {"label": "Asia"}]
-            })).unwrap();
-            let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
-            let words = serde_json::to_value(request.details.words.as_ref().unwrap()).unwrap();
-            let answer = RequestAnswer::builder()
-                .option(Some(words["options"][0]["id"].as_str().unwrap().into()))
-                .hold((!reopen).then_some(true))
-                .quote(reopen.then(|| "Start in Europe".into())).build();
-            let actor = if reopen { &relay } else { &web };
-            state.run_write(async |w| answer_request(w, actor, SPACE, &request.details.id, answer).await).await.unwrap();
-            if reopen {
-                let answered = read_person_request(&t.state, &web, SPACE, &request.details.id).await.unwrap();
-                let decision = answered.details.resolution.unwrap().not_me.unwrap().decision;
-                let input = serde_json::from_value(json!({"decision": decision, "hold": true})).unwrap();
-                t.state.run_write(async |w| not_me_request(w, &web, PersonRequestTarget::Id(&request.details.id), input).await).await.unwrap();
+        expired_request_outline(reopen).await;
+    }
+}
+
+async fn expired_request_outline(reopen: bool) {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let (state, relay) = relay_state(f, Gates { clock: Some(t.clock.clone()), ..Gates::default() });
+        let relay = Caller { agent_sign_in_id: relay.agent_sign_in_id, channel: relay.channel, ..t.quill.clone() };
+        let task = goal_parent(&t.state, &t.quill, "Choose launch region").await;
+        let web = Caller { channel: Some(ActorChannel::Web), ..t.sam.clone() };
+        let question = serde_json::from_value(json!({
+            "to": web.person_id(), "question": "Which region?", "task_id": task.task_id.expose(),
+            "wait": true, "options": [{"label": "Europe"}, {"label": "Asia"}]
+        })).unwrap();
+        let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
+        let words = serde_json::to_value(request.details.words.as_ref().unwrap()).unwrap();
+        let answer = RequestAnswer::builder()
+            .option(Some(words["options"][0]["id"].as_str().unwrap().into()))
+            .hold((!reopen).then_some(true))
+            .quote(reopen.then(|| "Start in Europe".into())).build();
+        let actor = if reopen { &relay } else { &web };
+        state.run_write(async |w| answer_request(w, actor, SPACE, &request.details.id, answer).await).await.unwrap();
+        if reopen {
+            let answered = read_person_request(&t.state, &web, SPACE, &request.details.id).await.unwrap();
+            let decision = answered.details.resolution.unwrap().not_me.unwrap().decision;
+            let input = serde_json::from_value(json!({"decision": decision, "hold": true})).unwrap();
+            t.state.run_write(async |w| not_me_request(w, &web, PersonRequestTarget::Id(&request.details.id), input).await).await.unwrap();
+        }
+        let before = outline(&t.state, &web, at("G-1"), Input::builder().build()).await.unwrap();
+        let deadline = backdate(f, &request.details.id).await.unwrap();
+        for since in [None, Some(Text(before.revision.clone()))] {
+            let page = outline(&t.state, &web, at("G-1"), Input::builder().since(since.clone()).build()).await;
+            if reopen && since.is_some() {
+                assert!(matches!(page.unwrap_err(), GoalError::Validation { field, .. } if field == "since"));
+                continue;
             }
-            let deadline = backdate(f, &request.details.id).await.unwrap();
-            let page = outline(&t.state, &web, at("G-1"), Input::builder().build()).await.unwrap();
+            let page = page.unwrap();
             assert_eq!(page.header.unwrap().requests.len(), usize::from(reopen));
             let outcome = page.objects.iter().find_map(|o| match &o.content {
                 Content::Outcome(r) if r.details.id == request.details.id => Some(r),
@@ -78,8 +90,13 @@ async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
                 _ => None,
             }).unwrap();
             assert_eq!(summary.state, if reopen { TaskState::Waiting } else { TaskState::Working });
-        }).await;
-    }
+            let question = page.objects.iter().find_map(|o| match &o.content {
+                Content::Request(r) if r.details.id == request.details.id => Some(r),
+                _ => None,
+            }).unwrap();
+            assert_eq!(question.details.status, if reopen { PersonRequestStatus::Pending } else { PersonRequestStatus::Resolved });
+        }
+    }).await;
 }
 
 #[tokio::test]

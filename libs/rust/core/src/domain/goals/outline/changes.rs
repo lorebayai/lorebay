@@ -7,6 +7,8 @@ use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, Objects, Read, Records, from_task,
 };
 use crate::domain::goals::GoalError;
+use crate::domain::person_request_list::project_picks;
+use crate::domain::request_decide::live_database_now;
 use crate::domain::task_outline::changes::{
     OUTSIDE_OUTLINE, event_task, load_events, request_id, reset,
 };
@@ -133,6 +135,39 @@ impl Changes {
         Ok(())
     }
 
+    async fn refresh_expired(
+        &mut self,
+        read: &Read<'_>,
+        sources: &Sources,
+    ) -> Result<(), GoalError> {
+        let tx = read.cursor.handle.transaction();
+        let rows = PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .outline_for_goal(read.goal.id)
+            .await?;
+        let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
+        let (holds, picks) = project_picks(tx, &ids, live_database_now(tx).await?).await?;
+        let tasks = rows
+            .iter()
+            .filter_map(|r| Some((r.id, r.from_task_id?)))
+            .collect::<HashMap<_, _>>();
+        for hold in holds
+            .iter()
+            .filter(|h| picks.get(&h.id).is_some_and(|p| p.expired_at().is_some()))
+        {
+            if hold.kind == "not_me" {
+                return Err(from_task(reset()));
+            }
+            self.ids.insert(hold.request_id);
+            if let Some(task) = tasks.get(&hold.request_id) {
+                self.tasks.insert(*task);
+                self.ids.extend(sources.tasks.get(task));
+            }
+        }
+        Ok(())
+    }
+
     async fn refresh_related(
         &mut self,
         read: &Read<'_>,
@@ -203,18 +238,13 @@ pub(super) async fn select(
     base.validate(&read.cursor, walk.through)
         .await
         .map_err(from_task)?;
-    if base.position == walk.through {
-        objects.clear();
-        headings.retain(|number, _| {
-            chapters
-                .iter()
-                .any(|c| c.number == *number && c.end.is_none())
-        });
-        return Ok(());
-    }
-    let events = load_events(&read.cursor, base.position, Some(walk.through), "since")
-        .await
-        .map_err(from_task)?;
+    let events = if base.position == walk.through {
+        Vec::new()
+    } else {
+        load_events(&read.cursor, base.position, Some(walk.through), "since")
+            .await
+            .map_err(from_task)?
+    };
     let sources = Sources::load(read, &events).await?;
     let mut changes = Changes::default();
     for event in events.iter().filter(|e| {
@@ -222,6 +252,7 @@ pub(super) async fn select(
     }) {
         changes.event(event, read.goal.id, &sources, (chapters, records, objects))?;
     }
+    changes.refresh_expired(read, &sources).await?;
     changes.ids.extend(
         TaskResultRepository::builder()
             .connection(read.cursor.handle.transaction())
