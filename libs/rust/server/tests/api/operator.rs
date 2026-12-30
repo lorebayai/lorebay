@@ -1,4 +1,7 @@
+use std::env;
+use std::ffi::OsStr;
 use std::fs;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,22 +42,28 @@ use lorebay_testkit::MailStub;
 use lorebay_testkit::object_store::{LockMode, object_store};
 use lorebay_types::{Clock, Secret};
 use reqwest::Client;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, InsertStatement, Query, UpdateStatement};
-use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbErr, Value as SeaValue};
+use sea_orm::sea_query::{
+    Alias, Expr, ExprTrait, InsertStatement, LockType, Query, UpdateStatement,
+};
+use sea_orm::{
+    ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbBackend, DbErr, Value as SeaValue,
+};
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
 use tokio::process::Command as AsyncCommand;
+use tokio::task::yield_now;
+use tokio::time::timeout;
 use url::Url;
 use uuid::Uuid;
 
+use crate::auth_boundary::hold_row;
 use crate::helpers::reference_host::ensure_example_built;
 use crate::helpers::{
-    Fixture, browser_session, json_call, users_file_builder, verbatim, write_users_file,
+    Fixture, browser_session, json_call, users_file_builder, verbatim,
+    wait_for_database_lock_waiters, write_users_file,
 };
 use crate::listeners::configure;
-use crate::notifications::{
-    col, configure_security_email, give_address, qeq, serve_auth, wait_for,
-};
+use crate::notifications::{col, configure_security_email, give_address, qeq, serve_auth};
 
 const REASON: &str = "data request ticket 42";
 const CLI_HASH: &str = "cli-refresh-hash-must-not-export";
@@ -449,7 +458,7 @@ async fn assert_event_and_inbox(
         .tenant_id(org)
         .limit(20_u64)
         .build();
-    let notice = wait_for(|| async {
+    let notice = wait_until("account.exported inbox notice", || async {
         Ok(list_inbox(conn, &query)
             .await?
             .into_iter()
@@ -476,6 +485,18 @@ async fn assert_event_and_inbox(
     Ok(())
 }
 
+fn strip_ref_env(mut remove: impl FnMut(&OsStr)) {
+    for (key, _) in env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("LOREBAY_REF__")
+        {
+            remove(&key);
+        }
+    }
+}
+
 fn run_act_list(fixture: &Fixture, cfg: &ServerConfig) -> Result<String> {
     let exe = ensure_example_built()?;
     let config_path = fixture.directory.path().join("operator-config.json");
@@ -497,7 +518,11 @@ fn run_act_list(fixture: &Fixture, cfg: &ServerConfig) -> Result<String> {
         },
     }))?;
     fs::write(&config_path, json)?;
-    let output = Command::new(exe)
+    let mut command = Command::new(exe);
+    strip_ref_env(|key| {
+        command.env_remove(key);
+    });
+    let output = command
         .arg("--config")
         .arg(&config_path)
         .args(["act", "list", "--by", "ops", "--reason", "audit check"])
@@ -1061,7 +1086,11 @@ async fn assert_close_prechecks_refuse(
 
 async fn run_close_cli(config_path: &Path, account: &str) -> Result<Uuid> {
     let exe = ensure_example_built()?;
-    let output = AsyncCommand::new(exe)
+    let mut command = AsyncCommand::new(exe);
+    strip_ref_env(|key| {
+        command.env_remove(key);
+    });
+    let output = command
         .arg("--config")
         .arg(config_path)
         .args([
@@ -1109,6 +1138,37 @@ fn write_close_config(fixture: &Fixture, cfg: &ServerConfig) -> Result<PathBuf> 
     Ok(config_path)
 }
 
+async fn run_concurrent_closes(
+    auth: &AuthState,
+    config_path: &Path,
+    account: Uuid,
+) -> Result<(Uuid, Uuid)> {
+    if auth.database.connection().get_database_backend() != DbBackend::Postgres {
+        let (r1, r2) = tokio::join!(
+            run_close_cli(config_path, "alice@example.com"),
+            run_close_cli(config_path, "alice@example.com"),
+        );
+        return Ok((r1?, r2?));
+    }
+    let held = hold_row(
+        auth.database.connection(),
+        "account",
+        ("id", account),
+        LockType::Update,
+    )
+    .await?;
+    let p1 = config_path.to_path_buf();
+    let p2 = config_path.to_path_buf();
+    let t1 = tokio::spawn(async move { run_close_cli(&p1, "alice@example.com").await });
+    let t2 = tokio::spawn(async move { run_close_cli(&p2, "alice@example.com").await });
+    wait_for_database_lock_waiters(auth.database.connection(), 2, |waiting| {
+        waiting.iter().all(|query| query.contains("account"))
+    })
+    .await?;
+    held.rollback().await?;
+    Ok((t1.await??, t2.await??))
+}
+
 async fn assert_close_deduplicates(
     fixture: &Fixture,
     cfg: &ServerConfig,
@@ -1117,11 +1177,7 @@ async fn assert_close_deduplicates(
     account: Uuid,
 ) -> Result<()> {
     let config_path = write_close_config(fixture, cfg)?;
-    let (r1, r2) = tokio::join!(
-        run_close_cli(&config_path, "alice@example.com"),
-        run_close_cli(&config_path, "alice@example.com"),
-    );
-    let (id1, id2) = (r1?, r2?);
+    let (id1, id2) = run_concurrent_closes(auth, &config_path, account).await?;
     assert_eq!(id1, id2);
     assert_eq!(act_count(&auth.database).await?, 1);
     let first = latest_close_act(&auth.database, account).await?;
@@ -1540,13 +1596,30 @@ async fn seed_acme_close(
     Ok((alice, col(&ns_row, 0)?, act_id))
 }
 
+async fn wait_until<T, F, Fut>(label: &str, mut check: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<T>>>,
+{
+    timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(value) = check().await? {
+                return Ok::<_, anyhow::Error>(value);
+            }
+            yield_now().await;
+        }
+    })
+    .await
+    .with_context(|| format!("timed out waiting for {label}"))?
+}
+
 async fn assert_account_removed_and_event(
     auth: &AuthState,
     alice: Uuid,
     alice_ns: Uuid,
     act_id: Uuid,
 ) -> Result<()> {
-    wait_for(|| async {
+    wait_until("account removal", || async {
         let row = auth
             .database
             .connection()
@@ -1583,7 +1656,7 @@ async fn assert_account_removed_and_event(
 
 async fn assert_operator_audit_json_and_csv(internal: SocketAddr) -> Result<()> {
     let bob_token = browser_session(internal, "bob@example.com").await;
-    let page = wait_for(|| async {
+    let page = wait_until("operator audit entry", || async {
         let page = json_call(
             internal,
             ("GET", "/v1/namespaces/acme/audit-events"),
