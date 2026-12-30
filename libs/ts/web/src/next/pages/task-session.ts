@@ -1151,7 +1151,7 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     }
     try {
-      const sig = `${String(version)}|${optionId ?? ""}|${words}|${heldId ?? ""}`;
+      const sig = [version, optionId ?? "", words, heldId ?? ""].join("|");
       const previous = answerKeys.current.get(ask.id);
       const idempotencyKey =
         previous?.sig === sig ? previous.key : newIdempotencyKey();

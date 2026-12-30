@@ -123,6 +123,11 @@ function sameWriteIntent(
         left.text === right.text
       );
     case "undo":
+      return (
+        left.kind === "undo" &&
+        left.version === right.version &&
+        left.held === right.held
+      );
     case "approve":
       return left.kind === right.kind && left.version === right.version;
     case "option":
@@ -135,13 +140,15 @@ function sameWriteIntent(
       return (
         left.kind === "text" &&
         left.version === right.version &&
-        left.text === right.text
+        left.text === right.text &&
+        left.held === right.held
       );
     case "decline":
       return (
         left.kind === "decline" &&
         left.version === right.version &&
-        left.reason === right.reason
+        left.reason === right.reason &&
+        left.held === right.held
       );
   }
 }

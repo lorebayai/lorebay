@@ -56,7 +56,9 @@ const agent = namespace.extend({ agent: id, space: id });
 const answer = z.union([
   requestVersion.extend({ text, held: id.optional() }).strict(),
   requestVersion.extend({ option: z.string(), hold: z.literal(true) }).strict(),
-  requestVersion.extend({ undo: z.literal(true), held: id.optional() }).strict(),
+  requestVersion
+    .extend({ undo: z.literal(true), held: id.optional() })
+    .strict(),
 ]);
 const reversal = request.extend({ decision: id });
 const entry = space.extend({ entry: id });

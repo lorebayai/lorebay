@@ -596,6 +596,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
       return (
         right.kind === left.kind &&
         left.phase === right.phase &&
+        left.held === right.held &&
         sameReversal(left.target, right.target) &&
         samePayload(left.preview, right.preview)
       );
@@ -606,6 +607,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
         left.targetId === right.targetId &&
         Boolean(left.undo) === Boolean(right.undo) &&
         left.deadline === right.deadline &&
+        left.held === right.held &&
         samePayload(left.bound, right.bound) &&
         samePayload(left.fields, right.fields)
       );
@@ -1392,13 +1394,16 @@ export function InboxClient({
   for (const row of rowRequests) {
     if (row.state !== "open") continue;
     const isFocused = focusedRequest?.row.id === row.id;
-    const serverHold =
+    const rawServerHold =
       row.hold?.kind === "pick" && row.hold.state === "held"
         ? row.hold
         : undefined;
-    const record = serverHold
-      ? holdOf(holds, row.id, serverHold.deadline)
-      : latestHold(row.id);
+    const serverRecord = rawServerHold
+      ? holdOf(holds, row.id, rawServerHold.deadline)
+      : undefined;
+    const serverHold =
+      serverRecord?.state === "undone" ? undefined : rawServerHold;
+    const record = serverHold ? serverRecord : latestHold(row.id);
     if (!record || record.state === "undone") continue;
     if (!serverHold && isPickEnded(row, record.deadline)) continue;
     const outcome: Outcome | undefined = serverHold

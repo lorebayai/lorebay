@@ -246,6 +246,7 @@ function MyAgentsClientInNamespace({
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
+  const heldDecisions = useRef(new Map<string, string>());
   const decisionKeys = useRef(new Map<string, { sig: string; key: string }>());
   const scheduledHolds = useRef(new Map<string, string>());
   useEffect(
@@ -536,6 +537,7 @@ function MyAgentsClientInNamespace({
   };
 
   const clearDecision = (id: string) => {
+    heldDecisions.current.delete(id);
     setDecisions((current) => {
       if (!current[id]) return current;
       return Object.fromEntries(
@@ -561,8 +563,14 @@ function MyAgentsClientInNamespace({
     holdTimers.current.set(id, timer);
   };
 
-  const recordDecision = (id: string, decision: AgentDecision) => {
+  const recordDecision = (
+    id: string,
+    decision: AgentDecision,
+    holdId?: string,
+  ) => {
     seededDecisions.current.delete(id);
+    if (holdId !== undefined) heldDecisions.current.set(id, holdId);
+    else heldDecisions.current.delete(id);
     setDecisions((current) => ({ ...current, [id]: decision }));
   };
 
@@ -630,6 +638,14 @@ function MyAgentsClientInNamespace({
       );
     }
     const previousSeeded = seededDecisions.current;
+    for (const id of [...heldDecisions.current.keys()]) {
+      if (seeded.has(id) || previousSeeded.has(id) || !modelsById.has(id)) {
+        heldDecisions.current.delete(id);
+      }
+    }
+    for (const [id, hold] of held) {
+      heldDecisions.current.set(id, hold.id);
+    }
     setDecisions((current) => {
       let changed = false;
       const next: Record<string, AgentDecision> = {};
@@ -682,7 +698,7 @@ function MyAgentsClientInNamespace({
       verb,
       answer,
       details,
-      model.status === "pending" ? model.hold?.id : undefined,
+      model.status === "pending" ? heldDecisions.current.get(id) : undefined,
     );
     if (!intent) return;
     const sig = JSON.stringify(intent);
@@ -710,12 +726,16 @@ function MyAgentsClientInNamespace({
       }
       const hold = holdFromResult(result.value);
       if (hold) {
-        recordDecision(id, {
-          outcome: { verb: "Answered", answer: hold.optionLabel },
-          undo: () => {
-            void undoHeldDecision(id, model, intent.version, hold.id);
+        recordDecision(
+          id,
+          {
+            outcome: { verb: "Answered", answer: hold.optionLabel },
+            undo: () => {
+              void undoHeldDecision(id, model, intent.version, hold.id);
+            },
           },
-        });
+          hold.id,
+        );
         scheduleReload(id, hold.until);
         return;
       }
