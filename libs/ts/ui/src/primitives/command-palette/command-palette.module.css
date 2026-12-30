@@ -76,8 +76,8 @@
 
 .phoneHeading {
   color: var(--color-on-surface);
-  font: var(--type-headline-sm);
-  font-size: 22px;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
 }
 
 .command {

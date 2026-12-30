@@ -170,7 +170,7 @@ function ErrorPage({
               size={appearance === "card" ? "moment" : "empty"}
               className={styles.seal}
             />
-            <Heading className={styles.title}>{title}</Heading>
+            {title ? <Heading className={styles.title}>{title}</Heading> : null}
             {detail}
             {actions}
           </>

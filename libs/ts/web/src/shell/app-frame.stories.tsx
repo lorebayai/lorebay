@@ -526,12 +526,18 @@ export const SearchRanked: Story = {
         initialSearch="launch"
         searchFound={found}
         singleKeyShortcuts={false}
+        onSearchSelect={() => {}}
         onNavigate={() => {}}
         onSignOut={() => {}}
       >
         <PageHeader title="Customer research" />
       </AppFrame>
     );
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Best match")).toBeVisible();
+    await expect(await page.findByText("Also found")).toBeVisible();
   },
 };
 export const PhoneMoreSheet: Story = {

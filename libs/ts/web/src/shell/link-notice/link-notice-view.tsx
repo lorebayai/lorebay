@@ -326,6 +326,7 @@ export function LinkNoticeView({
       <FrameOfflineNotice />
       {!settings && showsAgentPrompt ? (
         <EmptyState
+          className={styles.empty}
           reason="seal"
           sealPose="not-found"
           headingLevel={2}

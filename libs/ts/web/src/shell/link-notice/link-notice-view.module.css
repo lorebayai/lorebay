@@ -45,6 +45,11 @@
   text-align: center;
 }
 
+.empty {
+  inline-size: 100%;
+  padding-block: var(--space-md);
+}
+
 .ask {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
