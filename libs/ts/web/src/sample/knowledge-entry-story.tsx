@@ -2812,7 +2812,6 @@ function KnowledgeRecordStory({
           <KnowledgeView
             {...scopedNavigation}
             spaceBanner={entryNotice}
-            pageNotice={Boolean(entryNotice)}
             pin={pin}
             spacePageLayout
             versionCount={versions[0]?.n}
