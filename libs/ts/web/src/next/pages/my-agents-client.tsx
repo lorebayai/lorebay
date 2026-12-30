@@ -570,8 +570,9 @@ function MyAgentsClientInNamespace({
     id: string,
     model: FocusedRequestModel,
     version: number,
+    held?: string,
   ) => {
-    const sig = JSON.stringify({ kind: "undo", version });
+    const sig = JSON.stringify({ kind: "undo", version, held });
     const previous = decisionKeys.current.get(id);
     const idempotencyKey =
       previous?.sig === sig ? previous.key : newIdempotencyKey();
@@ -579,7 +580,7 @@ function MyAgentsClientInNamespace({
     const undone = await networkResult(() =>
       sendDecision(
         model.writeTarget,
-        { kind: "undo", version },
+        { kind: "undo", version, held },
         idempotencyKey,
       ),
     );
@@ -622,7 +623,7 @@ function MyAgentsClientInNamespace({
           ? {
               outcome,
               undo: () => {
-                void undoHeldDecision(model.id, model, version);
+                void undoHeldDecision(model.id, model, version, hold?.id);
               },
             }
           : { outcome },
@@ -676,7 +677,13 @@ function MyAgentsClientInNamespace({
   ) => {
     const model = modelsById.get(id);
     if (!model || roster.offline) return;
-    const intent = decisionIntent(model, verb, answer, details);
+    const intent = decisionIntent(
+      model,
+      verb,
+      answer,
+      details,
+      model.status === "pending" ? model.hold?.id : undefined,
+    );
     if (!intent) return;
     const sig = JSON.stringify(intent);
     const previous = decisionKeys.current.get(id);
@@ -706,7 +713,7 @@ function MyAgentsClientInNamespace({
         recordDecision(id, {
           outcome: { verb: "Answered", answer: hold.optionLabel },
           undo: () => {
-            void undoHeldDecision(id, model, intent.version);
+            void undoHeldDecision(id, model, intent.version, hold.id);
           },
         });
         scheduleReload(id, hold.until);

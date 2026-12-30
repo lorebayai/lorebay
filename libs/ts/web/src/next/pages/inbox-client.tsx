@@ -365,6 +365,7 @@ function requestRowsOf(source: {
 }
 
 type HoldRecord = {
+  id?: string;
   state: "held" | "expired";
   requestId: string;
   deadline: string;
@@ -397,6 +398,7 @@ const nmHold = (
   const nm = heldNotMe(v);
   return (
     nm && {
+      id: nm.hold.id,
       state: "held",
       requestId: nm.request.id,
       deadline: nm.hold.deadline,
@@ -414,6 +416,7 @@ const rowHold = (
 ): HoldRecord | undefined =>
   r.state === "open" && r.hold?.kind === "pick" && r.hold.state === "held"
     ? {
+        id: r.hold.id,
         state: "held",
         requestId: r.id,
         deadline: r.hold.deadline,
@@ -1382,6 +1385,7 @@ export function InboxClient({
       until: number;
       undo: InboxDecisionBinding;
       deadline?: string;
+      holdId?: string;
     }
   >();
   const lapsed = new Map<string, Outcome>();
@@ -1414,6 +1418,7 @@ export function InboxClient({
       until: record.until,
       undo: binding,
       deadline: record.deadline,
+      holdId: record.id ?? serverHold?.id,
     });
   }
 
@@ -2007,6 +2012,7 @@ export function InboxClient({
     fields: Extract<InboxIntent, { kind: "decision" }>["fields"],
     undo?: boolean,
     deadline?: string,
+    held?: string,
   ) {
     const focusedMatches = focusedRequest?.row.id === subject.id;
     const row = focusedMatches
@@ -2032,6 +2038,7 @@ export function InboxClient({
       fields,
       undo,
       deadline,
+      ...(held !== undefined && { held }),
     };
   }
 
@@ -2229,7 +2236,20 @@ export function InboxClient({
       default:
         fields = { reason: raw };
     }
-    const intent = decisionIntent(subject, binding, fields);
+    const heldForDecision =
+      (binding.operation === "answer_request" &&
+        details?.pickedOptionId === undefined) ||
+      binding.operation === "decline_request"
+        ? heldEntries.get(subject.id)?.holdId
+        : undefined;
+    const intent = decisionIntent(
+      subject,
+      binding,
+      fields,
+      undefined,
+      undefined,
+      heldForDecision,
+    );
     if (!intent) return;
     if (intent.operation === "confirm_goal") {
       const { request, bound } = intent;
@@ -2307,6 +2327,7 @@ export function InboxClient({
         const until = deadlineOf(hold);
         applied = { outcome, held: { until }, undo: binding };
         setHold(subject.id, hold.deadline, {
+          id: hold.id,
           state: "held",
           requestId: subject.id,
           deadline: hold.deadline,
@@ -2394,10 +2415,19 @@ export function InboxClient({
     next: Omit<Preview, "items" | "changed">,
     phase: "preview" | "confirm" | "hold" | "undo",
     items?: unknown[],
+    held?: string,
   ) {
     const { row, target, source, space } = next;
     return accept(
-      { kind: "not-me", source, target, space, phase, preview: items },
+      {
+        kind: "not-me",
+        source,
+        target,
+        space,
+        phase,
+        preview: items,
+        ...(held !== undefined && { held }),
+      },
       row,
       (result) => {
         if (result.kind === "preview" || result.kind === "preview-changed") {
@@ -2464,7 +2494,12 @@ export function InboxClient({
     ) {
       if (!scoped(subject, subject.id, listed.space?.id)) return;
       const { focus: src, target, space } = listed;
-      return reverse({ source: src, target, space, row: subject.id }, "undo");
+      return reverse(
+        { source: src, target, space, row: subject.id },
+        "undo",
+        undefined,
+        listed.id ?? target.hold.id,
+      );
     }
     const space =
       detail?.kind === "request"
@@ -2519,6 +2554,12 @@ export function InboxClient({
       exact.targetId !== binding.targetId
     )
       return;
+    const held =
+      undo && target.operation === "not_me_request" && target.state === "held"
+        ? active?.state === "held" && active.id
+          ? active.id
+          : target.hold.id
+        : undefined;
     return reverse(
       {
         source: readFocus(selected),
@@ -2531,6 +2572,8 @@ export function InboxClient({
         : target.operation === "not_me_request" && target.mode === "hold"
           ? "hold"
           : "preview",
+      undefined,
+      held,
     );
   }
 
@@ -2563,8 +2606,16 @@ export function InboxClient({
   }
 
   async function undo(subject: InboxSubject, binding: InboxDecisionBinding) {
-    const deadline = heldEntries.get(subject.id)?.deadline;
-    const intent = decisionIntent(subject, binding, {}, true, deadline);
+    const entry = heldEntries.get(subject.id);
+    const deadline = entry?.deadline;
+    const intent = decisionIntent(
+      subject,
+      binding,
+      {},
+      true,
+      deadline,
+      entry?.holdId,
+    );
     if (!intent) throw new Error("The held choice is unavailable");
     const ok = await accept(intent, subject.id, () => {
       answeredHere.current.delete(subject.id);
