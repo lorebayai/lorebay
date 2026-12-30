@@ -414,8 +414,8 @@ function MyAgentsClientInNamespace({
     },
   };
 
-  const openAgentPage = (name: string) => {
-    const href = basedRouteHref(webBase, "agent", { name });
+  const openAgentPage = (id: string) => {
+    const href = basedRouteHref(webBase, "agent", { name: id });
     if (!href) return;
     const url = new URL(href, window.location.origin);
     if (preservedNamespace) {
@@ -514,7 +514,7 @@ function MyAgentsClientInNamespace({
       const found =
         liveRecords.find(({ id }) => id === next.id) ??
         historyRecords.find(({ id }) => id === next.id);
-      if (found) openAgentPage(found.name);
+      if (found) openAgentPage(found.id);
       return;
     }
     if (next?.kind === "join") {
@@ -748,7 +748,7 @@ function MyAgentsClientInNamespace({
   };
 
   const onOpenHistory = (record: AgentRecord) => {
-    openAgentPage(record.name);
+    openAgentPage(record.id);
   };
 
   const liveById = new Set(liveRecords.map(({ id }) => id));
@@ -916,11 +916,26 @@ function MyAgentsClientInNamespace({
       search={shownQuery.q}
       onSearch={(q) => {
         const latest = pendingQuery.current;
-        navigateQuery(agentsQuery({ ...latest, q }, memberSpaces), false);
+        navigateQuery(
+          agentsQuery(
+            {
+              status: latest.status,
+              connection: latest.connection,
+              vendor: latest.vendor,
+              space: latest.space,
+              sort: latest.sort,
+              q,
+            },
+            memberSpaces,
+          ),
+          false,
+        );
       }}
       order={shownQuery.sort}
+      sortExplicit={shownQuery.sortExplicit}
+      viewerId={viewerId}
       onOrder={(sort: AgentOrder) => {
-        navigateQuery({ ...pendingQuery.current, sort });
+        navigateQuery({ ...pendingQuery.current, sort, sortExplicit: true });
       }}
       receipt={receipt}
       onBack={() => {

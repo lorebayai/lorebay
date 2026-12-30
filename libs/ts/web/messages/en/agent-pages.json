@@ -80,8 +80,6 @@
     "loadError": "This agent couldn’t load.",
     "backToMyAgents": "Back to My agents",
     "myAgents": "My agents",
-    "copyPrompt": "Copy a prompt",
-    "copyPromptFor": "Copy a prompt for {name}",
     "reconnect": "Reconnect",
     "actions": "Agent actions",
     "answer": "Answer",
@@ -99,10 +97,7 @@
     "copyFollowUpPrompt": "Copy a follow-up prompt",
     "copyRetryPrompt": "Copy a retry prompt",
     "copyRenamePrompt": "Copy a rename prompt",
-    "stopPromptCopied": "Stop prompt copied.",
-    "followUpPromptCopied": "Follow-up prompt copied.",
     "retryPromptCopied": "Retry prompt copied.",
-    "renamePromptCopied": "Rename prompt copied.",
     "promptLoadFailed": "Couldn’t load that prompt. Try again.",
     "checkInputAndRetry": "Check what you entered and try again.",
     "noFailedTask": "<v>{name}</v> has no failed task with that key or ID.",
@@ -119,7 +114,10 @@
     "copyRetryButton": "Copy retry prompt",
     "copyRenameButton": "Copy rename prompt",
     "close": "Close",
-    "readOnlyNote": "You’re viewing {name}. Only its sponsor can copy prompts or disconnect it."
+    "readOnlyNote": "You’re viewing {name}. Only its sponsor can copy prompts or disconnect it.",
+    "copyPromptShort": "Copy prompt",
+    "pasteIntoTool": "Paste this into {tool}",
+    "pasteIntoToolUnknown": "Paste this into your agent’s chat"
   },
   "connector": {
     "loading": "Loading the connector page…",

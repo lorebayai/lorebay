@@ -17,6 +17,7 @@ import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { InfoTip } from "@lorebay/ui/info-tip";
 import { Link } from "@lorebay/ui/link";
@@ -35,12 +36,18 @@ import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-deci
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Card, CardTitle } from "@lorebay/ui/card";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { TrackRecord } from "@lorebay/ui/track-record";
 import { TrayHeader } from "@lorebay/ui/tray";
 import { useContext, useState, type ReactNode } from "react";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { ActionDialog } from "../../../shell/dialog-parts";
 import { reportedToolNameDetail } from "../../../shell/oauth-tool-words";
 import {
   allowedRouteHref,
@@ -51,13 +58,13 @@ import { filled } from "../../../slots";
 import layout from "../agent-view/agent-view.module.css";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
-import { useBlockedTaskLabel } from "./agent-status-task";
+import { FailedTaskLink, useBlockedTaskLabel } from "./agent-status-task";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
 
 export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
-  "Waiting on another person": "waiting",
+  "Waiting on another person": "neutral",
   Working: "working",
   Failed: "failed",
 };
@@ -227,6 +234,7 @@ export type AgentViewRecord = {
   onAddSpace?: () => void;
   onReturn?: () => void;
   onStop?: () => void;
+  onRetry?: () => void;
   unattended?: () => void;
   waiting?: {
     label: string;
@@ -367,29 +375,24 @@ function AgentSignInRecord({
 function AgentRecordCards({
   record,
   phone,
-  inPane,
   navigation,
   agentViewLines,
 }: {
   record: AgentViewRecord;
   phone: boolean;
-  inPane?: boolean;
   navigation: RouteNavigation;
   agentViewLines?: ReactNode;
 }) {
   const t = useTranslations();
   const base = useContext(FrameWebBase);
+  const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
   const { identity, waiting } = record;
   const blocked = useBlockedTaskLabel(identity.blockingTask, navigation);
   const request = identity.request;
   const inline = request && inlineAgentRequest(request);
-  const prompt = record.followUpPrompt;
-  const workPromptHref =
-    identity.task &&
-    allowedRouteHref(base, navigation, record.workPromptLink?.href, "task", {
-      spaceId: identity.task.spaceId,
-      params: { key: identity.task.key },
-    });
+  const workSpace = identity.task
+    ? record.spaces.find(({ id }) => id === identity.task?.spaceId)
+    : undefined;
   const showToday =
     isReleased("figures", navigation.released) &&
     Boolean(record.writes || identity.activity || identity.spendToday);
@@ -403,552 +406,645 @@ function AgentRecordCards({
   const showTrackRecord = Boolean(
     identity.trackRecord && isReleased("track_record", navigation.released),
   );
-  const hasUsage =
-    showToday ||
-    showTrackRecord ||
-    filled(agentViewLines) ||
-    Boolean(record.onStop);
-  return (
-    <div className={layout.columns} data-in-pane={inPane || undefined}>
-      <div className={layout.column}>
-        {record.blocked && (
-          <Card>
-            <p>
-              <strong>{record.blocked.title}</strong>
-            </p>
-            <p>{record.blocked.detail}</p>
-          </Card>
-        )}
-        {record.waitingEntries && record.waitingEntries.length > 0 && (
-          <Card className={layout.waiting}>
-            <CardTitle>
-              {t("web.agents.myAgents.waiting")}{" "}
-              <small>{record.waitingEntries.length}</small>
-            </CardTitle>
-            <ul className={styles.waitingList}>
-              {record.waitingEntries.map((entry) => (
-                <li key={entry.id} className={styles.waitingItem}>
-                  <span className={layout.line}>
-                    <span>{entry.kind}</span>
-                    <span>{entry.key}</span>
+  const failedTask =
+    identity.status === "Failed" ? identity.failedTask : undefined;
+
+  const spacesContent = (
+    <>
+      {record.spaces.length > 0 ? (
+        <div className={styles.accessList}>
+          {record.spaces.map((space) => {
+            const href = allowedRouteHref(
+              base,
+              navigation,
+              space.href,
+              "space",
+              { spaceId: space.id },
+            );
+            return (
+              <div key={space.id} className={styles.accessRow}>
+                <div className={styles.accessHead}>
+                  <span className={styles.accessName}>
+                    {space.mark}
+                    {href ? (
+                      <Link
+                        href={href}
+                        onClick={(event) => {
+                          followRouteLink(event, href, navigation.onNavigate);
+                        }}
+                      >
+                        <bdi>{space.name}</bdi>
+                      </Link>
+                    ) : (
+                      <bdi>{space.name}</bdi>
+                    )}
                   </span>
-                  {entry.shortLink && (
-                    <Link
-                      href={entry.shortLink}
-                      onClick={(event) => {
-                        if (entry.shortLink) {
-                          followRouteLink(
-                            event,
-                            entry.shortLink,
-                            navigation.onNavigate,
-                          );
+                  <span className={styles.accessActions}>
+                    <span className={styles.accessMeta}>{space.role}</span>
+                    {space.onRemove && (
+                      <Menu presentation={phone ? "sheet" : "popover"}>
+                        <MenuTrigger
+                          render={
+                            <IconButton
+                              icon={Ellipsis}
+                              size={phone ? "touch" : "sm"}
+                              label={t("web.agents.myAgents.actionsFor", {
+                                name: `\u2068${space.name}\u2069`,
+                              })}
+                            />
+                          }
+                        />
+                        <MenuContent align="end">
+                          <MenuItem onSelect={space.onRemove}>
+                            {t("web.agents.myAgents.removeFromSpace")}
+                          </MenuItem>
+                        </MenuContent>
+                      </Menu>
+                    )}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : !record.privateSpacesCount ? (
+        <p className={styles.note}>
+          {t("web.agents.myAgents.noSpacesConnected")}
+        </p>
+      ) : null}
+      {record.privateSpacesCount ? (
+        <p className={styles.note}>
+          {t("web.agents.myAgents.privateSpaces", {
+            count: record.privateSpacesCount,
+          })}
+        </p>
+      ) : null}
+      {record.onAddSpace && (
+        <Button
+          variant="ghost"
+          size="page-action"
+          leadingIcon={Copy}
+          onClick={record.onAddSpace}
+        >
+          {t("web.agents.myAgents.copySpacePrompt")}
+        </Button>
+      )}
+    </>
+  );
+
+  const signInsContent = (
+    <>
+      {record.signIns.length ? (
+        <div className={styles.accessList}>
+          {record.signIns.map((tool) => (
+            <div key={tool.id} className={styles.accessRow}>
+              <div className={styles.accessHead}>
+                <span className={styles.accessName}>
+                  <AgentToolName
+                    tool={tool.name}
+                    harness={tool.harness ?? identity.harness}
+                  />
+                  {tool.unverified && (
+                    <span className={styles.signInTag}>
+                      <InfoTip
+                        label={t("web.agents.myAgents.unverified")}
+                        hideLabel={Boolean(tool.reportedName)}
+                        triggerLabel={t(
+                          "web.agents.myAgents.aboutUnverifiedFor",
+                          { name: `\u2068${tool.name}\u2069` },
+                        )}
+                        description={
+                          tool.strength === "self_described"
+                            ? t(
+                                "web.agents.myAgents.unverifiedSelfDescribedDetail",
+                                { brand: t("brand") },
+                              )
+                            : t(
+                                "web.agents.myAgents.unverifiedDeclaredDetail",
+                                { brand: t("brand") },
+                              )
                         }
+                        presentation={phone ? "sheet" : "popover"}
+                      />
+                    </span>
+                  )}
+                </span>
+                <span className={styles.accessActions}>
+                  <span className={styles.accessMeta}>{tool.summary}</span>
+                  {tool.onOpen &&
+                    (tool.openLabel ? (
+                      <Button
+                        size={phone ? "touch" : "sm"}
+                        variant="secondary"
+                        onClick={tool.onOpen}
+                      >
+                        {tool.openLabel}
+                      </Button>
+                    ) : (
+                      <IconButton
+                        label={t("web.agents.myAgents.openSignInLabel", {
+                          name: `\u2068${tool.name}\u2069`,
+                          detail: tool.detail,
+                        })}
+                        icon={ChevronRight}
+                        size={phone ? "touch" : "sm"}
+                        onClick={tool.onOpen}
+                      />
+                    ))}
+                </span>
+              </div>
+              <span className={styles.accessMeta}>
+                {signInDetail(t, tool.detail, tool.personalContext)}
+                {tool.reportedName && (
+                  <>
+                    <br />
+                    {reportedToolNameDetail(tool.reportedName, t)}
+                  </>
+                )}
+              </span>
+              {tool.shared && (
+                <span className={styles.signInTag}>
+                  <InfoTip
+                    label={tool.shared.label}
+                    triggerLabel={t(
+                      "web.agents.myAgents.aboutSharedSignInFor",
+                      {
+                        name: `\u2068${tool.name}\u2069`,
+                      },
+                    )}
+                    description={tool.shared.description}
+                    action={
+                      tool.shared.onDisconnect
+                        ? {
+                            label: t("web.agents.myAgents.disconnectThisTool"),
+                            onClick: tool.shared.onDisconnect,
+                          }
+                        : undefined
+                    }
+                    presentation={phone ? "sheet" : "popover"}
+                  />
+                </span>
+              )}
+              {tool.pluginRequest && (
+                <span className={styles.signInPlugin}>
+                  <PluginHint
+                    request={tool.pluginRequest}
+                    tool={tool.pluginTool}
+                    phone={phone}
+                  />
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className={styles.note}>
+          {t("web.agents.myAgents.noSignInsConnected")}
+        </p>
+      )}
+      {record.signInHistory?.length ? (
+        <Disclosure className={styles.fold}>
+          <DisclosureTrigger variant="inline">
+            {t("web.agents.myAgents.disconnectedSignIns")}
+          </DisclosureTrigger>
+          <DisclosurePanel>
+            {record.signInHistory.map(({ id, name, detail, reportedName }) => (
+              <p key={id} className={styles.note}>
+                {name} · {detail}
+                {reportedName && (
+                  <>
+                    {" · "}
+                    {reportedToolNameDetail(reportedName, t)}
+                  </>
+                )}
+              </p>
+            ))}
+          </DisclosurePanel>
+        </Disclosure>
+      ) : null}
+      {record.unattended && (
+        <Disclosure className={styles.fold}>
+          <DisclosureTrigger variant="inline">
+            {t("web.agents.myAgents.advanced")}
+          </DisclosureTrigger>
+          <DisclosurePanel>
+            <Button
+              variant="ghost"
+              size="page-action"
+              onClick={record.unattended}
+            >
+              {t("web.agents.myAgents.addUnattendedRun")}
+            </Button>
+          </DisclosurePanel>
+        </Disclosure>
+      )}
+    </>
+  );
+
+  const detailsContent = (
+    <>
+      <FactList
+        variant="detail"
+        phone={phone}
+        facts={[
+          {
+            label: t("web.agents.myAgents.joined"),
+            value: identity.usage?.joined ?? "—",
+          },
+          {
+            label: t("web.agents.myAgents.vendor"),
+            value: (
+              <span className={layout.line}>
+                <HarnessLogo
+                  harness={identity.harness}
+                  namedBy={identity.vendor}
+                  presentation="icon"
+                />
+                {identity.vendor}
+              </span>
+            ),
+            detail: record.disconnected
+              ? identity.usage?.verified
+                ? undefined
+                : t("web.agents.myAgents.unverified")
+              : strengthLabel(
+                  t,
+                  record.vendorStrength,
+                  identity.usage?.verified,
+                ),
+            figure: record.onVendor && !record.disconnected && (
+              <IconButton
+                icon={ChevronRight}
+                label={t("web.agents.myAgents.aboutVendor", {
+                  vendor: `\u2068${identity.vendor}\u2069`,
+                })}
+                size={phone ? "touch" : "md"}
+                onClick={record.onVendor}
+              />
+            ),
+          },
+          ...(record.sponsor
+            ? [
+                {
+                  label: t("web.agents.myAgents.sponsor"),
+                  value: (
+                    <span className={layout.line}>
+                      <Avatar size="sm" aria-hidden="true">
+                        <AvatarFallback>
+                          {record.sponsor.initial}
+                        </AvatarFallback>
+                      </Avatar>
+                      {record.sponsor.name}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
+          ...(relayedHref
+            ? [
+                {
+                  label: t("web.agents.myAgents.decisions"),
+                  value: (
+                    <Link
+                      href={relayedHref}
+                      onClick={(event) => {
+                        followRouteLink(
+                          event,
+                          relayedHref,
+                          navigation.onNavigate,
+                        );
                       }}
                     >
-                      {t("web.agents.myAgents.openLink")}
+                      {t.rich("web.agents.myAgents.recordedBy", {
+                        name: identity.name,
+                        v: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
                     </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Card>
-        )}
-        {request && waiting && (
-          <Card className={layout.waiting}>
-            <TrayHeader render={<h2 />} heading={waiting.label} icon={Hand} />
-            <p className={layout.line}>
-              <AgentMark
-                name={identity.name}
-                harness={identity.harness}
-                tone={identity.tone}
-                nested
-              />{" "}
-              {t.rich("web.agents.myAgents.asksAgeAgo", {
-                age: request.age,
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {showToday && (
+        <div className={styles.trackRecord}>
+          <h3>{t("web.agents.myAgents.today")}</h3>
+          {record.writes && <p className={styles.note}>{record.writes}</p>}
+          {identity.activity?.points.some(({ value }) => value > 0) && (
+            <AgentWrites activity={identity.activity} expanded />
+          )}
+          <FactList
+            variant="detail"
+            facts={[
+              {
+                label: t("web.agents.myAgents.spendToday"),
+                value:
+                  identity.spendToday ??
+                  t("web.agents.myAgents.nothingReportedYet"),
+                detail: identity.spendNote
+                  ? t("web.agents.myAgents.reportedAt", {
+                      note: identity.spendNote,
+                    })
+                  : t("web.agents.myAgents.reported"),
+              },
+            ]}
+          />
+        </div>
+      )}
+      {showTrackRecord && identity.trackRecord && (
+        <div className={styles.trackRecord}>
+          <h3>{t("web.agents.myAgents.trackRecord")}</h3>
+          <TrackRecord {...identity.trackRecord} />
+        </div>
+      )}
+      {filled(agentViewLines) && agentViewLines}
+    </>
+  );
+
+  const disclosureSections = (
+    <>
+      {!record.disconnected && (
+        <div className={styles.lineRow}>
+          <Disclosure>
+            <DisclosureTrigger variant="detail" className={styles.lineTrigger}>
+              <span>
+                {t("web.agents.myAgents.spaces")}
+                <span className={styles.lineCount}>{record.spaceCount}</span>
+              </span>
+            </DisclosureTrigger>
+            <DisclosurePanel className={styles.linePanel}>
+              {spacesContent}
+            </DisclosurePanel>
+          </Disclosure>
+        </div>
+      )}
+      {!record.disconnected && (
+        <div className={styles.lineRow}>
+          <Disclosure>
+            <DisclosureTrigger variant="detail" className={styles.lineTrigger}>
+              <span>
+                {t("web.agents.myAgents.signIns")}
+                <span className={styles.lineCount}>{record.signInCount}</span>
+              </span>
+            </DisclosureTrigger>
+            <DisclosurePanel className={styles.linePanel}>
+              {signInsContent}
+            </DisclosurePanel>
+          </Disclosure>
+        </div>
+      )}
+      <div className={styles.lineRow}>
+        <Disclosure>
+          <DisclosureTrigger variant="detail" className={styles.lineTrigger}>
+            <span>{t("web.agents.myAgents.details")}</span>
+          </DisclosureTrigger>
+          <DisclosurePanel className={styles.linePanel}>
+            {detailsContent}
+          </DisclosurePanel>
+        </Disclosure>
+      </div>
+    </>
+  );
+
+  return (
+    <div className={styles.stack}>
+      {record.blocked && (
+        <Card>
+          <p>
+            <strong>{record.blocked.title}</strong>
+          </p>
+          <p className={styles.note}>{record.blocked.detail}</p>
+        </Card>
+      )}
+      {record.waitingEntries && record.waitingEntries.length > 0 && (
+        <Card>
+          <CardTitle>
+            {t("web.agents.myAgents.waiting")}{" "}
+            <small>{record.waitingEntries.length}</small>
+          </CardTitle>
+          <ul className={styles.waitingList}>
+            {record.waitingEntries.map((entry) => (
+              <li key={entry.id} className={styles.waitingItem}>
+                <span className={layout.line}>
+                  <span>{entry.kind}</span>
+                  <span>{entry.key}</span>
+                </span>
+                {entry.shortLink && (
+                  <Link
+                    href={entry.shortLink}
+                    onClick={(event) => {
+                      if (entry.shortLink) {
+                        followRouteLink(
+                          event,
+                          entry.shortLink,
+                          navigation.onNavigate,
+                        );
+                      }
+                    }}
+                  >
+                    {t("web.agents.myAgents.openLink")}
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {request && waiting && (
+        <Card>
+          <TrayHeader render={<h2 />} heading={waiting.label} icon={Hand} />
+          <p className={layout.line}>
+            <AgentMark
+              name={identity.name}
+              harness={identity.harness}
+              tone={identity.tone}
+              nested
+            />{" "}
+            {t.rich("web.agents.myAgents.asksAgeAgo", {
+              age: request.age,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </p>
+          <CardTitle level={3} variant="record">
+            {request.question}
+          </CardTitle>
+          {request.meanwhile && (
+            <p className={styles.note}>
+              {t.rich("web.agents.myAgents.meanwhileLine", {
+                name: identity.name,
+                activity:
+                  request.meanwhile.charAt(0).toLowerCase() +
+                  request.meanwhile.slice(1),
                 v: (chunks) => <bdi>{chunks}</bdi>,
               })}
             </p>
-            <CardTitle level={3} variant="record">
-              {request.question}
-            </CardTitle>
-            <p>
-              {request.meanwhile &&
-                t.rich("web.agents.myAgents.meanwhileLine", {
+          )}
+          {inline && (!phone || waiting.onUndo) && waiting.decide && (
+            <InlineDecision
+              request={inline}
+              phone={phone}
+              shortcuts={false}
+              onDecision={waiting.decide}
+              navigation={navigation}
+              held={waiting.outcome}
+              onUndo={request.kind === "Question" ? waiting.onUndo : undefined}
+            />
+          )}
+          {!inline &&
+            (waiting.outcome ? (
+              <p role="status">
+                {waiting.outcome.message ??
+                  t("web.agents.myAgents.outcomeSpace", {
+                    verb: waiting.outcome.verb.replaceAll(" ", "_"),
+                    fallback: waiting.outcome.verb,
+                    answer: waiting.outcome.answer,
+                  })}
+              </p>
+            ) : (
+              <AgentFocusedRequest
+                request={request}
+                navigation={navigation}
+                phone={phone}
+              />
+            ))}
+        </Card>
+      )}
+      {record.disconnected ? (
+        <Card className={styles.mainCard}>
+          {record.disconnectedNote && (
+            <p className={styles.mainMeta}>{record.disconnectedNote}</p>
+          )}
+          {record.onReturn && (
+            <div className={styles.mainCardActions}>
+              <Button variant="primary" size="md" onClick={record.onReturn}>
+                {t.rich("web.agents.myAgents.bringBack", {
                   name: identity.name,
-                  activity:
-                    request.meanwhile.charAt(0).toLowerCase() +
-                    request.meanwhile.slice(1),
                   v: (chunks) => <bdi>{chunks}</bdi>,
                 })}
-            </p>
-            {inline && (!phone || waiting.onUndo) && waiting.decide && (
-              <InlineDecision
-                request={inline}
-                phone={phone}
-                shortcuts={false}
-                onDecision={waiting.decide}
-                navigation={navigation}
-                held={waiting.outcome}
-                onUndo={
-                  request.kind === "Question" ? waiting.onUndo : undefined
-                }
-              />
-            )}
-            {!inline &&
-              (waiting.outcome ? (
-                <p role="status">
-                  {waiting.outcome.message ??
-                    t("web.agents.myAgents.outcomeSpace", {
-                      verb: waiting.outcome.verb.replaceAll(" ", "_"),
-                      fallback: waiting.outcome.verb,
-                      answer: waiting.outcome.answer,
-                    })}
-                </p>
-              ) : (
-                <AgentFocusedRequest
-                  request={request}
-                  navigation={navigation}
-                  phone={phone}
-                />
-              ))}
-          </Card>
-        )}
-        {!record.disconnected && (
-          <Card className={layout.work}>
-            <CardTitle>{t("web.agents.myAgents.work")}</CardTitle>
-            <div className={layout.spread}>
-              <AgentWorkLink
-                task={identity.task}
-                line={identity.line}
-                navigation={navigation}
-              />
-              <span className={layout.line}>
-                <AgentStatus
-                  label={blocked ?? record.workWord}
-                  tone={statusTones[identity.status]}
-                />{" "}
-                <bdi>{record.workAge}</bdi>
-              </span>
-            </div>
-            {identity.outcome && <p dir="auto">{identity.outcome}</p>}
-            {prompt && (
-              <div className={layout.line}>
-                <AgentPromptCopy
-                  variant="ghost"
-                  text={prompt}
-                  label={t("web.agents.myAgents.copyFollowUpPrompt")}
-                />
-                {record.workPromptLink && workPromptHref && (
-                  <Button
-                    variant="ghost"
-                    trailingIcon={ChevronRight}
-                    render={<a href={workPromptHref} />}
-                    onClick={(event) => {
-                      followRouteLink(
-                        event,
-                        workPromptHref,
-                        navigation.onNavigate,
-                      );
-                    }}
-                  >
-                    {record.workPromptLink.label}
-                  </Button>
-                )}
-              </div>
-            )}
-          </Card>
-        )}
-      </div>
-      <Card className={layout.facts}>
-        {!record.disconnected && (
-          <>
-            <CardTitle>
-              {t("web.agents.myAgents.spaces")}{" "}
-              <small>{record.spaceCount}</small>
-            </CardTitle>
-            {record.spaces.length > 0 ? (
-              record.spaces.map((space) => {
-                const href = allowedRouteHref(
-                  base,
-                  navigation,
-                  space.href,
-                  "space",
-                  { spaceId: space.id },
-                );
-                return (
-                  <AgentMembership
-                    key={space.id}
-                    name={space.name}
-                    mark={space.mark}
-                    role={space.role}
-                    action={
-                      (href || space.onRemove) && (
-                        <>
-                          {space.onRemove && (
-                            <Menu presentation={phone ? "sheet" : "popover"}>
-                              <MenuTrigger
-                                render={
-                                  <IconButton
-                                    icon={Ellipsis}
-                                    size={phone ? "touch" : "md"}
-                                    label={t("web.agents.myAgents.actionsFor", {
-                                      name: `\u2068${space.name}\u2069`,
-                                    })}
-                                  />
-                                }
-                              />
-                              <MenuContent align="end">
-                                <MenuItem onSelect={space.onRemove}>
-                                  {t("web.agents.myAgents.removeFromSpace")}
-                                </MenuItem>
-                              </MenuContent>
-                            </Menu>
-                          )}
-                          {href && (
-                            <IconButton
-                              label={t("web.agents.myAgents.openSpace", {
-                                name: `\u2068${space.name}\u2069`,
-                              })}
-                              icon={ChevronRight}
-                              size={phone ? "touch" : "md"}
-                              render={<a href={href} />}
-                              onClick={(event) => {
-                                followRouteLink(
-                                  event,
-                                  href,
-                                  navigation.onNavigate,
-                                );
-                              }}
-                            />
-                          )}
-                        </>
-                      )
-                    }
-                  />
-                );
-              })
-            ) : !record.privateSpacesCount ? (
-              <p>{t("web.agents.myAgents.noSpacesConnected")}</p>
-            ) : null}
-            {record.privateSpacesCount ? (
-              <p className={styles.note}>
-                {t("web.agents.myAgents.privateSpaces", {
-                  count: record.privateSpacesCount,
-                })}
-              </p>
-            ) : null}
-            {record.onAddSpace && (
-              <Button
-                variant="ghost"
-                size="page-action"
-                leadingIcon={Copy}
-                onClick={record.onAddSpace}
-              >
-                {t("web.agents.myAgents.copySpacePrompt")}
               </Button>
-            )}
-            <CardTitle>
-              {t("web.agents.myAgents.signIns")}{" "}
-              <small>{record.signInCount}</small>
-            </CardTitle>
-            {record.signIns.length ? (
-              record.signIns.map((tool) => (
-                <AgentSignInRecord
-                  key={tool.id}
-                  name={tool.name}
-                  harness={tool.harness ?? identity.harness}
-                  summary={tool.summary}
-                  detail={
-                    <>
-                      {signInDetail(t, tool.detail, tool.personalContext)}
-                      {tool.reportedName && (
-                        <span>
-                          <br />
-                          {reportedToolNameDetail(tool.reportedName, t)}
-                        </span>
-                      )}
-                      {tool.pluginRequest && (
-                        <span className={styles.signInPlugin}>
-                          <PluginHint
-                            request={tool.pluginRequest}
-                            tool={tool.pluginTool}
-                            phone={phone}
-                          />
-                        </span>
-                      )}
-                    </>
-                  }
-                  labelExtra={
-                    tool.unverified ? (
-                      <span className={styles.signInTag}>
-                        <InfoTip
-                          label={t("web.agents.myAgents.unverified")}
-                          hideLabel={Boolean(tool.reportedName)}
-                          triggerLabel={t(
-                            "web.agents.myAgents.aboutUnverifiedFor",
-                            { name: `\u2068${tool.name}\u2069` },
-                          )}
-                          description={
-                            tool.strength === "self_described"
-                              ? t(
-                                  "web.agents.myAgents.unverifiedSelfDescribedDetail",
-                                  { brand: t("brand") },
-                                )
-                              : t(
-                                  "web.agents.myAgents.unverifiedDeclaredDetail",
-                                  { brand: t("brand") },
-                                )
-                          }
-                          presentation={phone ? "sheet" : "popover"}
-                        />
-                      </span>
-                    ) : undefined
-                  }
-                  hintExtra={
-                    tool.shared ? (
-                      <span className={styles.signInTag}>
-                        <InfoTip
-                          label={tool.shared.label}
-                          triggerLabel={t(
-                            "web.agents.myAgents.aboutSharedSignInFor",
-                            { name: `\u2068${tool.name}\u2069` },
-                          )}
-                          description={tool.shared.description}
-                          action={
-                            tool.shared.onDisconnect
-                              ? {
-                                  label: t(
-                                    "web.agents.myAgents.disconnectThisTool",
-                                  ),
-                                  onClick: tool.shared.onDisconnect,
-                                }
-                              : undefined
-                          }
-                          presentation={phone ? "sheet" : "popover"}
-                        />
-                      </span>
-                    ) : undefined
-                  }
-                  iconAction={Boolean(tool.onOpen && !tool.openLabel)}
-                  action={
-                    tool.onOpen ? (
-                      tool.openLabel ? (
-                        <Button
-                          size={phone ? "touch" : "md"}
-                          variant="secondary"
-                          onClick={tool.onOpen}
-                        >
-                          {tool.openLabel}
-                        </Button>
-                      ) : (
-                        <IconButton
-                          label={t("web.agents.myAgents.openSignInLabel", {
-                            name: `\u2068${tool.name}\u2069`,
-                            detail: tool.detail,
-                          })}
-                          icon={ChevronRight}
-                          size={phone ? "touch" : "md"}
-                          onClick={tool.onOpen}
-                        />
-                      )
-                    ) : undefined
-                  }
-                />
-              ))
-            ) : (
-              <p>{t("web.agents.myAgents.noSignInsConnected")}</p>
-            )}
-            {record.signInHistory?.length ? (
-              <details className={styles.fold}>
-                <summary>
-                  {t("web.agents.myAgents.disconnectedSignIns")}
-                </summary>
-                {record.signInHistory.map(
-                  ({ id, name, detail, reportedName }) => (
-                    <p key={id}>
-                      {name} · {detail}
-                      {reportedName && (
-                        <>
-                          {" · "}
-                          {reportedToolNameDetail(reportedName, t)}
-                        </>
-                      )}
-                    </p>
-                  ),
-                )}
-              </details>
-            ) : null}
-            {record.unattended && (
-              <details className={styles.fold}>
-                <summary>{t("web.agents.myAgents.advanced")}</summary>
-                <Button
-                  variant="ghost"
-                  size="page-action"
-                  onClick={record.unattended}
-                >
-                  {t("web.agents.myAgents.addUnattendedRun")}
-                </Button>
-              </details>
-            )}
-          </>
-        )}
-        <CardTitle>
-          {t.rich("web.agents.myAgents.aboutName", {
-            name: identity.name,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </CardTitle>
-        <FactList
-          variant="detail"
-          phone={phone}
-          facts={[
-            {
-              label: t("web.agents.myAgents.joined"),
-              value: identity.usage?.joined ?? "—",
-            },
-            {
-              label: t("web.agents.myAgents.vendor"),
-              value: (
-                <span className={layout.line}>
-                  <HarnessLogo
-                    harness={identity.harness}
-                    namedBy={identity.vendor}
-                    presentation="icon"
-                  />
-                  {identity.vendor}
-                </span>
-              ),
-              detail: record.disconnected
-                ? identity.usage?.verified
-                  ? undefined
-                  : t("web.agents.myAgents.unverified")
-                : strengthLabel(
-                    t,
-                    record.vendorStrength,
-                    identity.usage?.verified,
-                  ),
-              figure: record.onVendor && !record.disconnected && (
-                <IconButton
-                  icon={ChevronRight}
-                  label={t("web.agents.myAgents.aboutVendor", {
-                    vendor: `\u2068${identity.vendor}\u2069`,
-                  })}
-                  size={phone ? "touch" : "md"}
-                  onClick={record.onVendor}
-                />
-              ),
-            },
-            ...(record.sponsor
-              ? [
-                  {
-                    label: t("web.agents.myAgents.sponsor"),
-                    value: (
-                      <span className={layout.line}>
-                        <Avatar size="sm" aria-hidden="true">
-                          <AvatarFallback>
-                            {record.sponsor.initial}
-                          </AvatarFallback>
-                        </Avatar>
-                        {record.sponsor.name}
-                      </span>
-                    ),
-                  },
-                ]
-              : []),
-            ...(relayedHref
-              ? [
-                  {
-                    label: t("web.agents.myAgents.decisions"),
-                    value: (
-                      <Link
-                        href={relayedHref}
-                        onClick={(event) => {
-                          followRouteLink(
-                            event,
-                            relayedHref,
-                            navigation.onNavigate,
-                          );
-                        }}
-                      >
-                        {t.rich("web.agents.myAgents.recordedBy", {
-                          name: identity.name,
-                          v: (chunks) => <bdi>{chunks}</bdi>,
-                        })}
-                      </Link>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </Card>
-      {hasUsage && (
-        <div className={layout.usage}>
-          {showToday && (
-            <Card className={layout.card}>
-              <CardTitle>{t("web.agents.myAgents.today")}</CardTitle>
-              {record.writes && <p>{record.writes}</p>}
-              {identity.activity?.points.some(({ value }) => value > 0) && (
-                <AgentWrites activity={identity.activity} expanded />
-              )}
-              <FactList
-                variant="detail"
-                facts={[
-                  {
-                    label: t("web.agents.myAgents.spendToday"),
-                    value:
-                      identity.spendToday ??
-                      t("web.agents.myAgents.nothingReportedYet"),
-                    detail: identity.spendNote
-                      ? t("web.agents.myAgents.reportedAt", {
-                          note: identity.spendNote,
-                        })
-                      : t("web.agents.myAgents.reported"),
-                  },
-                ]}
-              />
-              {agentViewLines}
-              {record.onStop && (
-                <Button
-                  variant="ghost"
-                  size="page-action"
-                  onClick={record.onStop}
-                  trailingIcon={ChevronRight}
-                >
-                  {t.rich("web.agents.myAgents.howToStop", {
-                    name: identity.name,
-                    v: (chunks) => <bdi>{chunks}</bdi>,
-                  })}
-                </Button>
-              )}
-            </Card>
-          )}
-          {!showToday && (filled(agentViewLines) || record.onStop) && (
-            <div className={layout.usageStack}>
-              {agentViewLines}
-              {record.onStop && (
-                <Button
-                  className={layout.stop}
-                  variant="ghost"
-                  size="page-action"
-                  onClick={record.onStop}
-                  trailingIcon={ChevronRight}
-                >
-                  {t.rich("web.agents.myAgents.howToStop", {
-                    name: identity.name,
-                    v: (chunks) => <bdi>{chunks}</bdi>,
-                  })}
-                </Button>
-              )}
             </div>
           )}
-          {showTrackRecord && identity.trackRecord && (
-            <Card className={layout.card}>
-              <CardTitle>{t("web.agents.myAgents.trackRecord")}</CardTitle>
-              <TrackRecord {...identity.trackRecord} />
-            </Card>
+        </Card>
+      ) : failedTask ? (
+        <Card className={styles.mainCard}>
+          <p className={styles.mainLabel}>
+            <AgentStatus
+              label={t("web.agents.myAgents.statusFailed")}
+              tone="failed"
+            />
+          </p>
+          {failedTask.reason && (
+            <p className={styles.mainTitle} dir="auto">
+              {failedTask.reason}
+            </p>
           )}
-        </div>
+          <p className={styles.mainMeta}>
+            <FailedTaskLink task={failedTask} navigation={navigation} />
+          </p>
+          {!phone && record.onRetry && (
+            <div className={styles.mainCardActions}>
+              <Button
+                variant="secondary"
+                size="md"
+                leadingIcon={Copy}
+                onClick={record.onRetry}
+              >
+                {t("web.agents.myAgents.copyRetryPrompt")}
+              </Button>
+            </div>
+          )}
+        </Card>
+      ) : (
+        <Card className={styles.mainCard}>
+          <p className={styles.mainLabel}>
+            {phone ? (
+              <AgentStatus
+                label={blocked ?? record.workWord}
+                tone={statusTones[identity.status]}
+              />
+            ) : (
+              t("web.agents.myAgents.doingNow")
+            )}
+          </p>
+          <p className={styles.mainTitle}>
+            <AgentWorkLink
+              task={identity.task}
+              line={identity.line}
+              navigation={navigation}
+            />
+          </p>
+          {(workSpace || identity.outcome) && (
+            <p className={styles.mainMeta} dir="auto">
+              {workSpace?.name ?? identity.outcome}
+            </p>
+          )}
+        </Card>
+      )}
+      {phone ? (
+        <Card className={styles.linesCard}>
+          {record.onStop && !failedTask && (
+            <div className={styles.lineRow}>
+              <button
+                type="button"
+                className={styles.lineButton}
+                onClick={record.onStop}
+              >
+                <span>
+                  {t.rich("web.agents.myAgents.howToStop", {
+                    name: identity.name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+                </span>
+                <Icon icon={ChevronRight} className={styles.lineChevron} />
+              </button>
+            </div>
+          )}
+          <div className={styles.lineRow}>
+            <button
+              type="button"
+              className={styles.lineButton}
+              onClick={() => {
+                setPhoneDetailsOpen(true);
+              }}
+            >
+              <span>{t("web.agents.myAgents.spacesSignInsDetails")}</span>
+              <Icon icon={ChevronRight} className={styles.lineChevron} />
+            </button>
+          </div>
+        </Card>
+      ) : (
+        <Card className={styles.linesCard}>
+          {disclosureSections}
+          {record.onStop && (
+            <div className={styles.lineRow}>
+              <button
+                type="button"
+                className={styles.lineButton}
+                onClick={record.onStop}
+              >
+                <span>
+                  {t.rich("web.agents.myAgents.howToStop", {
+                    name: identity.name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+                </span>
+                <Icon icon={ChevronRight} className={styles.lineChevron} />
+              </button>
+            </div>
+          )}
+        </Card>
+      )}
+      {phone && phoneDetailsOpen && (
+        <ActionDialog
+          title={t("web.agents.myAgents.spacesSignInsDetails")}
+          backLabel={identity.name}
+          phone
+          onClose={() => {
+            setPhoneDetailsOpen(false);
+          }}
+        >
+          <Card className={styles.linesCard}>{disclosureSections}</Card>
+        </ActionDialog>
       )}
     </div>
   );
@@ -1378,6 +1474,7 @@ export function AgentDetail({
       title={name}
       variant="record"
       phone={phone}
+      overlay
       focusReturn={focusReturn}
       identity={{
         face: <AgentFace agent={record} />,

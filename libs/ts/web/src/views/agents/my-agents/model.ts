@@ -59,7 +59,13 @@ export interface AgentRecord extends AgentIdentity {
   connectionLabel?: string;
   statusLabel?: string;
   blockingTask?: AgentStatusTask;
-  failedTask?: AgentStatusTask & { title?: string; reason?: string };
+  failedTask?: AgentStatusTask & {
+    title?: string;
+    reason?: string;
+    /** Only set when the timestamp surely belongs to the failed task. */
+    failedAt?: string;
+  };
+  lastSeen?: string;
   task?: AgentTask;
   status: AgentStatus;
   line: string;
