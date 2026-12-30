@@ -168,11 +168,22 @@ function Evidence({
   );
 }
 
-function TextLines({ lines }: { lines: readonly string[] }) {
+function TextLines({
+  lines,
+  reading,
+}: {
+  lines: readonly string[];
+  reading?: boolean;
+}) {
   return (
-    <ul className={css.lines} role="list">
+    <ul
+      className={reading ? `${css.lines} ${css.readingLines}` : css.lines}
+      role="list"
+    >
       {lines.map((line, index) => (
-        <li key={index}>{line}</li>
+        <li key={index} dir={reading ? "auto" : undefined}>
+          {line}
+        </li>
       ))}
     </ul>
   );
@@ -1746,10 +1757,9 @@ const goalHealth = {
   proposed: "proposed",
 } as const;
 const checkStates: Record<
-  Extract<
-    DecisionReview,
-    { kind: "goal" }
-  >["change"]["preview"]["checks"][number]["state"],
+  NonNullable<
+    Extract<DecisionReview, { kind: "goal" }>["change"]["preview"]
+  >["checks"][number]["state"],
   CheckPipState
 > = {
   passed: "passed",
@@ -1912,35 +1922,61 @@ export function GoalProposal({
     );
   }
   const { change } = review;
-  const { agent, for: person, at } = change.proposed_by;
+  const proposer = change.proposed_by;
+  const serverLines = "difference" in change;
   const head = (
     <>
       <Title className={css.title}>
         {keepTogether(
-          t("web.requestReview.evidence.goal.changeTitle", {
-            title: change.title,
-            version: change.version,
-          }),
+          serverLines
+            ? t("web.requestReview.evidence.goal.versionedChangeTitle", {
+                title: change.title,
+                version: change.version,
+                terms: change.termsVersion,
+              })
+            : t("web.requestReview.evidence.goal.changeTitle", {
+                title: change.title,
+                version: change.version,
+              }),
         )}
       </Title>
-      <ProposedBy
-        author={<AgentAuthor name={agent.name} tool={agent.vendor.name} />}
-        person={person.name}
-        at={at}
-      />
+      {proposer && (
+        <ProposedBy
+          author={
+            proposer.agent.vendor ? (
+              <AgentAuthor
+                name={proposer.agent.name}
+                tool={proposer.agent.vendor.name}
+              />
+            ) : (
+              <bdi>{proposer.agent.name}</bdi>
+            )
+          }
+          person={proposer.for.name}
+          at={proposer.at}
+        />
+      )}
     </>
   );
   const rationale = (
     <p>
-      {t.rich("web.requestReview.evidence.goal.rationale", {
-        agent: agent.name,
-        text: change.rationale,
-        bdi: (chunks) => <bdi>{chunks}</bdi>,
-        q: (chunks) => <q dir="auto">{chunks}</q>,
-      })}
+      {proposer ? (
+        t.rich("web.requestReview.evidence.goal.rationale", {
+          agent: proposer.agent.name,
+          text: change.rationale,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+          q: (chunks) => <q dir="auto">{chunks}</q>,
+        })
+      ) : (
+        <bdi>{change.rationale}</bdi>
+      )}
     </p>
   );
-  const fields = (
+  const fields = serverLines ? (
+    change.difference.length > 0 && (
+      <TextLines lines={change.difference} reading />
+    )
+  ) : (
     <dl className={css.changes}>
       {change.fields.map((field, index) => (
         <div key={index}>
@@ -1986,8 +2022,10 @@ export function GoalProposal({
           {fields}
         </>
       )}
-      {!!change.effects.length && <TextLines lines={change.effects} />}
-      {showPreview && (
+      {!!change.effects.length && (
+        <TextLines lines={change.effects} reading={serverLines} />
+      )}
+      {showPreview && change.preview && (
         <>
           <Sub className={css.title}>
             {t("web.requestReview.evidence.goal.afterApproval")}
@@ -2002,16 +2040,27 @@ export function GoalProposal({
             <span className={css.muted}>{change.preview.reason}</span>
           </p>
           <ul className={css.pips} role="list">
-            {change.preview.checks.map(({ key, state }) => (
-              <li key={key}>
-                <CheckPip state={checkStates[state]} aria-hidden="true" /> {key}{" "}
-                <span className={css.muted}>
-                  {t("web.requestReview.evidence.goal.checkState", { state })}
-                </span>
-              </li>
-            ))}
+            {change.preview.checks.map((check) => {
+              const { key, state } = check;
+              return (
+                <li key={check.id ?? key}>
+                  <CheckPip state={checkStates[state]} aria-hidden="true" />{" "}
+                  {key}{" "}
+                  <span className={css.muted}>
+                    {t("web.requestReview.evidence.goal.checkState", { state })}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </>
+      )}
+      {serverLines && change.freshSignIn && (
+        <Notice tone="warning">
+          {t("web.requestReview.evidence.goal.freshSignIn", {
+            refusal: proposer ? "decline" : "dismiss",
+          })}
+        </Notice>
       )}
     </section>
   );

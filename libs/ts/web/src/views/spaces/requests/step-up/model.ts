@@ -435,35 +435,7 @@ function goalTextKey({ parts }: GoalText) {
 export function goalChangeKey(
   change: Extract<DecisionReview, { kind: "goal" }>["change"],
 ) {
-  const value = (term: (typeof change.fields)[number]["after"]) =>
-    term === null || typeof term === "string" ? term : goalTextKey(term);
-  return viewStateKey(
-    change.id,
-    change.version,
-    change.title,
-    change.rationale,
-    change.proposed_by.agent.id,
-    change.proposed_by.for.id,
-    change.proposed_by.at,
-    viewStateKey(
-      ...change.fields.map((field) =>
-        viewStateKey(
-          field.field,
-          value(field.before),
-          value(field.after),
-          field.tag,
-        ),
-      ),
-    ),
-    viewStateKey(...change.effects),
-    change.preview.health,
-    change.preview.reason,
-    viewStateKey(
-      ...change.preview.checks.map(({ key, state }) =>
-        viewStateKey(key, state),
-      ),
-    ),
-  );
+  return JSON.stringify(change);
 }
 
 export function subjectDecisionKey(subject: Subject) {

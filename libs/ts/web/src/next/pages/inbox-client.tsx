@@ -248,9 +248,7 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source &&
-                (source.row.state === "resolved" ||
-                  source.row.state === "withdrawn")
+            : "row" in source && source.row.state !== "open"
               ? "resolved"
               : "queue",
       },
@@ -2537,10 +2535,7 @@ export function InboxClient({
     return showRequest(row);
   });
   for (const item of allRows)
-    if (
-      "row" in item &&
-      (item.row.state === "resolved" || item.row.state === "withdrawn")
-    )
+    if ("row" in item && item.row.state !== "open")
       outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
   const focusedProvenance: ProvenanceSegment[] = focusedRow
@@ -2717,10 +2712,7 @@ export function InboxClient({
     !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
   )
     unread.add(focusedActivity.id);
-  if (
-    focusedRequest?.row.state === "resolved" ||
-    focusedRequest?.row.state === "withdrawn"
-  )
+  if (focusedRequest && focusedRequest.row.state !== "open")
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [
@@ -2763,13 +2755,24 @@ export function InboxClient({
           samePayload(intent.preview, preview.items),
       )
     : undefined;
+  const closed =
+    focusedRow?.kind === "proposal" &&
+    focusedRow.target?.kind === "goal" &&
+    focusedRow.state !== "open"
+      ? focusedRow.id
+      : undefined;
   const shownErrors = Object.fromEntries(
-    Object.entries(errorRows).map(([id, text]) => [id, showText(t, text)]),
+    Object.entries(errorRows)
+      .filter(([id]) => id !== closed)
+      .map(([id, text]) => [id, showText(t, text)]),
   );
-  const shownReceipt = receipt && {
-    ...receipt,
-    message: showText(t, receipt.message),
-  };
+  const shownReceipt =
+    receipt && receipt.row !== closed
+      ? {
+          ...receipt,
+          message: showText(t, receipt.message),
+        }
+      : undefined;
   let reversalOutcome: WriteOutcome | undefined;
   if (preview && !sendingPreview) {
     const refusal = shownErrors[preview.row];

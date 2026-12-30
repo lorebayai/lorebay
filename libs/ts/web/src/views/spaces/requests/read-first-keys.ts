@@ -4,6 +4,13 @@ import type { Request } from "./request";
 
 export function requestReadKey(request: Request): string {
   const id = request.recordId ?? request.id;
+  if (request.review?.kind === "goal")
+    return readFirstKey(
+      "request",
+      request.target.spaceId,
+      id,
+      JSON.stringify(request.review.change),
+    );
   const content =
     request.review?.kind === "knowledge"
       ? request.review.proposals

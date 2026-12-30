@@ -224,46 +224,80 @@ export const goalTerms = z.object({
   gates: z.array(z.object({ id, wording: goalText, person: named })),
 });
 
-const termValue = z.union([goalText, z.string(), z.null()]);
-export const selectedGoalChange = z.object({
-  id,
-  title: z.string(),
-  proposed_by: z.object({
-    agent: named.extend({ vendor }),
-    for: named,
-    at: time,
-  }),
-  version: positive,
-  rationale: z.string(),
-  fields: z.array(
-    z.object({
-      field: z.string(),
-      before: termValue,
-      after: termValue,
-      tag: z.string().nullable(),
-    }),
-  ),
-  effects: lines,
-  preview: z.object({
-    health: z
-      .enum([
-        "off_track",
-        "blocked_goal",
-        "at_risk",
-        "update_missing",
-        "on_track",
-        "proposed",
-      ])
-      .nullable(),
-    reason: z.string(),
-    checks: z.array(
-      z.object({
-        key: z.string(),
-        state: z.enum(["passed", "failed", "claimed_pass", "not_checked"]),
-      }),
-    ),
-  }),
+type TermValue = z.output<typeof goalText> | string | null;
+const goalChangeHealth = z.object({
+  health: z
+    .enum([
+      "off_track",
+      "blocked_goal",
+      "at_risk",
+      "update_missing",
+      "on_track",
+      "proposed",
+    ])
+    .nullable(),
+  reason: z.string(),
 });
+const previewCheck = z.object({
+  key: z.string(),
+  state: z.enum(["passed", "failed", "claimed_pass", "not_checked"]),
+});
+type GoalChangeDetails = {
+  id: string;
+  title: string;
+  version: number;
+  rationale: string;
+  effects: string[];
+};
+
+type GoalChangeProposer = {
+  agent: z.output<typeof named> & { vendor?: z.output<typeof vendor> };
+  for: z.output<typeof named>;
+  at: string;
+};
+
+type GoalChangePreview = z.output<typeof goalChangeHealth> & {
+  checks: (z.output<typeof previewCheck> & { id?: string })[];
+};
+
+type SelectedGoalChange = GoalChangeDetails & {
+  proposed_by: GoalChangeProposer;
+  fields: {
+    field: string;
+    before: TermValue;
+    after: TermValue;
+    tag: string | null;
+  }[];
+  preview: GoalChangePreview;
+};
+
+export const requestGoalChange = z.object({
+  id,
+  target: z.object({ kind: z.literal("goal"), id, key: z.string() }),
+  base_version: positive,
+  rationale: z.string(),
+  difference: lines,
+  effects: lines,
+  preview: goalChangeHealth.nullable(),
+  goal: z
+    .object({
+      id,
+      terms: z.object({ checks: z.array(previewCheck.extend({ id })) }),
+    })
+    .optional(),
+});
+
+type InboxGoalChange = GoalChangeDetails & {
+  termsVersion: number;
+  difference: string[];
+  proposed_by?: GoalChangeProposer;
+  preview:
+    | (GoalChangePreview & {
+        checks: (z.output<typeof previewCheck> & { id: string })[];
+      })
+    | null;
+  freshSignIn: boolean;
+};
 
 export type DecisionReview =
   | { kind: "result"; task: z.output<typeof taskReview> }
@@ -280,7 +314,10 @@ export type DecisionReview =
         Record<string, { readonly href: string; readonly title: string }>
       >;
     }
-  | { kind: "goal"; change: z.output<typeof selectedGoalChange> }
+  | {
+      kind: "goal";
+      change: SelectedGoalChange | InboxGoalChange;
+    }
   | {
       kind: "goal-terms";
       owner: z.output<typeof named>;

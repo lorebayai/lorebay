@@ -761,7 +761,9 @@ async function prepareDecision(
 
   const goalProposal =
     operation === "approve_goal" ||
-    (operation === "decline_goal" && !!row.words && "proposals" in row.words);
+    (operation === "decline_goal" &&
+      row.kind === "proposal" &&
+      row.target?.kind === "goal");
   if (taskDecision && bound.task !== row.target?.id) changed();
   if (goalProposal && bound.goal !== row.target?.id) changed();
   const open = row.state === "open";
