@@ -98,7 +98,7 @@ async fn setup_dismissable_held_question(env: &HeldEnv) -> Result<(String, Strin
         finished.text().await?
     );
     let finished_body: Value = finished.json().await?;
-    assert_eq!(finished_body["task"]["state"], "done");
+    assert_eq!(finished_body["state"], "done");
     post_hold(
         &env.server,
         &env.slug,
