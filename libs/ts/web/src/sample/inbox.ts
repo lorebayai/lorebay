@@ -458,9 +458,9 @@ const webinar = required(
   "Rowanfield record",
 );
 
-const storyGoalReady = { ...storyGoal, passed: 3 };
+export const storyGoalReady = { ...storyGoal, passed: 3 };
 
-const storyGoalEvidence = {
+export const storyGoalEvidence = {
   checks: storyGoal.checks.map((check, index) => ({
     key: check.key,
     text: check.text,

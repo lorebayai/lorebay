@@ -162,18 +162,26 @@ export const AllTaskRequests: Story = {
     for (const item of taskRequests) {
       const question = item.request?.question;
       if (!question) throw new Error("Expected a request question");
-      const button = canvas.getByRole("button", {
-        name: (name) => name.includes(question),
+      const actorLabel = item.actor ? unisolate(item.actor) : undefined;
+      const buttons = canvas.getAllByRole("button", {
+        name: (name) => {
+          const plain = unisolate(name);
+          return (
+            plain.includes(question) &&
+            (!actorLabel || plain.includes(actorLabel))
+          );
+        },
       });
+      const button = buttons[0];
+      if (!button) throw new Error(`Expected row for ${question}`);
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
       await expect(
         view.getByText(question, { selector: "strong", exact: true }),
       ).toBeVisible();
-      if (item.actor) {
-        const label = unisolate(item.actor);
-        await expect(unisolate(button.textContent)).toContain(label);
+      if (actorLabel) {
+        await expect(unisolate(button.textContent)).toContain(actorLabel);
       }
     }
     const decline = canvas.getByRole("button", {
@@ -230,7 +238,22 @@ export const AllTaskRequestsPhone: Story = {
       const record = await within(canvasElement.ownerDocument.body).findByRole(
         "dialog",
       );
-      await expect(within(record).getByText(expectedLine)).toBeVisible();
+      const recordView = within(record);
+      if (!recordView.queryByText(expectedLine)) {
+        const seeDetails = recordView.queryByRole("button", {
+          name: "See details",
+        });
+        if (seeDetails) {
+          await userEvent.click(seeDetails);
+          const sheet = await within(
+            canvasElement.ownerDocument.body,
+          ).findByRole("dialog", { name: "See details" });
+          await expect(within(sheet).getByText(expectedLine)).toBeVisible();
+          await userEvent.keyboard("{Escape}");
+        } else {
+          await expect(recordView.getByText(expectedLine)).toBeVisible();
+        }
+      }
       await userEvent.keyboard("{Escape}");
     }
     const decline = canvas.getByRole("button", {

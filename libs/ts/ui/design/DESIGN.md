@@ -931,7 +931,7 @@ here.
   one closed gray line (above the buttons on a computer, under them on a phone)
   and two equal action buttons (side by side on a computer with main last,
   stacked main-first at 48px on a phone). A standalone approval or goal card
-  uses the 640px task column token (`--page-column-task`).
+  uses the 640px task column token (`--page-column-task-width`).
 - **Answer options.** Up to four 48px options stacked across the card's width;
   the recommended option stands first and filled, ending with the asker's tile
   and "recommends." Extra choices sit behind "Show N more answers." Keys 1–4

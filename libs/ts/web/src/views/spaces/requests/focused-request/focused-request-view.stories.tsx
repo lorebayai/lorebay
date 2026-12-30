@@ -536,7 +536,7 @@ export const LongApprovalPage: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      page.getByRole("button", { name: "Read the rest" }),
+      await page.findByRole("button", { name: "Read the rest" }),
     ).toBeVisible();
     await expect(
       page.queryByRole("button", { name: "Approve" }),

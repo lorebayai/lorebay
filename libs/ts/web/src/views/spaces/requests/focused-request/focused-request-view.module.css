@@ -56,7 +56,7 @@
 }
 
 .page:has([data-request-pane][data-unified]) {
-  inline-size: min(var(--page-column-task) + 2 * var(--space-md), 100%);
+  inline-size: min(var(--page-column-task-width) + 2 * var(--space-md), 100%);
 }
 
 .failed[data-phone] {
