@@ -3,18 +3,6 @@
   text-wrap: balance;
 }
 
-.verdictLine > span > bdi {
-  display: inline-block;
-  max-inline-size: 65%;
-}
-
-.verdictLine > span > bdi > span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .verdictLine > button {
   margin-inline-start: var(--space-xs);
 }

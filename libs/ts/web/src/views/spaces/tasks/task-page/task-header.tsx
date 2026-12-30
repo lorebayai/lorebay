@@ -254,11 +254,7 @@ function HeaderTaskStatus({ view }: { view: TaskView }) {
       ? t.rich("web.tasks.taskReview.answeredLine", {
           state: state === "returned" ? "changes_requested" : (state ?? ""),
           ownParty: scene.verdictOwnParty ? "yes" : "no",
-          who: () => (
-            <bdi>
-              <span>{statusName}</span>
-            </bdi>
-          ),
+          who: () => <bdi>{statusName}</bdi>,
         })
       : undefined;
   return (
