@@ -99,19 +99,7 @@ pub(crate) async fn not_me<S: WebApiState>(
     };
     let written = match write_once_or_refuse(state.library(), call, refusal, async |write| {
         let result = not_me_knowledge(write, &caller, &space, write_target, input).await?;
-        let second_id = match &result.request {
-            Some(RequestRead::Full(request)) => {
-                Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
-            }
-            Some(RequestRead::Waiting { .. }) => {
-                return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
-            }
-            None => mark_id.ok_or_else(ApiProblem::not_found)?,
-        };
-        let outcome = RecordedOutcome::builder()
-            .status(200_u16)
-            .result_ids(vec![entry_id, second_id])
-            .build();
+        let outcome = not_me_outcome(entry_id, mark_id, &result)?;
         Ok::<_, ApiProblem>((result, outcome))
     })
     .await
@@ -124,6 +112,26 @@ pub(crate) async fn not_me<S: WebApiState>(
     };
     let result = resolve_not_me_result(&state, &caller, written, kind).await?;
     Ok(Json(result.try_into()?))
+}
+
+fn not_me_outcome(
+    entry_id: Uuid,
+    mark_id: Option<Uuid>,
+    result: &KnowledgeTakenBack,
+) -> Result<RecordedOutcome, ApiProblem> {
+    let second_id = match &result.request {
+        Some(RequestRead::Full(request)) => {
+            Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
+        }
+        Some(RequestRead::Waiting { .. }) => {
+            return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
+        }
+        None => mark_id.ok_or_else(ApiProblem::not_found)?,
+    };
+    Ok(RecordedOutcome::builder()
+        .status(200_u16)
+        .result_ids(vec![entry_id, second_id])
+        .build())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
