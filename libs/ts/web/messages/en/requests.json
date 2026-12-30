@@ -97,6 +97,8 @@
   "knowledgeReview": {
     "declineRemaining": "{count, plural, one {Decline # change} other {Decline # changes}}",
     "declinedBeforeRefusal": "{count, plural, one {# change was declined.} other {# changes were declined.}}",
+    "alreadyApproved": "Already approved: {titles}.",
+    "declineWaiting": "Still waiting: {titles}.",
     "viewed": "Viewed",
     "notViewed": "Not viewed",
     "settledOutcome": "{verb, select, Approved {Approved} Declined {Declined} other {{verb}}}{hasReason, select, yes { · <v>{reason}</v>} other {}}",

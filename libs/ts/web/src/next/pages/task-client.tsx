@@ -11,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 
@@ -44,6 +45,7 @@ import {
   TaskPageView,
   type TaskPageViewProps,
 } from "../../views/spaces/tasks/task-page/task-page-view";
+import { StaleResultNotice } from "../../views/spaces/tasks/task-page/task-header";
 import type {
   Mode,
   TaskGoalOption,
@@ -108,6 +110,7 @@ export function TaskClient({
   waitingRequest,
   waitingRequests,
   reviewRequest: readReviewRequest,
+  staleResult,
   focusedRequest,
   verdictNotMe,
   filingGoals = [],
@@ -126,6 +129,7 @@ export function TaskClient({
   waitingRequest?: TaskRequestDetail;
   waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
   reviewRequest?: TaskRequestDetail;
+  staleResult?: ComponentProps<typeof StaleResultNotice>;
   focusedRequest?: FocusedRequestModel;
   verdictNotMe?: { requestId: string; decisionId: string };
   filingGoals?: readonly TaskGoalOption[];
@@ -790,11 +794,14 @@ export function TaskClient({
         device={phone ? "phone" : "desktop"}
         availability={ready ? "ready" : "loading"}
         spaceBanner={
-          sponsorQuestion.receipt && (
-            <Notice tone="success" role="status">
-              {sponsorQuestion.receipt}
-            </Notice>
-          )
+          <>
+            {staleResult && <StaleResultNotice {...staleResult} />}
+            {sponsorQuestion.receipt && (
+              <Notice tone="success" role="status">
+                {sponsorQuestion.receipt}
+              </Notice>
+            )}
+          </>
         }
         version={version}
         latestVersion={latestVersion}

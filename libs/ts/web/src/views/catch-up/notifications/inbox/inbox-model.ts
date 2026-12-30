@@ -98,6 +98,7 @@ interface InboxContentProps {
   /** Immutable viewer ID used to isolate saved Display preferences. */
   viewerId?: string;
   inboxBanner?: ReactNode;
+  linkedClosed?: "stale" | "withdrawn";
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
   hasBanner?: boolean;
   /** In place of the empty Waiting on you, above the resolved requests. */

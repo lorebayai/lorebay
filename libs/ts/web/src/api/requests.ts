@@ -591,12 +591,6 @@ export const getInboxNamespaceRequest = {
   input: getInboxRequest.input.omit({ space: true }),
 } as const;
 
-/** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
-export const getLinkedInboxRequest = {
-  ...getInboxNamespaceRequest,
-  answer: z.union([inboxDetail, closedRequest.transform(() => undefined)]),
-} as const;
-
 export type InboxRequestDetail = z.output<typeof inboxDetail>;
 
 export type InboxRequest = InboxRequestDetail;
