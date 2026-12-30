@@ -79,33 +79,28 @@ pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
         ),
         RouteLimits::builder().body_limit(sizes.verdict).build(),
     );
-    let remove = apply_limits(
-        Router::new().route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>)),
-        RouteLimits::builder().build(),
-    );
-    let restore = apply_limits(
-        Router::new().route(restore::RESTORE_ROUTE, post(restore::restore::<S>)),
-        RouteLimits::builder().build(),
-    );
-    let report = apply_limits(
+    start
+        .merge(upload)
+        .merge(changes)
+        .merge(action_routes())
+        .layer(idempotency_layer())
+        .merge(findings_route(sizes))
+        .merge(download_routes())
+        .layer(map_response(secure_response))
+}
+
+fn action_routes<S: WebApiState>() -> Router<S> {
+    apply_limits(
         Router::new()
+            .route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>))
+            .route(restore::RESTORE_ROUTE, post(restore::restore::<S>))
             .route(report::REPORT_ROUTE, post(report::report::<S>))
             .route(
                 report::WITHDRAW_REPORT_ROUTE,
                 post(report::withdraw_report::<S>),
             ),
         RouteLimits::builder().build(),
-    );
-    start
-        .merge(upload)
-        .merge(changes)
-        .merge(remove)
-        .merge(restore)
-        .merge(report)
-        .layer(idempotency_layer())
-        .merge(findings_route(sizes))
-        .merge(download_routes())
-        .layer(map_response(secure_response))
+    )
 }
 
 fn download_routes<S: WebApiState>() -> Router<S> {
