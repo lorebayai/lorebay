@@ -178,7 +178,7 @@ request-decision-outcome = { $decision ->
    *[declined] Declined
 }
 request-invalid-body-empty-batch = Provide at least one proposal.
-request-invalid-query-request-filter = Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes.
+request-invalid-query-request-filter = Expected a valid status, a nonempty keyword without NUL bytes, and space and agent filters without NUL bytes.
 request-relayed-ambiguous-agent = More than one agent has this name. Use the agent ID.
 request-not-decider =
     .title = Request waits on someone else

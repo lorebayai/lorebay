@@ -1,3 +1,4 @@
+use super::agent_departure::bounded_reason_name;
 use std::collections::HashMap;
 
 use chrono::Utc;
@@ -528,6 +529,7 @@ pub(super) fn format_plan_result(
             .get(&task.id)
             .map(String::as_str)
             .unwrap_or(&task.title);
+        let summary = bounded_reason_name(summary, lookups.settings.core.texts.cut_title);
         format!("{key} is done: '{summary}'. Name it in your next round if you use it.")
     };
     Some(

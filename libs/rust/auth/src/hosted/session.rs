@@ -5,7 +5,7 @@ use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
 use lorebay_storage::restore_released_at;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
 use serde_json::{Map, Value};
@@ -491,6 +491,7 @@ async fn insert_session(
             outside_session: Set(Some(sign_in.session_key.clone())),
             qualifying_signed_in_at: Set(qualifying.map(|(_, at)| at.fixed_offset())),
             qualifying_method: Set(qualifying.map(|(method, _)| method.clone())),
+            fresh_challenge_hash: Set(fresh_challenge.as_deref().map(sha256_hex)),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(None),
             recovery_hash: Set(sign_in.recovery.as_ref().map(|proof| proof.hash.clone())),

@@ -121,7 +121,7 @@ it selects the previous account ID.
   `limit_req zone=lorebay_device burst=9 nodelay;` (10r/m on
   `POST /api/oauth/device`). Compose sets no nginx per-source `limit_conn`.
 - [nginx.conf.in](../deploy/common/nginx.conf.in) caps uploads at `9m` and
-  general bodies at `7m`, redacts preview tokens under `/previews/` (custom
+  general bodies at `11m`, redacts preview tokens under `/previews/` (custom
   `bases.previews` prefixes need matching rules), and sets
   `error_log /dev/null emerg;` on upload, `/previews/`, and auth/unsubscribe
   page locations. Only Compose adds the loopback `GET /readyz` access-log

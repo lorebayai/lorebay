@@ -105,6 +105,9 @@ pub struct CapacityConfig {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EmailSettings {
+    /// From Core texts: how much of a title an email subject shows.
+    #[builder(default = 200)]
+    pub cut_title: usize,
     #[builder(default = 100)]
     pub emails_batch: u64,
     #[builder(default = 500)]
