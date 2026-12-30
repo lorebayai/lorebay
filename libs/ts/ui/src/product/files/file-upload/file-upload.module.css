@@ -65,6 +65,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
   color: var(--color-on-surface);
   font: var(--type-label-button);
 }

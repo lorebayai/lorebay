@@ -2,7 +2,10 @@
 
 import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   allowedSourceHref,
@@ -25,6 +28,7 @@ import {
 import { personLabel } from "@lorebay/ui/person-label";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { FoldRow } from "@lorebay/ui/fold-row";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { LimitLine } from "@lorebay/ui/limit-line";
@@ -842,6 +846,7 @@ function FileRecordView({
   const closePanel = useSidePanelClose();
   const fileId = useId();
   const fileMenu = useRef<HTMLButtonElement>(null);
+  const commentsButton = useRef<HTMLButtonElement>(null);
   const restoreOrigin = useRef<HTMLElement>(null);
   const withPinOrigin = usePinUndoOrigin(fileMenu);
   const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
@@ -1825,20 +1830,22 @@ function FileRecordView({
     isNoPreview = true;
     preview = noPreviewLine(
       t("web.files.fileView.preparingTitle"),
-      <>
-        {onPreviewReady && (
-          <Button
-            variant="secondary"
-            size={phone ? "touch" : "sm"}
-            onClick={() => {
-              onPreviewReady(file);
-            }}
-          >
-            {t("web.files.fileView.refreshPreview")}
-          </Button>
-        )}
-        {phoneNoPreviewDownload}
-      </>,
+      onPreviewReady || phoneNoPreviewDownload ? (
+        <span className={css.noPreviewActions}>
+          {onPreviewReady && (
+            <Button
+              variant="secondary"
+              size={phone ? "touch" : "sm"}
+              onClick={() => {
+                onPreviewReady(file);
+              }}
+            >
+              {t("web.files.fileView.refreshPreview")}
+            </Button>
+          )}
+          {phoneNoPreviewDownload}
+        </span>
+      ) : undefined,
     );
   } else if (file.preview === "unsupported") {
     isNoPreview = true;
@@ -2195,6 +2202,7 @@ function FileRecordView({
         <div className={css.barActions}>
           {commentRecord && (
             <Button
+              ref={commentsButton}
               size="sm"
               variant="ghost"
               className={css.countButton}
@@ -2241,7 +2249,7 @@ function FileRecordView({
           aria-label={backLabel}
           onClick={closePanel}
         >
-          <ArrowLeft size={20} aria-hidden="true" />
+          <Icon icon={ArrowLeft} />
         </button>
       ) : backHref ? (
         <a
@@ -2252,7 +2260,7 @@ function FileRecordView({
             followRouteLink(event, backHref, onNavigate);
           }}
         >
-          <ArrowLeft size={20} aria-hidden="true" />
+          <Icon icon={ArrowLeft} />
         </a>
       ) : (
         <button
@@ -2261,7 +2269,7 @@ function FileRecordView({
           aria-label={backLabel}
           onClick={back}
         >
-          <ArrowLeft size={20} aria-hidden="true" />
+          <Icon icon={ArrowLeft} />
         </button>
       )}
       {headingLevel === 2 ? (
@@ -2526,7 +2534,15 @@ function FileRecordView({
           )}
         </div>
       </div>
-      {phone && primary && <Dock>{primary}</Dock>}
+      {phone &&
+        primary &&
+        (panel ? (
+          <Dock>{primary}</Dock>
+        ) : (
+          <PhoneWorkspaceFooter>
+            <Dock>{primary}</Dock>
+          </PhoneWorkspaceFooter>
+        ))}
       <OverlayPresence
         selectionKey={
           commentRecord
@@ -2562,7 +2578,11 @@ function FileRecordView({
                 setDismissedCommentLink(linkKey);
                 onDialog();
               }}
-              finalFocus={() => fileMenu.current}
+              finalFocus={() =>
+                !phone && commentsButton.current
+                  ? commentsButton.current
+                  : fileMenu.current
+              }
             />
           )
         }

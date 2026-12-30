@@ -527,10 +527,15 @@ export function FilesListView(props: FilesListViewProps) {
 
   const searchExpanded =
     props.showSearchControl &&
-    (props.searchOpenByDefault ||
+    ((!props.phone && props.searchOpenByDefault) ||
       searchOpened ||
       Boolean(props.hasQuery) ||
       props.searchValue.length > 0);
+
+  const hasPhoneFilter =
+    Boolean(props.showFilterControl) &&
+    props.onSelectTask !== undefined &&
+    ((props.taskChoices?.length ?? 0) > 0 || Boolean(props.activeTask));
 
   const hideHeading =
     props.empty?.kind === "space" ||
@@ -541,15 +546,18 @@ export function FilesListView(props: FilesListViewProps) {
 
   useEffect(() => {
     if (searchOpened) inputRef.current?.focus();
-    else if (
-      restoreIconFocus.current &&
-      !searchExpanded &&
-      searchIconRef.current
-    ) {
+    else if (restoreIconFocus.current && !searchExpanded) {
       restoreIconFocus.current = false;
-      searchIconRef.current.focus();
+      if (props.phone) phoneMenuRef.current?.focus();
+      else searchIconRef.current?.focus();
     }
-  }, [searchOpened, searchExpanded, props.showSearchControl, hideHeading]);
+  }, [
+    searchOpened,
+    searchExpanded,
+    props.phone,
+    props.showSearchControl,
+    hideHeading,
+  ]);
   const showPinned = Boolean(
     props.pinned &&
     (props.pinned.records.length > 0 || props.pinned.failed) &&
@@ -585,11 +593,7 @@ export function FilesListView(props: FilesListViewProps) {
     <div className={css.page}>
       {props.phone &&
         !hideHeading &&
-        (props.display ||
-          props.showSearchControl ||
-          (props.showFilterControl &&
-            props.taskChoices &&
-            props.onSelectTask)) && (
+        (props.display || props.showSearchControl || hasPhoneFilter) && (
           <>
             <PhoneBarActions>
               <Menu presentation="sheet">
@@ -612,17 +616,15 @@ export function FilesListView(props: FilesListViewProps) {
                       {t("web.files.filesPage.searchFiles")}
                     </MenuItem>
                   )}
-                  {props.showFilterControl &&
-                    props.taskChoices &&
-                    props.onSelectTask && (
-                      <MenuItem
-                        onSelect={() => {
-                          setPhoneFilterOpen(true);
-                        }}
-                      >
-                        {t("web.files.filesPage.filter")}
-                      </MenuItem>
-                    )}
+                  {hasPhoneFilter && (
+                    <MenuItem
+                      onSelect={() => {
+                        setPhoneFilterOpen(true);
+                      }}
+                    >
+                      {t("web.files.filesPage.filter")}
+                    </MenuItem>
+                  )}
                   {props.display && (
                     <MenuItem
                       onSelect={() => {
@@ -644,33 +646,41 @@ export function FilesListView(props: FilesListViewProps) {
                 finalFocus={() => phoneMenuRef.current}
               />
             )}
-            {props.showFilterControl &&
-              props.taskChoices &&
-              props.onSelectTask && (
-                <Menu
-                  presentation="sheet"
-                  open={phoneFilterOpen}
-                  onOpenChange={setPhoneFilterOpen}
+            {hasPhoneFilter && props.taskChoices && (
+              <Menu
+                presentation="sheet"
+                open={phoneFilterOpen}
+                onOpenChange={(open) => {
+                  setPhoneFilterOpen(open);
+                  if (!open) {
+                    requestAnimationFrame(() => {
+                      phoneMenuRef.current?.focus();
+                    });
+                  }
+                }}
+              >
+                <MenuContent
+                  align="end"
+                  aria-label={t("web.files.filesPage.filter")}
                 >
-                  <MenuContent align="end">
-                    <MenuRadioGroup
-                      value={props.activeTask ?? ""}
-                      onValueChange={(value) => {
-                        props.onSelectTask?.(value || undefined);
-                      }}
-                    >
-                      <MenuRadioItem value="">
-                        {t("web.files.filesClient.presetAll")}
+                  <MenuRadioGroup
+                    value={props.activeTask ?? ""}
+                    onValueChange={(value) => {
+                      props.onSelectTask?.(value || undefined);
+                    }}
+                  >
+                    <MenuRadioItem value="">
+                      {t("web.files.filesClient.presetAll")}
+                    </MenuRadioItem>
+                    {props.taskChoices.map((choice) => (
+                      <MenuRadioItem key={choice.value} value={choice.value}>
+                        {choice.label}
                       </MenuRadioItem>
-                      {props.taskChoices.map((choice) => (
-                        <MenuRadioItem key={choice.value} value={choice.value}>
-                          {choice.label}
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuContent>
-                </Menu>
-              )}
+                    ))}
+                  </MenuRadioGroup>
+                </MenuContent>
+              </Menu>
+            )}
           </>
         )}
       {!hideHeading && !props.phone && (
@@ -701,7 +711,7 @@ export function FilesListView(props: FilesListViewProps) {
             inputRef={inputRef}
             phone={props.phone}
             searchValue={props.searchValue}
-            searchOpenByDefault={props.searchOpenByDefault}
+            searchOpenByDefault={!props.phone && props.searchOpenByDefault}
             onSearchChange={props.onSearchChange}
             onSearchSubmit={props.onSearchSubmit}
             onSearchFocusChange={props.onSearchFocusChange}

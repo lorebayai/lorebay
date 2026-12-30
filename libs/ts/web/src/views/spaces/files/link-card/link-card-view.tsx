@@ -4,7 +4,10 @@ import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { personLabel } from "@lorebay/ui/person-label";
 import { isReleased } from "../../../../capabilities";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   allowedRouteHref,
@@ -512,14 +515,14 @@ function LinkCard({
           <dt>{t("web.files.linkCard.versions")}</dt>
           <dd>
             {fileContext.versions.map(({ number, label, onOpen }) => (
-              <Button
+              <Link
                 key={number}
-                variant="ghost"
-                size="page-action"
+                className={css.linkCopy}
+                render={<button type="button" />}
                 onClick={onOpen}
               >
                 {label}
-              </Button>
+              </Link>
             ))}
           </dd>
         </div>
@@ -552,7 +555,7 @@ function LinkCard({
                 aria-label={backLabel}
                 onClick={closePanel}
               >
-                <ArrowLeft size={20} aria-hidden="true" />
+                <Icon icon={ArrowLeft} />
               </button>
             ) : !fileContext && taskHref ? (
               <a
@@ -563,7 +566,7 @@ function LinkCard({
                   followRouteLink(event, taskHref, onNavigate);
                 }}
               >
-                <ArrowLeft size={20} aria-hidden="true" />
+                <Icon icon={ArrowLeft} />
               </a>
             ) : (
               <button
@@ -572,7 +575,7 @@ function LinkCard({
                 aria-label={backLabel}
                 onClick={fileContext?.onBack}
               >
-                <ArrowLeft size={20} aria-hidden="true" />
+                <Icon icon={ArrowLeft} />
               </button>
             )}
             {headingLevel === 2 ? (
@@ -726,21 +729,28 @@ function LinkCard({
               </div>
             )}
           </div>
-          {wide && (
-            <aside className={css.rail}>
-              <Card>{factsBlock}</Card>
-            </aside>
-          )}
+          {wide && <aside className={css.rail}>{factsBlock}</aside>}
         </div>
       </div>
-      {phone && (report || open) && (
-        <Dock>
-          <DialogFooter className={css.linkActions} data-ends-as-dialog="">
-            {report}
-            {open}
-          </DialogFooter>
-        </Dock>
-      )}
+      {phone &&
+        (report || open) &&
+        (panel ? (
+          <Dock>
+            <DialogFooter className={css.linkActions} data-ends-as-dialog="">
+              {report}
+              {open}
+            </DialogFooter>
+          </Dock>
+        ) : (
+          <PhoneWorkspaceFooter>
+            <Dock>
+              <DialogFooter className={css.linkActions} data-ends-as-dialog="">
+                {report}
+                {open}
+              </DialogFooter>
+            </Dock>
+          </PhoneWorkspaceFooter>
+        ))}
       {showCopy && (
         <Modal
           phone={phone}

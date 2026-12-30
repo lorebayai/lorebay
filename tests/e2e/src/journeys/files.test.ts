@@ -334,10 +334,12 @@ async function openVersions(page: Page) {
     name: /^Versions\b/u,
     expanded: false,
   });
-  if ((await trigger.count()) > 0) {
+  const versions = page.getByRole("region", { name: "Versions" });
+  await expect(trigger.or(versions)).toBeVisible();
+  if (await trigger.isVisible()) {
     await trigger.first().click();
   }
-  return page.getByRole("region", { name: "Versions" });
+  return versions;
 }
 
 async function restoreAfterLosingReply(page: Page, address: URL) {

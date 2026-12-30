@@ -13,7 +13,7 @@
   min-inline-size: 0;
 }
 .root[data-wide] .inner {
-  max-inline-size: 1240px;
+  max-inline-size: var(--space-content-max);
   margin-inline: auto;
 }
 .topBar {
@@ -23,16 +23,18 @@
 }
 .barRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
   min-inline-size: 0;
 }
 .pageTitle {
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
   min-inline-size: 0;
   margin: 0;
   color: var(--color-on-surface);
   font: var(--type-headline-lg);
+  letter-spacing: var(--type-headline-lg-tracking);
   font-variation-settings: var(--type-headline-lg-variation);
   overflow-wrap: anywhere;
 }
@@ -42,6 +44,16 @@
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-xs);
+}
+.root[data-panel] .barActions {
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+@container file-view (width < 32rem) {
+  .barActions {
+    flex-wrap: wrap;
+  }
 }
 .countButton {
   display: inline-flex;
@@ -117,6 +129,12 @@
   font: var(--type-body-md);
   overflow-wrap: anywhere;
 }
+.noPreviewActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
 .realImage {
   display: block;
   inline-size: auto;
@@ -129,8 +147,15 @@
 }
 .tray {
   background: var(--color-surface-tray);
-  border-radius: var(--radius-md);
+  border-radius: 0;
   padding: var(--space-lg);
+}
+.root:not([data-wide], [data-panel], [data-phone]) .tray {
+  margin-inline: calc(-1 * var(--shell-inset-left))
+    calc(-1 * var(--shell-inset-right));
+}
+.root[data-wide] .tray {
+  border-radius: var(--radius-md);
 }
 .folds {
   display: grid;
@@ -315,9 +340,8 @@
   padding: var(--space-xl);
 }
 .sourceText[data-code] pre {
+  font: var(--type-body-lg);
   font-family: var(--font-ibm-plex-mono);
-  font-size: 1rem;
-  line-height: 1.5;
 }
 .sourceText pre[dir="auto"] {
   unicode-bidi: plaintext;
@@ -403,6 +427,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  padding-block-end: 0;
 }
 .root[data-phone]:has(> header) {
   padding-block-start: var(--space-sm);
@@ -449,7 +474,8 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .root[data-phone] .tray {
-  margin-inline: calc(-1 * var(--space-xs));
+  margin-inline: calc(-1 * var(--shell-inset-left))
+    calc(-1 * var(--shell-inset-right));
   border-radius: 0;
   padding: var(--space-md);
 }

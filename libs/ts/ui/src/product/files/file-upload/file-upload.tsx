@@ -127,16 +127,14 @@ export function FileUploadRow({
             {refreshLabel}
           </Button>
         )}
-        {!active &&
-          onDismiss &&
-          !(phase === "failed" && onRetry && retryLabel) && (
-            <IconButton
-              icon={X}
-              size={buttonSize}
-              label={dismissLabel}
-              onClick={onDismiss}
-            />
-          )}
+        {!active && onDismiss && (
+          <IconButton
+            icon={X}
+            size={buttonSize}
+            label={dismissLabel}
+            onClick={onDismiss}
+          />
+        )}
       </div>
       {active && (
         <div
