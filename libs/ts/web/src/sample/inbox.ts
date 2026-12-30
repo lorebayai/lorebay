@@ -520,7 +520,6 @@ export const webinarOwnershipRequest = {
   question: "Miles asks you to own Crew launch webinar",
   target: goalTarget(webinar),
   goalAction: "ownership",
-  goalFact: webinar,
   meanwhile: undefined,
   options: undefined,
 } satisfies Request;
@@ -709,14 +708,6 @@ export function stateRequests(
         return {
           ...request,
           stepUpHref: routePath("request_link", { token: "R-33" }),
-        };
-      if (later && state === "ask-before")
-        return {
-          ...request,
-          approval: {
-            values: request.approval.values,
-            gate: octoberPrintGate,
-          },
         };
       return request;
     });

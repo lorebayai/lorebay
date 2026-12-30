@@ -163,17 +163,10 @@ export const AllTaskRequests: Story = {
       const question = item.request?.question;
       if (!question) throw new Error("Expected a request question");
       const actorLabel = item.actor ? unisolate(item.actor) : undefined;
-      const buttons = canvas.getAllByRole("button", {
-        name: (name) => {
-          const plain = unisolate(name);
-          return (
-            plain.includes(question) &&
-            (!actorLabel || plain.includes(actorLabel))
-          );
-        },
-      });
-      const button = buttons[0];
-      if (!button) throw new Error(`Expected row for ${question}`);
+      const button = canvasElement.querySelector<HTMLButtonElement>(
+        `[data-all-row="${item.id}"]`,
+      );
+      if (!button) throw new Error(`Expected row for ${item.id}`);
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
@@ -187,18 +180,24 @@ export const AllTaskRequests: Story = {
       if (actorLabel) {
         await expect(unisolate(button.textContent)).toContain(actorLabel);
       }
+      const rowText = unisolate(row.textContent);
+      if (item.receipt?.verb === "Approved") {
+        await expect(rowText).toContain("Approved");
+      } else if (item.receipt?.verb === "Declined") {
+        await expect(rowText).toMatch(/Declined|declined/u);
+        await expect(rowText).toMatch(/taken back/iu);
+      } else if (item.waiting) {
+        await expect(rowText).toContain("Waiting on you");
+      }
     }
-    const decline = canvas.getByRole("button", {
-      name: (name) => {
-        const found = taskRequests.find(
-          (item) =>
-            item.receipt?.verb === "Declined" &&
-            item.request?.question &&
-            name.includes(item.request.question),
-        );
-        return Boolean(found);
-      },
-    });
+    const declineItem = taskRequests.find(
+      (item) => item.receipt?.verb === "Declined",
+    );
+    if (!declineItem) throw new Error("Expected a declined request");
+    const decline = canvasElement.querySelector<HTMLButtonElement>(
+      `[data-all-row="${declineItem.id}"]`,
+    );
+    if (!decline) throw new Error("Expected declined row button");
     await userEvent.click(decline);
     const pane =
       canvas.queryByRole("region", { name: "Selected record" }) ??
@@ -219,8 +218,12 @@ export const AllTaskRequestsPhone: Story = {
   ...scenario("all-server", true),
   name: "All · requests from a task · phone",
   args: { ...AllTaskRequests.args, phone: true },
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ canvasElement, userEvent }) => {
     const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
+    const hasVisibleReference = (root: HTMLElement, text: string) =>
+      within(root)
+        .queryAllByText(text, { exact: false })
+        .some((el) => el.checkVisibility());
     for (const item of taskRequests) {
       const detail = item.taskRequest;
       const question = item.request?.question;
@@ -231,7 +234,7 @@ export const AllTaskRequestsPhone: Story = {
       const button = canvasElement.querySelector<HTMLButtonElement>(
         `[data-all-row="${item.id}"]`,
       );
-      if (!button) throw new Error(`Expected row for ${question}`);
+      if (!button) throw new Error(`Expected row for ${item.id}`);
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
@@ -242,45 +245,45 @@ export const AllTaskRequestsPhone: Story = {
             unisolate(element.textContent) === question,
         ),
       ).toBeVisible();
+      const rowText = unisolate(row.textContent);
+      if (item.receipt?.verb === "Approved") {
+        await expect(rowText).toContain("Approved");
+      } else if (item.receipt?.verb === "Declined") {
+        await expect(rowText).toMatch(/Taken back|declined/iu);
+      } else if (item.waiting) {
+        await expect(rowText).toContain("Waiting on you");
+      }
       await userEvent.click(button);
       const record = await within(canvasElement.ownerDocument.body).findByRole(
         "dialog",
       );
       const recordView = within(record);
-      if (
-        recordView.queryAllByText(expectedLine, { exact: false }).length === 0
-      ) {
-        const seeDetails = recordView.queryByRole("button", {
+      if (!hasVisibleReference(record, expectedLine)) {
+        const seeDetails = recordView.getByRole("button", {
           name: "See details",
         });
-        if (seeDetails) {
-          await userEvent.click(seeDetails);
-          const sheet = await within(
-            canvasElement.ownerDocument.body,
-          ).findByRole("dialog", { name: "See details" });
-          await expect(
-            within(sheet).getAllByText(expectedLine, { exact: false })[0],
-          ).toBeVisible();
-          await userEvent.keyboard("{Escape}");
-        } else {
-          await expect(
-            recordView.getAllByText(expectedLine, { exact: false })[0],
-          ).toBeVisible();
-        }
+        await userEvent.click(seeDetails);
+        const sheet = await within(canvasElement.ownerDocument.body).findByRole(
+          "dialog",
+          { name: "See details" },
+        );
+        await expect(
+          within(sheet)
+            .getAllByText(expectedLine, { exact: false })
+            .find((el) => el.checkVisibility()),
+        ).toBeVisible();
+        await userEvent.keyboard("{Escape}");
       }
       await userEvent.keyboard("{Escape}");
     }
-    const decline = canvas.getByRole("button", {
-      name: (name) => {
-        const found = taskRequests.find(
-          (item) =>
-            item.receipt?.verb === "Declined" &&
-            item.request?.question &&
-            name.includes(item.request.question),
-        );
-        return Boolean(found);
-      },
-    });
+    const declineItem = taskRequests.find(
+      (item) => item.receipt?.verb === "Declined",
+    );
+    if (!declineItem) throw new Error("Expected a declined request");
+    const decline = canvasElement.querySelector<HTMLButtonElement>(
+      `[data-all-row="${declineItem.id}"]`,
+    );
+    if (!decline) throw new Error("Expected declined row button");
     await userEvent.click(decline);
     const pane = await within(canvasElement.ownerDocument.body).findByRole(
       "dialog",
