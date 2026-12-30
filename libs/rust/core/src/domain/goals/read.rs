@@ -206,7 +206,7 @@ async fn own_goal_spaces(
     })
 }
 
-async fn read_record(
+pub(super) async fn read_record(
     (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
     row: space_goal::Model,
     authorized: &AuthorizedSpace,
@@ -1258,7 +1258,7 @@ async fn terms_relayer(
     let by = agents.remove(&relay.agent_id).ok_or(GoalError::NotFound)?;
     Ok(Some(GoalRelayed {
         by,
-        reply: relay.quote,
+        reply: relay.quote.unwrap_or_default(),
     }))
 }
 

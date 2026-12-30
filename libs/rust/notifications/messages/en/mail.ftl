@@ -591,6 +591,7 @@ notifications-relayed-decision =
        *[false] { "" }
     }
 notifications-relayed-words = "{ $words }"
+notifications-recorded-answer = Answered
 notifications-named-take-back = { $text } · taken back by { $name } (Not me)
 notifications-relayed-option-words = "{ $option }": "{ $words }"
 notifications-relayed-place = { $place }

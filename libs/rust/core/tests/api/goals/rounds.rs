@@ -366,21 +366,14 @@ pub(super) async fn goal_parent(state: &LibraryState, caller: &Caller, name: &st
         .unwrap()
 }
 
-pub(super) async fn finish_planned_task(
+pub(super) async fn claim_and_finish_task(
     state: &LibraryState,
     planner: &Caller,
-    parent: &CreatedTask,
+    task: &CreatedTask,
     name: &str,
-) -> CreatedTask {
-    let item = NewTask::builder().title(title(name)).build();
-    let created = state
-        .run_write(async |write| {
-            plan_task(write, planner, SPACE, parent.task_id.expose(), item).await
-        })
-        .await
-        .unwrap();
+) {
     state
-        .run_write(async |write| claim_task(write, planner, target(&created)).await)
+        .run_write(async |write| claim_task(write, planner, target(task)).await)
         .await
         .unwrap();
     let result = TaskResultInput::try_new(
@@ -400,9 +393,25 @@ pub(super) async fn finish_planned_task(
         .result(Some(result))
         .build();
     state
-        .run_write(async |write| finish_task(write, planner, target(&created), finish).await)
+        .run_write(async |write| finish_task(write, planner, target(task), finish).await)
         .await
         .unwrap();
+}
+
+pub(super) async fn finish_planned_task(
+    state: &LibraryState,
+    planner: &Caller,
+    parent: &CreatedTask,
+    name: &str,
+) -> CreatedTask {
+    let item = NewTask::builder().title(title(name)).build();
+    let created = state
+        .run_write(async |write| {
+            plan_task(write, planner, SPACE, parent.task_id.expose(), item).await
+        })
+        .await
+        .unwrap();
+    claim_and_finish_task(state, planner, &created, name).await;
     created
 }
 

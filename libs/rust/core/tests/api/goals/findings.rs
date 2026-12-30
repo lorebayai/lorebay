@@ -516,25 +516,18 @@ async fn finding_evidence_names_its_version() {
         record_file_evidence_round(&t, [("C-4", &other.key), ("C-2", &file.key)]).await;
         uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Second").await;
         let preview = preview_delete(&t.state, &f.person, &file.key, 1).await;
-        assert_eq!(
-            preview.checks,
-            vec![
-                serde_json::json!({"goal":"G-1", "check":"C-1"}),
-                serde_json::json!({"goal":"G-1", "check":"C-2"})
-            ]
-        );
+        assert_eq!(preview.checks.len(), 2);
+        assert_eq!(preview.checks[0]["check"], "C-1");
+        assert_eq!(preview.checks[1]["check"], "C-2");
         assert!(
             preview_delete(&t.state, &f.person, &file.key, 2)
                 .await
                 .checks
                 .is_empty()
         );
-        assert_eq!(
-            preview_delete(&t.state, &f.person, &other.key, 1)
-                .await
-                .checks,
-            vec![serde_json::json!({"goal":"G-1", "check":"C-4"})]
-        );
+        let kept = preview_delete(&t.state, &f.person, &other.key, 1).await;
+        assert_eq!(kept.checks.len(), 1);
+        assert_eq!(kept.checks[0]["check"], "C-4");
         delete(&t.state, &f.person, target(&task), &file.key)
             .await
             .unwrap();

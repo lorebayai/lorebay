@@ -66,6 +66,7 @@ use crate::{
     goals::read,
     goals::bearings::bearings,
     goals::history::history,
+    goals::outline::outline,
     goals::bearings::dead_ends,
     goals::bearings::done_condition,
     goals::writes::bind,
