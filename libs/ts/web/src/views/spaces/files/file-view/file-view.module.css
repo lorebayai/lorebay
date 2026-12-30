@@ -151,8 +151,8 @@
   padding: var(--space-lg);
 }
 .root:not([data-wide], [data-panel], [data-phone]) .tray {
-  margin-inline: calc(-1 * var(--shell-inset-left))
-    calc(-1 * var(--shell-inset-right));
+  margin-left: calc(-1 * var(--shell-inset-left));
+  margin-right: calc(-1 * var(--shell-inset-right));
 }
 .root[data-wide] .tray {
   border-radius: var(--radius-md);
@@ -474,8 +474,8 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .root[data-phone] .tray {
-  margin-inline: calc(-1 * var(--shell-inset-left))
-    calc(-1 * var(--shell-inset-right));
+  margin-left: calc(-1 * var(--shell-inset-left));
+  margin-right: calc(-1 * var(--shell-inset-right));
   border-radius: 0;
   padding: var(--space-md);
 }
