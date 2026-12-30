@@ -1,5 +1,9 @@
 # The sentences lorebay-core words for requests.
 
+core-feed-approval-decided = { $verdict } “{ $prompt }”
+core-feed-approval-decided-words = { $verdict } “{ $prompt }” · { $words }
+core-feed-approval-decided-plain-words = { $verdict } a request · { $words }
+
 request-channel-chat-relay = in chat, relayed by { $agent }
 request-channel-cli = CLI
 request-channel-cli-device = CLI, { $device }
