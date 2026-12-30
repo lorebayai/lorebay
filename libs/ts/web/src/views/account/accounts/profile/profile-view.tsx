@@ -594,11 +594,6 @@ function ProfileContent({
                   activateId={
                     compact && props.onSavePhoto ? "photo" : undefined
                   }
-                  activateLabel={
-                    compact && props.onSavePhoto
-                      ? t("web.account.profile.changePhoto")
-                      : undefined
-                  }
                   activateDisabled={compact ? blocked : undefined}
                   action={
                     !compact
