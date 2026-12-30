@@ -486,6 +486,8 @@ export type RoleImpactDialogProps = Pick<
   passesContent?: ReactNode;
   /** Shows a Returns row for rights that come back. */
   returnsContent?: ReactNode;
+  /** Additional lines always placed inside "See what changes". */
+  extraDetails?: ReactNode;
   currentLabel: string;
   option: MemberRoleOption;
   presentation?: "dialog" | "sheet" | "full";
@@ -501,6 +503,7 @@ export function RoleImpactDialog({
   showPasses = true,
   passesContent,
   returnsContent,
+  extraDetails,
   currentLabel,
   option,
   presentation = "dialog",
@@ -591,6 +594,14 @@ export function RoleImpactDialog({
       heading: t("ui.people.rolePicker.returns"),
       contentStyle: "plain",
       content: <div className={styles.passes}>{returnsContent}</div>,
+    });
+  }
+  if (extraDetails !== undefined && extraDetails !== null) {
+    details.push({
+      id: "other-changes",
+      heading: t("ui.people.rolePicker.otherChanges"),
+      contentStyle: "plain",
+      content: <div className={styles.passes}>{extraDetails}</div>,
     });
   }
 

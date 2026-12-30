@@ -36,7 +36,8 @@ the query visible.
 
 ## Nothing found
 
-No-match states keep the heading and search bar and offer `Clear search` (or
+No-match states keep the heading and search bar, hide `Display`, show the
+searching seal, and offer a white secondary `Clear search` button (or
 `Clear filters` for filter-only misses).
 
 ## Failed

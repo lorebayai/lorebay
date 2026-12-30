@@ -1225,7 +1225,7 @@ function Record({
           nowContent={roleNowContent}
           passFacts={rolePassFacts}
           passSummary={rolePassPhoneSummary}
-          consequences={roleHostLines}
+          extraDetails={roleHostLines}
           notice={
             roleReview.previewChanged || roleReview.outcome ? (
               <div className={styles.removalAnswer}>

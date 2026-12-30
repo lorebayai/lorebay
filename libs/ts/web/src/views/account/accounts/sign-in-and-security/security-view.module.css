@@ -86,38 +86,51 @@
   overscroll-behavior: contain;
 }
 
-.sessionsFoot[data-phone] .sessionsFootAction {
-  inline-size: 100%;
-}
-
-.sessionsFoot {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-xs);
+.sessionsActionRow {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  padding-block: var(--space-sm) var(--space-md);
-  text-align: start;
 }
 
-.sessionsFoot[data-phone] {
-  justify-items: stretch;
+.sessionsAction {
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: var(--type-label-md);
+  text-align: start;
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sessionsAction:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+}
+
+.sessionsAction:active {
+  opacity: 0.72;
+}
+
+.sessionsAction:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-sm);
 }
 
 .signOutConsequences {
   --consequence-list-label-width: max-content;
 }
 
-.sessionsFoot p,
-.securityEmails,
 .muted {
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   text-wrap: pretty;
-}
-
-.securityEmails {
-  padding-inline: var(--space-xs);
 }
 
 .feedback {

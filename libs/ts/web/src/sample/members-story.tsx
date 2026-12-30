@@ -2501,7 +2501,6 @@ export function OrgMembersStory({
     return {
       applied: false,
       preview,
-      access: ["Takes away: writing and deciding in spaces."],
       hostLines: ["They leave the Weekly digest list."],
     };
   }

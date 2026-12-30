@@ -15,6 +15,7 @@ import {
   type WaysInState,
 } from "../../../../sample/ways-in";
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
+import { StoryLanguageProvider } from "../../../../sample/account-story";
 import { WaysInStory } from "../../../../sample/ways-in-story";
 import type { AuthChallenge } from "../sign-up/account-parts";
 import {
@@ -27,6 +28,13 @@ const meta = {
   title: "Account/Accounts/Sign in/Sign in",
   component: WaysInStory,
   parameters: { layout: "fullscreen" },
+  decorators: [
+    (Story) => (
+      <StoryLanguageProvider>
+        <Story />
+      </StoryLanguageProvider>
+    ),
+  ],
   args: { state: "sign-in:default", renderHandoff: renderWaysInHandoff },
 } satisfies Meta<typeof WaysInStory>;
 export default meta;
@@ -273,9 +281,6 @@ export const ForExport: Story = {
       fresh
       step="export"
       backHref={routePath("namespace", { namespace: world.org.slug })}
-      newAccountNotice={
-        <SlotPlaceholder name="newAccountNotice" layout="block" />
-      }
     />
   ),
 };
@@ -293,9 +298,6 @@ export const FreshAction: Story = {
       methods={passwordOnly}
       fresh
       backHref={routePath("namespace", { namespace: world.org.slug })}
-      newAccountNotice={
-        <SlotPlaceholder name="newAccountNotice" layout="block" />
-      }
       entry={{
         returnTo: routePath("namespace", { namespace: world.org.slug }),
       }}
