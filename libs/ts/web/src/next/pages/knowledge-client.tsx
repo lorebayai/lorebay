@@ -7,7 +7,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
-import { RecentVisit } from "../../shell/recent-visits";
+import { ForgetRecentVisit, RecentVisit } from "../../shell/recent-visits";
 import {
   cloneElement,
   startTransition,
@@ -2481,7 +2481,15 @@ function KnowledgeWorkspace({
             object={{ kind: "knowledge", id: currentEntry.id }}
             request={review?.focusedRequestId}
           />
-          {!currentEntry.removed && (
+          {currentEntry.removed ? (
+            <ForgetRecentVisit id={currentEntry.id} />
+          ) : review?.focusedRequestId ? (
+            <RecentVisit
+              kind="request"
+              id={review.focusedRequestId}
+              spaceId={scene.spaceId}
+            />
+          ) : (
             <RecentVisit
               kind="knowledge"
               id={currentEntry.id}

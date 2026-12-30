@@ -131,6 +131,7 @@ export interface FrameSpace {
   waiting: number;
   changed: boolean;
   lead: boolean;
+  closed?: boolean;
   peopleCount?: number;
   agentCount?: number;
   /** Pinned spaces lead the switcher; the array is the saved order. */
@@ -316,6 +317,7 @@ export interface AppFrameProps {
   back?: { label: string; href: string };
   searchGroups?: readonly CommandPaletteGroup[];
   searchRecent?: CommandPaletteProps["recent"];
+  onSearchOpenChange?: (open: boolean) => void;
   onSearchQuery?: CommandPaletteProps["onQueryChange"];
   searchFound?: CommandPaletteProps["found"];
   searchPending?: boolean;
@@ -579,6 +581,7 @@ export function AppFrame({
   back,
   searchGroups,
   searchRecent,
+  onSearchOpenChange,
   onSearchQuery,
   searchFound,
   searchPending,
@@ -1041,7 +1044,10 @@ export function AppFrame({
         : id === "search"
           ? undefined
           : (areaLinks[id] ?? frameHref(areaRoutes[id])),
-    current: !meOpen && !phoneMeOpen && id === area,
+    current:
+      id === "search"
+        ? searchOpen
+        : !searchOpen && !meOpen && !phoneMeOpen && id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
     description:
@@ -1204,45 +1210,37 @@ export function AppFrame({
             onNavigate(spaceSectionAddress(current.href, "space_settings"));
           }
         : undefined;
-    const onOpenJoinPrompt = onOpenSpaceJoinPrompt
-      ? () => {
-          onOpenSpaceJoinPrompt(current.id);
-        }
-      : undefined;
-    const onLeave = onLeaveSpace
-      ? () => {
-          onLeaveSpace(current.id);
-        }
-      : undefined;
+    const onOpenJoinPrompt =
+      !current.closed && onOpenSpaceJoinPrompt
+        ? () => {
+            onOpenSpaceJoinPrompt(current.id);
+          }
+        : undefined;
+    const onLeave =
+      !current.closed && onLeaveSpace
+        ? () => {
+            onLeaveSpace(current.id);
+          }
+        : undefined;
     if (!onOpenSettings && !onOpenJoinPrompt && !onLeave) return undefined;
+    const hasCounts = peopleCount !== undefined && agentCount !== undefined;
     return {
       onOpenSettings,
       onOpenJoinPrompt,
       onLeave,
       phoneMenu:
-        peopleCount !== undefined && agentCount !== undefined
+        hasCounts || onOpenJoinPrompt
           ? {
               spaceName: current.name,
-              peopleCount,
-              agentCount,
+              peopleCount: hasCounts ? peopleCount : undefined,
+              agentCount: hasCounts ? agentCount : undefined,
               onOpenMembers: () => {
                 onNavigate(spaceSectionAddress(current.href, "space_members"));
               },
               onOpenJoinPrompt,
               onLeave,
             }
-          : onOpenJoinPrompt
-            ? {
-                spaceName: current.name,
-                onOpenMembers: () => {
-                  onNavigate(
-                    spaceSectionAddress(current.href, "space_members"),
-                  );
-                },
-                onOpenJoinPrompt,
-                onLeave,
-              }
-            : undefined,
+          : undefined,
     };
   }
   const spaceMenu = spaceMenuParts();
@@ -1509,11 +1507,13 @@ export function AppFrame({
     if (!sectionSearch) captureLocalSearch();
     searchOrigin.current = origin;
     setSearchOpen(true);
+    onSearchOpenChange?.(true);
   }
 
   function changeSearchOpen(open: boolean) {
     if (open && !sectionSearch) captureLocalSearch();
     setSearchOpen(open);
+    onSearchOpenChange?.(open);
     if (open) {
       const focused = document.activeElement;
       searchOrigin.current = focused instanceof HTMLElement ? focused : null;

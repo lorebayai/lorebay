@@ -1,15 +1,10 @@
 import { z } from "zod";
 
+import { listKnowledge } from "../../api/knowledge";
 import { getNamespace } from "../../api/namespaces";
-import {
-  getFile,
-  getGoal,
-  getKnowledge,
-  getRequest,
-  getSpace,
-  getTask,
-} from "../../api/objects";
-import { searchKinds, searchRecords, type SearchHit } from "../../api/search";
+import { getFile, getRequest, getSpace, getTask } from "../../api/objects";
+import { reversalTaskId } from "../../api/requests";
+import { searchRecords, type SearchHit } from "../../api/search";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
@@ -29,27 +24,79 @@ const querySchema = z.object({
   q: z.string().trim().min(1).max(200),
 });
 
+const recentBatchMax = 25;
+
 const recentQuerySchema = z.object({
   namespace: liveSlug,
-  items: z.string().max(4000).default(""),
+  items: z
+    .string()
+    .max(recentBatchMax * 100)
+    .default(""),
 });
 
-const recentEntrySchema = z.object({
-  kind: z.enum(searchKinds),
-  spaceId: z.uuid(),
-  id: z.uuid(),
-});
+const uuidId = z.uuid();
+const recentKinds = ["space", "task", "knowledge", "file", "request"] as const;
+type RecentKind = (typeof recentKinds)[number];
 
-function parseRecentItems(raw: string, limit: number) {
-  const out: z.output<typeof recentEntrySchema>[] = [];
+interface RecentEntry {
+  kind: RecentKind;
+  spaceId: string;
+  id: string;
+}
+
+function isValidRecentId(kind: RecentKind, id: string): boolean {
+  return kind === "task"
+    ? reversalTaskId.safeParse(id).success
+    : uuidId.safeParse(id).success;
+}
+
+function parseRecentItems(raw: string, limit: number): RecentEntry[] {
+  const cap = Math.min(limit, recentBatchMax);
+  const out: RecentEntry[] = [];
   for (const part of raw.split(",")) {
     if (!part) continue;
     const [kind, spaceId, id] = part.split(":");
-    const parsed = recentEntrySchema.safeParse({ kind, spaceId, id });
-    if (parsed.success) out.push(parsed.data);
-    if (out.length >= limit) break;
+    if (
+      !kind ||
+      !spaceId ||
+      !id ||
+      !(recentKinds as readonly string[]).includes(kind) ||
+      !uuidId.safeParse(spaceId).success ||
+      !isValidRecentId(kind as RecentKind, id)
+    )
+      continue;
+    out.push({ kind: kind as RecentKind, spaceId, id });
+    if (out.length >= cap) break;
   }
   return out;
+}
+
+interface SpaceMeta {
+  id: string;
+  slug: string;
+  name: string;
+  archived: boolean;
+}
+
+function toHit(
+  kind: RecentKind,
+  space: SpaceMeta,
+  fields: {
+    id: string;
+    key: string | null;
+    path?: string | null;
+    name: string;
+  },
+): SearchHit {
+  return {
+    kind,
+    id: fields.id,
+    key: fields.key,
+    path: fields.path ?? null,
+    name: fields.name,
+    space: { id: space.id, slug: space.slug, name: space.name },
+    space_archived: space.archived,
+  };
 }
 
 function isDenied(error: unknown): boolean {
@@ -57,6 +104,42 @@ function isDenied(error: unknown): boolean {
     error instanceof WebApiError &&
     (error.status === 403 || error.status === 404)
   );
+}
+
+/** Lists knowledge metadata without recording a content read. */
+async function findKnowledgeMeta(
+  namespace: string,
+  spaceId: string,
+  wantedIds: ReadonlySet<string>,
+  signal: AbortSignal,
+): Promise<
+  Map<string, { id: string; key: string | null; path: string; name: string }>
+> {
+  const found = new Map<
+    string,
+    { id: string; key: string | null; path: string; name: string }
+  >();
+  let cursor: string | undefined;
+  for (let page = 0; page < 20 && found.size < wantedIds.size; page++) {
+    const res = await call(
+      listKnowledge,
+      { namespace, space: spaceId, limit: 100, cursor },
+      { signal },
+    );
+    for (const item of res.items) {
+      if (item.id && wantedIds.has(item.id)) {
+        found.set(item.id, {
+          id: item.id,
+          key: item.key ?? null,
+          path: item.path,
+          name: item.name,
+        });
+      }
+    }
+    if (!res.next_cursor) break;
+    cursor = res.next_cursor;
+  }
+  return found;
 }
 
 async function resolveRecent(
@@ -71,19 +154,10 @@ async function resolveRecent(
       (await requestLocale(request.headers)) ?? "en",
     );
     if (restrictedTo != null) return emptyResponse(404);
-    const limit = getConfig().lists.recentVisits;
-    const requested = parseRecentItems(raw, limit);
+    const requested = parseRecentItems(raw, getConfig().lists.recentVisits);
     if (!requested.length)
       return { items: [] as SearchHit[], gone: [] as string[] };
-    const spaceCache = new Map<
-      string,
-      Promise<{
-        id: string;
-        slug: string;
-        name: string;
-        archived: boolean;
-      } | null>
-    >();
+    const spaceCache = new Map<string, Promise<SpaceMeta | null>>();
     const loadSpace = (spaceId: string) => {
       let cached = spaceCache.get(spaceId);
       if (!cached) {
@@ -92,20 +166,47 @@ async function resolveRecent(
           { namespace, space: spaceId },
           { signal: request.signal },
         )
-          .then((space) => {
-            if (!("caller_person" in space)) return null;
-            return {
-              id: space.id,
-              slug: space.slug,
-              name: space.name,
-              archived: "archived_at" in space && Boolean(space.archived_at),
-            };
-          })
+          .then((space): SpaceMeta | null =>
+            "caller_person" in space
+              ? {
+                  id: space.id,
+                  slug: space.slug,
+                  name: space.name,
+                  archived:
+                    "archived_at" in space && Boolean(space.archived_at),
+                }
+              : null,
+          )
           .catch((error: unknown) => {
             if (isDenied(error)) return null;
             throw error;
           });
         spaceCache.set(spaceId, cached);
+      }
+      return cached;
+    };
+    const docIdsBySpace = new Map<string, Set<string>>();
+    for (const entry of requested) {
+      if (entry.kind !== "knowledge") continue;
+      const set = docIdsBySpace.get(entry.spaceId) ?? new Set<string>();
+      set.add(entry.id);
+      docIdsBySpace.set(entry.spaceId, set);
+    }
+    const docMetaCache = new Map<
+      string,
+      Promise<
+        Map<
+          string,
+          { id: string; key: string | null; path: string; name: string }
+        >
+      >
+    >();
+    const loadDocs = (spaceId: string) => {
+      let cached = docMetaCache.get(spaceId);
+      if (!cached) {
+        const wanted = docIdsBySpace.get(spaceId) ?? new Set<string>();
+        cached = findKnowledgeMeta(namespace, spaceId, wanted, request.signal);
+        docMetaCache.set(spaceId, cached);
       }
       return cached;
     };
@@ -119,118 +220,67 @@ async function resolveRecent(
       }
       try {
         if (entry.kind === "space") {
-          items.push({
-            kind: "space",
-            id: space.id,
-            key: null,
-            path: null,
-            name: space.name,
-            space: { id: space.id, slug: space.slug, name: space.name },
-            space_archived: space.archived,
-          });
-        } else if (entry.kind === "goal") {
-          const goal = await call(
-            getGoal,
-            { namespace, space: space.id, goal: entry.id },
-            { signal: request.signal },
+          items.push(
+            toHit("space", space, {
+              id: space.id,
+              key: null,
+              name: space.name,
+            }),
           );
-          items.push({
-            kind: "goal",
-            id: goal.id,
-            key: goal.key,
-            path: null,
-            name: goal.title,
-            space: { id: space.id, slug: space.slug, name: space.name },
-            space_archived: space.archived,
-          });
         } else if (entry.kind === "task") {
           const task = await call(
             getTask,
             { namespace, space: space.id, task: entry.id },
             { signal: request.signal },
           );
-          items.push({
-            kind: "task",
-            id: task.task_id,
-            key: task.key,
-            path: null,
-            name: task.title,
-            space: { id: space.id, slug: space.slug, name: space.name },
-            space_archived: space.archived,
-          });
-        } else if (entry.kind === "knowledge") {
-          const doc = await call(
-            getKnowledge,
-            { namespace, space: space.id, entry: entry.id },
-            { signal: request.signal },
+          items.push(
+            toHit("task", space, {
+              id: task.task_id,
+              key: task.key,
+              name: task.title,
+            }),
           );
-          if (doc.kind === "deletion") {
-            gone.push(entry.id);
-            continue;
-          }
-          items.push({
-            kind: "knowledge",
-            id: doc.id,
-            key: doc.key,
-            path: doc.path,
-            name: doc.name,
-            space: { id: space.id, slug: space.slug, name: space.name },
-            space_archived: space.archived,
-          });
+        } else if (entry.kind === "knowledge") {
+          const doc = (await loadDocs(space.id)).get(entry.id);
+          if (!doc) gone.push(entry.id);
+          else items.push(toHit("knowledge", space, doc));
         } else if (entry.kind === "file") {
           const file = await call(
             getFile,
             { namespace, space: space.id, file: entry.id },
             { signal: request.signal },
           );
-          if ("tombstone" in file) {
-            gone.push(entry.id);
-            continue;
-          }
-          items.push({
-            kind: "file",
-            id: file.id,
-            key: file.key,
-            path: null,
-            name: file.title ?? file.name,
-            space: { id: space.id, slug: space.slug, name: space.name },
-            space_archived: space.archived,
-          });
+          if ("tombstone" in file) gone.push(entry.id);
+          else
+            items.push(
+              toHit("file", space, {
+                id: file.id,
+                key: file.key,
+                name: file.title ?? file.name,
+              }),
+            );
         } else {
           const req = await call(
             getRequest,
             { namespace, space: space.id, request: entry.id },
             { signal: request.signal },
           );
-          if (req.words?.erased_at) {
-            gone.push(entry.id);
-            continue;
-          }
-          const name =
-            req.words?.question ??
-            req.words?.action ??
-            req.target?.title ??
-            req.key;
-          if (!name) {
-            gone.push(entry.id);
-            continue;
-          }
-          items.push({
-            kind: "request",
-            id: req.id,
-            key: req.key,
-            path: null,
-            name,
-            space: { id: space.id, slug: space.slug, name: space.name },
-            space_archived: space.archived,
-          });
+          const name = req.words?.erased_at
+            ? undefined
+            : (req.words?.question ??
+              req.words?.action ??
+              req.target?.title ??
+              req.key ??
+              undefined);
+          if (!name) gone.push(entry.id);
+          else
+            items.push(
+              toHit("request", space, { id: req.id, key: req.key, name }),
+            );
         }
       } catch (error) {
-        if (isDenied(error)) {
-          gone.push(entry.id);
-          continue;
-        }
-        throw error;
+        if (isDenied(error)) gone.push(entry.id);
+        else throw error;
       }
     }
     return { items, gone };

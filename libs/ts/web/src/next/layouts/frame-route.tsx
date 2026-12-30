@@ -1198,13 +1198,13 @@ export default function FrameRoute({
     frame.restrictedTo == null &&
     (isReleased("search_by_key", frame.released) ||
       isReleased("search_by_name", frame.released));
-  const allowedSpaceIds = frame.spaces.map(({ id }) => id);
+  const [searchOpen, setSearchOpen] = useState(false);
   const recentVisits = useRecentVisits(
     base,
     reader,
     searchScope,
     searchesRecords,
-    allowedSpaceIds,
+    searchOpen,
     canReachSearchRoute,
   );
   const area = pageArea(
@@ -1262,7 +1262,9 @@ export default function FrameRoute({
   };
   // The Members page opens the dialog its address names, so the sidebar loads neither.
   function openOnMembers(spaceId: string, open: "join" | "leave") {
-    const space = frame.spaces.find(({ id }) => id === spaceId);
+    const space =
+      frame.spaces.find(({ id }) => id === spaceId) ??
+      (currentSpace?.id === spaceId ? currentSpace : undefined);
     if (!space) return;
     const members = spaceSectionAddress(space.href, "space_members");
     const here = new URL(window.location.href);
@@ -1307,6 +1309,7 @@ export default function FrameRoute({
         : undefined,
     ...(searchesRecords && {
       searchRecent: recentVisits.items,
+      onSearchOpenChange: setSearchOpen,
       onSearchQuery: recordSearch.onQueryChange,
       searchFound: recordSearch.found,
       searchPending: recordSearch.pending,

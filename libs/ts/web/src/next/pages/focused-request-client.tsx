@@ -905,13 +905,15 @@ export function FocusedRequestClient({
   );
   return (
     <>
-      {variant === "page" && currentModel.writeTarget.space && (
+      {currentModel.writeTarget.space && (
         <>
-          <Opening
-            namespace={currentModel.writeTarget.namespace}
-            space={currentModel.writeTarget.space}
-            object={{ kind: "request", id: currentModel.writeTarget.request }}
-          />
+          {variant === "page" && (
+            <Opening
+              namespace={currentModel.writeTarget.namespace}
+              space={currentModel.writeTarget.space}
+              object={{ kind: "request", id: currentModel.writeTarget.request }}
+            />
+          )}
           <RecentVisit
             kind="request"
             id={currentModel.writeTarget.request}

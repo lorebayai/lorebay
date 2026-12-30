@@ -44,6 +44,7 @@ import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readDeletionPreview } from "../../server/account-deletion";
 import { readFrameTimeZone, readProfile } from "../../server/frame";
+import { signOutTarget } from "../../shell/sign-out-signal";
 import { actedBy } from "../../server/knowledge";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -786,17 +787,19 @@ export default async function LinkNoticePage() {
             error instanceof WebApiError &&
             (error.status === 404 || error.status === 403)
           ) {
-            const profile = isReleased("profile", released)
-              ? await readProfile().catch(() => undefined)
-              : undefined;
+            const returnUrl = new URL(
+              parsed.pathname + parsed.search,
+              host.bases.web,
+            );
+            returnUrl.searchParams.delete("resume");
+            const safeNext = returnUrl.pathname + returnUrl.search;
             return {
               kind: "rule_step_up_lost" as const,
               viewerId: viewer.userId,
-              viewerEmail: profile?.email ?? undefined,
               token: match.params.token,
               webBase: host.bases.web,
-              changeAccountHref: webAddress(host.bases, routePath("sign_in"))
-                .href,
+              changeAccountHref: signOutTarget(host.bases.web, safeNext)
+                .signInHref,
               homeHref: routeIsVisible({ released }, "home")
                 ? webAddress(host.bases, routePath("home")).href
                 : undefined,
@@ -913,7 +916,6 @@ export default async function LinkNoticePage() {
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
-            viewerEmail={page.value.viewerEmail}
             changeAccountHref={page.value.changeAccountHref}
             homeHref={page.value.homeHref}
             webBase={page.value.webBase}

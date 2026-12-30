@@ -9,6 +9,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Icon } from "@lorebay/ui/icon";
 import { Logo } from "@lorebay/ui/logo";
@@ -87,16 +88,23 @@ function AgentSentence({
   compact,
   back,
   frame,
+  recordKey,
+  metadata,
+  kindIcon,
 }: {
   address: string;
   kind?: string;
   compact: boolean;
   back?: NoticeWayBack;
   frame: "shell" | "standalone";
+  recordKey?: string;
+  metadata?: ReactNode;
+  kindIcon?: ReactNode;
 }) {
   const t = useTranslations();
   const promptRef = useRef<HTMLParagraphElement>(null);
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const prompt = t("web.shell.linkNotice.show", {
     address: address.replace(/^https?:\/\//u, ""),
   });
@@ -107,14 +115,16 @@ function AgentSentence({
       setState("copied");
     } catch {
       setState("failed");
-      const node = promptRef.current;
-      if (node) {
+      setDetailsOpen(true);
+      requestAnimationFrame(() => {
+        const node = promptRef.current;
+        if (!node) return;
         const selection = window.getSelection();
         const range = document.createRange();
         range.selectNodeContents(node);
         selection?.removeAllRanges();
         selection?.addRange(range);
-      }
+      });
     }
   }
 
@@ -125,10 +135,6 @@ function AgentSentence({
           ? t("web.shell.linkNotice.opensInAgentPhone")
           : t("web.shell.linkNotice.opensInAgent", { kind: kind ?? "other" })}
       </p>
-      <p ref={promptRef} className={styles.promptText}>
-        {prompt}
-      </p>
-      {state === "failed" && <ManualCopyHint />}
       <div className={styles.actions}>
         <Button
           variant="primary"
@@ -146,7 +152,7 @@ function AgentSentence({
         {back && (
           <Button
             className={styles.action}
-            variant="secondary"
+            variant="ghost"
             size={frame === "standalone" ? "lg" : "page-action"}
             render={<a href={back.href} />}
           >
@@ -154,6 +160,35 @@ function AgentSentence({
           </Button>
         )}
       </div>
+      {state === "failed" && <ManualCopyHint />}
+      <Disclosure
+        open={detailsOpen}
+        onOpenChange={setDetailsOpen}
+        className={styles.details}
+      >
+        <DisclosureTrigger variant="detail">
+          {t("web.shell.linkNotice.details")}
+        </DisclosureTrigger>
+        <DisclosurePanel>
+          <p ref={promptRef} className={styles.promptText}>
+            {prompt}
+          </p>
+          {metadata && (
+            <p className={styles.detailRow}>
+              <span className={styles.metadata}>
+                {kindIcon}
+                {metadata}
+              </span>
+            </p>
+          )}
+          {recordKey && (
+            <p className={styles.detailRow}>
+              <span>{t("web.shell.linkNotice.keyLabel")}</span>
+              <span className={styles.key}>{recordKey}</span>
+            </p>
+          )}
+        </DisclosurePanel>
+      </Disclosure>
     </div>
   );
 }
@@ -210,34 +245,21 @@ export function LinkNoticeView({
               space: record.space,
             })
           : t(kind.label));
-  const keyDisclosure = recordKey && (
-    <Disclosure className={styles.details}>
-      <DisclosureTrigger variant="detail">
-        {t("web.shell.linkNotice.details")}
-      </DisclosureTrigger>
-      <DisclosurePanel>
-        <p className={styles.detailRow}>
-          <span>{t("web.shell.linkNotice.keyLabel")}</span>
-          <span className={styles.key}>{recordKey}</span>
-        </p>
-      </DisclosurePanel>
-    </Disclosure>
-  );
   const showsAgentPrompt = !membershipRequired && Boolean(object);
   const body = membershipRequired ? (
     <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
   ) : object ? (
-    <>
-      <AgentSentence
-        key={address}
-        address={address}
-        kind={object.kind}
-        compact={compact}
-        back={back}
-        frame={frame}
-      />
-      {keyDisclosure}
-    </>
+    <AgentSentence
+      key={address}
+      address={address}
+      kind={object.kind}
+      compact={compact}
+      back={back}
+      frame={frame}
+      recordKey={recordKey}
+      metadata={metadata}
+      kindIcon={kindIcon}
+    />
   ) : (
     settings &&
     settingsHeading !== title && (
@@ -279,12 +301,12 @@ export function LinkNoticeView({
         }
         title={<h1>{title}</h1>}
         description={
-          metadata && (
+          metadata && !showsAgentPrompt ? (
             <span className={styles.metadata}>
               {kindIcon}
               {metadata}
             </span>
-          )
+          ) : undefined
         }
         primaryAction={action}
         actionLayout="stack"
@@ -295,19 +317,37 @@ export function LinkNoticeView({
   }
 
   return (
-    <section className={styles.notice} data-settings={settings || undefined}>
+    <section
+      className={styles.notice}
+      data-settings={settings || undefined}
+      data-centered={showsAgentPrompt || undefined}
+    >
       {banner}
-      {!settings && (
-        <PageHeader
-          variant="record"
-          status={status}
-          title={title}
-          metadataLeading={kindIcon}
-          metadata={metadata}
-        />
-      )}
       <FrameOfflineNotice />
-      {body}
+      {!settings && showsAgentPrompt ? (
+        <EmptyState
+          reason="seal"
+          sealPose="not-found"
+          headingLevel={2}
+          title={title}
+          description={status}
+        >
+          {body}
+        </EmptyState>
+      ) : (
+        <>
+          {!settings && (
+            <PageHeader
+              variant="record"
+              status={status}
+              title={title}
+              metadataLeading={kindIcon}
+              metadata={metadata}
+            />
+          )}
+          {body}
+        </>
+      )}
       {action}
     </section>
   );

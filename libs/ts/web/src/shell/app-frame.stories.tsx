@@ -465,9 +465,88 @@ export const HelpAndShortcutsOnAPhone: Story = {
   globals: phone,
 };
 
+const recentStoryItems = sharedFrame.searchGroups
+  .filter(({ id }) => id === "tasks" || id === "goals")
+  .flatMap(({ items }) => items.slice(0, 2));
+
 export const SearchRecentVisits: Story = {
   name: "Search, recent visits",
-  args: { initialPanel: "search" },
+  args: { initialPanel: "search", searchRecent: recentStoryItems },
+};
+export const SearchRanked: Story = {
+  name: "Search, ranked results",
+  render: () => {
+    const firstTask = sharedFrame.searchGroups
+      .find(({ id }) => id === "tasks")
+      ?.items.find(({ title }) => /launch/iu.test(title));
+    const otherTasks =
+      sharedFrame.searchGroups
+        .find(({ id }) => id === "tasks")
+        ?.items.filter((item) => item.id !== firstTask?.id)
+        .slice(0, 2) ?? [];
+    const goals =
+      sharedFrame.searchGroups
+        .find(({ id }) => id === "goals")
+        ?.items.slice(0, 1) ?? [];
+    const found = [
+      ...(firstTask
+        ? [
+            {
+              id: "tasks",
+              label: "Tasks",
+              items: [
+                { ...firstTask, trailing: undefined },
+                ...otherTasks.map((item, index) => ({
+                  ...item,
+                  trailing:
+                    index === 0 ? world.worstCase.org.name : "Ops & support",
+                })),
+              ],
+            },
+          ]
+        : []),
+      ...(goals.length
+        ? [
+            {
+              id: "goals",
+              label: "Goals",
+              items: goals.map((item) => ({
+                ...item,
+                trailing: "Customer research",
+              })),
+            },
+          ]
+        : []),
+    ];
+    return (
+      <AppFrame
+        {...sharedFrame}
+        {...scopedStorySearch(sharedFrame)}
+        initialPanel="search"
+        initialSearch="launch"
+        searchFound={found}
+        singleKeyShortcuts={false}
+        onNavigate={() => {}}
+        onSignOut={() => {}}
+      >
+        <PageHeader title="Customer research" />
+      </AppFrame>
+    );
+  },
+};
+export const PhoneMoreSheet: Story = {
+  name: "Phone More sheet",
+  args: { ...Contributor.args, phone: true },
+  globals: phone,
+  play: async ({ canvasElement, userEvent }) => {
+    const trigger = canvasElement.querySelector<HTMLElement>("[data-more]");
+    if (!trigger) throw new Error("Missing the phone More section trigger.");
+    await userEvent.click(trigger);
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("menuitem", { name: "Knowledge" }),
+    ).toBeVisible();
+  },
 };
 export const SearchNoMatch: Story = {
   ...SearchRecentVisits,

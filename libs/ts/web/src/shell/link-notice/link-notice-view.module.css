@@ -36,16 +36,29 @@
   padding-block: 0;
 }
 
+.notice[data-centered] {
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-sm);
+  max-inline-size: 460px;
+  text-align: center;
+}
+
 .ask {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
   gap: var(--space-sm);
+  inline-size: 100%;
 }
 
 .sentence {
+  max-inline-size: 38ch;
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
+  text-wrap: pretty;
 }
 
 .promptText {
@@ -55,22 +68,27 @@
   background: var(--color-surface-sunken);
   color: var(--color-on-surface);
   font: var(--type-mono-md);
+  text-align: start;
   overflow-wrap: anywhere;
   user-select: text;
 }
 
 .actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2xs);
+  inline-size: min(100%, 240px);
+  margin-block-start: var(--space-2xs);
 }
 
 .details {
-  justify-self: start;
+  justify-self: center;
+  margin-block-start: var(--space-xs);
 }
 
 .detailRow {
   display: flex;
+  justify-content: center;
   gap: var(--space-sm);
   margin: var(--space-2xs) 0 0;
   color: var(--color-on-surface-muted);
@@ -78,13 +96,12 @@
 }
 
 .notice .action {
-  justify-self: start;
+  justify-self: center;
 }
 
 @media (width <= 640px) {
   .actions {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    inline-size: 100%;
   }
 
   .notice .action {

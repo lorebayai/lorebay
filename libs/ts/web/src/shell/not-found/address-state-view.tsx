@@ -30,6 +30,7 @@ export type AddressStateViewProps =
       phone?: boolean;
       headingLevel?: 1 | 2;
       title: string;
+      hideTitle?: boolean;
       actor: string;
       date: string;
       primaryLabel: string;
@@ -94,35 +95,63 @@ function AddressLoading() {
   );
 }
 
+function ActionButton({
+  label,
+  variant,
+  size = "lg",
+  href,
+  onClick,
+  onNavigate,
+}: {
+  label: string;
+  variant: "primary" | "secondary";
+  size?: "lg" | "page-action";
+  href?: string;
+  onClick?: () => void;
+  onNavigate?: (href: string) => void;
+}) {
+  return (
+    <Button
+      variant={variant}
+      size={size}
+      render={href ? <a href={href} /> : undefined}
+      onClick={(event) => {
+        if (href) followRouteLink(event, href, onNavigate);
+        else onClick?.();
+      }}
+    >
+      {label}
+    </Button>
+  );
+}
+
 export function AddressStateView(props: AddressStateViewProps) {
   const t = useTranslations();
   if (props.state === "loading") return <AddressLoading />;
   if (props.state === "removed") {
     const primary = (
-      <Button
+      <ActionButton
+        label={props.primaryLabel}
         variant="primary"
-        size="lg"
-        render={props.primaryHref ? <a href={props.primaryHref} /> : undefined}
-        onClick={(event) => {
-          if (props.primaryHref)
-            followRouteLink(event, props.primaryHref, props.onNavigate);
-          else props.onPrimary?.();
-        }}
-      >
-        {props.primaryLabel}
-      </Button>
+        href={props.primaryHref}
+        onClick={props.onPrimary}
+        onNavigate={props.onNavigate}
+      />
     );
     const details = props.onDetails && (
-      <Button variant="secondary" size="lg" onClick={props.onDetails}>
-        {props.detailsLabel ?? t("web.shell.addressState.seeDetails")}
-      </Button>
+      <ActionButton
+        label={props.detailsLabel ?? t("web.shell.addressState.seeDetails")}
+        variant="secondary"
+        onClick={props.onDetails}
+      />
     );
     return (
       <div className={styles.moment}>
         <ErrorState
           variant="generic"
+          appearance="shell"
           headingLevel={props.headingLevel}
-          title={props.title}
+          title={props.hideTitle ? "" : props.title}
           detail={[
             t.rich("web.shell.addressState.removedBy", {
               actor: props.actor,
@@ -151,36 +180,22 @@ export function AddressStateView(props: AddressStateViewProps) {
     ];
     const changeAccount = (props.changeAccountHref ||
       props.onChangeAccount) && (
-      <Button
+      <ActionButton
+        label={t("web.shell.addressState.changeAccount")}
         variant="primary"
-        size="lg"
-        render={
-          props.changeAccountHref ? (
-            <a href={props.changeAccountHref} />
-          ) : undefined
-        }
-        onClick={(event) => {
-          if (props.changeAccountHref)
-            followRouteLink(event, props.changeAccountHref, props.onNavigate);
-          else props.onChangeAccount?.();
-        }}
-      >
-        {t("web.shell.addressState.changeAccount")}
-      </Button>
+        href={props.changeAccountHref}
+        onClick={props.onChangeAccount}
+        onNavigate={props.onNavigate}
+      />
     );
     const goHome = (props.homeHref || props.onHome) && (
-      <Button
+      <ActionButton
+        label={t("web.shell.addressState.goToHome")}
         variant="secondary"
-        size="lg"
-        render={props.homeHref ? <a href={props.homeHref} /> : undefined}
-        onClick={(event) => {
-          if (props.homeHref)
-            followRouteLink(event, props.homeHref, props.onNavigate);
-          else props.onHome?.();
-        }}
-      >
-        {t("web.shell.addressState.goToHome")}
-      </Button>
+        href={props.homeHref}
+        onClick={props.onHome}
+        onNavigate={props.onNavigate}
+      />
     );
     if (props.outside) {
       return (
@@ -208,6 +223,7 @@ export function AddressStateView(props: AddressStateViewProps) {
       <div className={styles.moment}>
         <ErrorState
           variant="generic"
+          appearance="shell"
           headingLevel={props.headingLevel}
           title={title}
           detail={detailLines}
@@ -226,23 +242,17 @@ export function AddressStateView(props: AddressStateViewProps) {
     (p.backIsHome && p.backHref
       ? t("web.shell.addressState.goToHome")
       : t("web.shell.addressState.goBack"));
-  const back = (size: "lg" | "page-action") => {
-    if (!unavailable || !(props.backHref || props.onBack)) return;
-    const { backHref, onBack, onNavigate } = props;
-    return (
-      <Button
+  const back = (size: "lg" | "page-action") =>
+    unavailable && (props.backHref || props.onBack) ? (
+      <ActionButton
+        label={backLabel(props)}
         variant="primary"
         size={size}
-        render={backHref ? <a href={backHref} /> : undefined}
-        onClick={(event) => {
-          if (backHref) followRouteLink(event, backHref, onNavigate);
-          else onBack?.();
-        }}
-      >
-        {backLabel(props)}
-      </Button>
-    );
-  };
+        href={props.backHref}
+        onClick={props.onBack}
+        onNavigate={props.onNavigate}
+      />
+    ) : undefined;
   const retry = (size: "lg" | "page-action") => {
     if (unavailable) return;
     return (
@@ -318,6 +328,7 @@ export function AddressStateView(props: AddressStateViewProps) {
       <div className={styles.moment}>
         <ErrorState
           variant="generic"
+          appearance="shell"
           headingLevel={props.headingLevel}
           title={unavailableTitle}
           detail={[unavailableDetail]}

@@ -124,7 +124,9 @@ export const OpenSpace: Story = {
     await expect(
       canvas.getByText("You’re not in this space yet."),
     ).toBeVisible();
-    await expect(canvas.queryByText("Ask your agent:")).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("button", { name: "Copy prompt" }),
+    ).not.toBeInTheDocument();
   },
 };
 

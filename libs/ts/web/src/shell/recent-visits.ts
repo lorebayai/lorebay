@@ -6,7 +6,7 @@ import type { SearchKind } from "../api/search";
 import { FrameContext } from "./frame-context";
 import { useWebSettings } from "./web-settings";
 
-const storageKey = "lorebay.recent.v1";
+export const recentVisitsStorageKey = "lorebay.recent.v1";
 export const recentVisitsChangedEvent = "lorebay:recent-visits-changed";
 
 const validKinds = new Set<string>([
@@ -34,7 +34,7 @@ function bucketKey(viewerId: string, namespaceId: string): string {
 function readAll(): StoredVisits {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(storageKey);
+    const raw = window.localStorage.getItem(recentVisitsStorageKey);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
@@ -49,8 +49,9 @@ function writeAll(all: StoredVisits): void {
   if (typeof window === "undefined") return;
   try {
     if (Object.keys(all).length === 0)
-      window.localStorage.removeItem(storageKey);
-    else window.localStorage.setItem(storageKey, JSON.stringify(all));
+      window.localStorage.removeItem(recentVisitsStorageKey);
+    else
+      window.localStorage.setItem(recentVisitsStorageKey, JSON.stringify(all));
     window.dispatchEvent(new Event(recentVisitsChangedEvent));
   } catch {
     // Blocked or full browser storage simply skips local recent history.
@@ -127,7 +128,7 @@ export function forgetRecentVisits(
 export function clearAllRecentVisits(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(storageKey);
+    window.localStorage.removeItem(recentVisitsStorageKey);
     window.dispatchEvent(new Event(recentVisitsChangedEvent));
   } catch {
     // Ignore storage removal errors during sign-out.
@@ -167,5 +168,17 @@ export function RecentVisit({
     };
   }, [viewerId, namespaceId, restricted, id, kind, spaceId, limit, token]);
 
+  return null;
+}
+
+/** Removes an ID from local recent history once a removed target is shown. */
+export function ForgetRecentVisit({ id }: { id: string }) {
+  const context = useContext(FrameContext);
+  const viewerId = context?.reader;
+  const namespaceId = context?.frame.namespace.id;
+  useEffect(() => {
+    if (!viewerId || !namespaceId || !id) return;
+    forgetRecentVisits(viewerId, namespaceId, [id]);
+  }, [viewerId, namespaceId, id]);
   return null;
 }

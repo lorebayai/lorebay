@@ -170,7 +170,7 @@ async function SpaceFrontPage({
           {...overview}
           requestOpen={Boolean(asked)}
         />
-        {asked?.model && (
+        {asked?.model ? (
           <>
             <Opening
               namespace={page.namespace.id}
@@ -183,8 +183,13 @@ async function SpaceFrontPage({
               spaceId={page.space.id}
             />
           </>
+        ) : (
+          <RecentVisit
+            kind="space"
+            id={page.space.id}
+            spaceId={page.space.id}
+          />
         )}
-        <RecentVisit kind="space" id={page.space.id} spaceId={page.space.id} />
         {asked && (
           <Messages areas={["web.focusedRequest"]}>
             <FocusedRequestClient

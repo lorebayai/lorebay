@@ -951,7 +951,7 @@ export function RequestStepUpClient({
 export function RequestStepUpLost({
   token,
   viewerId,
-  viewerEmail,
+  viewerEmail: initialEmail,
   changeAccountHref,
   homeHref,
   webBase,
@@ -966,6 +966,9 @@ export function RequestStepUpLost({
   const t = useTranslations();
   const [kind, setKind] = useState<"rule" | "goal">("rule");
   const [note, setNote] = useState<"other_account" | "other_account_sent">();
+  const [viewerEmail, setViewerEmail] = useState<string | undefined>(
+    initialEmail,
+  );
   const [signOutFailed, setSignOutFailed] = useState(false);
   const readHeld = useEffectEvent(() => {
     const key = new URL(window.location.href).searchParams.get("resume");
@@ -979,6 +982,17 @@ export function RequestStepUpLost({
     stripResumeParam();
     if (inspected.entry.viewerId !== viewerId) {
       setNote(inspected.entry.sent ? "other_account_sent" : "other_account");
+      if (!initialEmail && webBase) {
+        const base = webBase.replace(/\/+$/u, "");
+        void fetch(`${base}/web/me-tab?email=1`)
+          .then(async (response) => {
+            if (response.status !== 200) return;
+            const data = (await response.json()) as { email?: string };
+            if (typeof data.email === "string" && data.email)
+              setViewerEmail(data.email);
+          })
+          .catch(() => undefined);
+      }
     }
   });
   useEffect(() => {
@@ -1040,6 +1054,12 @@ export function RequestStepUpLost({
   }
 
   return (
-    <AddressStateView state="unknown" outside="decision" note={noteText} />
+    <AddressStateView
+      state="unknown"
+      outside="decision"
+      note={noteText}
+      backHref={homeHref}
+      backIsHome={Boolean(homeHref)}
+    />
   );
 }

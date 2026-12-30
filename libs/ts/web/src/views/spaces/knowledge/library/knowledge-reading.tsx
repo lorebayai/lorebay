@@ -71,6 +71,7 @@ export function KnowledgeReading({
         phone={phone}
         headingLevel={2}
         title={entry.name}
+        hideTitle
         actor={entry.removed.name}
         date={displayDate(locale, entry.removed.date)}
         primaryLabel={t("web.library.reading.openKnowledge")}
