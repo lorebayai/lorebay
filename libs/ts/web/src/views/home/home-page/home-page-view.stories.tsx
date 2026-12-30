@@ -142,7 +142,7 @@ export const EditMovedPhone: Story = {
       name: "Edit layout",
     });
     const grip = await within(dialog).findByRole("button", {
-      name: /Waiting on you/i,
+      name: "Reorder Waiting on you",
     });
     grip.focus();
     await userEvent.keyboard(" {ArrowDown} ");

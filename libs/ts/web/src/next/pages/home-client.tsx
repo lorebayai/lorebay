@@ -242,6 +242,8 @@ export function HomeClient({
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
   const [saveError, setSaveError] = useState<string>();
+  const [layoutChanged, setLayoutChanged] = useState(false);
+  const [hasPendingRetry, setHasPendingRetry] = useState(false);
   const [receipts, setReceipts] = useState<Record<string, HomeReceipt>>({});
   // Remembers removed cards while the list stays open so re-enabling restores size/scope/position.
   const removedRef = useRef<
@@ -437,11 +439,41 @@ export function HomeClient({
     replaced?: boolean;
   }) {
     pendingSave.current = next;
+    setHasPendingRetry(true);
     setSaveError(undefined);
     void flushSaveQueue();
   }
 
-  const hasPending = () => pendingSave.current !== null;
+  const readPending = () => pendingSave.current;
+
+  /** Replaces temporary `added-*` IDs in a queued write with the real UUIDs just returned by the server. */
+  function reconcileIds(
+    queued: readonly HomeWidgetAnswer[],
+    previousDraft: readonly HomeWidgetAnswer[],
+    served: readonly HomeWidgetAnswer[],
+  ): HomeWidgetAnswer[] {
+    const usedServed = new Set<string>();
+    const tempToReal = new Map<string, string>();
+    for (const item of previousDraft) {
+      if (!item.id.startsWith(addedPrefix)) continue;
+      const match = served.find(
+        (candidate) =>
+          candidate.kind === item.kind &&
+          candidate.from_space === item.from_space &&
+          !usedServed.has(candidate.id) &&
+          !previousDraft.some((other) => other.id === candidate.id),
+      );
+      if (match) {
+        usedServed.add(match.id);
+        tempToReal.set(item.id, match.id);
+      }
+    }
+    if (!tempToReal.size) return [...queued];
+    return queued.map((item) => {
+      const real = tempToReal.get(item.id);
+      return real ? { ...item, id: real } : item;
+    });
+  }
 
   async function flushSaveQueue() {
     if (inFlightSave.current) return;
@@ -460,6 +492,7 @@ export function HomeClient({
           );
         } catch {
           pendingSave.current ??= next;
+          setHasPendingRetry(true);
           setSaveError(t("web.shell.home.saveError"));
           break;
         }
@@ -467,11 +500,31 @@ export function HomeClient({
         if (result.ok && answer) {
           latestBaseRef.current = answer;
           keep(answer);
-          const hasMore = hasPending();
+          const queued = readPending();
+          const hasMore = queued !== null;
+          if (queued) {
+            pendingSave.current = {
+              ...queued,
+              widgets: reconcileIds(
+                queued.widgets,
+                next.widgets,
+                answer.widgets,
+              ),
+            };
+          }
           setEditing((old) =>
             old
               ? hasMore
-                ? { ...old, base: answer, layoutChanged: false }
+                ? {
+                    ...old,
+                    base: answer,
+                    draft: reconcileIds(
+                      old.draft,
+                      next.widgets,
+                      answer.widgets,
+                    ),
+                    layoutChanged: false,
+                  }
                 : {
                     ...old,
                     base: answer,
@@ -481,22 +534,42 @@ export function HomeClient({
                   }
               : old,
           );
-          if (!hasMore) setSaveError(undefined);
+          if (!hasMore) {
+            setHasPendingRetry(false);
+            setSaveError(undefined);
+            setLayoutChanged(false);
+          }
           continue;
         }
         if (!result.ok && result.code === "changed" && answer) {
           latestBaseRef.current = answer;
-          adopt(answer);
+          keep(answer);
+          removedRef.current.clear();
           pendingSave.current = null;
+          setHasPendingRetry(false);
           setSaveError(undefined);
-          setEditing((old) => old && { ...old, layoutChanged: true });
+          setLayoutChanged(true);
+          // Replace the draft completely with the served layout so stale edits can never overwrite the other device.
+          setEditing(
+            (old) =>
+              old && {
+                ...old,
+                base: answer,
+                template: answer.template,
+                draft: [...answer.widgets],
+                replaced: false,
+                layoutChanged: true,
+              },
+          );
           break;
         }
         if (!result.ok && result.code === "limit") {
+          setHasPendingRetry(false);
           setSaveError(t("web.shell.home.tooMany", { limit: homeWidgetLimit }));
           break;
         }
         pendingSave.current ??= next;
+        setHasPendingRetry(true);
         setSaveError(t("web.shell.home.saveError"));
         break;
       }
@@ -512,14 +585,15 @@ export function HomeClient({
     ),
     panel: editing.panel,
     itemCount: editing.draft.length,
-    layoutChanged: editing.layoutChanged,
+    layoutChanged: editing.layoutChanged || layoutChanged,
     saveError,
-    onRetrySave: () => {
-      if (pendingSave.current) {
-        setSaveError(undefined);
-        void flushSaveQueue();
-      }
-    },
+    onRetrySave:
+      hasPendingRetry && pendingSave.current
+        ? () => {
+            setSaveError(undefined);
+            void flushSaveQueue();
+          }
+        : undefined,
     onItemsChange: (items) => {
       const next = merge(editing.draft, items);
       const nextIds = new Set(next.map(({ id }) => id));
@@ -561,7 +635,7 @@ export function HomeClient({
       throw new Error(saveFailed);
     },
     onCancel: () => {
-      removedRef.current.clear();
+      // Keep any pending/failed write alive across closing so reopening shows the real draft.
       setEditing(undefined);
     },
     onReset: () => {
@@ -698,6 +772,16 @@ export function HomeClient({
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
       homeUpkeep={homeUpkeep}
+      layoutChanged={!editing && layoutChanged}
+      saveError={!editing ? saveError : undefined}
+      onRetrySave={
+        !editing && !layoutChanged && hasPendingRetry && pendingSave.current
+          ? () => {
+              setSaveError(undefined);
+              void flushSaveQueue();
+            }
+          : undefined
+      }
       homeEmpty={homeEmpty}
       emptyCard={
         start && (
@@ -745,8 +829,22 @@ export function HomeClient({
       savedPreferences={savedPreferences(saved.widgets)}
       edit={edit}
       onStartEdit={(panel) => {
+        const pending = pendingSave.current;
+        if (pending) {
+          setEditing({
+            base: latestBaseRef.current,
+            template: pending.template ?? latestBaseRef.current.template,
+            draft: [...pending.widgets],
+            replaced: Boolean(pending.replaced),
+            panel,
+            layoutChanged,
+          });
+          return;
+        }
         latestBaseRef.current = saved;
+        removedRef.current.clear();
         setSaveError(undefined);
+        setLayoutChanged(false);
         setEditing({
           base: saved,
           template: saved.template,
@@ -814,13 +912,15 @@ export function HomeClient({
           const result = await answerRequestAction({
             namespace: namespace.id,
             space: request.target.spaceId,
-            request: request.targetRequestId ?? request.id,
+            request: request.id,
             version,
             ...(optionId ? { option: optionId } : { text: label }),
             idempotencyKey: newIdempotencyKey(),
           });
           if (!result.ok) {
-            throw new SaveRefused(t("web.shell.home.saveError"));
+            throw new SaveRefused(
+              result.detail ?? t("web.shell.home.saveError"),
+            );
           }
           setReceipts((current) => ({
             ...current,
@@ -832,7 +932,7 @@ export function HomeClient({
                     const undone = await answerRequestAction({
                       namespace: namespace.id,
                       space: request.target.spaceId,
-                      request: request.targetRequestId ?? request.id,
+                      request: request.id,
                       version,
                       undo: true,
                       idempotencyKey: newIdempotencyKey(),

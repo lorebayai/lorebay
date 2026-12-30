@@ -403,6 +403,7 @@ export function RequestLine({
 export function HomeAnswer({
   request,
   phone = false,
+  phoneSummary = false,
   actor,
   shortcuts,
   navigation,
@@ -410,6 +411,7 @@ export function HomeAnswer({
 }: {
   request: Request;
   phone?: boolean;
+  phoneSummary?: boolean;
   actor?: HomeContributor;
   shortcuts: boolean;
   navigation: RouteNavigation;
@@ -418,22 +420,22 @@ export function HomeAnswer({
     label: string,
     held: boolean,
     optionId?: string,
-  ) => void;
+  ) => unknown;
 }) {
   return (
     <div className={css.answers} data-phone={phone || undefined}>
       <InlineDecision
         request={request}
         phone={phone}
-        phoneSummary={phone}
+        phoneSummary={phoneSummary}
         shortcuts={shortcuts}
         navigation={navigation}
         answerLayout={phone ? "phone" : undefined}
         holdKeyboardPicks
         askerTint={actor?.tint}
-        onDecision={(_verb, label, held, details) => {
-          onAnswer(request, label, held ?? false, details?.pickedOptionId);
-        }}
+        onDecision={(_verb, label, held, details) =>
+          onAnswer(request, label, held ?? false, details?.pickedOptionId)
+        }
       />
     </div>
   );
@@ -475,7 +477,7 @@ export function WaitingContents({
     label: string,
     held: boolean,
     optionId?: string,
-  ) => void;
+  ) => unknown;
   onOpenRequest?: (request: Request) => void;
   inboxHref?: string;
   onNavigate?: (href: string) => void;
@@ -551,10 +553,13 @@ export function WaitingContents({
             <>
               {!readOnly && (
                 <div className={css.decisionAnswers}>
-                  {first.options && onAnswer ? (
+                  {first.options &&
+                  first.answerVersion !== undefined &&
+                  onAnswer ? (
                     <HomeAnswer
                       request={first}
                       phone={phone}
+                      phoneSummary={phone}
                       actor={actor}
                       shortcuts={shortcuts}
                       navigation={navigation}
@@ -570,7 +575,9 @@ export function WaitingContents({
                         }}
                       >
                         {first.options
-                          ? t("web.home.widgets.answer")
+                          ? first.answerVersion !== undefined
+                            ? t("web.home.widgets.answer")
+                            : t("web.home.widgets.open")
                           : t("web.home.widgets.review")}
                       </Button>
                     )
@@ -686,7 +693,7 @@ export function QuestionSheet({
     label: string,
     held: boolean,
     optionId?: string,
-  ) => void;
+  ) => unknown;
 }) {
   return (
     <PhoneSheet

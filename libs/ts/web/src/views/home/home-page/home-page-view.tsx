@@ -227,6 +227,9 @@ export interface HomePageViewProps {
   changesByGoal?: readonly HomeGoalChange[];
   widgets: HomeSecondaryData;
   homeUpkeep?: ReactNode;
+  layoutChanged?: boolean;
+  saveError?: string;
+  onRetrySave?: () => void;
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
@@ -768,6 +771,9 @@ function HomePageContent({
   changesByGoal = [],
   widgets: projectedWidgets,
   homeUpkeep,
+  layoutChanged: outerLayoutChanged,
+  saveError: outerSaveError,
+  onRetrySave: outerOnRetrySave,
   hostWidget,
   setupCardLine,
   homeEmpty,
@@ -1054,7 +1060,9 @@ function HomePageContent({
   const restoreFocus = useRef<HTMLElement | null>(null);
   const [waitingAboveView, setWaitingAboveView] = useState(false);
   const open = queue.requests
-    .filter(({ target }) => allowedSpace(target.spaceId))
+    .filter(
+      ({ target }) => target.spaceId === "" || allowedSpace(target.spaceId),
+    )
     .sort(
       (a, b) =>
         Number(!!b.blocking) - Number(!!a.blocking) ||
@@ -1238,30 +1246,32 @@ function HomePageContent({
       return;
     const target = { ...request, target: { ...request.target } };
     const scope = actionScope();
-    if (
-      !accept(`answer:${request.id}`, () =>
-        callback(target, label, held, optionId, scope),
-      )
-    )
-      return;
-    setSheetRequest(undefined);
-    setRead(undefined);
-    requestAnimationFrame(() => {
-      const region = receiptFocus.current;
-      const receipt =
-        region?.querySelector<HTMLElement>(
-          "[data-decision-receipt] + button",
-        ) ??
-        region?.querySelector<HTMLElement>(
-          "[data-home-status] [data-decision-receipt]",
-        ) ??
-        region?.querySelector<HTMLElement>("[data-decision-receipt]") ??
-        region?.querySelector<HTMLElement>("[data-home-question]");
-      const dock = document.querySelector<HTMLElement>(
-        "[data-decision-dock-button]",
-      );
-      (receipt ?? dock)?.focus({ preventScroll: true });
-    });
+    return Promise.resolve(callback(target, label, held, optionId, scope)).then(
+      (outcome) => {
+        if (outcome === false) {
+          throw new SaveRefused(t("web.home.view.saveError"));
+        }
+        setSheetRequest(undefined);
+        setRead(undefined);
+        requestAnimationFrame(() => {
+          const region = receiptFocus.current;
+          const receipt =
+            region?.querySelector<HTMLElement>(
+              "[data-decision-receipt] + button",
+            ) ??
+            region?.querySelector<HTMLElement>(
+              "[data-home-status] [data-decision-receipt]",
+            ) ??
+            region?.querySelector<HTMLElement>("[data-decision-receipt]") ??
+            region?.querySelector<HTMLElement>("[data-home-question]");
+          const dock = document.querySelector<HTMLElement>(
+            "[data-decision-dock-button]",
+          );
+          (receipt ?? dock)?.focus({ preventScroll: true });
+        });
+        return outcome;
+      },
+    );
   }
 
   const receiptText = queue.latestReceipt?.text;
@@ -1409,6 +1419,7 @@ function HomePageContent({
   const items =
     !activeEdit &&
     !waitingFirst &&
+    waitingState === "ready" &&
     widgetAllowed("done") &&
     !baseItems.some(({ kind }) => kind === "done") &&
     !secondaryHidden(widgets, undefined, layout.id === "follow", resultReview)
@@ -1479,10 +1490,39 @@ function HomePageContent({
             !loading &&
             widgetKind(item.kind) &&
             reading(item.kind, null).state === "ready" &&
-            ((item.kind === "week" && open.every((request) => !request.due)) ||
-              (item.kind === "results" && !widgets.latestResults.length) ||
-              (item.kind === "changes" && !recentChanges.length) ||
-              (item.kind === "knowledge" && !widgets.knowledge.batches.length))
+            (() => {
+              const itemScopes = item.subjectSpaceId
+                ? [item.subjectSpaceId]
+                : (item.scope ?? (item.space ? [item.space] : []));
+              const inItemScope = (spaceId?: string) =>
+                !itemScopes.length ||
+                (spaceId !== undefined && itemScopes.includes(spaceId));
+              if (item.kind === "week") {
+                const requestDue = open.some(
+                  (request) =>
+                    Boolean(request.due) && inItemScope(request.target.spaceId),
+                );
+                const goalSource =
+                  layout.id === "follow" ? widgets.allGoals : goals;
+                const goalDue = goalSource.some(
+                  (goal) => Boolean(goal.due) && inItemScope(goal.space),
+                );
+                return !requestDue && !goalDue;
+              }
+              if (item.kind === "results")
+                return !widgets.latestResults.some((result) =>
+                  inItemScope(result.spaceId),
+                );
+              if (item.kind === "changes")
+                return !recentChanges.some((change) =>
+                  inItemScope(change.space),
+                );
+              if (item.kind === "knowledge")
+                return !widgets.knowledge.batches.some((batch) =>
+                  inItemScope(batch.space.id),
+                );
+              return false;
+            })()
           ),
       );
   const galleryOptions = gallery(t).filter(
@@ -1864,7 +1904,7 @@ function HomePageContent({
                   setRead({
                     kind,
                     itemId: item.id,
-                    scopes: savedScopes,
+                    scopes,
                     subjectSpaceId,
                   });
                 }
@@ -2251,9 +2291,18 @@ function HomePageContent({
 
   const modal = Boolean(review || read || activeQuestion);
   const knowledgeReview = review && knowledgeReviews?.[review.id];
-  const saveNotice = actionError && (
+  const saveNotice = (outerLayoutChanged || outerSaveError || actionError) && (
     <Notice tone="danger" role="alert">
-      {actionError}
+      <span>
+        {outerLayoutChanged
+          ? t("web.home.edit.layoutChanged")
+          : (outerSaveError ?? actionError)}
+      </span>
+      {!outerLayoutChanged && outerSaveError && outerOnRetrySave && (
+        <Button variant="ghost" size="sm" onClick={outerOnRetrySave}>
+          {t("web.home.view.retrySave")}
+        </Button>
+      )}
     </Notice>
   );
   const renderLayoutList = (isPhone: boolean) => {
@@ -2443,13 +2492,29 @@ function HomePageContent({
       const cardScopes = card.subjectSpaceId
         ? [card.subjectSpaceId]
         : (card.scope ?? (card.space ? [card.space] : []));
-      return agentInSpace(
-        agent,
-        (space) => !cardScopes.length || cardScopes.includes(space),
-        !cardScopes.length,
+      return (
+        agentInSpace(
+          agent,
+          (space) => !cardScopes.length || cardScopes.includes(space),
+          !cardScopes.length,
+        ) && matchesAgent(agent, prefs[card.id] ?? defaultPreferences)
       );
     });
   });
+  const missingMandatoryRead =
+    (widgetStates?.waiting?.state === "failed" &&
+      !renderItems.some(({ kind }) => kind === "waiting")) ||
+    (widgetStates?.agents?.state === "failed" &&
+      !renderItems.some(({ kind }) => kind === "agents"));
+  const mandatoryReadNotice =
+    missingMandatoryRead && onRefresh ? (
+      <Notice tone="danger" role="alert">
+        <span>{t("web.home.view.loadFailedLine")}</span>
+        <Button variant="ghost" size="sm" onClick={onRefresh}>
+          {t("web.home.view.tryAgain")}
+        </Button>
+      </Notice>
+    ) : undefined;
   const phoneMoreInbox =
     phone && open.length > 1 && inboxHref ? (
       <p className={css.phoneMore}>
@@ -2568,6 +2633,7 @@ function HomePageContent({
             )}
 
             {!activeEdit && saveNotice}
+            {!activeEdit && mandatoryReadNotice}
             {offline ? (
               <OfflineNotice onRetry={onRefresh} />
             ) : (
@@ -2722,23 +2788,32 @@ function HomePageContent({
                       ),
                       (item) => renderWidget(item),
                     )
-                  : arrangement(
-                      phone,
-                      filled(emptyCard)
+                  : (() => {
+                      const shownItems = filled(emptyCard)
                         ? // Not while the queue only loads: the card would move once it answers empty.
                           withConnectCard(renderItems, hadWaiting)
-                        : renderItems,
-                      (item) =>
-                        item.id === connectSlot
-                          ? emptyCard
-                          : renderWidget(item),
-                      phone ? (
+                        : renderItems;
+                      const hasWaitingCard = shownItems[0]?.kind === "waiting";
+                      return (
                         <>
-                          {phoneMoreInbox}
-                          {failedAgentsNotice}
+                          {arrangement(
+                            phone,
+                            shownItems,
+                            (item) =>
+                              item.id === connectSlot
+                                ? emptyCard
+                                : renderWidget(item),
+                            phone && hasWaitingCard ? (
+                              <>
+                                {phoneMoreInbox}
+                                {failedAgentsNotice}
+                              </>
+                            ) : undefined,
+                          )}
+                          {phone && !hasWaitingCard && failedAgentsNotice}
                         </>
-                      ) : undefined,
-                    )}
+                      );
+                    })()}
                 {phone && editing && renderLayoutList(true)}
               </>
             )}
@@ -2872,9 +2947,7 @@ function HomePageContent({
               }}
               onAnswer={
                 queue.onAnswer
-                  ? (...args) => {
-                      if (lifecycle.open) answer(...args);
-                    }
+                  ? (...args) => (lifecycle.open ? answer(...args) : undefined)
                   : undefined
               }
             />

@@ -317,6 +317,7 @@
     "waitingCountLabel": "{number, plural, one {{count} waiting on you} other {{count} waiting on you}}",
     "waitingRequests": "{count, plural, one {request} other {requests}}",
     "answer": "Answer",
+    "open": "Open",
     "review": "Review",
     "blocking": "Blocking",
     "moreInInboxLabel": "{number, plural, one {{count} more in the Inbox} other {{count} more in the Inbox}}",
