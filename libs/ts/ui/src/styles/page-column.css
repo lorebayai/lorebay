@@ -49,6 +49,42 @@
 }
 
 :where(
+  [data-page-column="task"],
+  [data-page-frame]:has(
+    [data-page-column="task"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-task-width);
+}
+
+:where(
+  [data-page-column="task-result"],
+  [data-page-frame]:has(
+    [data-page-column="task-result"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-task-result-width);
+}
+
+:where([data-page-column="task"], [data-page-column="task-result"]) {
+  --page-column: var(--page-column-task-wide-width);
+}
+
+@container page-frame (inline-size >= 1048px) {
+  :where(
+      [data-page-frame]:has(
+        :is([data-page-column="task"], [data-page-column="task-result"]):not(
+          aside *,
+          [data-page-column] *
+        )
+      )
+    )
+    > * {
+    --page-column: var(--page-column-task-wide-width);
+  }
+}
+
+:where(
   [data-page-column="wide"],
   [data-page-frame]:has(
     [data-page-column="wide"]:not(aside *, [data-page-column] *)

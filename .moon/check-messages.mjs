@@ -65,7 +65,7 @@ const owners = [
   [/^views\/agents\/(agent-view|disconnect)\//, "agentPages"],
   [/^views\/agents\/joining\/connector-view\./, ["agentPages", "connectAi"]],
   [/^views\/agents\/my-agents\/failed-recovery\./, ["agents", "agentPages"]],
-  [/^views\/agents\/joining\/(consent-view|org-pick)/, "accountAccess"],
+  [/^views\/agents\/joining\/consent-view\./, "accountAccess"],
   [/^views\/account\/accounts\/sign-in\/cli-sign-in-view\./, "accountAccess"],
   [/^views\/agents\/(connect-ai\/|join-prompt\/)/, ["agents", "connectAi"]],
   [/^views\/people\/audit-log\//, "audit"],

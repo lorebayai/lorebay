@@ -9,6 +9,7 @@ pub use agent_departure::*;
 pub use agent_departure_notice::*;
 pub use agent_file_input::*;
 pub use agent_file_links::*;
+pub use agent_file_reports::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
 mod file_deletion;
@@ -468,6 +469,7 @@ pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<()
 
 mod agent_file_input;
 mod agent_file_links;
+mod agent_file_reports;
 mod agent_file_stores;
 mod agent_files;
 mod agent_list;
