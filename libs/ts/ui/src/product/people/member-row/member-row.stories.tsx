@@ -407,7 +407,7 @@ export const GiveARoleThatCapsSpaceRoles: Story = {
       }),
     );
     await userEvent.click(
-      await canvas.findByRole("menuitemradio", { name: /^Reader\b/u }),
+      await canvas.findByRole("menuitemradio", { name: /^Viewer\b/u }),
     );
   },
 };

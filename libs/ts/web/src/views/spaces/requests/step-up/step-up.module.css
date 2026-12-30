@@ -124,13 +124,6 @@
   column-gap: var(--space-2xs);
 }
 
-.successor {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-2xs);
-}
-
 .receipt:focus {
   outline: none;
 }

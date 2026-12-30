@@ -157,8 +157,8 @@ export const registryScenario = {
 
 export const roleCapExample = {
   option: {
-    id: "reader",
-    label: "Reader",
+    id: "viewer",
+    label: "Viewer",
     description: "Reads in every space",
   },
   impact: {
