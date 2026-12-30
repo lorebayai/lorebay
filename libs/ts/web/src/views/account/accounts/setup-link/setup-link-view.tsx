@@ -144,9 +144,17 @@ function JoinOffer({
           size="lg"
         />
       }
-      title={t.rich("web.account.setupLink.joinTitle", {
-        org: () => <bdi>{offer.organization}</bdi>,
-      })}
+      title={
+        <span
+          className={
+            offer.organization.length >= 40 ? styles.longTitle : undefined
+          }
+        >
+          {t.rich("web.account.setupLink.joinTitle", {
+            org: () => <bdi>{offer.organization}</bdi>,
+          })}
+        </span>
+      }
       actionLayout="stack"
       primaryAction={
         <Button

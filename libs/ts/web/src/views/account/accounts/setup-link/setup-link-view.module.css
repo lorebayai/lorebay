@@ -1,3 +1,10 @@
+/* A bare page's title stays large; a long name steps down to stay readable. */
+.longTitle {
+  display: block;
+  font: var(--type-headline-md);
+  line-height: 1.2;
+}
+
 .offer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -30,8 +37,10 @@
   justify-content: space-between;
   gap: var(--space-xs);
   min-block-size: var(--space-target-touch);
+  margin-inline: calc(-1 * var(--space-2xs));
+  padding-inline: var(--space-2xs);
   cursor: pointer;
-  font: var(--type-label-lg);
+  font: var(--type-label-md);
   list-style: none;
 }
 
