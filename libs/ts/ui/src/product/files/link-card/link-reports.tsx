@@ -1,3 +1,5 @@
+"use client";
+
 import { useTranslations } from "#translator";
 import { Link2Off } from "lucide-react";
 import { useState } from "react";

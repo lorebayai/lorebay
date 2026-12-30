@@ -1,12 +1,15 @@
 use lorebay_core::{
     AgentFileError, AgentFileLinkOutcome, Caller, CreatedTask, FileAt, FileDetailBody, LinkAddress,
-    LinkText, NewAgentFileLink, PersonDetails, SpaceAccessError, SpaceHoldScope, SpaceRole,
-    TaskAccessError, archive_space, change_person, delete_task, link_agent_file, list_arrivals,
-    read_space_file, report_file_link, withdraw_file_report,
+    LinkText, NewAgentFileLink, PageOptions, PersonDetails, SpaceAccessError, SpaceFileFilters,
+    SpaceHoldScope, SpaceRole, TaskAccessError, archive_space, change_person, delete_task,
+    link_agent_file, list_arrivals, list_space_files_ranked, read_space_file, report_file_link,
+    withdraw_file_report,
 };
+use lorebay_http::PageSizes;
 
 use super::{
-    SPACE, TENANT_ID, change_space_member_role, hold_for_review, member, uploaded, with_blob_stores,
+    SPACE, TENANT_ID, change_space_member_role, finish_for_review, hold_for_review, member,
+    set_file_completed_at, uploaded, uploaded_named, with_blob_stores,
 };
 use crate::helpers::{Fixture, target};
 
@@ -371,6 +374,145 @@ async fn report_file_link_tracks_person_rename_and_delete_task_cleans_reports() 
             .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
             .await;
         assert!(deleted.is_ok(), "{deleted:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_files_puts_reported_links_after_to_review_across_pages() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let review_task = fixture.task("Review task").await;
+        let waiting = uploaded_named(store, &review_task, "waiting.txt", b"wait").await;
+        finish_for_review(fixture, &review_task).await;
+        let link_task = fixture.task("Link task").await;
+        let reported = record_link(fixture, &link_task, DOC_URL, "Reported doc").await;
+        fixture
+            .state
+            .run_write(async |write| {
+                report_file_link(write, &fixture.person, file_at(&reported)).await
+            })
+            .await
+            .unwrap();
+        let other_task = fixture.task("Other task").await;
+        let newer_1 = uploaded_named(store, &other_task, "newer-1.txt", b"one").await;
+        let newer_2 = uploaded_named(store, &other_task, "newer-2.txt", b"two").await;
+        set_file_completed_at(fixture, &waiting.file_id, "2026-01-01T00:00:00Z").await;
+        set_file_completed_at(fixture, &reported.file.id, "2026-01-02T00:00:00Z").await;
+        set_file_completed_at(fixture, &newer_1.file_id, "2026-01-03T00:00:00Z").await;
+        set_file_completed_at(fixture, &newer_2.file_id, "2026-01-04T00:00:00Z").await;
+        let page1 = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(2), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        let ids1: Vec<_> = page1
+            .items
+            .iter()
+            .map(|i| i.file.file.id.as_str())
+            .collect();
+        assert_eq!(ids1, [waiting.file_id.as_str(), reported.file.id.as_str()]);
+        let page2 = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(2), page1.next_cursor, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        let ids2: Vec<_> = page2
+            .items
+            .iter()
+            .map(|i| i.file.file.id.as_str())
+            .collect();
+        assert_eq!(ids2, [newer_2.file_id.as_str(), newer_1.file_id.as_str()]);
+        assert!(page2.next_cursor.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_files_drops_link_back_after_last_report_withdrawn() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Links").await;
+        let reported = record_link(fixture, &task, DOC_URL, "Reported doc").await;
+        let newer = uploaded_named(store, &task, "newer.txt", b"new").await;
+        set_file_completed_at(fixture, &reported.file.id, "2026-01-01T00:00:00Z").await;
+        set_file_completed_at(fixture, &newer.file_id, "2026-01-02T00:00:00Z").await;
+        fixture
+            .state
+            .run_write(async |write| {
+                report_file_link(write, &fixture.person, file_at(&reported)).await
+            })
+            .await
+            .unwrap();
+        let before = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(2), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(before.items[0].file.file.id, reported.file.id);
+        fixture
+            .state
+            .run_write(async |write| {
+                withdraw_file_report(write, &fixture.person, file_at(&reported)).await
+            })
+            .await
+            .unwrap();
+        let after = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(2), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(after.items[0].file.file.id, newer.file_id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_files_keeps_outsider_from_seeing_reported_link() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (_, link) = setup_link(fixture).await;
+        let (outsider, _) = member(fixture, "outsider", &[]).await;
+        fixture
+            .state
+            .run_write(async |write| report_file_link(write, &fixture.person, file_at(&link)).await)
+            .await
+            .unwrap();
+        let err = list_space_files_ranked(
+            &fixture.state,
+            &outsider,
+            SPACE,
+            PageOptions::new(Some(10), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await;
+        assert!(
+            matches!(
+                err,
+                Err(AgentFileError::Access(TaskAccessError::Space(
+                    SpaceAccessError::NotFound
+                )))
+            ),
+            "{err:?}"
+        );
     })
     .await;
 }

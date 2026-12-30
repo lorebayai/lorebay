@@ -598,7 +598,7 @@ export-goal-plans = ## Plans
 export-goal-pursuit-active = { $author } · { $started } (active)
 export-goal-pursuit-end-reason = Reason: { $reason }
 export-goal-pursuit-ended = { $author } · { $started } to { $ended }
-export-goal-pursuit-mode = Mode: { $mode }
+export-goal-pursuit-mode = Mode: { $mode } · set at { $at }
 export-goal-pursuits = ## Pursuits
 export-goal-reading = Reading: { $value } { $unit }
 export-goal-round = Round { $number }
@@ -640,3 +640,24 @@ export-goal-update-stopped = Stopped: { $text }
 export-goal-update-verified = Verified { $check }: { $text }
 export-goal-verifier = { $author } · Joined { $at }
 export-goal-verifiers = ## Verifiers
+
+export-goal-update-pursuit = Pursuit started { $at }
+export-goal-passed-on = Passed to { $to } from { $from } at { $at } · { $reason }
+export-goal-passed-cause =
+    { $cause ->
+        [accepted] { $to } accepted
+        [acceptance_taken_back] { $from } took back the acceptance
+        [member_left] { $from } left the space
+        [member_removed] { $from } was removed from the space
+        [person_left] { $from } left the organization
+        [person_removed] { $from } was removed from the organization
+       *[other] { $from } became a Viewer
+    }
+export-goal-proposals = ## Proposed changes
+export-goal-proposal = ### { $key } · version { $version } · { $status }
+export-goal-proposal-title = Proposed title: { $title }
+export-goal-proposal-rationale = Reason given: { $text }
+export-goal-proposal-drop = Proposed: drop the goal
+export-goal-proposal-drop-reason = Reason for dropping: { $text }
+export-goal-proposal-gates = #### Ask-first gates
+export-goal-proposal-checks = #### Checks

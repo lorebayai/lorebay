@@ -86,6 +86,8 @@ const environment = z.object({
     .transform(Number)
     .pipe(z.int().positive())
     .default(15_000),
+  // Outlasts the server's 25s report wait and ends before its default 30s request timeout.
+  WEB__API__UPLOAD_REPORT_TIMEOUT: duration(25_001, 29_999, 27_000),
   WEB__PROXY__TRUSTED_HOPS: z
     .string()
     .regex(/^\d+$/)
@@ -190,6 +192,11 @@ const environment = z.object({
     5_000,
     defaultWebSettings.forms.decisionPressDelayMs,
   ),
+  WEB__FORMS__UPLOAD_REPORT_RETRY: duration(
+    1_000,
+    600_000,
+    defaultWebSettings.forms.uploadReportRetryMs,
+  ),
   WEB__FORMS__DIFF_CELLS: wholeNumber(
     1,
     10_000_000,
@@ -210,6 +217,7 @@ export interface Config extends WebSettings {
     readonly url: string;
     readonly timeoutMs: number;
     readonly passwordTimeoutMs: number;
+    readonly uploadReportTimeoutMs: number;
   };
   readonly proxy: { readonly trustedHops: number };
   /** How often, and for how long, a page looks for a tool to connect. */
@@ -322,6 +330,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       url: values.WEB__API__URL,
       timeoutMs: values.WEB__API__TIMEOUT,
       passwordTimeoutMs: values.WEB__API__PASSWORD_TIMEOUT_MS,
+      uploadReportTimeoutMs: values.WEB__API__UPLOAD_REPORT_TIMEOUT,
     }),
     proxy: Object.freeze({ trustedHops: values.WEB__PROXY__TRUSTED_HOPS }),
     connect: Object.freeze({
@@ -358,6 +367,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       botCheckWaitMs: values.WEB__FORMS__BOT_CHECK_WAIT,
       seenDelayMs: values.WEB__FORMS__SEEN_DELAY,
       decisionPressDelayMs: values.WEB__FORMS__DECISION_PRESS_DELAY,
+      uploadReportRetryMs: values.WEB__FORMS__UPLOAD_REPORT_RETRY,
       diffCells: values.WEB__FORMS__DIFF_CELLS,
     }),
     actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",
