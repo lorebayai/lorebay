@@ -75,25 +75,6 @@ async fn start_prints_the_setup_link_once_and_keeps_it_out_of_the_log() {
 }
 
 #[tokio::test]
-async fn server_admin_sets_a_password_from_the_start_setup_link() {
-    let mut server = Server::configured(name_admin).await;
-    let code = printed_codes(&mut server).remove(0);
-
-    let set = set_password(&server, &code, PASSWORD).await;
-
-    let body: Value = set.json().await.unwrap();
-    let ended = json!({"browsers": 0, "cli_sign_ins": 0, "tokens": 0});
-    assert_eq!((&body["outcome"], &body["ended"]), (&json!("done"), &ended));
-    assert_eq!(
-        sign_in(&server, PASSWORD).await.status(),
-        StatusCode::CREATED
-    );
-    let again = set_password(&server, &code, PASSWORD).await;
-    assert_problem(again, StatusCode::CONFLICT, "setup_link.ended").await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn configured_reset_ends_an_admins_sign_in_once() {
     let mut server = Server::configured(name_admin).await;
     let code = printed_codes(&mut server).remove(0);

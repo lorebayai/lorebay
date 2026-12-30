@@ -406,10 +406,16 @@ fn space_object(
             goal.filter(|id| !(allow_unfiled && id == "unfiled"))
                 .map(|id| (TargetKind::Goal, id))
         }
-        ToolName::ListFiles
-        | ToolName::AskQuestion
-        | ToolName::AskApproval
-        | ToolName::OfferTask => object("task_id", TargetKind::Task),
+        ToolName::ListFiles | ToolName::AskQuestion | ToolName::OfferTask => {
+            object("task_id", TargetKind::Task)
+        }
+        ToolName::AskApproval => {
+            let goal = arguments
+                .and_then(|map| map.get("goal_id"))
+                .map(|value| parse_goal_id(value, false))
+                .transpose()?;
+            object("task_id", TargetKind::Task).or_else(|| goal.map(|id| (TargetKind::Goal, id)))
+        }
         ToolName::CreateTask => object("parent", TargetKind::Task),
         ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
             object("proposal_id", TargetKind::KnowledgeProposal)

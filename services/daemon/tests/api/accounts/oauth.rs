@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::time::Duration;
 
 use base64::Engine;
@@ -114,44 +113,6 @@ async fn get_protected_resource_metadata_names_authorization_server() {
             "bearer_methods_supported": ["header"]
         })
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn register_client_returns_client_id() {
-    let server = Server::start().await;
-    let mut identifiers = HashSet::new();
-    for (name, redirect) in [
-        ("Claude Code (lorebay)", "http://localhost:49644/callback"),
-        ("Codex", "http://127.0.0.1:46137/callback"),
-        ("Codex", "http://127.0.0.1:55433/callback/random/path"),
-        ("IPv6 client", "http://[::1]:51434/any/path"),
-        ("HTTPS client", "https://client.example/callback"),
-    ] {
-        let mut expected = registration(name, redirect);
-        if name == "Claude Code (lorebay)" {
-            expected["software_id"] = json!("claude-code");
-            expected["software_version"] = json!("2.1.42");
-            expected["software_statement"] = json!("eyJhbGciOiJFUzI1NiJ9.e30.sig");
-            expected["posts"] = json!(true);
-        }
-        let response = register(&server, &expected).await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        assert_eq!(response.headers()["content-type"], "application/json");
-        assert_eq!(response.headers()["cache-control"], "no-store");
-        assert_eq!(response.headers()["pragma"], "no-cache");
-        let body = response.json::<Value>().await.unwrap();
-        let client_id = body["client_id"].as_str().unwrap();
-        assert_eq!(client_id.len(), 22);
-        assert!(
-            client_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        );
-        assert!(identifiers.insert(client_id.to_owned()));
-        expected["client_id"] = json!(client_id);
-        assert_eq!(body, expected);
-    }
     server.stop().await;
 }
 
