@@ -172,6 +172,7 @@ typography:
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
+  member-name: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.5}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
   body-sm: {fontFamily: Instrument Sans, fontSize: 13px, fontWeight: 400, lineHeight: 1.45}
   body-xs: {fontFamily: Instrument Sans, fontSize: 12px, fontWeight: 400, lineHeight: 1.45}
@@ -345,9 +346,9 @@ page's question, never a row of numbers.
   someone typed one. Clicks open the page (except Knowledge beside its column, Inbox beside its
   list, and pageless items like a person in the 400px panel).
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
-  Role) and Show (Email, Work, Former members, plus organization-only member fields). "You" labels
-  the reader in sort order. **Files** opens directly on its list. **Logs:** sentences under date
-  headings; Details inside the opened row holds keys.
+  Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
+  people ("You" marks the reader in name order, no bars). **Files** opens directly on its list (no card
+  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
@@ -772,6 +773,7 @@ Only progress indicators loop. Marketing pages add their own rules in
 | `duration-base` | 180ms | Menus and other standard transitions. |
 | `duration-popover` | 160ms | An anchored popover opens. |
 | `duration-menu-copy` | 200ms | The Copy link check appears. |
+| `duration-card-enter` | 200ms | A newly added card rises and fades in on Home and Overview. |
 | `duration-slow` | 260ms | Dialogs, panels and view transitions. |
 | `duration-tooltip-delay` | 400ms | Wait before a tooltip shows. |
 | `duration-loading-delay` | 400ms | Wait before a loading state shows. |
@@ -1207,8 +1209,9 @@ here.
   or Idle) and Former members sit in Display. What waits on you stands above
   the list. Clicking an agent opens the 400px panel, whose name links to the
   agent's page when the reader may open it.
-- **People rows.** Face, name and role on one line, 50px on a computer and
-  56px on a phone, sorted by name or role.
+- **People rows.** Face, name and role on one line, sorted by name or role.
+  Desktop organization rows are 50px; space rows are 52px with inset
+  dividers. The phone row is 56px.
   "You" labels the reader in place and the arrow ends the row. Email, Work,
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
@@ -1339,15 +1342,18 @@ here.
   health bar (14px) and health word; extra counts live in Display or the
   opened space. On phones, show one flat line with identity, health word and
   count.
-- **Home and Overview cards.** On a computer, Home and Space Overview open with
-  a 28px title (phone tabs show no title under the tab), what waits, and at most
-  three figure cards. All cards have the same size with nothing to choose (no
-  S/M/L picker, no wide card). Two columns, three from 1600px, four cards on
-  at first so there is no hole, and no empty card. "Edit layout" (grid icon)
-  stands in the title line and holds one list: toggle a card on or off and drag
-  to reorder. On a phone, each card becomes a one-line row (icon, name, one
-  short fact, arrow); only what waits stays a card. Files has no page of cards
-  before its list.
+- **Home and Overview cards.** On a computer, Home and Space Overview open in a
+  1080px column with a 28px `page-title` heading (phone tabs show no title
+  under the tab), what waits, and equal-height figure cards with no tray
+  around them (20px gap, 272px minimum height, 200ms / 8px rise on entry,
+  respecting reduced motion). All cards have the same size with nothing to
+  choose (no S/M/L picker, no wide card). Two columns by default, three across
+  when exactly three cards show in a 1000px+ column, three columns from
+  1600px, and odd counts leave the last place empty. Empty cards are omitted.
+  "Edit layout" (grid icon) stands in the title line and holds one list
+  (`LayoutList` in a popover or phone sheet): toggle a card on or off, drag or
+  use arrow keys to reorder, optionally limit Home cards by space, and preview
+  ready-made sets before applying. Files has no page of cards before its list.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
 - **Latest results.** Result previews with file cover, agent (with tool mark)
@@ -2062,7 +2068,13 @@ components:
   knowledge-pane: {width: 1240px}
   knowledge-pane-reading: {width: 740px}
   knowledge-pane-side: {width: 304px}
-  home-page: {width: 81rem}
+  home-page: {width: 1080px}
+  overview-page: {width: 1080px}
+  card-grid: {height: 272px}
+  card-grid-gap: {size: 20px}
+  layout-list: {width: 348px}
+  layout-list-scope: {width: 136px}
+  layout-list-space-menu: {width: 240px}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
   answer-options-row-phone: {height: 48px, padding: 10px}
@@ -2071,7 +2083,6 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
-  display-menu-popover: {width: 310px}
   queue-row-compact: {height: 56px, padding: 8px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
@@ -2550,6 +2561,8 @@ components:
   sort-control-reorder: {size: 200ms}
   display-menu: {width: 280px}
   space-member-row: {height: 50px}
+  space-member-row-inset: {height: 52px}
+  space-member-row-name: {typography: "{typography.member-name}"}
   space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}

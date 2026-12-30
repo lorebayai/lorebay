@@ -1,32 +1,38 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ActionDialog } from "../../../../shell/dialog-parts";
-import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { needsStepUp, type Request } from "../../requests/request";
 import type { SpaceMemberRole } from "../../../../api/space-members";
-import { matchedQuestion } from "../../tasks/task-page/model";
-import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { requestTargetHref } from "../../requests/request-target";
 import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  basedRouteHref,
   followRouteLink,
   routeIsVisible,
   viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { PeoplePanel } from "../../requests/waiting-on-people/waiting-on-people-view";
-import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
-import { Rows } from "@lorebay/ui/widget-content";
+import { requestAddress, Rows } from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
-import { Card } from "@lorebay/ui/card";
 import { Delayed } from "@lorebay/ui/delayed";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
 import { Dock } from "@lorebay/ui/dock";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
@@ -36,10 +42,16 @@ import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
-import { Tray } from "@lorebay/ui/tray";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
-import { WidgetPage, type PageWidget } from "@lorebay/ui/widget-grid";
+import {
+  CardGrid,
+  CardGridItem,
+  LayoutList,
+  templateChanges,
+  type LayoutListEntry,
+  type PageWidget,
+} from "@lorebay/ui/widget-grid";
 import {
   useCallback,
   useContext,
@@ -50,7 +62,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Ellipsis, Tag } from "lucide-react";
+import { Ellipsis, LayoutGrid, Tag } from "lucide-react";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import css from "./space-overview-view.module.css";
 
@@ -59,14 +71,17 @@ import {
   OverviewWidgetBody,
   OverviewWidgetFrame,
   scopeOverviewWidget,
-  overviewAnswerKey,
-  overviewQuestionSubject,
-  type OverviewAnswer,
-  type OverviewQuestionReceipt,
-  type OverviewUndo,
   type OverviewWidget,
 } from "./overview-widgets";
 export type { OverviewWidget } from "./overview-widgets";
+
+export type OverviewWaitingActor = {
+  name: string;
+  bareName?: string;
+  harness?: string;
+  isAgent?: boolean;
+  tone?: Exclude<TileProps["tone"], "inverse">;
+};
 export type SpaceOverviewViewProps = {
   navigation: RouteNavigation;
   webBase?: string;
@@ -74,6 +89,8 @@ export type SpaceOverviewViewProps = {
   spaceRole?: SpaceMemberRole;
   readOnly?: boolean;
   namespace: string;
+  /** Stable namespace ID used for decision bindings (falls back to `namespace`). */
+  namespaceId?: string;
   spaceId: string;
   spaceSlug: string;
   revision?: string | number;
@@ -85,8 +102,10 @@ export type SpaceOverviewViewProps = {
   headline?: string;
   notice?: SpaceNoticeData;
   layout: SpaceLayout;
-  /** The sizes each widget's editor offers; every size where absent. */
-  controls?: ComponentProps<typeof WidgetPage>["controls"];
+  /** Failed task count and link for the red banner above/on At work now. */
+  failedTasks?: { count: number; href: string };
+  /** Loading/retry notice for mandatory reads (waiting or tasks) when their cards are switched off. */
+  unansweredNotice?: ReactNode;
   widgets: Readonly<Record<string, OverviewWidget | undefined>>;
   setup?: Omit<
     SetupCardProps,
@@ -109,14 +128,9 @@ export type SpaceOverviewViewProps = {
   suggestion?: ReactNode;
   waiting?: {
     request: Request;
-    chatHint?: string;
-    actor: ReactNode;
-    inLayout: boolean;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    decide: OverviewAnswer;
-    outcome?: OverviewQuestionReceipt;
-    onUndo?: OverviewUndo;
+    href?: string;
+    inboxHref?: string;
+    actor: OverviewWaitingActor;
   };
   record?: {
     title: string;
@@ -147,16 +161,13 @@ function OverviewHeading({
   title,
   mark,
   phone,
-  navigation,
-}: Pick<SpaceOverviewViewProps, "title" | "mark" | "phone" | "navigation">) {
+}: Pick<SpaceOverviewViewProps, "title" | "mark" | "phone">) {
   return (
     <PageHeader
       className={css.header}
       title={
         <span className={css.title}>
-          {!phone && isReleased("space_looks", navigation.released) && (
-            <Tile {...mark} size="sm" />
-          )}
+          {!phone && <Tile {...mark} size="lg" />}
           {title}
         </span>
       }
@@ -183,19 +194,15 @@ function LoadingOverview({
         </div>
       </div>
       <Delayed aria-hidden="true">
-        <WidgetPage
-          variant="configurable"
-          phone={phone}
-          items={loadingWidgets}
-          name={(kind) => kind}
-          header={() => null}
-          renderWidget={({ kind }) => (
-            <Tray data-section={phone ? undefined : kind}>
-              <Skeleton className={css.loadingTrayTitle} />
-              <Skeleton className={css.loadingSheet} shape="sheet" />
-            </Tray>
-          )}
-        />
+        <CardGrid count={loadingWidgets.length} phone={phone}>
+          {loadingWidgets.map(({ id, kind }) => (
+            <CardGridItem key={id}>
+              <div data-section={phone ? undefined : kind}>
+                <Skeleton className={css.loadingSheet} shape="sheet" />
+              </div>
+            </CardGridItem>
+          ))}
+        </CardGrid>
       </Delayed>
     </div>
   );
@@ -243,7 +250,6 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
         title={props.title}
         mark={props.mark}
         phone={props.phone}
-        navigation={navigation}
       />
     );
   return (
@@ -257,7 +263,6 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
 
 function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const t = useTranslations();
-  const questionActions = useQuestionAcceptance();
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
   const lead = props.spaceRole
@@ -276,7 +281,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     base,
     canWrite: Boolean(canWrite),
     lead: Boolean(lead),
-    questionActions,
   };
   const widgets = Object.fromEntries(
     Object.entries(props.widgets).map(([kind, widget]) => [
@@ -317,33 +321,40 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   );
   const [waitingVisible, setWaitingVisible] = useState(true);
   const candidate = props.waiting;
-  const subject =
-    candidate && overviewQuestionSubject(namespace, spaceId, candidate.request);
-  const outcome =
-    candidate?.outcome &&
-    matchedQuestion(
-      subject,
-      candidate.outcome.subject,
-      candidate.outcome.optionId,
-    )
-      ? candidate.outcome
-      : undefined;
-  const waiting =
+  const inboxBase = allowedRouteHref(
+    base,
+    navigation,
+    basedRouteHref(base, "inbox"),
+    "inbox",
+    { selectNamespace: true },
+  );
+  const candidateInboxHref =
+    candidate?.inboxHref ??
+    (candidate && inboxBase
+      ? requestAddress({
+          id: candidate.request.id,
+          target: { href: inboxBase },
+        })
+      : undefined);
+  const canInlineAnswer = Boolean(
     canWrite &&
     candidate &&
-    subject &&
     candidate.request.kind === "Question" &&
-    candidate.request.target.spaceId === spaceId &&
-    !needsStepUp(candidate.request) &&
-    requestTargetHref(base, navigation, candidate.request.target)
+    candidate.request.answerVersion !== undefined &&
+    candidate.request.options &&
+    !needsStepUp(candidate.request),
+  );
+  const waitingHref =
+    candidateInboxHref ??
+    candidate?.href ??
+    (candidate &&
+      requestTargetHref(base, navigation, candidate.request.target));
+  const waiting =
+    candidate && candidate.request.target.spaceId === spaceId && waitingHref
       ? {
           ...candidate,
-          subject,
-          outcome,
-          inLayout:
-            candidate.inLayout &&
-            Boolean(widgets.waiting) &&
-            layout.items.some(({ kind }) => kind === "waiting"),
+          href: waitingHref,
+          canInlineAnswer,
         }
       : undefined;
   useEffect(() => {
@@ -357,7 +368,47 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     };
   }, [waitingAnchor]);
 
-  const editing = layout.edit && !props.phone;
+  const waitingQuestion = waiting
+    ? (waiting.request.fullTitle ?? waiting.request.question)
+    : "";
+  const waitingAskerLabel = waiting
+    ? waiting.request.kind === "Question"
+      ? props.phone || !waiting.request.blocking
+        ? t("web.spaceOverview.overview.asksLabel", {
+            name: waiting.actor.name,
+          })
+        : t("web.spaceOverview.overview.asksHoldsUpWork", {
+            name: waiting.actor.name,
+          })
+      : props.phone || !waiting.request.blocking
+        ? waiting.actor.name
+        : t("web.spaceOverview.overview.actorHoldsUpWork", {
+            name: waiting.actor.name,
+          })
+    : "";
+  const renderWaitingTile = (actor: OverviewWaitingActor) => {
+    const bareName = actor.bareName ?? actor.name;
+    const letter = Array.from(bareName.trim())[0] ?? "";
+    if (actor.isAgent === false) {
+      return (
+        <Avatar size="md" aria-hidden="true">
+          <AvatarFallback>{letter}</AvatarFallback>
+        </Avatar>
+      );
+    }
+    return (
+      <AgentFace
+        agent={{
+          name: bareName,
+          harness: actor.harness,
+          tone: actor.tone ?? "tint-1",
+        }}
+        size="home"
+      />
+    );
+  };
+  const editing = Boolean(layout.edit);
+  const editTriggerRef = useRef<HTMLButtonElement | null>(null);
   const visibleRoute = (
     route: RouteId,
     routeParams?: Readonly<Record<string, string>>,
@@ -415,17 +466,22 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {!setupInvite?.showInPeopleCount && invite}
     </div>
   );
-  const setupMenu = setup &&
-    !editing &&
+  const canEditPhone = Boolean(props.phone && canWrite && layout.onEdit);
+  const canDismissSetup = Boolean(
+    setup &&
     lead &&
     isReleased("suggestions", navigation.released) &&
-    props.onDismissSetup && (
+    props.onDismissSetup,
+  );
+  const setupMenu =
+    !editing && (canDismissSetup || canEditPhone) ? (
       // The menu leaves with the card, once the server has answered.
       <span className={css.menuFocus} ref={keepFocus}>
         <Menu presentation={props.phone ? "sheet" : undefined}>
           <MenuTrigger
             render={
               <IconButton
+                ref={props.phone ? editTriggerRef : undefined}
                 icon={Ellipsis}
                 label={t("web.spaceOverview.overview.spaceMenu")}
                 size="touch"
@@ -433,13 +489,20 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             }
           />
           <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
-            <MenuItem onSelect={props.onDismissSetup}>
-              {t("web.spaceOverview.overview.dismissForEveryone")}
-            </MenuItem>
+            {canEditPhone && layout.onEdit && (
+              <MenuItem onSelect={layout.onEdit}>
+                {t("web.spaceOverview.overview.editLayout")}
+              </MenuItem>
+            )}
+            {canDismissSetup && props.onDismissSetup && (
+              <MenuItem onSelect={props.onDismissSetup}>
+                {t("web.spaceOverview.overview.dismissForEveryone")}
+              </MenuItem>
+            )}
           </MenuContent>
         </Menu>
       </span>
-    );
+    ) : null;
   const line = props.waitingLine;
   const lineHref = line?.href;
   const heading = (
@@ -447,85 +510,324 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       title={props.title}
       mark={props.mark}
       phone={props.phone}
-      navigation={navigation}
     />
   );
+  const edit = layout.edit;
+  const draftItems = edit ? edit.items : layout.items;
+  const hasFailed = Boolean(props.failedTasks && props.failedTasks.count > 0);
+  const failedHref = props.failedTasks?.href;
+  const failedBanner =
+    hasFailed && failedHref && props.failedTasks ? (
+      <p className={css.failedLink}>
+        <Link
+          href={failedHref}
+          onClick={(event) => {
+            followRouteLink(event, failedHref, navigation.onNavigate);
+          }}
+        >
+          {props.phone
+            ? t("web.spaceOverview.overview.atWorkNowFailedPhone", {
+                count: props.failedTasks.count,
+              })
+            : t("web.spaceOverview.overview.failedCount", {
+                count: props.failedTasks.count,
+              })}
+        </Link>
+      </p>
+    ) : null;
+  const displayedItems = (() => {
+    const withAgents =
+      hasFailed &&
+      widgets.agents &&
+      !draftItems.some(({ kind }) => kind === "agents")
+        ? [
+            { id: "agents-forced", kind: "agents", size: "M" as const },
+            ...draftItems,
+          ]
+        : draftItems;
+    return withAgents.filter((item) => {
+      const widget = widgets[item.kind];
+      if (!widget) return false;
+      if (widget.loading || widget.retry) return true;
+      if (item.kind === "agents" && hasFailed) return true;
+      return !widget.empty;
+    });
+  })();
+  const editorData = props.layout.editor;
+  const editButton =
+    canWrite && !editing && layout.onEdit && !props.phone ? (
+      <Button
+        ref={editTriggerRef}
+        variant="secondary"
+        size="page-action"
+        leadingIcon={LayoutGrid}
+        onClick={layout.onEdit}
+      >
+        {t("web.spaceOverview.overview.editLayout")}
+      </Button>
+    ) : null;
+  const layoutEditorNode =
+    edit &&
+    editorData &&
+    (() => {
+      const catalog = editorData.catalog;
+      const onIds = new Set(edit.items.map(({ kind }) => kind));
+      const onEntries: LayoutListEntry[] = edit.items.map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        label: widgets[item.kind]?.title ?? item.kind,
+        on: true,
+      }));
+      const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
+        .flatMap((group) => group.widgets)
+        .filter((item) => !onIds.has(item.id))
+        .map((item) => ({
+          id: `off:${item.id}`,
+          kind: item.id,
+          label: item.title,
+          on: false,
+        }));
+      const sets = (catalog?.templates ?? []).map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        description: entry.description,
+        active: entry.id === layout.template,
+        changes: templateChanges(
+          edit.items.map((item) => ({
+            key: item.id,
+            id: item.kind,
+            size: item.size,
+          })),
+          {
+            id: entry.id,
+            name: entry.name,
+            items: entry.items.map((item) => ({
+              id: item.kind,
+              size: item.size,
+            })),
+          },
+        ),
+      }));
+      return (
+        <LayoutList
+          open
+          phone={props.phone}
+          mode="manual"
+          saving={edit.saving}
+          saveDisabled={edit.saveDisabled}
+          beforeSets={edit.afterToolbar}
+          footerNotice={t("web.spaceOverview.overview.layoutUpdatesEveryone")}
+          triggerRef={editTriggerRef}
+          trigger={
+            !props.phone ? (
+              <Button
+                ref={editTriggerRef}
+                variant="secondary"
+                size="page-action"
+                leadingIcon={LayoutGrid}
+              >
+                {t("web.spaceOverview.overview.editLayout")}
+              </Button>
+            ) : undefined
+          }
+          entries={[...onEntries, ...offEntries]}
+          sets={sets}
+          onOpenChange={(next) => {
+            if (!next && !edit.saving) edit.onCancel();
+          }}
+          onToggle={(id, on) => {
+            layout.toggleWidget?.(id, on);
+          }}
+          onReorder={(orderedIds) => {
+            const byId = new Map(edit.items.map((item) => [item.id, item]));
+            const next = orderedIds.flatMap((id) => {
+              const found = byId.get(id);
+              return found ? [found] : [];
+            });
+            edit.onItemsChange(next);
+          }}
+          onApplySet={(id) => {
+            layout.applyTemplate?.(id);
+          }}
+          onReset={layout.resetTemplate}
+          onVersions={
+            isReleased("layout_versions", navigation.released)
+              ? editorData.onVersions
+              : undefined
+          }
+          onCancel={edit.onCancel}
+          onSave={edit.onSave}
+        />
+      );
+    })();
+  const conflict = edit?.conflict;
+  const conflictDialog = conflict && (
+    <Dialog
+      open
+      presentation={props.phone ? "dialog" : undefined}
+      onOpenChange={(open) => {
+        if (!open && !edit.saving) conflict.onDismiss();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        layout={props.phone ? "full" : undefined}
+        initialFocus="content"
+        finalFocus={() => editTriggerRef.current}
+      >
+        <DialogHeader>
+          <DialogTitle>{conflict.title}</DialogTitle>
+          <DialogClose disabled={edit.saving} />
+          <DialogDescription>
+            {t("web.spaceOverview.overview.conflictDescription")}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            size="page-action"
+            disabled={edit.saving}
+            onClick={() => {
+              conflict.onUseLatest();
+            }}
+          >
+            {t("web.spaceOverview.overview.seeTheirs")}
+          </Button>
+          <Button
+            size="page-action"
+            variant="primary"
+            loading={edit.saving}
+            onClick={() => {
+              conflict.onSaveMine();
+            }}
+          >
+            {t("web.spaceOverview.overview.saveMine")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
   const canvas = (
-    <WidgetPage
-      {...layout}
-      phone={props.phone}
-      variant="configurable"
-      controls={props.controls}
-      header={(editAction) => (
-        <div className={css.intro}>
-          <div className={css.identity} data-phone={props.phone || undefined}>
-            {props.phone && setupMenu ? (
-              <div className={css.titleRow}>
-                {heading}
-                <div className={css.setupMenu}>{setupMenu}</div>
-              </div>
-            ) : (
-              heading
-            )}
-            {invite && setupInvite.showInPeopleCount ? (
+    <div className={css.page} data-phone={props.phone || undefined}>
+      <div className={css.intro}>
+        <div className={css.identity} data-phone={props.phone || undefined}>
+          {props.phone && setupMenu ? (
+            <div className={css.titleRow}>
+              {heading}
+              <div className={css.setupMenu}>{setupMenu}</div>
+            </div>
+          ) : (
+            heading
+          )}
+          {props.phone &&
+            (invite && setupInvite.showInPeopleCount ? (
               <div className={css.setupInvite}>
                 {props.counts}
                 {invite}
               </div>
             ) : (
               props.counts
-            )}
-            {props.phone && editAction && (
-              <div className={css.phoneEdit}>{editAction}</div>
-            )}
-            {!props.phone && (editAction || setupMenu) && (
-              <div className={css.edit}>
-                {editAction}
-                {setupMenu}
-              </div>
-            )}
-          </div>
-          {props.spaceBanner}
-          {!props.notice && <FrameOfflineNotice />}
-          {props.headline && <p>{props.headline}</p>}
+            ))}
+          {!props.phone && (
+            <div className={css.edit}>
+              {invite && setupInvite.showInPeopleCount ? (
+                <div className={css.setupInvite}>
+                  {props.counts}
+                  {invite}
+                </div>
+              ) : (
+                props.counts
+              )}
+              {layoutEditorNode ?? editButton}
+              {setupMenu}
+            </div>
+          )}
         </div>
-      )}
-      before={
+        {props.spaceBanner}
+        {!props.notice && <FrameOfflineNotice />}
+        {props.headline && <p>{props.headline}</p>}
+      </div>
+      <SpaceNotice notice={props.notice} />
+      {props.unansweredNotice}
+      {lead &&
+        canWrite &&
+        isReleased("suggestions", navigation.released) &&
+        props.suggestion}
+      {props.footer}
+      {!editing && (waiting || line) && (
         <>
-          <SpaceNotice notice={props.notice} />
-          {lead &&
-            canWrite &&
-            isReleased("suggestions", navigation.released) &&
-            props.suggestion}
-          {props.footer}
-          {!editing &&
-            !line &&
-            waiting &&
-            !waiting.inLayout &&
-            !waiting.outcome &&
-            !props.phone && (
-              <p className={css.waitingLine}>
-                {t("web.spaceOverview.overview.waitingOnYouCount", {
-                  count: 1,
-                })}{" "}
-                ·{" "}
-                <Link
-                  render={<button type="button" />}
-                  onClick={() => {
-                    waiting.onOpenChange(true);
+          <div
+            className={css.waitingFirst}
+            ref={(node) => {
+              keepFocus(node);
+              if (props.phone) setWaitingAnchor(node);
+            }}
+          >
+            <div className={css.waitingFirstRow}>
+              {waiting ? (
+                <div className={css.waitingFirstLead}>
+                  {renderWaitingTile(waiting.actor)}
+                  <div className={css.waitingFirstText}>
+                    <span className={css.waitingFirstByline}>
+                      {waitingAskerLabel}
+                    </span>
+                    {props.phone && waiting.request.blocking && (
+                      <span className={css.waitingFirstMeta}>
+                        {t("web.spaceOverview.overview.holdsUpWork")}
+                      </span>
+                    )}
+                    {!props.phone && (
+                      <strong className={css.waitingFirstQuestion} dir="auto">
+                        {waitingQuestion}
+                      </strong>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <span className={css.waitingFirstTitle}>
+                  {t("web.spaceOverview.overview.waitingOnYouCount", {
+                    count: line?.count ?? 0,
+                  })}
+                </span>
+              )}
+              {waiting && props.phone && (
+                <strong className={css.waitingFirstQuestion} dir="auto">
+                  {waitingQuestion}
+                </strong>
+              )}
+              {waiting && waiting.request.hold ? (
+                <div className={css.waitingFirstHeld} role="status">
+                  <span>
+                    {t("web.spaceOverview.overview.answered", {
+                      answer: `\u2068${waiting.request.hold.optionLabel}\u2069`,
+                    })}
+                  </span>
+                  <Link
+                    href={waiting.href}
+                    onClick={(event) => {
+                      followRouteLink(
+                        event,
+                        waiting.href,
+                        navigation.onNavigate,
+                      );
+                    }}
+                  >
+                    {t("web.spaceOverview.overview.undoInInbox")}
+                  </Link>
+                </div>
+              ) : waiting ? (
+                <Button
+                  variant={waiting.canInlineAnswer ? "primary" : "secondary"}
+                  size={props.phone ? "touch" : "sm"}
+                  render={<a href={waiting.href} />}
+                  onClick={(event) => {
+                    followRouteLink(event, waiting.href, navigation.onNavigate);
                   }}
                 >
-                  {t("web.spaceOverview.overview.open")}
-                </Link>
-              </p>
-            )}
-          {!editing && setup && line && (
-            <p className={css.waitingLine} ref={keepFocus}>
-              {t("web.spaceOverview.overview.waitingOnYouCount", {
-                count: line.count,
-              })}{" "}
-              ·{" "}
-              {lineHref ? (
+                  {waiting.canInlineAnswer
+                    ? t("web.spaceOverview.overview.answer")
+                    : t("web.spaceOverview.overview.open")}
+                </Button>
+              ) : lineHref ? (
                 <Link
                   href={lineHref}
                   onClick={(event) => {
@@ -534,80 +836,104 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 >
                   {t("web.spaceOverview.overview.open")}
                 </Link>
-              ) : (
+              ) : line ? (
                 <Link render={<button type="button" />} onClick={line.onOpen}>
                   {t("web.spaceOverview.overview.open")}
+                </Link>
+              ) : null}
+            </div>
+          </div>
+          {line && line.count > 1 && (
+            <p className={css.waitingFirstMore}>
+              {lineHref ? (
+                <Link
+                  href={lineHref}
+                  onClick={(event) => {
+                    followRouteLink(event, lineHref, navigation.onNavigate);
+                  }}
+                >
+                  {t("web.spaceOverview.overview.moreWaitingOnYou", {
+                    count: line.count - 1,
+                  })}
+                </Link>
+              ) : (
+                <Link render={<button type="button" />} onClick={line.onOpen}>
+                  {t("web.spaceOverview.overview.moreWaitingOnYou", {
+                    count: line.count - 1,
+                  })}
                 </Link>
               )}
             </p>
           )}
-          {!editing && setup}
-          {props.sample && (
-            <WidgetFrame
-              title={t("web.spaceOverview.overview.sampleTitle")}
-              icon={Tag}
-              size="L"
-            >
-              <Rows
-                rows={[
-                  {
-                    id: "sample-goal",
-                    title: props.sample.title,
-                    note: t("web.spaceOverview.overview.sampleGoalNote", {
-                      health: props.sample.health,
-                    }),
-                    icon: (
-                      <Avatar
-                        size="md"
-                        role="img"
-                        aria-label={props.sample.owner.name}
-                      >
-                        <AvatarFallback>
-                          {props.sample.owner.initial}
-                        </AvatarFallback>
-                      </Avatar>
-                    ),
-                    mark: (
-                      <CheckPipsTrack
-                        variant="compact"
-                        states={props.sample.checks}
-                      />
-                    ),
-                  },
-                ]}
-              />
-            </WidgetFrame>
-          )}
-          {props.receipt && <p role="status">{props.receipt}</p>}
         </>
-      }
-      name={(kind) => widgets[kind]?.title ?? kind}
-      renderWidget={(item, isEditing) => {
-        const widget = widgets[item.kind];
-        if (!widget) return null;
-        const frame = {
-          size: props.phone ? ("phone" as const) : item.size,
-          headingLevel: 2 as const,
-        };
-        return item.kind === "waiting" && waiting?.inLayout && !isEditing ? (
-          <div ref={setWaitingAnchor}>
+      )}
+      {!editing && props.phone && failedBanner}
+      {!editing && setup}
+      {props.sample && (
+        <WidgetFrame
+          title={t("web.spaceOverview.overview.sampleTitle")}
+          icon={Tag}
+        >
+          <Rows
+            rows={[
+              {
+                id: "sample-goal",
+                title: props.sample.title,
+                note: t("web.spaceOverview.overview.sampleGoalNote", {
+                  health: props.sample.health,
+                }),
+                icon: (
+                  <Avatar
+                    size="md"
+                    role="img"
+                    aria-label={props.sample.owner.name}
+                  >
+                    <AvatarFallback>
+                      {props.sample.owner.initial}
+                    </AvatarFallback>
+                  </Avatar>
+                ),
+                mark: (
+                  <CheckPipsTrack
+                    variant="compact"
+                    states={props.sample.checks}
+                  />
+                ),
+              },
+            ]}
+          />
+        </WidgetFrame>
+      )}
+      {props.receipt && <p role="status">{props.receipt}</p>}
+      <CardGrid count={displayedItems.length} phone={props.phone}>
+        {displayedItems.map((item) => {
+          const widget = widgets[item.kind];
+          if (!widget) return null;
+          const frame = {
+            size: props.phone ? ("phone" as const) : undefined,
+            headingLevel: 2 as const,
+          };
+          const node = (
             <OverviewWidgetFrame
-              widget={widget}
+              widget={
+                item.kind === "agents" &&
+                !props.phone &&
+                !editing &&
+                failedBanner
+                  ? { ...widget, headerNotice: failedBanner }
+                  : widget
+              }
               frame={frame}
               phone={props.phone}
               navigation={navigation}
             />
-          </div>
-        ) : (
-          <OverviewWidgetFrame
-            widget={widget}
-            frame={frame}
-            phone={props.phone}
-            navigation={navigation}
-          />
-        );
-      }}
-    />
+          );
+          return <CardGridItem key={item.id}>{node}</CardGridItem>;
+        })}
+      </CardGrid>
+      {props.phone && layoutEditorNode}
+      {conflictDialog}
+    </div>
   );
   const asked = props.record?.widgetKind
     ? widgets[props.record.widgetKind]
@@ -624,33 +950,33 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     detailType === "results" ||
     detailType === "since" ||
     detailType === "pinned";
-  const dock = props.phone &&
-    waiting &&
-    !waiting.outcome &&
-    !waiting.open &&
-    !props.record &&
-    (!waiting.inLayout || !waitingVisible) && (
-      <Dock
-        variant="workspace"
-        label={t("web.spaceOverview.overview.waitingOnYou")}
-        summary={
-          <span className={css.dockCopy} tabIndex={0}>
-            {waiting.actor}
-            <span>{waiting.request.question}</span>
-          </span>
-        }
+  const dock = props.phone && waiting && !props.record && !waitingVisible && (
+    <Dock
+      variant="workspace"
+      label={t("web.spaceOverview.overview.waitingOnYou")}
+      summary={
+        <span className={css.dockCopy} tabIndex={0}>
+          <span>{waitingAskerLabel}</span>
+          <span>{waitingQuestion}</span>
+        </span>
+      }
+    >
+      <Button
+        variant="primary"
+        size="page-action"
+        render={<a href={waiting.href} />}
+        onClick={(event) => {
+          followRouteLink(event, waiting.href, navigation.onNavigate);
+        }}
       >
-        <Button
-          variant="primary"
-          size="page-action"
-          onClick={() => {
-            waiting.onOpenChange(true);
-          }}
-        >
-          {t("web.spaceOverview.overview.answer")}
-        </Button>
-      </Dock>
-    );
+        {waiting.request.hold
+          ? t("web.spaceOverview.overview.undoInInbox")
+          : waiting.canInlineAnswer
+            ? t("web.spaceOverview.overview.answer")
+            : t("web.spaceOverview.overview.open")}
+      </Button>
+    </Dock>
+  );
   return (
     <div className={css.page} ref={next} tabIndex={-1} data-overview-root="">
       <SidePanel
@@ -694,80 +1020,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       )}
       {dock &&
         (props.phoneFooter ? createPortal(dock, props.phoneFooter) : dock)}
-      {waiting && (
-        <OverlayPresence
-          key={overviewAnswerKey(waiting.request)}
-          selection={waiting.open ? waiting : undefined}
-        >
-          {(shown, lifecycle) => (
-            <ActionDialog
-              {...lifecycle}
-              title={t("web.spaceOverview.overview.waitingOnYou")}
-              backLabel={t("web.spaceOverview.overview.backToOverview")}
-              phone={props.phone}
-              onClose={() => {
-                shown.onOpenChange(false);
-              }}
-            >
-              <Card className={css.question}>
-                {shown.actor}
-                <h2>{shown.request.question}</h2>
-                {shown.request.meanwhile && (
-                  <p dir="auto">{shown.request.meanwhile}</p>
-                )}
-                <InlineDecision
-                  navigation={navigation}
-                  request={shown.request}
-                  phone={props.phone}
-                  shortcuts={false}
-                  dialog
-                  onDecision={(_verb, text, _pointer, details) => {
-                    const optionId = details?.pickedOptionId;
-                    if (
-                      !lifecycle.open ||
-                      shown.outcome ||
-                      !text.trim() ||
-                      !matchedQuestion(waiting.subject, shown.subject, optionId)
-                    )
-                      return;
-                    return questionActions.answer(shown.subject, () =>
-                      shown.decide(shown.subject, text, optionId),
-                    );
-                  }}
-                  held={shown.outcome?.outcome}
-                  onUndo={
-                    shown.outcome &&
-                    shown.outcome.state !== "settled" &&
-                    shown.onUndo
-                      ? () => {
-                          const pick = shown.outcome;
-                          const undo = shown.onUndo;
-                          if (
-                            lifecycle.open &&
-                            pick &&
-                            pick.state !== "settled" &&
-                            undo &&
-                            waiting.outcome?.state !== "settled" &&
-                            pick.optionId === waiting.outcome?.optionId &&
-                            matchedQuestion(
-                              waiting.subject,
-                              pick.subject,
-                              pick.optionId,
-                            )
-                          )
-                            void questionActions.undo(pick.subject, () =>
-                              undo(pick),
-                            );
-                        }
-                      : undefined
-                  }
-                  chatHint={shown.chatHint}
-                />
-              </Card>
-            </ActionDialog>
-          )}
-        </OverlayPresence>
-      )}
     </div>
   );
 }

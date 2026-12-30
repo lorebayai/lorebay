@@ -530,6 +530,25 @@ export function requestView(
         : row.kind === "result"
           ? row.resolution?.version
           : undefined,
+    answerVersion: (() => {
+      const decision = row.decisions.find(
+        (item) => item.operation === "answer_request",
+      );
+      const raw = decision?.bound.version;
+      return typeof raw === "number" && Number.isInteger(raw) && raw > 0
+        ? raw
+        : undefined;
+    })(),
+    hold:
+      row.state === "open" &&
+      row.hold?.kind === "pick" &&
+      row.hold.state === "held"
+        ? {
+            state: "held" as const,
+            optionId: row.hold.option.id,
+            optionLabel: row.hold.option.label,
+          }
+        : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,
     review,
     reviewError:
