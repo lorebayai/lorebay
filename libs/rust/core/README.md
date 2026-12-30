@@ -44,13 +44,10 @@ lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>"
 - Call `register_positions` before writes; register Host migrations through
   `ServerBuilder::migrations(HostMigrations::of::<M>())` or
   `lorebay_database::migrate`.
-- Name any Host purge function that reads `space_tenant` or `space_person` to
-  sort before `tenant.`, so it runs before `tenant_purge_functions()`.
-- Take `lock_tenant_for_person_change` before selecting restoration candidates
-  or counting Private spaces on `CreateSpace`; tenant-scoped child writes hold
-  the live tenant's key-share lock through commit.
-- A Personal namespace keeps one person ID even after removal; `delete_tenant`
-  must run as its erasure entry's sole operation.
+- Take `lock_tenant_for_person_change` before selecting restoration
+  candidates; tenant-scoped child writes hold the live tenant's key-share lock
+  through commit.
+- A Personal namespace keeps one person ID even after removal.
 
 ## Docs
 
