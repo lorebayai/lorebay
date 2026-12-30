@@ -154,6 +154,7 @@ fn checked_person_operation(operation: &str) -> bool {
     matches!(
         operation,
         "ChangeSpace"
+            | "AttachKnowledge"
             | "AskSponsor"
             | "RotateJoinCode"
             | "AddPin"

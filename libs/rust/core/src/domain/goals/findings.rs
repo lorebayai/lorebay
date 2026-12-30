@@ -2,13 +2,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use lorebay_messages::{Message, Value, message};
-use lorebay_storage::{
-    Location, ObjectKind, PurgeClass, Scope, ScopeKind, StorageError, record_bytes,
-};
-use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use lorebay_storage::{PurgeClass, StorageError};
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -37,13 +34,10 @@ use super::{
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::agent_file_stores::{
     ExtractFence, PreparedVersion, check_extract_fence, check_scopes, check_store_owner_pub,
-    end_store, ended_store_error, goal_store_answer, new_multipart_json, part_open,
-    person_store_sign_in, preflight_store_hold, publish_goal_file,
-    queue_version_bytes_for_deletion, received,
+    create_attachment_store, end_store, ended_store_error, goal_store_answer, part_open,
+    preflight_store_hold, publish_goal_file, queue_version_bytes_for_deletion, received,
 };
-use crate::domain::agent_files::{
-    GoalFileRegistration, insert_goal_file_registration, numbered_file_name,
-};
+use crate::domain::agent_files::{AttachmentParent, numbered_file_name};
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::live::readable_live_tasks;
@@ -1342,13 +1336,16 @@ pub async fn start_finding_file(
     .await?;
     let (number, worded) =
         validate_attach_start(write, caller, &row, target_check.check, &input.finding).await?;
-    let person_sign_in = person_store_sign_in(caller)?;
     let attach_json = build_attach_call_json(worded.check_id, number, input.finding)?;
-    let (file, version) = create_goal_store_rows(
+    let parent = AttachmentParent::Check {
+        goal: row.id,
+        check: worded.check_id,
+    };
+    let (file, version) = create_attachment_store(
         write,
         streams,
         caller,
-        (&row, worded.check_id, store_id, person_sign_in),
+        (row.space_id, parent, store_id),
         (input.file.name, input.file.size, attach_json),
     )
     .await?;
@@ -1416,55 +1413,6 @@ async fn validate_attach_start(
     .await
     .map_err(|(_, err)| err)?;
     Ok((number, wording))
-}
-
-async fn create_goal_store_rows(
-    write: &mut Write<'_>,
-    streams: &FileStreams,
-    caller: &Caller,
-    (row, check_id, store_id, person_sign_in): (&space_goal::Model, Uuid, Uuid, Uuid),
-    (name, size, attach_json): (crate::AgentFileName, u64, serde_json::Value),
-) -> Result<(space_agent_file::Model, space_agent_file_version::Model), GoalError> {
-    let location = Location::new(
-        &streams.root,
-        &Scope {
-            kind: ScopeKind::Tenant,
-            id: require_stored_id(&caller.tenant_id)?,
-        },
-        ObjectKind::Versions,
-        Uuid::now_v7(),
-    )
-    .map_err(AgentFileError::from)?;
-    let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
-    let store = space_agent_file_version::ActiveModel {
-        id: Set(store_id),
-        person_sign_in_id: Set(Some(person_sign_in)),
-        storage_key: Set(Some(location.as_str().to_owned())),
-        declared_size: Set(Some(size as i64)),
-        received: Set(Some(0)),
-        expires_at: Set(Some(DateTime::<Utc>::from(expires).fixed_offset())),
-        multipart: Set(Some(new_multipart_json()?)),
-        ..Default::default()
-    };
-    let (file, version) = insert_goal_file_registration(
-        write,
-        caller,
-        GoalFileRegistration {
-            tenant_id: row.tenant_id,
-            space_id: row.space_id,
-            goal_id: row.id,
-            check_id,
-            file_name: name,
-            store,
-            attach_call: attach_json,
-        },
-    )
-    .await?;
-    check_scopes(write.transaction(), &version).await?;
-    record_bytes(write.transaction(), &location, PurgeClass::Hour, expires)
-        .await
-        .map_err(AgentFileError::from)?;
-    Ok((file, version))
 }
 
 /// Verifies a goal attachment store can still land before reading or scanning its bytes.

@@ -69,6 +69,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeAccountStop
         | WriteOperation::ChangeAppearance
         | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants

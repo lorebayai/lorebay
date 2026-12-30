@@ -2,7 +2,7 @@ use std::cmp::Ord;
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
-use lorebay_core::{ActorChannel, ActorKind};
+use lorebay_core::{ActorChannel, ActorKind, private_audit_file_target};
 use sea_orm::sea_query::{Asterisk, Expr, ExprTrait, Func, SelectStatement};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
@@ -235,7 +235,16 @@ pub async fn count_hidden_audit_entries(
 const MAX_SQL_LIMIT: u64 = i64::MAX as u64;
 
 fn filtered_select(query: &AuditQuery<'_>, kinds: Option<&[&str]>) -> Select<Entity> {
-    let mut select = Entity::find().filter(Column::TenantId.eq(query.tenant_id));
+    let private_file =
+        private_audit_file_target(query.tenant_id, Expr::col((Entity, Column::TargetId)));
+    let mut select = Entity::find()
+        .filter(Column::TenantId.eq(query.tenant_id))
+        .filter(
+            Condition::any()
+                .add(Column::TargetKind.is_null())
+                .add(Column::TargetKind.ne("file"))
+                .add(Expr::exists(private_file).not()),
+        );
     if let Some(kind) = &query.actor_kind {
         let value = match kind {
             ActorKind::Agent => "agent",

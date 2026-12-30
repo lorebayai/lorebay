@@ -23,6 +23,7 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("CancelTask", "POST", "/tasks/{task}/cancel"),
     ("CreateKnowledgeEntry", "POST", "/knowledge"),
     ("ChangeKnowledgeEntry", "PATCH", "/knowledge/{entry}"),
+    ("AttachKnowledge", "POST", "/knowledge/{entry}/attach"),
     (
         "DeleteKnowledgeEntry",
         "DELETE",
@@ -547,6 +548,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
             json!({"path":"guide.md","summary":"A guide","content":"Read first"})
         }
         "ChangeKnowledgeEntry" => json!({"version":1,"summary":"Read second"}),
+        "AttachKnowledge" => json!({"version":1,"name":"evidence.txt","size":1}),
         "RollBackKnowledgeEntry" => json!({"from":1,"version":1}),
         "NotMeKnowledge" => json!({"version":1}),
         "UpToDateKnowledge" => json!({"version":1}),
@@ -874,6 +876,7 @@ macro_rules! __archived_write_cases {
             AskApproval => Refused(Case("archived_ask_approval")),
             AskQuestion => Refused(Case("archived_ask_question")),
             AskSponsor => Refused(Case("archived_AskSponsor")); held,
+            AttachKnowledge => Refused(Case("archived_AttachKnowledge")); held,
             BindAgentSession => Refused(Case("archived_get_session_start")); held,
             CancelTask => Refused(Case("archived_CancelTask")),
             ChangeAccountStop => Unscoped("operates outside a single space"),

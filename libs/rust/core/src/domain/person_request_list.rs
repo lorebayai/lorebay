@@ -988,7 +988,7 @@ async fn project_nonempty_requests(
     let (reader, ids): (_, Vec<_>) = (mode.reader(caller), rows.iter().map(|r| r.id).collect());
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
-    let history_ctx = (mode, reader);
+    let history_ctx = (mode, reader, tenant);
     let mut history =
         projection_history((handle, state), history_ctx, rows, (&ids, &holds, &picks)).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
@@ -1302,21 +1302,30 @@ type ComparedProposals = (
 
 /// The proposals and versions given, with what each proposal changes in its entry.
 async fn compare_proposals(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    (reader, tenant): (Option<&Caller>, &str),
     (children, versions): (
         Vec<(proposal::Model, Option<entry::Model>)>,
         Vec<version::Model>,
     ),
-    limits: SpaceLimits,
 ) -> Result<ComparedProposals, PersonRequestError> {
     if children.is_empty() {
         return Ok((children, versions, HashMap::new()));
     }
+    let files = super::knowledge_files::review_files(
+        (handle.transaction(), state.settings(), reader),
+        require_stored_id(tenant)?,
+        children.iter().map(|(child, _)| child),
+        &versions,
+    )
+    .await?;
+    let limits: SpaceLimits = state.settings().core.spaces;
     // Comparing long texts takes CPU for longer than an async worker may be held.
     let compared = spawn_blocking(move || {
         let differences = children
             .iter()
             .filter_map(|(child, entry)| {
-                let compared = (versions.as_slice(), limits);
+                let compared = (versions.as_slice(), limits, &files);
                 let difference = proposal_difference(child, entry.as_ref()?, compared);
                 Some((child.id, difference))
             })
@@ -4747,7 +4756,7 @@ struct RequestHistory {
 
 async fn projection_history(
     (handle, state): (OperationHandle<'_>, &LibraryState),
-    (mode, reader): (RequestProjectionMode<'_>, Option<&Caller>),
+    (mode, reader, tenant): (RequestProjectionMode<'_>, Option<&Caller>, &str),
     rows: &[space_person_request::Model],
     (ids, holds, picks): (
         &[Uuid],
@@ -4796,7 +4805,7 @@ async fn projection_history(
     reopen_voided_proposals(&mut children, holds, picks)?;
     apply_held_edits(mode, reader, &mut children);
     let (children, versions, differences) =
-        compare_proposals((children, versions), state.settings().core.spaces).await?;
+        compare_proposals((handle, state), (reader, tenant), (children, versions)).await?;
     Ok(RequestHistory::builder()
         .children(children)
         .assignments(assignments)

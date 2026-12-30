@@ -146,7 +146,7 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
         "request.resolved" => ("answers", "answer"),
         "request.decision_voided" => ("answers", "decision_voided"),
         "knowledge.written" => ("knowledge", "knowledge_written"),
-        "knowledge.edited" => ("knowledge", "knowledge_edited"),
+        "knowledge.edited" | "knowledge.file_attached" => ("knowledge", "knowledge_edited"),
         "knowledge.moved" => ("knowledge", "knowledge_moved"),
         "knowledge.removed" => ("knowledge", "knowledge_removed"),
         "knowledge.restored" => ("knowledge", "knowledge_restored"),

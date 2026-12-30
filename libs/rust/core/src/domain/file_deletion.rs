@@ -121,7 +121,7 @@ pub(super) async fn delete_file_version_locked(
         .build();
     let mut lock_ids = vec![row.id];
     if let Some((next_id, _)) = versions
-        .latest_live_version_excluding(file.id, &[row.id])
+        .latest_live_version_excluding((file.tenant_id, file.id), &[row.id])
         .await?
     {
         lock_ids.push(next_id);
@@ -148,9 +148,9 @@ pub(super) async fn delete_versions_locked(
     rows: &[(file::Model, version::Model)],
     reason: &str,
 ) -> Result<(), AgentFileError> {
-    if rows.is_empty() {
+    let Some(tenant) = rows.first().map(|(_, row)| row.tenant_id) else {
         return Ok(());
-    }
+    };
     let now = stored_time(write.now_millis()?)?;
     record_version_erasures(write, rows).await?;
     let versions: Vec<_> = rows.iter().map(|(_, row)| row.clone()).collect();
@@ -180,7 +180,10 @@ pub(super) async fn delete_versions_locked(
         .connection(write.transaction())
         .build()
         .scrub_deleted(
-            &versions.iter().map(|row| row.id).collect::<Vec<_>>(),
+            (
+                tenant,
+                &versions.iter().map(|row| row.id).collect::<Vec<_>>(),
+            ),
             (now, FILE_GONE_DELETED),
             require_stored_id(caller.person_id())?,
             reason,

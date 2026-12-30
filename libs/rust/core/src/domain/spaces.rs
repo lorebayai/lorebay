@@ -2235,6 +2235,7 @@ fn repeat_roles(
         | DismissKnowledge
         | ViewKnowledge
         | ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent

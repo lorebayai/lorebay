@@ -1,4 +1,5 @@
 pub(crate) use backfill::PreviewBackfillJob;
+pub(super) use consumer::create_jobs_for_version;
 pub(in crate::domain) use consumer::pending_job;
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
