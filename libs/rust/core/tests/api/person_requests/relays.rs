@@ -1841,19 +1841,6 @@ async fn assert_take_back_readback(fixture: &Fixture, entry: &str, request_id: &
     }
 }
 
-async fn not_me_latest(
-    state: &LibraryState,
-    caller: &Caller,
-    id: &str,
-) -> Result<PersonRequest, PersonRequestError> {
-    let input = serde_json::from_value(json!({})).unwrap();
-    let target = PersonRequestTarget::Id(id);
-    state
-        .run_write(async |w| not_me_request(w, caller, target, input).await)
-        .await
-        .map(|d| d.request)
-}
-
 async fn answered_question_id(fixture: &Fixture, state: &LibraryState, agent: &Caller) -> String {
     let body = json!({"question":"Which way?"});
     let asked = questions::question(fixture, &fixture.agent, &fixture.person, body).await;
@@ -1951,67 +1938,6 @@ async fn answer_feed_words(
 }
 
 #[tokio::test]
-async fn not_me_request_without_decision_takes_back_latest_relay() {
-    with_sqlite(async |f, _| latest_relay_taken_back(f).await).await;
-    with_postgres(latest_relay_taken_back).await;
-}
-
-async fn latest_relay_taken_back(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let relayer = Caller {
-        agent_sign_in_id: agent.agent_sign_in_id.clone(),
-        channel: Some(ActorChannel::Mcp),
-        ..fixture.agent_named(&fixture.person, "relayer").await
-    };
-    let task = fixture.task("Batch task").await;
-    let contents = ["First", "Second"]
-        .map(|n| writes::create(n).unwrap())
-        .into();
-    let req = state
-        .run_write(async |w| {
-            let src = PersonRequestSource::Task(task_target(&task));
-            submit_person_requests(w, &agent, src, contents).await
-        })
-        .await
-        .unwrap()
-        .swap_remove(0)
-        .person_request;
-    let (id, p0, p1) = (
-        &req.details.id,
-        &req.details.proposals[0],
-        &req.details.proposals[1],
-    );
-    let mut rej = PersonRequestRejection::new(p0.hash.clone(), None, None, None).unwrap();
-    rej.quote = Some(WORDS.into());
-    state
-        .run_write(async |w| reject_person_request(w, &relayer, SPACE, &p0.id, rej).await)
-        .await
-        .unwrap();
-    let words = (p1.hash.clone(), Some("Looks good.".into()));
-    state
-        .run_write(async |w| approve_person_request(w, &relayer, SPACE, &p1.id, words).await)
-        .await
-        .unwrap();
-    let reopened = not_me_latest(&state, &fixture.person, id).await.unwrap();
-    assert_eq!(
-        reopened.details.proposals[0].status,
-        PersonRequestStatus::Pending
-    );
-    assert_eq!(
-        reopened.details.proposals[1].status,
-        PersonRequestStatus::Approved
-    );
-    let err = not_me_latest(&state, &fixture.person, id)
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "validation.failed");
-    assert!(err.to_string().contains("not_me_knowledge"), "{err}");
-    let (bot_state, bot) = relay_state_with(fixture, Gates::default(), true);
-    let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
-    assert_eq!(err.code(), "request.relay_not_allowed");
-}
-
-#[tokio::test]
 async fn not_me_reaches_relayer_when_task_is_unheld() {
     with_sqlite(async |f, _| {
         let (state, juno) = setup(f).await;
@@ -2034,11 +1960,26 @@ async fn not_me_reaches_relayer_when_task_is_unheld() {
             quote: Some("Go East.".into()),
             ..RequestAnswer::default()
         };
-        state
+        let answered = state
             .run_write(async |w| answer_request(w, &juno, SPACE, &id, answer).await)
             .await
             .unwrap();
-        not_me_latest(&state, &f.person, &id).await.unwrap();
+        let decision = answered
+            .request
+            .details
+            .resolution
+            .and_then(|r| r.not_me)
+            .and_then(|n| n.decision);
+        let void = NotMeRequestInput {
+            decision,
+            ..NotMeRequestInput::default()
+        };
+        state
+            .run_write(async |w| {
+                not_me_request(w, &f.person, PersonRequestTarget::Id(&id), void).await
+            })
+            .await
+            .unwrap();
         let items = lorebay_core::list_arrivals(&state, &juno, None)
             .await
             .unwrap()
@@ -2046,30 +1987,6 @@ async fn not_me_reaches_relayer_when_task_is_unheld() {
         assert!(items.iter().any(|item| item.kind == "not_me"), "{items:?}");
     })
     .await;
-}
-
-#[tokio::test]
-async fn not_me_request_without_decision_refuses_another_person() {
-    with_sqlite(async |f, _| other_person_refused_latest(f).await).await;
-    with_postgres(other_person_refused_latest).await;
-}
-
-async fn other_person_refused_latest(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let other = writes::person(fixture, "other-decider").await.unwrap();
-    add_space_member(&state, &fixture.person, SPACE, "other-decider", None)
-        .await
-        .unwrap();
-    let id = answered_question_id(fixture, &state, &agent).await;
-    let err = not_me_latest(&state, &other, &id).await.unwrap_err();
-    assert_eq!(err.code(), "person_request.not_found");
-    let outsider = writes::person(fixture, "outsider").await.unwrap();
-    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
-        .await
-        .unwrap_err();
-    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
-    assert_eq!(hidden.code(), missing.code());
-    assert_eq!(hidden.message(), missing.message());
 }
 
 #[tokio::test]

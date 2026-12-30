@@ -470,10 +470,16 @@ async fn call_not_me(
     request_id: &str,
     (hold, preview): (Option<bool>, Option<Vec<String>>),
 ) -> Result<DecidedRequest, PersonRequestError> {
+    let decision = read_person_request(state, caller, SPACE, request_id)
+        .await?
+        .details
+        .resolution
+        .and_then(|r| r.not_me)
+        .and_then(|n| n.decision);
     state
         .run_write(async |w| {
             let input = NotMeRequestInput {
-                decision: None,
+                decision,
                 quote: None,
                 hold,
                 undo: None,

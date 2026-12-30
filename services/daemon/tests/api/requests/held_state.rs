@@ -5,6 +5,8 @@ use uuid::Uuid;
 
 use crate::helpers::{Server, done_result, namespace_space_path};
 use crate::requests::answers::{held_env, post_hold};
+use crate::requests::request_emails::{authorized_agent, person_id};
+use crate::tasks::helpers::create as create_task;
 
 async fn post_with_key(
     server: &Server,
@@ -46,21 +48,75 @@ async fn ask_outcome(server: &Server, token: &Value, key: &str) -> Result<(Statu
     Ok((res.status(), res.json().await?))
 }
 
+async fn team_namespace_id(server: &Server, token: &Value) -> Result<String> {
+    let bearer = token["access_token"].as_str().context("token")?;
+    Ok(server.namespace_id(Some(bearer), "team").await)
+}
+
 #[tokio::test]
-async fn answer_without_held_leaves_held_pick() -> Result<()> {
+async fn dismiss_without_held_leaves_held_pick() -> Result<()> {
     let env = held_env("Ship it?").await?;
-    let path = format!(
-        "{}/requests/{}/answer",
-        namespace_space_path(&env.slug),
-        env.id
+    let harbor = authorized_agent(&env.server, &env.dana, "Harbor").await;
+    let task = create_task(&env.server, &harbor, &env.slug, "Done task").await;
+    let task_id = task["task_id"].as_str().context("task id")?;
+    let space = namespace_space_path(&env.slug);
+    let to = person_id(&env.server, &env.dana, "bob").await?;
+    let ask = json!({
+        "to": to,
+        "question": "Dismiss me?",
+        "task_id": task_id,
+        "options": [{"label": "Yes"}, {"label": "No"}]
+    });
+    let asked = done_result(
+        post_with_key(
+            &env.server,
+            &env.dana,
+            &format!("{space}/requests/ask"),
+            None,
+            Some(&ask),
+        )
+        .await?
+        .json()
+        .await?,
     );
-    let body = json!({"text": "Not yet"});
-    let res = post_with_key(&env.server, &env.bob_web, &path, None, Some(&body)).await?;
+    let req_id = asked["id"].as_str().context("id")?;
+    let opt = asked["words"]["options"][0]["id"]
+        .as_str()
+        .context("option")?;
+    let finish = json!({"summary": "All set"});
+    let _ = post_with_key(
+        &env.server,
+        &harbor,
+        &format!("{space}/tasks/{task_id}/finish"),
+        None,
+        Some(&finish),
+    )
+    .await?;
+    post_hold(
+        &env.server,
+        &env.slug,
+        &env.bob_web,
+        req_id,
+        json!({"option": opt, "hold": true}),
+    )
+    .await?;
+    let before = read_request(&env.server, &env.bob_web, &env.slug, req_id).await?;
+    let hold_id = before["hold"]["id"].as_str().context("hold id")?;
+    let path = format!("{space}/requests/{req_id}/decline");
+    let res = post_with_key(
+        &env.server,
+        &env.bob_web,
+        &path,
+        None,
+        Some(&json!({"reason": "Not yet"})),
+    )
+    .await?;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     let problem: Value = res.json().await?;
     assert_eq!(problem["code"], "request.held_changed");
-    let read = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
-    assert_eq!(read["hold"]["state"], "held");
+    let after = read_request(&env.server, &env.bob_web, &env.slug, req_id).await?;
+    assert_eq!(after["hold"]["state"], "held");
+    assert_eq!(after["hold"]["id"], hold_id);
     Ok(())
 }
 
@@ -112,30 +168,55 @@ async fn undo_naming_earlier_pick_leaves_newer_pick() -> Result<()> {
 }
 
 #[tokio::test]
-async fn outcome_after_accepted_answer_and_replay() -> Result<()> {
+async fn outcome_after_accepted_hold_and_replay() -> Result<()> {
     let env = held_env("Confirm?").await?;
-    let current = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
-    let hold_id = current["hold"]["id"].as_str().context("hold id")?;
-    let key = Uuid::now_v7().to_string();
-    let path = format!(
-        "{}/requests/{}/answer",
-        namespace_space_path(&env.slug),
-        env.id
+    let space = namespace_space_path(&env.slug);
+    let to = person_id(&env.server, &env.dana, "bob").await?;
+    let ask = json!({
+        "to": to,
+        "question": "Replay hold?",
+        "options": [{"label": "Go"}, {"label": "Stop"}]
+    });
+    let asked = done_result(
+        post_with_key(
+            &env.server,
+            &env.dana,
+            &format!("{space}/requests/ask"),
+            None,
+            Some(&ask),
+        )
+        .await?
+        .json()
+        .await?,
     );
-    let body = json!({"text": "Go ahead", "held": hold_id});
+    let req_id = asked["id"].as_str().context("id")?;
+    let opt = asked["words"]["options"][0]["id"]
+        .as_str()
+        .context("option")?;
+    let key = Uuid::now_v7().to_string();
+    let path = format!("{space}/requests/{req_id}/answer");
+    let body = json!({"option": opt, "hold": true});
     let first = post_with_key(&env.server, &env.bob_web, &path, Some(&key), Some(&body)).await?;
     assert_eq!(first.status(), StatusCode::OK);
-    let first_body = done_result(first.json().await?);
+    let first_hold = done_result(first.json().await?)["hold"]["id"]
+        .as_str()
+        .context("first hold id")?
+        .to_owned();
+    assert!(!first_hold.is_empty());
+    let ns_id = team_namespace_id(&env.server, &env.bob_web).await?;
     let (status, outcome) = ask_outcome(&env.server, &env.bob_web, &key).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         outcome,
-        json!({"outcome": "done", "key": key, "state": "accepted"})
+        json!({"outcome": "done", "namespace_id": ns_id, "key": key, "state": "accepted"})
     );
     let replay = post_with_key(&env.server, &env.bob_web, &path, Some(&key), Some(&body)).await?;
     assert_eq!(replay.status(), StatusCode::OK);
-    let replay_body = done_result(replay.json().await?);
-    assert_eq!(replay_body["id"], first_body["id"]);
+    let replay_hold = done_result(replay.json().await?)["hold"]["id"]
+        .as_str()
+        .context("replay hold id")?
+        .to_owned();
+    assert_eq!(replay_hold, first_hold);
     Ok(())
 }
 
@@ -145,11 +226,12 @@ async fn outcome_before_call_closes_key() -> Result<()> {
     let current = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
     let hold_id = current["hold"]["id"].as_str().context("hold id")?;
     let key = Uuid::now_v7().to_string();
+    let ns_id = team_namespace_id(&env.server, &env.bob_web).await?;
     let (status, outcome) = ask_outcome(&env.server, &env.bob_web, &key).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         outcome,
-        json!({"outcome": "done", "key": key, "state": "not_received"})
+        json!({"outcome": "done", "namespace_id": ns_id, "key": key, "state": "not_received"})
     );
     let path = format!(
         "{}/requests/{}/answer",
@@ -180,11 +262,12 @@ async fn outcome_after_refused_call_returns_refused() -> Result<()> {
     assert_eq!(first.status(), StatusCode::CONFLICT);
     let problem: Value = first.json().await?;
     assert_eq!(problem["code"], "request.held_changed");
+    let ns_id = team_namespace_id(&env.server, &env.bob_web).await?;
     let (status, outcome) = ask_outcome(&env.server, &env.bob_web, &key).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         outcome,
-        json!({"outcome": "done", "key": key, "state": "refused"})
+        json!({"outcome": "done", "namespace_id": ns_id, "key": key, "state": "refused"})
     );
     let resend = post_with_key(&env.server, &env.bob_web, &path, Some(&key), Some(&body)).await?;
     assert_eq!(resend.status(), StatusCode::CONFLICT);

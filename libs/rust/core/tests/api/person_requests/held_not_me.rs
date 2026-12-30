@@ -351,7 +351,11 @@ async fn told_when_voided(fixture: &Fixture) {
     assert_eq!(taken_back(fixture, state, None).await, []);
     hold(&relayed).await;
     assert_eq!(taken_back(fixture, state, None).await, []);
-    let input = json!({"decision":relayed.decision,"undo":true});
+    let first_hold = read(state, web, id).await["resolution"]["not_me"]["hold"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let input = json!({"decision":relayed.decision,"undo":true,"held":first_hold});
     not_me(state, web, id, input).await.unwrap();
     assert_eq!(taken_back(fixture, state, None).await, []);
     let answered = read(state, web, id).await;
@@ -393,8 +397,8 @@ fn undo_receipt(request: &Value, noun: &str, deadline: DateTime<Utc>, person: &V
     )
 }
 
-async fn assert_undo_too_late(relayed: &Relayed, receipt: String) {
-    let input = json!({"decision":relayed.decision,"undo":true});
+async fn assert_undo_too_late(relayed: &Relayed, held: &str, receipt: String) {
+    let input = json!({"decision":relayed.decision,"undo":true,"held":held});
     let error = not_me(&relayed.state, &relayed.web, &relayed.id, input)
         .await
         .unwrap_err();
@@ -413,17 +417,25 @@ async fn undo_around_deadline(fixture: &Fixture) {
     let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
     let answered = read(state, web, id).await;
     hold(&relayed).await;
-    let input = json!({"decision":relayed.decision,"undo":true});
+    let first_hold = read(state, web, id).await["resolution"]["not_me"]["hold"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let input = json!({"decision":relayed.decision,"undo":true,"held":first_hold});
     let undone = not_me(state, web, id, input).await.unwrap();
     assert_eq!(undone.details.hold.as_ref().unwrap().state, "taken_back");
     events(fixture, "request.hold_taken_back", 1).await;
     let state_of = async || not_me_state(fixture, id, relayed.decision).await;
     assert_eq!(state_of().await.as_deref(), Some("available"));
     hold(&relayed).await;
+    let second_hold = read(state, web, id).await["resolution"]["not_me"]["hold"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let deadline = questions::backdate(fixture, id).await.unwrap();
     let person = &answered["resolution"]["by"]["name"];
     let receipt = undo_receipt(&answered, "answer", deadline, person);
-    assert_undo_too_late(&relayed, receipt).await;
+    assert_undo_too_late(&relayed, &second_hold, receipt).await;
     assert_eq!(state_of().await.as_deref(), Some("voided"));
 }
 

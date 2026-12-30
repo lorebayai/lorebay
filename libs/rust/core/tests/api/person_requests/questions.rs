@@ -1075,7 +1075,8 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
         "space.held"
     );
     lorebay_core::change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
-    let undone = answer(fixture, &holder, id, json!({"undo":true})).await?;
+    let hold_id = held.request.details.hold.as_ref().unwrap().id.clone();
+    let undone = answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
     assert_eq!(
         undone.request.details.hold.as_ref().unwrap().state,
         "taken_back"
@@ -1677,8 +1678,9 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let words = serde_json::to_value(first.request.details.words.as_ref().unwrap())?;
     let id = &first.request.details.id;
     let pick = json!({"option":words["options"][0]["id"],"hold":true});
-    answer(fixture, &holder, id, pick.clone()).await?;
-    answer(fixture, &holder, id, json!({"undo":true})).await?;
+    let picked = answer(fixture, &holder, id, pick.clone()).await?;
+    let hold_id = picked.request.details.hold.as_ref().unwrap().id.clone();
+    answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
     let skewed = fixture.state_with(Gates {
         clock: Some(Arc::new(StepClock::at(
             (Utc::now() + Duration::minutes(1)).into(),

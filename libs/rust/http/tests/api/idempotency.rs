@@ -467,45 +467,40 @@ async fn record_refusal_keeps_403_and_rejects_mismatched_replay() -> Result<()> 
 }
 
 #[tokio::test]
-async fn close_key_handles_accepted_and_waiting_202() -> Result<()> {
+async fn close_key_returns_accepted_for_committed_200() -> Result<()> {
     let fixture = notes_database().await;
     let database = &fixture.state.database;
     let now = SystemTime::now();
     let tenant = Uuid::now_v7();
-    for (status, expected) in [
-        (200_u16, KeyFate::Accepted(None)),
-        (202_u16, KeyFate::NotReceived),
-    ] {
-        let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
-        let call = RouteCall::builder()
-            .method("POST")
-            .route(NOTES)
-            .tenant_id(tenant)
-            .build();
-        let write = KeyedWrite::builder()
-            .caller(IdempotencyCaller::Account(Uuid::parse_str(ACCOUNT)?))
-            .key(key)
-            .call(call.clone())
-            .digest(RequestDigest::route_only(&call)?)
-            .received_at(now)
-            .build();
-        let outcome = RecordedOutcome::builder()
-            .status(status)
-            .result_ids(Vec::<Uuid>::new())
-            .build();
-        database
-            .write(async |tx| {
-                let Claim::Fresh(run) = claim_write(tx, &write).await? else {
-                    panic!("expected fresh claim");
-                };
-                run.record(tx, &outcome).await
-            })
-            .await?;
-        let holder = RunKey::builder().caller(write.caller).key(key).build();
-        let fate = database
-            .write(async |tx| close_key(tx, holder, tenant, now).await)
-            .await?;
-        assert_eq!(fate, expected);
-    }
+    let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
+    let call = RouteCall::builder()
+        .method("POST")
+        .route(NOTES)
+        .tenant_id(tenant)
+        .build();
+    let write = KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(Uuid::parse_str(ACCOUNT)?))
+        .key(key)
+        .call(call.clone())
+        .digest(RequestDigest::route_only(&call)?)
+        .received_at(now)
+        .build();
+    let outcome = RecordedOutcome::builder()
+        .status(200_u16)
+        .result_ids(Vec::<Uuid>::new())
+        .build();
+    database
+        .write(async |tx| {
+            let Claim::Fresh(run) = claim_write(tx, &write).await? else {
+                panic!("expected fresh claim");
+            };
+            run.record(tx, &outcome).await
+        })
+        .await?;
+    let holder = RunKey::builder().caller(write.caller).key(key).build();
+    let fate = database
+        .write(async |tx| close_key(tx, holder, tenant, now).await)
+        .await?;
+    assert_eq!(fate, KeyFate::Accepted(None));
     Ok(())
 }

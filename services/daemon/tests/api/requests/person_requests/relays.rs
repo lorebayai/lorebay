@@ -400,9 +400,12 @@ async fn outcome_of_one_proposal_approval_returns_accepted() {
         .unwrap();
     assert_eq!(outcome.status(), StatusCode::OK);
     let body: Value = outcome.json().await.unwrap();
+    let namespace_id = server
+        .namespace_id(Some(sam_web["access_token"].as_str().unwrap()), "team")
+        .await;
     assert_eq!(
         body,
-        json!({"outcome": "done", "key": key, "state": "accepted"})
+        json!({"outcome": "done", "namespace_id": namespace_id, "key": key, "state": "accepted"})
     );
     server.stop().await;
 }

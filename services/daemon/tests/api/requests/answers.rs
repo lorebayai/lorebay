@@ -390,12 +390,22 @@ async fn removed_holder_sees_redacted_answer_notice() -> Result<()> {
 #[tokio::test]
 async fn held_answer_undo_sends_no_not_sent_notice() -> Result<()> {
     let env = held_env("First?").await?;
+    let read_path = format!("{}/requests/{}", namespace_space_path(&env.slug), env.id);
+    let current: Value = env
+        .server
+        .internal(Method::GET, &read_path, "127.0.0.1")
+        .bearer_auth(env.bob_web["access_token"].as_str().context("bob web")?)
+        .send()
+        .await?
+        .json()
+        .await?;
+    let hold_id = current["hold"]["id"].as_str().context("hold id")?;
     post_hold(
         &env.server,
         &env.slug,
         &env.bob_web,
         &env.id,
-        json!({"undo": true}),
+        json!({"undo": true, "held": hold_id}),
     )
     .await?;
     let (fence_id, fence_key) =
