@@ -1,9 +1,41 @@
 .editor {
+  --editor-gutter: var(--knowledge-pane-gutter, var(--space-xl));
+
   container-type: inline-size;
   display: grid;
-  gap: var(--space-lg);
-  inline-size: 100%;
+  grid-template-columns: var(--editor-gutter) minmax(0, 1fr) var(
+      --editor-gutter
+    );
+  gap: var(--space-md) 0;
   min-inline-size: 0;
+}
+
+.editor > * {
+  grid-column: 2;
+}
+
+.editor > header {
+  grid-column: 1 / -1;
+}
+
+@container knowledge-pane (width >= 1000px) {
+  .editor {
+    --editor-gutter: max(
+      var(--space-2xl),
+      calc((100cqi - var(--knowledge-pane-width)) / 2 + var(--space-2xl))
+    );
+
+    grid-template-columns:
+      var(--editor-gutter)
+      minmax(0, var(--knowledge-pane-reading-width))
+      minmax(
+        calc(
+          var(--knowledge-pane-side-width) + var(--space-3xl) +
+            var(--editor-gutter)
+        ),
+        1fr
+      );
+  }
 }
 
 .editorIdentity {
@@ -13,7 +45,6 @@
 }
 
 /* One long word must wrap, never widen the form past the screen. */
-.editor,
 .editorIdentity,
 .notes {
   grid-template-columns: minmax(0, 1fr);
@@ -29,9 +60,8 @@
   display: none;
 }
 
-/* Keeps its line, so that the body doesn't move while the summary is typed. */
 .editorIdentity small[data-hidden] {
-  visibility: hidden;
+  display: none;
 }
 
 .editorIdentity small,
@@ -49,7 +79,6 @@
   font: var(--type-label-md);
 }
 
-.editorOptions,
 .formGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -58,7 +87,6 @@
 }
 
 @container (inline-size < 22rem) {
-  .editorOptions,
   .formGrid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -66,7 +94,15 @@
 
 .editorChoiceTrigger {
   min-block-size: var(--space-control-lg);
+  padding-inline-start: 0;
   text-align: start;
+}
+
+.editorChoiceTrigger:not(:focus-visible, [data-open]) {
+  border-color: transparent;
+  border-block-end-color: var(--color-outline);
+  border-radius: 0;
+  background: transparent;
 }
 
 .titleField,
@@ -75,12 +111,23 @@
   min-inline-size: 0;
 }
 
-.summaryPhone textarea {
-  font: var(--type-body-lg);
+.titleField textarea[data-variant] {
+  color: var(--cover-ink);
+  caret-color: currentcolor;
 }
 
-.titleField {
-  margin-block-start: var(--space-xs);
+.titleField textarea::placeholder {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.summaryField > span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.summaryField textarea[data-variant] {
+  font: var(--type-body-lg);
 }
 
 .ruleCaption,
@@ -191,4 +238,24 @@
 .sheetInset {
   padding-inline: max(var(--space-gutter-phone), env(safe-area-inset-left))
     max(var(--space-gutter-phone), env(safe-area-inset-right));
+}
+
+.editorMore {
+  --icon-button-text-color: var(--cover-ink);
+}
+
+.optionsPanel {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.optionsPanel > button {
+  justify-content: start;
+  padding-inline: 0;
+  text-align: start;
+}
+
+.optionsPanel .editorExtras {
+  align-items: start;
+  flex-direction: column;
 }

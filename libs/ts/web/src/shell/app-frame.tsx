@@ -162,7 +162,7 @@ export function useAppFrameCompact(): boolean {
 }
 
 type PhoneHeaderEndSlot = {
-  host: HTMLSpanElement | null;
+  host: HTMLDivElement | null;
 };
 const FramePhoneHeaderEnd = createContext<PhoneHeaderEndSlot | null>(null);
 
@@ -177,6 +177,7 @@ type PhoneFooterSlot = {
   mount: () => () => void;
   hidden?: boolean;
 };
+
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
 /** Whether a mounted `PhoneWorkspaceFooter` already has its footer slot in the layout. */
@@ -191,6 +192,13 @@ export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   if (!slot) return <>{children}</>;
   if (slot.hidden) return null;
   return slot.host ? createPortal(children, slot.host) : null;
+}
+
+const FramePhoneActions = createContext<HTMLDivElement | null>(null);
+
+export function PhoneWorkspaceAction({ children }: { children: ReactNode }) {
+  const host = useContext(FramePhoneActions);
+  return host ? createPortal(children, host) : <>{children}</>;
 }
 
 type PhoneHeaderActionsSlot = {
@@ -624,10 +632,12 @@ export function AppFrame({
   };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const [phoneActionsHost, setPhoneActionsHost] =
+    useState<HTMLDivElement | null>(null);
   const [headerActionsHost, setHeaderActionsHost] =
     useState<HTMLSpanElement | null>(null);
   const [headerActionsCount, setHeaderActionsCount] = useState(0);
-  const [headerEndHost, setHeaderEndHost] = useState<HTMLSpanElement | null>(
+  const [headerEndHost, setHeaderEndHost] = useState<HTMLDivElement | null>(
     null,
   );
   const phoneHeaderEndSlot = useMemo<PhoneHeaderEndSlot>(
@@ -1773,8 +1783,9 @@ export function AppFrame({
                 />
               )}
               {phoneHeaderEnd}
-              <span ref={setHeaderEndHost} />
+              <div ref={setHeaderEndHost} className={css.accountMenu} />
               {compactAccount && accountMenu(true)}
+              <div ref={setPhoneActionsHost} className={css.phoneActionsHost} />
             </>
           )
         }
@@ -1833,40 +1844,44 @@ export function AppFrame({
                 />
               )}
               <FrameCompact.Provider value={compact}>
-                <FrameSingleKeys.Provider value={singleKeyShortcuts}>
-                  <FrameInboxKey.Provider value={registerInboxKey}>
-                    <FramePhoneHeaderEnd.Provider value={phoneHeaderEndSlot}>
-                      <FramePhoneHeaderActions.Provider
-                        value={phoneHeaderActionsSlot}
-                      >
-                        {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
-                        <div
-                          className={css.pageHost}
-                          hidden={
-                            compact && showMe && !settingsNavigation && meOpen
-                          }
+                <FramePhoneActions.Provider value={phoneActionsHost}>
+                  <FrameSingleKeys.Provider value={singleKeyShortcuts}>
+                    <FrameInboxKey.Provider value={registerInboxKey}>
+                      <FramePhoneHeaderEnd.Provider value={phoneHeaderEndSlot}>
+                        <FramePhoneHeaderActions.Provider
+                          value={phoneHeaderActionsSlot}
                         >
-                          {spacePageLayout ? (
-                            <div
-                              className={css.spacePage}
-                              data-compact={compact || undefined}
-                            >
+                          {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
+                          <div
+                            className={css.pageHost}
+                            hidden={
+                              compact && showMe && !settingsNavigation && meOpen
+                            }
+                          >
+                            {spacePageLayout ? (
+                              <div
+                                className={css.spacePage}
+                                data-compact={compact || undefined}
+                              >
+                                <FramePhoneFooter.Provider
+                                  value={phoneFooterSlot}
+                                >
+                                  {page}
+                                </FramePhoneFooter.Provider>
+                              </div>
+                            ) : (
                               <FramePhoneFooter.Provider
                                 value={phoneFooterSlot}
                               >
                                 {page}
                               </FramePhoneFooter.Provider>
-                            </div>
-                          ) : (
-                            <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                              {page}
-                            </FramePhoneFooter.Provider>
-                          )}
-                        </div>
-                      </FramePhoneHeaderActions.Provider>
-                    </FramePhoneHeaderEnd.Provider>
-                  </FrameInboxKey.Provider>
-                </FrameSingleKeys.Provider>
+                            )}
+                          </div>
+                        </FramePhoneHeaderActions.Provider>
+                      </FramePhoneHeaderEnd.Provider>
+                    </FrameInboxKey.Provider>
+                  </FrameSingleKeys.Provider>
+                </FramePhoneActions.Provider>
               </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces

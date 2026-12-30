@@ -4,7 +4,8 @@ The Members screen's text wireframes, one state per heading. [Spaces screens](..
 
 ## Members
 
-Crew launch’s Members page sits in a centered 880px column:
+Crew launch’s Members page sits in a centered column, up to 880px wide.
+At 1240px of available page width, the column widens to 1120px.
 
 ```
 Members                                     [Display] [+ Add people] ⋯
@@ -16,8 +17,8 @@ Waiting on you  1
 
 [People 4 | Agents 5]
 ┌───────────────────────────────────────────────────────────────────────┐
-│ (EO) Elena Ortiz You                                          Owner > │
 │ (AN) Alex Novak                                         Contributor > │
+│ (EO) Elena Ortiz You                                          Owner > │
 │ (MC) Miles Carter                                             Owner > │
 │ (PN) Priya Nair                                               Admin > │
 └───────────────────────────────────────────────────────────────────────┘
@@ -26,7 +27,7 @@ Waiting on you  1
 - The old header count line, role counts and Open/Private badge are gone. Role counts sit in the Role filter menu once the tab exceeds the search threshold (`WEB__LISTS__SEARCH_AFTER`, default 20) or a filter is active.
 - The segmented switch (`People N | Agents N`, current members only — excluding pending agent joins) replaces the audience filter. People and agents are flat lists, never nested.
 - **Waiting on you** lists open requests waiting on the reader in this space (questions and pending joins alike, from both agents and people), above the switch on both tabs and independent of search, filter and paging. Multiple requests from the same agent group under that agent's oldest request; each person request stays separate. Each row shows a single surface (flat on phones) with mark, name, age and arrow without repeating the heading. Clicking a row opens that request in the Inbox.
-- **People rows** show face, name ("You" beside the reader, sorted first before pagination), role and arrow. Clicking opens the 400px overlay panel with role picker, cap reason, joined-through-reach, joined date, owned goals, passed requests, agents and removal action.
+- **People rows** show face, name ("You" beside the reader in sort order), role and arrow. Clicking opens the 400px overlay panel with role picker, cap reason, joined-through-reach, joined date, owned goals, passed requests, agents and removal action.
 - **Agent rows** stay quiet by default: agent square with tool logo, name, state only when something waits, failed, is quiet or is blocked in this space, and arrow. "Working" and "Idle" (plus the agent's current task title in this space) appear only when **Work** is switched on in Display. States the reader may not read show nothing in their place. Clicking an agent opens the 400px overlay panel; the agent's name in the panel header links to its page when the reader may open it (sponsor or `manage_agents`).
 - While a new agent waits for a lead’s OK, its row reads **Waiting on you** (orange dot) for a reader who may give the OK, or **Waiting on {name}** / **Waiting for an OK** (gray dot) for others. Pressing a reader-waiting agent row opens that join request in the Inbox.
 - **Former members** are mixed into the same flat list in gray ("Left in {month}", with year when not the current year) when switched on in Display.
@@ -119,8 +120,8 @@ Waiting on you  1
 [Q] Quill                                 2d >
 
 [People 4 | Agents 5]
-(EO) Elena Ortiz You                          Owner >
 (AN) Alex Novak                         Contributor >
+(EO) Elena Ortiz You                          Owner >
 (MC) Miles Carter                             Owner >
 (PN) Priya Nair                               Admin >
 

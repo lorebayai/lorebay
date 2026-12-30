@@ -18,20 +18,14 @@ type Steps = (panel: Panel, page: Panel) => Promise<void>;
 function story(personalContext: string, steps?: Steps, state = "quiet"): Story {
   return {
     args: { state, personalContext },
-    play: async ({ args, canvasElement }) => {
+    play: async ({ canvasElement }) => {
       const page = within(canvasElement.ownerDocument.body);
-      if (args.phone) {
-        await userEvent.click(
-          await page.findByRole("button", { name: "More for Knowledge" }),
-        );
-        await userEvent.click(
-          await page.findByRole("menuitem", { name: "Personal context" }),
-        );
-      } else {
-        await userEvent.click(
-          await page.findByRole("button", { name: "Personal context" }),
-        );
-      }
+      await userEvent.click(
+        await page.findByRole("button", { name: "More for Knowledge" }),
+      );
+      await userEvent.click(
+        await page.findByRole("menuitem", { name: "Personal context" }),
+      );
       const panel = within(
         await page.findByRole("dialog", { name: "Personal context" }),
       );
@@ -557,7 +551,10 @@ export const ClearsOnClose: Story = {
     await write(panel, revised);
     await press(panel, "Close Personal context");
     await waitFor(() => expect(page.queryByRole("dialog")).toBeNull());
-    await press(page, "Personal context");
+    await press(page, "More for Knowledge");
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Personal context" }),
+    );
     const reopened = within(
       await page.findByRole("dialog", { name: "Personal context" }),
     );
