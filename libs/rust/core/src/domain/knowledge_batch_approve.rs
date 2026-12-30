@@ -27,6 +27,7 @@ use super::person_request_withdraw::withdrawn_error;
 use super::person_requests::person_request_result;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{HoldAction, named_request, settle_held_voids};
+use super::request_relays::taken_back_for_click;
 use super::request_routing::lock_request_space_with_lock;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceRole, WRITE_ROLES, check_space_membership,
@@ -90,6 +91,11 @@ pub async fn approve_knowledge_batch(
         lock_batch_for_approval(write, caller, &authorized, (&pre_parent, &pre_children)).await?;
     check_batch_open_state(write, caller, &space, &parent).await?;
     let candidates = collect_batch_candidates(caller, &space, &parent, &children)?;
+    if let Some(refusal) =
+        taken_back_for_click((write.state(), write.transaction()), caller, &parent).await?
+    {
+        return Err(refusal);
+    }
     let viewed_hashes =
         verify_batch_viewed(write.transaction(), caller, &space, &parent, &children).await?;
     let eval =

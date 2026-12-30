@@ -3,16 +3,19 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, knowledge_key, list_page,
-    login, namespace_space_path, request,
+    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, call,
+    create_password_session_ok, create_space, knowledge_key, list_page, login,
+    namespace_space_path, request,
 };
 use crate::idempotency;
 use crate::knowledge::helpers::seed;
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::{
-    body, by_key, change_entry, creation, knowledge_path, read, setup, submit, submit_path,
+    body, by_key, change_entry, creation, knowledge_path, read, setup, setup_team, submit,
+    submit_path, with_task,
 };
+use super::step_ups::web_post_with;
 
 #[tokio::test]
 async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
@@ -1398,5 +1401,95 @@ async fn approve_all_replay_keeps_path_taken_left_out_message() {
             .contains("waiting for review"),
         "{result}"
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_all_requires_browser_click_after_not_me() {
+    let (server, sam, juno, harbor, task) = setup_team().await;
+    let pending = submit(
+        &server,
+        &harbor,
+        with_task(
+            json!({
+                "action": "create",
+                "path": "Reopened guide",
+                "summary": "Summary",
+                "content": "Content",
+                "rationale": "Improve the guide"
+            }),
+            &task,
+        ),
+    )
+    .await;
+    let req_id = pending["id"].as_str().unwrap();
+    let req_key = pending["key"].as_str().unwrap();
+    let proposal = &pending["proposals"][0];
+    let p_id = proposal["id"].as_str().unwrap();
+
+    call(
+        &server,
+        &juno,
+        "decline_knowledge",
+        json!({
+            "space_id": server.space_id(),
+            "proposal_id": p_id,
+            "hash": proposal["hash"],
+            "quote": "Please decline this proposal."
+        }),
+    )
+    .await;
+    let declined = read(&server, &sam, req_key).await;
+    let decision = declined["resolution"]["not_me"]["decision"].clone();
+    body(
+        request(
+            &server,
+            &sam,
+            Method::POST,
+            &format!("{}/not-me", by_key(req_key)),
+            json!({"decision": decision}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+
+    read(&server, &sam, req_key).await;
+    let non_browser = request(
+        &server,
+        &sam,
+        Method::POST,
+        &approve_proposal_path(p_id),
+        json!({"all": true}),
+    )
+    .await;
+    assert_eq!(non_browser.status(), StatusCode::ACCEPTED);
+    let waiting: Value = non_browser.json().await.unwrap();
+    assert_eq!(waiting["outcome"], "waiting");
+    assert_eq!(waiting["request_id"], req_id);
+    assert!(
+        waiting["destination"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/requests/{req_key}")),
+        "{waiting}"
+    );
+    assert_eq!(read(&server, &sam, req_key).await["status"], "pending");
+
+    let sam_web = create_password_session_ok(&server, DEVICE_A).await;
+    let approved = body(
+        web_post_with(
+            &server,
+            &sam_web,
+            &approve_proposal_path(p_id),
+            ("127.0.0.1", None, None),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(approved["approved"], json!([p_id]));
+    assert_eq!(approved["request"]["status"], "resolved");
     server.stop().await;
 }

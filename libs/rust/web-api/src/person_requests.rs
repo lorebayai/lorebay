@@ -1936,14 +1936,28 @@ async fn approve_all<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let written = write_once(state.library(), call, async |write| {
-        let result = approve_knowledge_batch(write, &caller, &space, &path.proposal).await?;
+        let result = approve_knowledge_batch(write, &caller, &space, &path.proposal)
+            .await
+            .map_err(ProposalApproveExit::from)?;
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
             .result_ids(vec![result.run_id])
             .build();
-        Ok::<_, ApiProblem>((result, outcome))
+        Ok::<_, ProposalApproveExit>((result, outcome))
     })
-    .await?;
+    .await;
+    let written = match written {
+        Ok(written) => written,
+        Err(ProposalApproveExit::NeedsClick(wait)) => {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(WaitingApprovalResponse::from(*wait)),
+            )
+                .into_response());
+        }
+        Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
+        Err(ProposalApproveExit::RuleRelay { problem, .. }) => return Err(problem),
+    };
     let result = match written {
         Written::First(result) => result,
         Written::Repeated(outcome) => {
