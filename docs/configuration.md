@@ -120,7 +120,7 @@ alone changes nothing:
 | `capacity.database_connections` | `10` | `1` to `1000` (`1` on SQLite) | Database connection pool size (`1` on SQLite, which refuses any other value). |
 | `capacity.request_timeout` | `30s` | `1s` to `10m` | Time to answer a call once its body has arrived. |
 | `capacity.previews_at_once` | `4` | `1` to `64` | Concurrent previews or scans run by one process. |
-| `texts.title` | `200` | `20` to `1000` | Maximum characters for task, goal, file and checkpoint titles. |
+| `texts.title` | `200` | `20` to `1000` | Maximum characters for task, goal and checkpoint titles and milestone names. |
 | `texts.note` | `20000` | `20` to `100000` | Maximum characters for task notes. |
 | `texts.knowledge_entry` | `50000` | `20` to `100000` | Maximum characters in a Knowledge entry. |
 | `texts.rules` | `10000` | `1000` to `100000` | Maximum characters in a space's rules (every agent reads a space's rules). |
@@ -445,7 +445,7 @@ measured; lowering a limit leaves already stored text whole.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `texts.advanced.name` | `100` | `20` to `500` | Maximum characters in organization, space, person and milestone names. |
+| `texts.advanced.name` | `100` | `20` to `500` | Maximum characters in organization, space, person, agent and device names. |
 | `texts.advanced.about` | `120` | `20` to `1000` | Maximum characters in short "about" summaries. |
 | `texts.advanced.summary` | `500` | `20` to `1000` | Maximum characters in task and checkpoint summaries. |
 | `texts.advanced.suggestion` | `2000` | `1` to `2000` | Maximum characters in a member suggestion sent to a working task. |
