@@ -1,4 +1,4 @@
-import { Link as UiLink } from "@lorebay/ui/link";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { expect } from "storybook/test";
 import { routePath } from "../../../../routes";
@@ -55,11 +55,7 @@ function story(
 export const Default: Story = {
   args: {
     newAccountNotice: (
-      <p>
-        By creating an account, you accept the{" "}
-        <UiLink href="#terms">Terms</UiLink> and{" "}
-        <UiLink href="#privacy">Privacy Policy</UiLink>.
-      </p>
+      <SlotPlaceholder name="newAccountNotice" layout="block" />
     ),
   },
   name: "Sign in",
