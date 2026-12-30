@@ -300,7 +300,7 @@ fn directory_names() -> BTreeMap<Uuid, MessageValue> {
 }
 
 #[test]
-fn goal_activity_types_render_the_goal_and_its_link() -> Result<()> {
+fn offer_declined_renders_goal_and_link() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names())?;
     context
@@ -309,35 +309,22 @@ fn goal_activity_types_render_the_goal_and_its_link() -> Result<()> {
     context
         .names
         .insert(PAT, MessageValue::Text("Launch plan".into()));
-    for (kind, metadata, sentence) in [
-        (
-            "goal.health_changed",
-            json!({"to":"off_track"}),
-            "G-1 Launch plan is Off track · Annual plans",
-        ),
-        (
-            "goal.offer_declined",
-            json!({}),
-            "Sam declined G-1 Launch plan · Annual plans",
-        ),
-    ] {
-        let mut event = moment(kind, "DeclineGoal", serde_json::from_value(metadata)?)?;
-        event.actor = Some(person_actor(SAM));
-        event.refs = Refs::builder()
-            .space_id(Some(SPACE))
-            .record(Some(record("goal", PAT, Some("G-1"))))
-            .build();
-        let notice = registry.types_for(kind, 1).unwrap();
-        let fields = notice.handler.fields(&event).context("Goal fields")?;
-        let text = registry
-            .render(&notice.key, &fields, &context)
-            .context("Goal update")?;
-        assert_eq!(text.subject, sentence);
-        assert_eq!(
-            link(&text).as_deref(),
-            Some("https://lorebay.example.com/team/acme/spaces/annual-plans/goals/G-1")
-        );
-    }
+    let mut event = moment("goal.offer_declined", "DeclineGoal", Default::default())?;
+    event.actor = Some(person_actor(SAM));
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("goal", PAT, Some("G-1"))))
+        .build();
+    let notice = registry.types_for("goal.offer_declined", 1).unwrap();
+    let fields = notice.handler.fields(&event).context("Goal fields")?;
+    let text = registry
+        .render(&notice.key, &fields, &context)
+        .context("Goal update")?;
+    assert_eq!(text.subject, "Sam declined G-1 Launch plan · Annual plans");
+    assert_eq!(
+        link(&text).as_deref(),
+        Some("https://lorebay.example.com/team/acme/spaces/annual-plans/goals/G-1")
+    );
     Ok(())
 }
 

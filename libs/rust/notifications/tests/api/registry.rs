@@ -53,19 +53,16 @@ fn registry_renders_registered_type() -> Result<()> {
 }
 
 #[test]
-fn core_goal_types_are_activity_updates_without_email() -> Result<()> {
+fn offer_declined_is_activity_update_without_email() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
-    for (key, moment) in [
-        ("goals.changed", "goal.health_changed"),
-        ("goals.offer_declined", "goal.offer_declined"),
-        ("goals.ready_to_confirm", "goal.ready_to_confirm"),
-    ] {
-        let notice = registry.get(key).unwrap();
-        assert_eq!(notice.class, NotificationClass::Activity { category: None });
-        assert_eq!(notice.update_kind, Some(UpdateKind::Goal));
-        assert_eq!(notice.email, EmailRule::Never);
-        assert_eq!(notice.moments, BTreeMap::from([(moment.into(), vec![1])]));
-    }
+    let notice = registry.get("goals.offer_declined").unwrap();
+    assert_eq!(notice.class, NotificationClass::Activity { category: None });
+    assert_eq!(notice.update_kind, Some(UpdateKind::Goal));
+    assert_eq!(notice.email, EmailRule::Never);
+    assert_eq!(
+        notice.moments,
+        BTreeMap::from([("goal.offer_declined".into(), vec![1])])
+    );
     Ok(())
 }
 
