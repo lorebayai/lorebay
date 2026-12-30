@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use chrono::Utc;
@@ -8,7 +8,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions};
 use sea_orm::sea_query::{Alias, Query};
-use sea_orm::{DbErr, StatementBuilder};
+use sea_orm::{ConnectionTrait, DbErr, StatementBuilder};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -20,6 +20,13 @@ use crate::helpers::{
 use crate::listeners::{configure, serve};
 
 const SPACES: &str = "/v1/namespaces/team/spaces";
+const EXPECTED_GROUPS: [&str; 5] = [
+    "waiting_on_you",
+    "needs_a_look",
+    "working",
+    "planned",
+    "done",
+];
 
 struct World {
     fixture: Fixture,
@@ -133,15 +140,178 @@ async fn db_exec(db: &Database, stmt: impl StatementBuilder + Send) {
     .unwrap();
 }
 
-async fn new_task(public: SocketAddr, space: &str, agent: &str, body: Value) -> String {
+async fn new_task_pair(
+    public: SocketAddr,
+    space: &str,
+    agent: &str,
+    body: Value,
+) -> (String, String) {
     let path = format!("/api{SPACES}/{space}/tasks");
     let created = json_call(public, ("POST", &path), agent, body, 201).await;
-    created["key"].as_str().unwrap().to_owned()
+    (
+        created["key"].as_str().unwrap().to_owned(),
+        created["task_id"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn new_task(public: SocketAddr, space: &str, agent: &str, body: Value) -> String {
+    new_task_pair(public, space, agent, body).await.0
 }
 
 async fn finish_task(public: SocketAddr, space: &str, agent: &str, key: &str, body: Value) {
     let path = format!("/api{SPACES}/{space}/tasks/{key}/finish");
     json_call(public, ("POST", &path), agent, body, 200).await;
+}
+
+async fn review_task(
+    public: SocketAddr,
+    space: &str,
+    agent: &str,
+    reviewer: &str,
+    title: &str,
+) -> String {
+    let key = new_task(public, space, agent, json!({"title": title})).await;
+    let body = json!({"state": "done", "review": true, "reviewer": reviewer, "result": {"headline": title}});
+    finish_task(public, space, agent, &key, body).await;
+    key
+}
+
+async fn collect_group_order(
+    world: &World,
+    space: &str,
+    (group, first, first_cursor): (&str, &Value, Option<&str>),
+) -> Vec<String> {
+    let mut keys: Vec<String> = first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["group"] == group)
+        .map(|item| item["key"].as_str().unwrap().to_owned())
+        .collect();
+    let mut cursor = first_cursor.map(str::to_owned);
+    while let Some(current) = cursor.take() {
+        let path = format!("{SPACES}/{space}/tasks?group={group}&limit=2&cursor={current}");
+        let page = json_call(
+            world.internal,
+            ("GET", &path),
+            &world.alice,
+            Value::Null,
+            200,
+        )
+        .await;
+        for item in page["items"].as_array().unwrap() {
+            keys.push(item["key"].as_str().unwrap().to_owned());
+        }
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+    }
+    keys
+}
+
+#[tokio::test]
+async fn web_task_list_pages_stable_groups_with_exact_counts() {
+    let world = World::start(Vec::new()).await;
+    let (space, agent) = world.create_space("Work", &[], "Harbor").await;
+    let ids = world.member_ids(&space).await;
+    let alice = ids["alice"].as_str();
+
+    let (w1, w1_id) = new_task_pair(world.public, &space, &agent, json!({"title": "Parent"})).await;
+
+    let mut waiting = Vec::new();
+    for title in ["Wait 1", "Wait 2", "Wait 3"] {
+        waiting.push(review_task(world.public, &space, &agent, alice, title).await);
+    }
+
+    let fail1 = new_task(world.public, &space, &agent, json!({"title": "Fail 1"})).await;
+    finish_task(
+        world.public,
+        &space,
+        &agent,
+        &fail1,
+        json!({"state": "failed", "reason": "Broke"}),
+    )
+    .await;
+    let fail2 = new_task(world.public, &space, &agent, json!({"title": "Fail 2"})).await;
+    finish_task(
+        world.public,
+        &space,
+        &agent,
+        &fail2,
+        json!({"state": "failed", "reason": "Again"}),
+    )
+    .await;
+    let ret = review_task(world.public, &space, &agent, alice, "Returned").await;
+    let ret_path = format!("{SPACES}/{space}/tasks/{ret}/return");
+    json_call(
+        world.internal,
+        ("POST", &ret_path),
+        &world.alice,
+        json!({"version": 1, "reason": "Needs detail"}),
+        200,
+    )
+    .await;
+
+    let mut planned = Vec::new();
+    for title in ["Plan 1", "Plan 2", "Plan 3"] {
+        let body = json!({"title": title, "parent": w1_id, "blocked_by": []});
+        planned.push(new_task(world.public, &space, &agent, body).await);
+    }
+
+    let mut done = Vec::new();
+    for title in ["Done 1", "Done 2", "Done 3"] {
+        let key = new_task(world.public, &space, &agent, json!({"title": title})).await;
+        let body = json!({"state": "done", "result": {"headline": title}});
+        finish_task(world.public, &space, &agent, &key, body).await;
+        done.push(key);
+    }
+    done.reverse();
+
+    let expected = BTreeMap::from([
+        ("waiting_on_you", waiting),
+        ("needs_a_look", vec![fail1, fail2, ret]),
+        ("working", vec![w1]),
+        ("planned", planned),
+        ("done", done),
+    ]);
+
+    let path = format!("{SPACES}/{space}/tasks?limit=2");
+    let first = json_call(
+        world.internal,
+        ("GET", &path),
+        &world.alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let groups = first["groups"].as_array().unwrap();
+    let names: Vec<_> = groups
+        .iter()
+        .map(|g| g["group"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, EXPECTED_GROUPS);
+    for entry in groups {
+        let group = entry["group"].as_str().unwrap();
+        let want = &expected[group];
+        assert_eq!(
+            entry["count"].as_u64().unwrap(),
+            want.len() as u64,
+            "{group}: {entry}"
+        );
+        if group == "needs_a_look" {
+            assert_eq!(entry["has_failed"], true);
+        } else {
+            assert!(entry.get("has_failed").is_none(), "{entry}");
+        }
+        let got = collect_group_order(
+            &world,
+            &space,
+            (group, &first, entry["next_cursor"].as_str()),
+        )
+        .await;
+        let unique: BTreeSet<_> = got.iter().collect();
+        assert_eq!(unique.len(), got.len(), "duplicate in {group}: {got:?}");
+        assert_eq!(&got, want, "order mismatch in {group}");
+    }
+    world.stop().await;
 }
 
 async fn ask(public: SocketAddr, space: &str, agent: &str, body: Value) -> String {
