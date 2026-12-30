@@ -298,10 +298,7 @@ fn deletion_prompt(file: i64, version: i64, space: &str) -> String {
 
 // What uses the version may be less than read, never more or something else.
 fn uses_line(name: &str, items: &[Value], fields: &[&str]) -> ReadingLine {
-    // A pin moves when others are reordered, so it is claimed by ID.
-    let claims = items
-        .iter()
-        .map(|item| (item.get("id").unwrap_or(item).to_string(), 1));
+    let claims = items.iter().map(|item| (item["id"].to_string(), 1));
     ReadingLine::counted(name, deletion_references(items, fields), claims)
 }
 

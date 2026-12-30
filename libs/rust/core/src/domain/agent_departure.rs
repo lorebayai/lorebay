@@ -89,6 +89,10 @@ pub struct AgentDeparture {
 pub struct AgentDepartureKey {
     pub space_id: String,
     pub key: String,
+    /// The task's, request's or Goal's record ID.
+    // Stored removal facts name work by space and key alone.
+    #[serde(skip)]
+    pub id: String,
 }
 
 impl AgentDeparture {
@@ -284,7 +288,7 @@ pub async fn agent_departure_reading(
             .iter()
             .filter_map(|key| {
                 let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
-                let claim = (format!("{} {}", key.space_id, key.key), 1);
+                let claim = (key.id.clone(), 1);
                 let named = message!(
                     messages,
                     "request-agent-departure-key",
@@ -353,10 +357,11 @@ fn approval_count(value: u64) -> MessageValue {
     MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
+fn departure_key(id: Uuid, space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
     AgentDepartureKey {
         space_id: space.to_string(),
         key: format_key(kind, number),
+        id: id.to_string(),
     }
 }
 
@@ -2001,7 +2006,7 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row) && sponsors.contains(&task_sponsor(row)))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.id, row.space_id, KeyKind::Task, row.number))
                 .collect(),
             spaces: self
                 .members
@@ -2013,27 +2018,27 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.id, row.space_id, KeyKind::Task, row.number))
                 .collect(),
             returned_task_keys: self
                 .tasks
                 .iter()
                 .filter(|row| self.returns(row))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.id, row.space_id, KeyKind::Task, row.number))
                 .collect(),
             withdrawn_request_keys: self
                 .requests
                 .iter()
                 .filter_map(|row| {
-                    row.space_id
-                        .zip(row.number)
-                        .map(|(space, number)| departure_key(space, KeyKind::Request, number))
+                    row.space_id.zip(row.number).map(|(space, number)| {
+                        departure_key(row.id, space, KeyKind::Request, number)
+                    })
                 })
                 .collect(),
             released_goal_keys: self
                 .pursued_goals
                 .iter()
-                .map(|goal| departure_key(goal.space_id, KeyKind::Goal, goal.number))
+                .map(|goal| departure_key(goal.id, goal.space_id, KeyKind::Goal, goal.number))
                 .collect(),
             ..AgentDeparture::default()
         }

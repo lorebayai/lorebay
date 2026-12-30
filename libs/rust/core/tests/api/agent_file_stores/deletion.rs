@@ -302,10 +302,9 @@ async fn deletion_previews_references_and_keeps_attributed_tombstone() {
             .unwrap();
         let preview = preview_delete(&state, &f.person, &file.key, 1).await;
         assert_eq!(preview.number, 1);
-        assert_eq!(
-            preview.results,
-            [serde_json::json!({"task": task.key, "version": 1})]
-        );
+        assert_eq!(preview.results.len(), 1);
+        assert_eq!(preview.results[0]["task"], task.key);
+        assert_eq!(preview.results[0]["version"], 1);
         assert_eq!(preview.pins.len(), 1);
         remove(store, &f.person, &file.key, (1, "Outdated", true))
             .await

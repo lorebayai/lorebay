@@ -234,7 +234,9 @@ pub(super) async fn deletion_preview(
         .checks_for_version(row.tenant_id, row.id)
         .await?
         .into_iter()
-        .map(|(goal, check)| json!({"goal": format!("G-{goal}"), "check": format!("C-{check}")}))
+        .map(|(goal, check, id)| {
+            json!({"id": id, "goal": format!("G-{goal}"), "check": format!("C-{check}")})
+        })
         .collect();
     let results = TaskResultDeliverableRepository::builder()
         .connection(tx)
@@ -242,7 +244,9 @@ pub(super) async fn deletion_preview(
         .results_at_version(row.tenant_id, row.file_id, number)
         .await?
         .into_iter()
-        .map(|(task, version)| json!({"task": format!("T-{task}"), "version": version}))
+        .map(|(task, version, id)| {
+            json!({"id": id, "task": format!("T-{task}"), "version": version})
+        })
         .collect();
     let pins = if write.state().settings().released.contains(PINS_SURFACE) {
         PinRepository(tx)

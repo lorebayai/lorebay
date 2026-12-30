@@ -1635,8 +1635,8 @@ fn effect_lines(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<ReadingL
         let to = goal.recipient;
         let line = format!("{} passes to {} (@{}).", goal.title, to.name, to.username);
         // Who takes the Goal is agreed to; its title may be edited meanwhile.
-        let takes = [(format!("{} {} (@{})", to.id, to.name, to.username), 1)];
-        ReadingLine::counted(format!("Goal {}", goal.key), line, takes)
+        let takes = format!("{} {} {} (@{})", goal.goal_id, to.id, to.name, to.username);
+        ReadingLine::counted(format!("Goal {}", goal.key), line, [(takes, 1)])
     });
     let agents = preview
         .agents
