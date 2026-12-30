@@ -25,6 +25,7 @@ use super::rounds::{
     claim_and_finish_task, finish_planned_task, goal_parent, round_input, send_round,
 };
 use super::updates::{report, send};
+use crate::agent_file_stores::support::body;
 use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target};
 use crate::person_requests::backdate;
 use crate::person_requests::relays::relay_state;
@@ -460,6 +461,27 @@ async fn outline_refuses_invalid_arguments_after_goal_access() {
     .await;
 }
 
+async fn await_goal_reset(state: &LibraryState, caller: &Caller, goal: &str, revision: &str) {
+    wait_for_outline("since reset after task goal change", async || {
+        let delta = outline(
+            state,
+            caller,
+            at(goal),
+            Input::builder()
+                .since(Some(Text(revision.to_owned())))
+                .build(),
+        )
+        .await;
+        assert!(
+            delta.is_ok()
+                || matches!(&delta, Err(GoalError::Validation { field, .. }) if field == "since"),
+            "{delta:?}"
+        );
+        delta.is_err().then_some(())
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn outline_changes_require_a_full_read_when_a_task_changes_goal() {
     databases(async |f| {
@@ -487,23 +509,7 @@ async fn outline_changes_require_a_full_read_when_a_task_changes_goal() {
                 .await
                 .unwrap();
             for (goal, revision) in revisions.iter().filter(|(goal, _)| affected.contains(goal)) {
-                wait_for_outline("since reset after task goal change", async || {
-                    let delta = outline(
-                        &t.state,
-                        &f.person,
-                        at(goal),
-                        Input::builder().since(Some(Text(revision.clone()))).build(),
-                    )
-                    .await;
-                    assert!(
-                        delta.is_ok()
-                            || matches!(&delta,
-                        Err(GoalError::Validation { field, .. }) if field == "since"),
-                        "{delta:?}"
-                    );
-                    delta.is_err().then_some(())
-                })
-                .await;
+                await_goal_reset(&t.state, &f.person, goal, revision).await;
             }
             for (goal, revision) in revisions
                 .iter()
@@ -654,15 +660,9 @@ async fn upload_goal_file(
         store: &file.id,
         offset: 0,
     };
-    put_agent_file_part(
-        state,
-        &f.streams,
-        agent,
-        part,
-        crate::agent_file_stores::support::body(content.to_vec()),
-    )
-    .await
-    .unwrap();
+    put_agent_file_part(state, &f.streams, agent, part, body(content.to_vec()))
+        .await
+        .unwrap();
     report_agent_file(
         state,
         &f.streams,
