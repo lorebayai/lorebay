@@ -164,7 +164,11 @@ fn web_router(orgs: &TwoOrgs, state: &AuthState) -> Result<Router> {
         uploads: Arc::default(),
     };
     Ok(apply_problems(
-        lorebay_web_api::routes().with_state(web),
+        lorebay_web_api::routes(&lorebay_core::RequestSizes::new(
+            &web.library().settings().core,
+            lorebay_http::HttpLimits::default().body_limit,
+        ))
+        .with_state(web),
         ProblemSettings::builder()
             .host("Lorebay")
             .exit_codes(ExitCodes::Include)

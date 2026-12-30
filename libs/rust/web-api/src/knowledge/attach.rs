@@ -22,7 +22,6 @@ use super::proposals::KnowledgeProposalEntryFileResponse;
 use super::{EntryPath, KnowledgeWriteResponse};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
-use crate::files::INLINE_START_BODY;
 use crate::files::start::{StoreAnswer, decode_inline_content};
 use crate::idempotency::keyed_write;
 use crate::messages;
@@ -104,7 +103,7 @@ pub(crate) async fn attach<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<AttachRequest, INLINE_START_BODY>,
+    ApiJson(request): ApiJson<AttachRequest>,
 ) -> Result<Response, ApiProblem> {
     caller.person()?;
     let (input, content) = attachment_input(&state, &path, &request)?;

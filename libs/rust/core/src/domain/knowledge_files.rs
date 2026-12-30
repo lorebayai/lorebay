@@ -497,6 +497,7 @@ fn knowledge_refusal_code(error: &KnowledgeError) -> Option<&'static str> {
         | KnowledgeError::InvalidMarkVersionConflict
         | KnowledgeError::InvalidPageSize(_)
         | KnowledgeError::InvalidReviewDate
+        | KnowledgeError::KeywordTooLong(_)
         | KnowledgeError::MergeAvailable(..)
         | KnowledgeError::NameTaken { .. }
         | KnowledgeError::NameTakenByProposal { .. }

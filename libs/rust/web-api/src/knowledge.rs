@@ -5,6 +5,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get};
 use axum::{Json, Router};
 use futures_util::FutureExt;
+use lorebay_core::RequestSizes;
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryFile,
     KnowledgeEntryState, KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError,
@@ -23,9 +24,8 @@ use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{
-    ApiTime, Page, PageQuery, RequestLanguage, RouteLimits, present, with_request_limits,
-};
+use lorebay_http::apply_body_limit_by;
+use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,6 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::comments::dispatch_entry as dispatch_entry_comments;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, CommentCaller, NamespaceCaller};
-use crate::files::{INLINE_START_BODY, start_body_limit};
 use crate::idempotency::keyed_write;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::SubmittedBatchResponse;
@@ -1217,38 +1216,48 @@ pub(crate) async fn move_entry<S: WebApiState>(
     Ok(outcome.into_response_with(StatusCode::OK))
 }
 
-pub(crate) fn routes<S: WebApiState>() -> Router<S> {
-    Router::new()
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/health",
-            get(health::<S>).fallback(async |request: Request| {
-                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
-            }),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
-            delete(erase_proposal::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
-            get(list_proposals::<S>).fallback(async |request: Request| {
-                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
-            }),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/rules",
-            get(list_rules::<S>).fallback(async |request: Request| {
-                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
-            }),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge",
-            get(list::<S>).post(create::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
-            any(dispatch::<S>),
-        )
+pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    let text = sizes.knowledge.max(sizes.comment);
+    let file = sizes.file_start;
+    apply_body_limit_by(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/health",
+                get(health::<S>).fallback(async |request: Request| {
+                    method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+                }),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
+                delete(erase_proposal::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
+                get(list_proposals::<S>).fallback(async |request: Request| {
+                    method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+                }),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/rules",
+                get(list_rules::<S>).fallback(async |request: Request| {
+                    method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+                }),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge",
+                get(list::<S>).post(create::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
+                any(dispatch::<S>),
+            ),
+        text.max(file),
+        // The entry path is a wildcard, so only the request tells an attach, which holds a file.
+        move |request| {
+            let attach = request.method == Method::POST && request.uri.path().ends_with("/attach");
+            if attach { file } else { text }
+        },
+    )
 }
 
 pub(super) fn method_refusal(path: &str, method: &Method, allow: &'static str) -> Response {
@@ -1347,7 +1356,7 @@ impl EntryAction {
 }
 
 enum PreparedInput {
-    Attach(ApiJson<AttachRequest, INLINE_START_BODY>),
+    Attach(ApiJson<AttachRequest>),
     Change(ApiJson<ChangeRequest>),
     Erase(ApiJson<EraseKnowledgeRequest>),
     HistoryOrRead {
@@ -1549,24 +1558,6 @@ async fn dispatch<S: WebApiState>(
     let path = path.map_err(IntoResponse::into_response)?;
     let key = parts.extensions.get::<IdempotencyKey>().copied();
     let request = Request::from_parts(parts, body);
-    if request.method() == Method::POST
-        && matches!(suffix_pair(&path.0.rest), Some((_, EntryOperation::Attach)))
-    {
-        let inline_upload = state.library().settings().core.files.inline_upload;
-        let limits = RouteLimits::builder()
-            .body_limit(start_body_limit(inline_upload))
-            .build();
-        return Ok(
-            Box::pin(with_request_limits(&limits, request, async |request| {
-                // The request deadline wraps this future, so keep the dispatch state off its stack.
-                dispatch_entry(state, caller, path, key, request)
-                    .boxed()
-                    .await
-                    .unwrap_or_else(IntoResponse::into_response)
-            }))
-            .await,
-        );
-    }
     dispatch_entry(state, caller, path, key, request)
         .await
         .map_err(IntoResponse::into_response)

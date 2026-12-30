@@ -162,6 +162,18 @@ async fn repeating_an_attach_answers_with_the_version_it_made() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn an_inline_attach_may_be_larger_than_an_entry_text_body() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = resource(&by_key(entry["key"].as_str().unwrap()), "attach");
+    let file = "a".repeat(ENTRY_BODY_LIMIT);
+    let body = json!({"version":1,"name":"note.txt","encoding":"utf-8","content":file});
+    let response = request(&server, &owner, Method::POST, &path, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
 async fn erase_version(server: &Server, owner: &Value, path: &str, version: i64) {
     let path = format!("{path}/versions/{version}");
     let confirmed = json!({"confirm":true,"name":"Guide"});
@@ -1994,7 +2006,7 @@ async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
         .await;
     }
     let attachment = json!({"version":1,"name":"note.txt","content":"Note","encoding":"utf-8"});
-    let body = padded_body(attachment.to_string(), 448 * 1024 + 1);
+    let body = padded_body(attachment.to_string(), ENTRY_BODY_LIMIT + 1);
     let path = resource(&by_key(&knowledge_key(1)), "attach");
     assert_problem(
         raw(server, owner, Method::POST, &path, body).await,

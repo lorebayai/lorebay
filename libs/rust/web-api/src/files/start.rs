@@ -23,7 +23,6 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::INLINE_START_BODY;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -285,7 +284,7 @@ pub(super) async fn start<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<StartRequest, INLINE_START_BODY>,
+    ApiJson(request): ApiJson<StartRequest>,
 ) -> Result<Response, ApiProblem> {
     if request.capture {
         return Err(feature_unsupported("evidence copies").into());

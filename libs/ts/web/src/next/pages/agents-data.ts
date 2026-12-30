@@ -68,6 +68,7 @@ export type AgentsQuery = {
   space: readonly string[];
   q: string;
   sort: AgentSortCode;
+  sortExplicit?: boolean;
 };
 
 export const agentPageFactsSchema = z.object({
@@ -799,6 +800,7 @@ export function agentsQuery(
     space,
     q: typeof qRaw === "string" ? qRaw.replaceAll("\0", "") : "",
     sort: sortParsed.success ? sortParsed.data : "attention",
+    sortExplicit: sortParsed.success,
   };
 }
 
@@ -890,6 +892,17 @@ export function agentRow(
   const pluginSignIn = item.sign_ins.find((signIn) => signIn.plugin_request);
   const statusTask = agentStatusTask(item, namespaceSlug, webBase);
   const failure = statusTask && facts?.failedTasks[statusTask.id];
+  const latestSignInAt = item.sign_ins
+    .filter((signIn) => signIn.state !== "disconnected" && signIn.last_used_at)
+    .map((signIn) => signIn.last_used_at)
+    .filter((value): value is string => Boolean(value))
+    .sort((a, b) => (parseIsoMs(b) ?? 0) - (parseIsoMs(a) ?? 0))[0];
+  const lastSeenIso =
+    latestSignInAt ?? item.last_used_at ?? item.last_task_at ?? undefined;
+  const lastSeen =
+    lastSeenIso && t && format
+      ? sentenceAge(lastSeenIso, nowMs, format, t)
+      : undefined;
   const record: AgentRecord = {
     id: item.id,
     name: item.name,
@@ -908,6 +921,7 @@ export function agentRow(
       status === "Failed" && statusTask
         ? { ...statusTask, title: failure?.title, reason: failure?.reason }
         : undefined,
+    lastSeen,
     line: lineDisplay(item, nowMs, format, t, facts),
     task: item.current_task
       ? {

@@ -20,7 +20,6 @@ use uuid::Uuid;
 use super::keyed_goal_path;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
-use crate::files::INLINE_START_BODY;
 use crate::files::start::{StoreAnswer, decode_inline_content};
 use crate::idempotency::keyed_write;
 use crate::messages;
@@ -62,9 +61,9 @@ pub(crate) struct FindingRequest {
     verdict: Option<GoalVerdict>,
     /// A measurement, on a target check, in place of a verdict.
     reading: Option<NewGoalReading>,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     evidence: Option<String>,
-    /// At most 2,000 characters, from a person only.
+    /// From a person only; at most 2,000 characters by default, and a server may set another.
     note: Option<String>,
     /// An attached evidence file, from a person only.
     file: Option<FindingFileRequest>,
@@ -115,7 +114,7 @@ pub(crate) async fn add<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<CheckPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<FindingRequest, INLINE_START_BODY>,
+    ApiJson(request): ApiJson<FindingRequest>,
 ) -> Result<Response, ApiProblem> {
     let (path, ids) = if key.is_some() {
         keyed_path(&state, &caller, path).await?

@@ -333,6 +333,7 @@ struct View<'a> {
     in_space: bool,
     verb: Verb,
     quote: QuoteLimits,
+    cut_title: Option<usize>,
 }
 
 impl<'a> View<'a> {
@@ -364,6 +365,7 @@ impl<'a> View<'a> {
             place,
             in_space: space.is_some(),
             quote: context.quote,
+            cut_title: context.cut_title,
         })
     }
 
@@ -374,7 +376,10 @@ impl<'a> View<'a> {
             .as_ref()
             .or(request.target_key.as_ref())
         {
-            return Some(MessageValue::Text(name.clone()));
+            return Some(MessageValue::Text(
+                self.cut_title
+                    .map_or_else(|| name.clone(), |limit| cut(name, limit)),
+            ));
         }
         let fallback = match request.missing_target {
             Some(TargetKind::Task) => message!(messages, "notifications-request-a-task"),
@@ -783,7 +788,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// The words on one line, cut after `limit` characters.
-fn cut(words: &str, limit: usize) -> String {
+pub(super) fn cut(words: &str, limit: usize) -> String {
     format_email_quote(&one_line(words), limit)
 }
 
@@ -878,8 +883,15 @@ impl<'a> AnswerView<'a> {
         let target_key = decision.target_key.as_deref();
         let target_title = decision.target_title.as_deref();
         let target = target_key
-            .or(target_title)
-            .map(|value| MessageValue::Text(value.into()));
+            .map(str::to_owned)
+            .or_else(|| {
+                target_title.map(|title| {
+                    context
+                        .cut_title
+                        .map_or_else(|| title.to_owned(), |limit| cut(title, limit))
+                })
+            })
+            .map(MessageValue::Text);
         let link = decision.link.clone().map(|url| Link {
             label: message!(messages, "notifications-request-open"),
             url,

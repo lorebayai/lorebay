@@ -250,6 +250,7 @@ pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
         SearchError::Access(error) => return error.problem(),
         SearchError::Busy => server_timeout(),
         SearchError::Caller(error) => error.problem(),
+        SearchError::TooLong(_) => join_validation("q", "invalid", error.message()),
         SearchError::InvalidQuery => join_validation("q", "invalid", error.message()),
         SearchError::Unsupported => lorebay_http::feature_unsupported("search"),
         SearchError::Database(_) | SearchError::Internal(_) => return None,

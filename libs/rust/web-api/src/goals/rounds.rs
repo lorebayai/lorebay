@@ -27,7 +27,7 @@ pub(crate) struct RoundRequest {
     /// Optional cumulative spending on this goal.
     #[builder(default = None)]
     spend: Option<lorebay_core::SpendInput>,
-    /// A short headline of at most 200 characters.
+    /// A short headline of at most 200 characters by default; a server may set another.
     headline: String,
     /// Decisions recorded in this round.
     #[serde(default)]
@@ -71,7 +71,7 @@ pub(crate) struct RoundDecisionRequest {
 pub(crate) struct RoundFoundRequest {
     /// A short summary of what was found.
     words: String,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     evidence_link: Option<String>,
 }
 
@@ -85,9 +85,9 @@ pub(crate) struct RoundFindingRequest {
     verdict: Option<GoalVerdict>,
     /// A measurement, on a target check, in place of a verdict.
     reading: Option<NewGoalReading>,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     evidence: Option<String>,
-    /// At most 2,000 characters, from a person only.
+    /// From a person only; at most 2,000 characters by default, and a server may set another.
     note: Option<String>,
     /// The terms version the author read; required from a person.
     wording_version: Option<i64>,

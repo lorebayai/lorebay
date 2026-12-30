@@ -191,7 +191,7 @@ Record what you found on a check of a goal you pursue or verify, by goal_id and 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `check_id` | `string` | Yes |  |
-| `evidence` | `string` | No |  |
+| `evidence` | `string` | No | max len 2048. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `reading` | `object` | No |  |
@@ -247,14 +247,14 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 | `decisions[].reason` | `string` | No | max len 20000. |
 | `findings` | `array` | No |  |
 | `findings[].check_id` | `string` | Yes |  |
-| `findings[].evidence` | `string` | No |  |
+| `findings[].evidence` | `string` | No | max len 2048. |
 | `findings[].reading` | `object` | No |  |
 | `findings[].reading.unit` | `string` | Yes |  |
 | `findings[].reading.value` | `number` | Yes |  |
 | `findings[].verdict` | `string` | No | Values: `pass`, `fail`. |
 | `findings[].wording_version` | `integer` | No | min 1. |
 | `found` | `array` | No |  |
-| `found[].evidence_link` | `string` | No |  |
+| `found[].evidence_link` | `string` | No | max len 2048. |
 | `found[].words` | `string` | Yes | max len 20000. |
 | `goal_id` | `string` | Yes |  |
 | `headline` | `string` | Yes | min len 1, max len 200. |
@@ -541,9 +541,9 @@ Create a new space for your person and start working in it. Setting up Lorebay i
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `agent_name` | `string` | No | Optional. Your own name, not the space's. Leave it out unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here. |
+| `agent_name` | `string` | No | Optional. Your own name, not the space's (at most 100 characters for a new agent). Leave it out unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here. |
 | `idempotency_key` | `string (uuid)` | No | A new UUID for each new space. Send the same one when you repeat a call. |
-| `name` | `string` | Yes | The space's name, such as Spring campaign, in your person's own words and script. |
+| `name` | `string` | Yes | The space's name, such as Spring campaign, in your person's own words and script. max len 100. |
 | `namespace` | `string` | No | The ID of the organization the space must be made in, if you were given one. The address name works too. |
 | `slug` | `string` | No | Optional last part of the space's address: lowercase English letters, digits and hyphens. Leave it out to let Lorebay make one from the name, or `space` if the name has no English letters or digits. |
 | `visibility` | `string` | No | open or private. Only in an organization. Values: `open`, `private`. |
@@ -892,7 +892,7 @@ Join a space with its join code. Leave out name to join as the one agent this to
 | --- | --- | --- | --- |
 | `code` | `string` | No |  |
 | `idempotency_key` | `string (uuid)` | No |  |
-| `name` | `string` | No |  |
+| `name` | `string` | No | Agent name; at most 100 characters for a new agent or a rename. |
 | `new_agent` | `boolean` | No |  |
 | `rename_of` | `string (uuid)` | No |  |
 

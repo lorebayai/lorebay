@@ -223,6 +223,7 @@ async fn serve_outline_text(
     let agents = AgentForms {
         names: &loaded.agent_names,
         viewer: viewer_id.as_deref(),
+        cut_title: read.state.settings().core.texts.cut_title,
         zone,
     };
     let task_line = format_task_line(&loaded.header.summary, task_state, agents);

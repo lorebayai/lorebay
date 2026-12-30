@@ -1,7 +1,8 @@
 {
   "channel": {
     "note": "{channel, select, web {On the web} stepUp {On the step-up page} stepUpTool {On the step-up page, opened from {tool}} cli {On the CLI} cliDevice {On the CLI ({device})} chatRelay {In chat, relayed by {agent}} cliRelay {Relayed by {agent}} other {{custom}}}",
-    "noteWithMark": "{how} · {mark}"
+    "noteWithMark": "{how} · {mark}",
+    "relayedBy": "Relayed by {agent}"
   },
   "server": {
     "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} not_true {Not true} other {Wrong place}}",
