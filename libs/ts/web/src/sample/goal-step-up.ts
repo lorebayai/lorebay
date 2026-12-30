@@ -48,6 +48,7 @@ export const sampleGoalStepUp: GoalStepUpModel = {
 
 export const sampleRevisedGoalStepUp: GoalStepUpModel = {
   ...sampleGoalStepUp,
+  goalRevision: stepUpRecords.claimedRevised.subject.preview.revision,
   preview: stepUpRecords.claimedRevised.subject.preview,
 };
 

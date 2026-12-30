@@ -278,6 +278,8 @@ export async function readRuleStepUp(
     }
     let preview: GoalStepUpModel["preview"];
     let goalRevision: number | undefined;
+    let goalTitle: string | undefined;
+    let goalKey: string | undefined;
     const goal = request.target?.id;
     if (!goal) return undefined;
     if (!closed) {
@@ -287,6 +289,8 @@ export async function readRuleStepUp(
         goal,
       });
       goalRevision = goalRecord.revision;
+      goalTitle = goalRecord.title;
+      goalKey = goalRecord.key;
       try {
         await call(
           targetWrites.confirm_goal,
@@ -336,7 +340,7 @@ export async function readRuleStepUp(
               {
                 kind: "unlisted_open",
                 id: request.id,
-                title: request.target?.title ?? "",
+                title: goalTitle ?? request.target?.title ?? "",
               },
             ],
             viewerPersonId,
@@ -344,8 +348,8 @@ export async function readRuleStepUp(
       opener: request.step_up?.opener ?? null,
       waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
       target: {
-        title: request.target?.title ?? space.name,
-        objectKey: request.target?.key ?? undefined,
+        title: goalTitle ?? request.target?.title ?? space.name,
+        objectKey: goalKey ?? request.target?.key ?? undefined,
         space: space.name,
       },
       inboxHref: isReleased("inbox", released)

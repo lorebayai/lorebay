@@ -67,7 +67,11 @@ export type RuleStepUpActionOutcome =
   | { kind: "other_account" }
   | { kind: "not_recorded" }
   | { kind: "unknown_outcome" }
-  | { kind: "refused_refresh_failed"; detail?: string }
+  | {
+      kind: "refused_refresh_failed";
+      detail?: string;
+      messageKey?: WebMessageKey;
+    }
   | { kind: "redirect"; href: string }
   | {
       kind: "refused";
@@ -80,7 +84,12 @@ export type RuleStepUpActionOutcome =
       detail?: string;
       messageKey?: WebMessageKey;
     }
-  | { kind: "changed"; page: RequestStepUpModel; detail?: string }
+  | {
+      kind: "changed";
+      page: RequestStepUpModel;
+      detail?: string;
+      messageKey?: WebMessageKey;
+    }
   | { kind: "done"; page: RequestStepUpModel }
   | { kind: "recorded_refresh_failed" }
   | { kind: "not_found" };
@@ -159,12 +168,18 @@ async function changedOutcome(
   shown: readonly string[],
   error: WebApiError,
 ): Promise<RuleStepUpActionOutcome> {
+  const goalChanged = error.code === "goal.version_changed";
+  const refusal = goalChanged
+    ? { messageKey: "web.goalStepUp.goalChanged" as const }
+    : error.status === 409 && error.detail
+      ? { detail: error.detail }
+      : {};
   try {
     const page = await rereadAfterChange(token, shown);
     if (!page) return { kind: "not_found" };
     if (page.kind === "redirect") return page;
     return error.status === 409
-      ? { kind: "changed", page, detail: error.detail }
+      ? { kind: "changed", page, ...refusal }
       : { kind: "changed", page };
   } catch (readError) {
     const redirectOutcome = await sessionRedirect(readError);
@@ -172,7 +187,7 @@ async function changedOutcome(
     // Keep the write refusal intact when the follow-up read fails.
     return {
       kind: "refused_refresh_failed",
-      ...(error.status === 409 && error.detail ? { detail: error.detail } : {}),
+      ...refusal,
     };
   }
 }

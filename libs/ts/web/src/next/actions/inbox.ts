@@ -89,6 +89,7 @@ const fields = z.strictObject({
   text: z.string().optional(),
   reason: z.string().optional(),
   revision: z.int().positive().optional(),
+  requestVersion: z.int().positive().optional(),
   tag: z.enum(["incomplete", "needs_evidence", "has_errors"]).optional(),
   of: z.string().min(1).optional(),
   ofKey: z
@@ -791,6 +792,8 @@ async function prepareDecision(
       if (
         operation === "not_yet_goal" &&
         (fields.revision === undefined ||
+          fields.requestVersion === undefined ||
+          row.target?.version !== fields.requestVersion ||
           target?.kind !== "goal" ||
           target.revision !== fields.revision)
       )
@@ -1296,6 +1299,13 @@ export async function deliverInboxSubmission(
       if (challenge) (await cookies()).set(challenge);
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
+      if (error.code === "goal.version_changed")
+        throw localError(
+          409,
+          "goal.version_changed",
+          "This confirmation changed. Review the current request.",
+          "web.catchUp.inbox.confirmationChanged",
+        );
       if (
         error.code === "session.fresh_sign_in_required" &&
         intent.kind === "decision" &&

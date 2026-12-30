@@ -2,6 +2,7 @@
   "approveUnavailable": "{brand} couldn’t record this confirmation. Try again.",
   "confirmAchieved": "Confirm",
   "declineUnavailable": "{brand} couldn’t record this answer. Try again.",
+  "goalChanged": "This goal changed since you opened it. Review the updated goal and decide again.",
   "goalConfirmed": "Goal confirmed achieved",
   "goalNotYet": "Goal kept open",
   "goalTitle": "Confirm {goal}?",
