@@ -197,7 +197,7 @@ type CountsScope = {
   full: boolean;
 };
 
-// No goal page is on the web, so search leads to none.
+// No Goals list page is on the web, so search leads to none.
 const unbuiltRoutes: ReadonlySet<string> = new Set(["goals"]);
 
 function canOpen(

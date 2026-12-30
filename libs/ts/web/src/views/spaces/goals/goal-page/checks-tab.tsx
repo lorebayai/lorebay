@@ -177,6 +177,7 @@ function CheckEvidence({
   const t = useTranslations();
   return (
     <>
+      {check.proofNeeded && <p>{check.proofNeeded}</p>}
       {finding !== undefined && <p>{finding}</p>}
       {check.by?.kind === "channel" && (
         <p>
@@ -290,9 +291,20 @@ export function CheckSubView({
     !check.proofWords &&
     check.defaultFinding !== "not_checked_yet";
   const proof = check.proof ? (
-    <Link href={check.proof.href}>{check.proof.label}</Link>
+    <>
+      <Link href={check.proof.href}>{check.proof.label}</Link>
+      {check.proofNeeded && (
+        <>
+          <br />
+          {check.proofNeeded}
+        </>
+      )}
+    </>
   ) : (
-    check.proofWords || (findingIsProof ? finding : "") || undefined
+    check.proofNeeded ||
+    check.proofWords ||
+    (findingIsProof ? finding : "") ||
+    undefined
   );
   return (
     <CheckPage

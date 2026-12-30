@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { getGoalPage } from "../../api/goals";
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
-import { matchRoute, relativeWebPath, routePath } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
+import { withinBasePath } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
@@ -29,12 +30,14 @@ export const generateMetadata = pageTitleMetadata("goal");
 export type GoalParams = { namespace: string; space: string; key: string };
 
 function requestLinkToken(shortLink: string | null | undefined) {
-  const relative = shortLink
-    ? relativeWebPath(host.bases.web, shortLink)
-    : undefined;
-  const matched = relative
-    ? matchRoute(relative.split(/[?#]/u)[0] ?? "")
-    : null;
+  if (!shortLink) return undefined;
+  const configured = new URL(host.bases.web);
+  const parsed = URL.parse(shortLink);
+  if (!parsed || parsed.origin !== configured.origin) return undefined;
+  const prefix = configured.pathname.replace(/\/+$/u, "");
+  if (!withinBasePath(parsed.pathname, prefix)) return undefined;
+  const relative = parsed.pathname.slice(prefix.length) || "/";
+  const matched = matchRoute(relative);
   return matched?.id === "request_link" ? matched.params.token : undefined;
 }
 

@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { CheckPipState } from "@lorebay/ui/check-pips";
 import type { TargetReadings } from "@lorebay/ui/target-readings";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
@@ -43,6 +43,8 @@ export interface GoalCheck {
   proof?: { href: string; label: string };
   /** The proof to look for, where no link holds it. */
   proofWords?: string;
+  /** Attributed required proof shown separately from supplied evidence. */
+  proofNeeded?: ReactNode;
   history?: readonly string[];
   evidence?: readonly string[];
   attachments?: readonly { wordingVersion: string; file: File }[];

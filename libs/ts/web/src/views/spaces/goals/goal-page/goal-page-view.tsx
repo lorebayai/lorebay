@@ -346,6 +346,10 @@ function GoalPage(input: GoalPageViewProps) {
         ...item,
         href: link(item.href),
       })),
+      questions: input.work.questions?.map((item) => ({
+        ...item,
+        href: link(item.href),
+      })),
     },
     details: {
       ...input.details,

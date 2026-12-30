@@ -1,5 +1,6 @@
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { formats } from "@lorebay/ui/format";
+import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import type { StatusLineProps } from "@lorebay/ui/status-line";
 import {
@@ -53,6 +54,12 @@ export const otherWaitingRequestFor = (
 export const defaultGoalTab = (goal: GoalRead): GoalTab =>
   goal.state === "proposed" ? "details" : "checks";
 
+export const goalIsReady = (goal: GoalRead) =>
+  goal.state === "active" &&
+  goal.kind === "finite" &&
+  goal.checks.length > 0 &&
+  goal.checks.every((c) => c.state === "passed" || c.state === "claimed_pass");
+
 const healthMeta = {
   off_track: ["web.goalPages.words.healthOffTrack", "off", "danger", X],
   blocked_goal: [
@@ -87,7 +94,7 @@ export function projectGoalStatus(
   goal: GoalRead,
   locale: string,
   timeZone: string,
-  omitNoAgentLine = false,
+  options?: { omitNoAgentLine?: boolean; onCheckAgain?: () => void },
 ): StatusLineProps {
   const fmt = formats(locale, timeZone);
   if (goal.state === "achieved") {
@@ -105,6 +112,13 @@ export function projectGoalStatus(
   }
   if (goal.state === "dropped" || goal.state === "declined") {
     const dropped = goal.state === "dropped";
+    const meta =
+      dropped && goal.finished
+        ? t("web.goalPages.page.droppedBy", {
+            date: fmt.monthDay(goal.finished.at),
+            name: goal.finished.by.name,
+          })
+        : goal.finished?.words;
     return {
       word: t(
         dropped
@@ -114,12 +128,9 @@ export function projectGoalStatus(
       tone: "quiet",
       icon: CircleSlash,
       reason:
-        dropped && goal.finished
-          ? t("web.goalPages.page.droppedBy", {
-              date: fmt.monthDay(goal.finished.at),
-              name: goal.finished.by.name,
-            })
-          : goal.finished?.words,
+        dropped && goal.finished?.reason
+          ? `${meta ? `${meta} · ` : ""}${goal.finished.reason}`
+          : meta,
     };
   }
   if (goal.state === "proposed") {
@@ -130,11 +141,46 @@ export function projectGoalStatus(
       tone: "neutral",
       icon: CircleDashed,
       reason: proposed
-        ? t("web.goalPages.page.proposedBy", {
+        ? `${t("web.goalPages.page.proposedBy", {
             agent: proposed.by.agent.name,
             person: proposed.by.person.name,
-          })
+          })} · ${fmt.monthDay(proposed.at)}`
         : undefined,
+    };
+  }
+  const notYet =
+    goal.confirmation && "not_yet" in goal.confirmation
+      ? goal.confirmation.not_yet
+      : undefined;
+  if (notYet) {
+    return {
+      word: t("web.goalPages.waiting.notYet"),
+      tone: "risk",
+      icon: TriangleAlert,
+      reason: (
+        <>
+          {notYet.words}
+          {options?.onCheckAgain && (
+            <>
+              {" · "}
+              <Link
+                render={<button type="button" />}
+                onClick={options.onCheckAgain}
+              >
+                {t("web.goalPages.page.checkAgain")}
+              </Link>
+            </>
+          )}
+        </>
+      ),
+    };
+  }
+  if (goalIsReady(goal)) {
+    return {
+      word: t("web.goalPages.page.healthReady"),
+      tone: "on",
+      icon: CircleCheck,
+      reason: goal.health.reason || undefined,
     };
   }
   const [key, tone, , icon] = goal.health.health
@@ -146,13 +192,16 @@ export function projectGoalStatus(
         Circle,
       ] as const);
   const reason =
-    goal.no_agent && !omitNoAgentLine ? goal.no_agent.line : goal.health.reason;
+    goal.health.reason ||
+    (goal.no_agent && !options?.omitNoAgentLine
+      ? goal.no_agent.line
+      : undefined);
   const fired = goal.health.fired;
   return {
     word: t(key),
     tone,
     icon,
-    reason: reason || undefined,
+    reason,
     additional:
       fired.length > 0 ? (
         <ul>
@@ -179,22 +228,35 @@ function checkState(
   return check.state === "claimed_pass" ? "claimed" : "unchecked";
 }
 
+function findingEvidenceLines(
+  finding: GoalReadCheck["findings"][number],
+): string[] {
+  const ev = finding.evidence;
+  return [ev?.link, ev?.note, ev?.file?.removed, ev?.file?.short_link].filter(
+    (v): v is string => Boolean(v),
+  );
+}
+
 export function projectGoalChecks(
+  t: Translate,
   goal: GoalRead,
   locale: string,
   timeZone: string,
 ): GoalCheck[] {
   const fmt = formats(locale, timeZone);
   return goal.checks.map((check) => {
-    const latest = check.findings[0];
-    const ev = latest?.evidence;
+    const setter = check.findings.find(
+      (f) => f.sets_state && f.wording_version === check.wording_version,
+    );
+    const others = check.findings.filter((f) => f !== setter);
+    const ev = setter?.evidence;
     const file = ev?.file;
     const link = ev?.link ?? (file && !file.removed ? file.short_link : null);
     const label = file?.name ?? ev?.link ?? undefined;
     const extra = [ev?.note, file?.removed].filter((v): v is string =>
       Boolean(v),
     );
-    const src = latest?.source;
+    const src = setter?.source;
     const by: GoalCheck["by"] = src
       ? src.vendor
         ? {
@@ -205,26 +267,33 @@ export function projectGoalChecks(
           }
         : { kind: "text", text: src.by.name }
       : undefined;
+    const history = others.flatMap((f) => {
+      const lines = findingEvidenceLines(f);
+      return lines.length ? [`${f.words} (${lines.join(" · ")})`] : [f.words];
+    });
     return {
       id: check.id,
       number: check.key,
       title: plain(check.wording),
       state: checkState(goal.state, check),
-      finding: latest?.words ?? check.state_line,
+      finding: setter?.words ?? check.state_line,
       by,
       summary: check.state_line,
-      observedOn: latest ? fmt.monthDay(latest.recorded_at) : undefined,
+      observedOn: setter ? fmt.monthDay(setter.recorded_at) : undefined,
       wordingVersion: String(check.wording_version),
       proof: link && label ? { href: link, label } : undefined,
       proofWords: check.evidence_needed
         ? plain(check.evidence_needed)
         : undefined,
+      proofNeeded: check.evidence_needed ? (
+        <>
+          {t("web.goalPages.page.proofNeededLabel")}:{" "}
+          <TermWords value={check.evidence_needed} />
+        </>
+      ) : undefined,
       evidence: extra.length > 0 ? extra : undefined,
-      history:
-        check.findings.length > 1
-          ? check.findings.slice(1).map((f) => f.words)
-          : undefined,
-      decider: check.decider?.name,
+      history: history.length > 0 ? history : undefined,
+      decider: check.decider?.in_place?.words ?? check.decider?.name,
     };
   });
 }
@@ -243,30 +312,25 @@ export function projectGoalUpdates(
   const u = goal.latest_update;
   if (!u) return { current, updates: [] };
   const [labelKey, , tone] = healthMeta[u.health];
+  const body = [u.plan, u.remaining, u.next, u.stopped]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
   return {
-    byline: goal.pursuer
-      ? [
-          {
-            kind: "agent",
-            name: goal.pursuer.agent.name,
-            forName: goal.pursuer.sponsor.name,
-            harness: {
-              harness: goal.pursuer.agent.vendor,
-              provenance: "declared",
-            },
-          },
-        ]
-      : undefined,
+    byline: [
+      {
+        kind: "agent",
+        name: u.agent.name,
+        forName: u.sponsor.name,
+        harness: { harness: u.agent.vendor, provenance: "declared" },
+      },
+    ],
     current,
     updates: [
       {
         date: u.at,
         title: u.headline,
-        text: u.words,
-        health: {
-          label: t(labelKey),
-          tone,
-        },
+        text: body || (u.done ? u.words : ""),
+        health: { label: t(labelKey), tone },
       },
     ],
     next: u.next_update_due ?? undefined,
@@ -274,12 +338,39 @@ export function projectGoalUpdates(
 }
 
 export function projectGoalWork(
+  t: Translate,
   goal: GoalRead,
   namespace: string,
   space: string,
+  inboxBase?: string,
+  namespaceId?: string,
 ): Omit<WorkTabProps, "mapHref"> {
+  const c = goal.work.counts;
+  const pairs: readonly [string, number][] = [
+    [t("web.goalPages.page.workPlanned"), c.planned],
+    [t("web.goalPages.page.workWorking"), c.working],
+    [t("web.goalPages.page.workWaiting"), c.waiting],
+    [t("web.goalPages.page.workDone"), c.done],
+    [t("web.goalPages.page.workFailed"), c.failed],
+    [t("web.goalPages.page.workCanceled"), c.canceled],
+  ];
+  const summary = pairs
+    .filter(([, count]) => count > 0)
+    .map(([label, count]) =>
+      t("web.goalPages.page.workCountSummary", { label, count }),
+    );
+  const questions = goal.work.questions.map((q) => {
+    if ("say" in q) return { title: q.say, line: "" };
+    const href =
+      inboxBase && namespaceId
+        ? `${inboxBase}?namespace=${encodeURIComponent(namespaceId)}&request=${encodeURIComponent(q.id)}`
+        : undefined;
+    return { title: q.title, line: q.key, href };
+  });
   return {
     lanes: [],
+    summary: summary.length > 0 ? summary : undefined,
+    questions: questions.length > 0 ? questions : undefined,
     results: goal.work.results.map((r) => ({
       title: r.title,
       line: r.review,
@@ -294,13 +385,61 @@ export function projectGoalDetails(
   locale: string,
 ): DetailsTabProps {
   const utc = formats(locale, "UTC");
+  const isProposed = goal.state === "proposed";
+  const proposed =
+    goal.proposed && "by" in goal.proposed ? goal.proposed : undefined;
+  const spendLines = [
+    goal.spend.words,
+    ...goal.spend.figures.map((f) => f.words),
+    ...(goal.spend.coverage === false
+      ? [t("web.goalPages.page.spendCoverageMissing")]
+      : []),
+  ].filter(Boolean);
   const terms: DetailsTabProps["terms"][number][] = [
+    ...(isProposed
+      ? [
+          {
+            label: t("web.goalPages.details.outcome"),
+            value: <TermWords value={goal.terms.outcome} />,
+          },
+        ]
+      : []),
     {
       id: "owner",
       label: t("web.goalPages.page.ownerLabel"),
       value: goal.owner.name,
     },
     { id: "key", label: t("web.goalPages.page.keyLabel"), value: goal.key },
+    ...(isProposed && goal.checks.length > 0
+      ? [
+          {
+            label: t("web.goalPages.page.checksLabel"),
+            value: (
+              <ul>
+                {goal.checks.map((c) => (
+                  <li key={c.id}>
+                    <TermWords value={c.wording} />
+                    {c.evidence_needed && (
+                      <>
+                        {" · "}
+                        <TermWords value={c.evidence_needed} />
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ),
+          },
+        ]
+      : []),
+    ...(goal.terms.budget
+      ? [
+          {
+            label: t("web.goalPages.page.budgetLabel"),
+            value: <TermWords value={goal.terms.budget.words} />,
+          },
+        ]
+      : []),
     ...(goal.terms.deadline
       ? [
           {
@@ -360,10 +499,37 @@ export function projectGoalDetails(
           },
         ]
       : []),
+    ...(proposed
+      ? [
+          {
+            label: t("web.goalPages.page.proposedAtLabel"),
+            value: `${proposed.by.agent.name} → ${proposed.by.person.name} · v${String(proposed.version)} · ${utc.monthDay(proposed.at)}`,
+          },
+        ]
+      : [
+          {
+            label: t("web.goalPages.page.recordedAtLabel"),
+            value: `${goal.terms.made.by.name} · ${goal.terms.made.channel} · v${String(goal.terms.version)} · ${utc.monthDay(goal.terms.made.at)}`,
+          },
+        ]),
+    ...(!isProposed && spendLines.length > 0
+      ? [
+          {
+            label: t("web.goalPages.page.spendLabel"),
+            value: (
+              <ul>
+                {spendLines.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            ),
+          },
+        ]
+      : []),
   ];
   return {
     outcome: <TermWords value={goal.terms.outcome} />,
-    recorded: goal.state === "proposed",
+    recorded: isProposed,
     terms,
   };
 }
