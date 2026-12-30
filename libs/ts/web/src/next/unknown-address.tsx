@@ -5,9 +5,11 @@ import { AddressStateView } from "../shell/not-found/address-state-view";
 
 export function UnknownAddress({
   start,
+  isHome,
   outside,
 }: {
   start: string;
+  isHome?: boolean;
   outside?: boolean;
 }) {
   const navigate = useAppNavigate();
@@ -16,6 +18,7 @@ export function UnknownAddress({
       state="unknown"
       outside={outside || undefined}
       backHref={start}
+      backIsHome={isHome}
       onNavigate={navigate}
     />
   );

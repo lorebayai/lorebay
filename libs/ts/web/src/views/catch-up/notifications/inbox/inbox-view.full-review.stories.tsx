@@ -230,6 +230,10 @@ export const GoalChangePhone = {
   name: "A goal change · phone",
 };
 
+export const GoalDrop = review("goal-achieved", "goalDrop");
+
+export const GoalReversal = review("goal-achieved", "goalReversal");
+
 export const LittleStated = {
   ...review("result-review", "littleStated"),
   name: "A result with little stated",

@@ -115,7 +115,7 @@ async function inboxPage(query: Search) {
       : undefined;
   const [
     data,
-    linked,
+    linkedRead,
     initialAgent,
     { frame, spacesComplete },
     displayTimeZone,
@@ -146,7 +146,9 @@ async function inboxPage(query: Search) {
     initialAgent,
     permissions: namespace.permissions,
     addressed,
-    linked,
+    linked: linkedRead && "id" in linkedRead ? linkedRead : undefined,
+    linkedClosed:
+      linkedRead && !("id" in linkedRead) ? linkedRead.state : undefined,
   };
 }
 

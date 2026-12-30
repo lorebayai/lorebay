@@ -92,6 +92,7 @@ export type InboxStatesStoryProps = {
   /** Opens the take-back dialog with this many effects. */
   takeBack?: number;
   takeBackEnds?: WriteOutcome["kind"];
+  staleAddress?: boolean;
   /** Closes the first question once the story types an answer. */
   closeFirstQuestion?: ClosedQuestion;
 };
@@ -146,6 +147,7 @@ export function InboxStatesStory({
   failedWrites = 0,
   takeBack,
   takeBackEnds,
+  staleAddress,
   closeFirstQuestion,
 }: InboxStatesStoryProps) {
   const revised = useStoryRevision();
@@ -343,6 +345,7 @@ export function InboxStatesStory({
             : undefined)
         }
         initiallyOpen={Boolean(closeFirstQuestion)}
+        linkedClosed={staleAddress && !selected ? "stale" : undefined}
         markThrough={recent.find(({ updateId }) => updateId)?.updateId}
         older={older}
         onTabChange={(next) => {

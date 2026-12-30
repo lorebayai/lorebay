@@ -59,7 +59,7 @@ export const MissingVersion: Story = {
   play: async ({ canvas }) => {
     await expect(
       canvas.getByRole("heading", {
-        name: "This doesn’t exist or you don’t have access",
+        name: "We can't open this page",
       }),
     ).toBeVisible();
     await expect(
@@ -246,7 +246,7 @@ const catalogueOrigin = routePath("files", {
   namespace: world.org.slug,
   space: "crew",
 });
-const unavailableFile = "This doesn’t exist or you don’t have access";
+const unavailableFile = "We can't open this page";
 const missingFile = routePath("file", {
   namespace: world.org.slug,
   space: "crew",
