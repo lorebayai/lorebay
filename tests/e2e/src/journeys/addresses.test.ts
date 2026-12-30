@@ -73,7 +73,7 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
         owner,
         privateSpace,
         "policies/secret-policy",
-        "Secret Policy",
+        "Secret policy",
         "Confidential merger policy.",
       );
       const knowledge = new KnowledgePage(owner.page, web);
@@ -84,8 +84,8 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
         "secret-policy",
       );
       await owner.page.goto(protectedUrl.href);
-      await knowledge.removeEntry("Secret Policy");
-      await expect(owner.page.getByText("Secret Policy").first()).toBeVisible();
+      await knowledge.removeEntry("Secret policy");
+      await expect(owner.page.getByText("Secret policy").first()).toBeVisible();
       await expect(owner.page.getByText(/removed this on/u)).toBeVisible();
       await expect(
         owner.page.getByRole("link", { name: "Open Knowledge" }),
@@ -118,7 +118,7 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
     expect(privateText).toBe(missingText);
     for (const secret of [
       "Secret Merger",
-      "Secret Policy",
+      "Secret policy",
       "Confidential merger policy",
       "removed this on",
       personAt(org, 0).username,
