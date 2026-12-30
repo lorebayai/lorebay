@@ -360,7 +360,7 @@ fn owner_line(group: OwnerGroup<'_>, viewer: &str) -> String {
     }
 }
 
-fn and_list(names: &[String]) -> String {
+pub(super) fn and_list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),

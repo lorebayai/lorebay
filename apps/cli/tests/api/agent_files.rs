@@ -1061,3 +1061,122 @@ async fn file_delete_returns_not_found_when_previewed_space_is_replaced() {
     assert_eq!(body(&shown)["version"], 1);
     assert!(body(&shown)["tombstone"].is_null());
 }
+
+async fn setup_link_report_scenario() -> (Server, String, Value, Value, Value) {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = create_task(&server, &space, &agent, "Launch materials").await;
+    let link_path = format!(
+        "{}/tasks/{}/link",
+        space_path(&space),
+        task["task_id"].as_str().unwrap()
+    );
+    let link = server
+        .json(
+            Method::POST,
+            &link_path,
+            json!({"address": "https://example.com/pr/99", "title": "Release checklist"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    (server, space, agent, task, link)
+}
+
+#[tokio::test]
+async fn file_report_shows_reporters_and_withdraw_leaves_other() {
+    let (server, space, _agent, task, link) = setup_link_report_scenario().await;
+    let key = link["key"].as_str().unwrap();
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "viewer",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    let first = server
+        .run(&["file", "report", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&first);
+    let second = server
+        .run_as(
+            SECOND_USERNAME,
+            &["file", "report", key, "--space", &space, "--json"],
+        )
+        .await;
+    assert_success(&second);
+    let reports = body(&second)["link"]["reports"].as_array().unwrap().clone();
+    assert_eq!(reports.len(), 2);
+    let owner = reports[0]["name"].as_str().unwrap();
+    let viewer = reports[1]["name"].as_str().unwrap();
+    let expected = format!("{owner} and {viewer} can't open this · reported ");
+    for args in [
+        vec!["file", "show", key, "--space", &space],
+        vec!["file", "list", "--space", &space],
+        vec![
+            "task",
+            "show",
+            task["key"].as_str().unwrap(),
+            "--space",
+            &space,
+        ],
+    ] {
+        let out = server.run(&args).await;
+        assert_success(&out);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(&expected), "missing {expected} in:\n{text}");
+    }
+    let withdrawn = server
+        .run_as(
+            SECOND_USERNAME,
+            &["file", "withdraw-report", key, "--space", &space],
+        )
+        .await;
+    assert_success(&withdrawn);
+    let text = String::from_utf8_lossy(&withdrawn.stdout);
+    let line = text.lines().find(|l| l.starts_with("Reports: ")).unwrap();
+    assert!(
+        line.contains(&format!("{owner} can't open this · ")),
+        "{line}"
+    );
+    assert!(
+        !line.contains("reported ") && !line.contains(viewer),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn file_report_refuses_agent_and_outsider() {
+    let (server, space, agent, _task, link) = setup_link_report_scenario().await;
+    let key = link["key"].as_str().unwrap();
+    let id = find_agent_id(&server, "File agent").await;
+    let env = agent_shell(
+        &server,
+        Some(&agent),
+        (Some(&id), Some(&space)),
+        "file-report",
+    )
+    .await;
+    let refused = run_shell(
+        &server,
+        &env,
+        &["file", "report", key, "--space", &space, "--json"],
+    )
+    .await;
+    assert_json_error(&refused, 1, "caller.person_only");
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    let outsider = server
+        .run_as(
+            SECOND_USERNAME,
+            &["file", "report", key, "--space", &space, "--json"],
+        )
+        .await;
+    assert_json_error(&outsider, 4, "not_found.generic");
+}
