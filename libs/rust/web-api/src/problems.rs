@@ -8,7 +8,8 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskPassageError,
-    TaskStateError, TaskTextError, TenantError, ViewChoiceError, mark_general_role_refusal,
+    TaskStateError, TaskTextError, TenantError, ViewChoiceError, WebTaskGroupError,
+    mark_general_role_refusal,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -659,6 +660,12 @@ impl From<TaskGroupError> for ApiProblem {
     }
 }
 
+impl From<WebTaskGroupError> for ApiProblem {
+    fn from(error: WebTaskGroupError) -> Self {
+        Self::invalid(WebTaskGroupError::FIELD, "invalid", error.message())
+    }
+}
+
 impl From<TaskError> for ApiProblem {
     fn from(error: TaskError) -> Self {
         match error {
@@ -1054,6 +1061,18 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
             .into(),
         )
     }));
+    if preview.requests_withdrawn > 0 {
+        items.push(PreviewItem::Record(
+            [
+                ("kind".into(), serde_json::json!("withdrawn_requests")),
+                (
+                    "count".into(),
+                    serde_json::json!(preview.requests_withdrawn),
+                ),
+            ]
+            .into(),
+        ));
+    }
     items
 }
 

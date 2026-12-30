@@ -79,10 +79,12 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   const view = new AccountDeletionPage(session.page);
   const link = await deletionLink(session);
   await view.open(link);
-  await expect(session.page.getByText(/\d+ personal spaces?/u)).toBeVisible();
+  await view.expectSummary();
+  await session.page.getByRole("button", { name: "Show 1 more" }).click();
+  await expect(session.page.getByText("Also ends")).toBeVisible();
   await expect(
-    session.page.getByRole("heading", { name: /^Stops in /u }),
-  ).toContainText(org.name);
+    session.page.locator("li").filter({ hasText: "CLI sign-ins" }),
+  ).toContainText("1");
   await view.confirm("another-person");
   await view.expectRefusal(`Type ${person.username} to delete your account.`);
   expect((await session.cli.run("profile", "show")).exitCode).toBe(0);
@@ -131,7 +133,7 @@ test("web/account/accounts: CLI deletion shows the server's refusal", async ({
   );
   await expect(
     session.page.getByRole("button", {
-      name: "Delete my account",
+      name: "Delete account",
       exact: true,
     }),
   ).toHaveCount(0);
@@ -172,6 +174,6 @@ test("web/account/accounts: unknown and another person's deletion links stay pri
     personAt(org, 1).password,
   );
   await expect(
-    page.getByRole("heading", { name: "Delete your account", exact: true }),
+    page.getByRole("heading", { name: "Delete your account?", exact: true }),
   ).toBeVisible();
 });

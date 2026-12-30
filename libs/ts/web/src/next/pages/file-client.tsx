@@ -44,6 +44,8 @@ import {
 } from "../../views/spaces/files/file-view/file-view";
 import { DeletedFileComparison } from "../../views/spaces/files/file-view/file-comparison";
 import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-card-view";
+import { canActInSpace } from "./task-projection";
+import { previewsAsImage } from "../../views/spaces/tasks/task-page/files-model";
 import {
   fileBasename,
   fileKindLabel,
@@ -158,6 +160,11 @@ function versionCopy(
   href: string,
   timeZone: string,
   readAt: number,
+  previewSrc?: string,
+  review?: {
+    verdict?: FileCopy["verdict"];
+    result?: number;
+  },
 ): FileCopy {
   const { number } = version;
   const address = fileVersionHref(href, number);
@@ -192,9 +199,12 @@ function versionCopy(
             harness: author.vendor?.name,
           },
     state: version.state,
+    verdict: review?.verdict,
+    result: review?.result,
     restoredFrom: version.restored_from_version,
     scanned: version.scanned,
     href: address,
+    preview: previewSrc ? { kind: "image", src: previewSrc } : undefined,
   };
 }
 
@@ -395,6 +405,7 @@ export function FileClient({
       siblings={detail.siblings}
       comparison={detail.comparison}
       restorable={detail.restorable}
+      review={detail.review}
       offline={offline}
       reread={retry}
       missing={
@@ -425,6 +436,7 @@ function FileDetailView({
   missing,
   comparison,
   restorable,
+  review,
   offline,
   reread,
 }: {
@@ -442,6 +454,11 @@ function FileDetailView({
   missing?: { value: string; pair: boolean };
   comparison?: FileComparison;
   restorable: boolean;
+  review?: Awaited<ReturnType<typeof readFileView>> extends infer T
+    ? T extends { kind: "open"; review: infer R }
+      ? R
+      : undefined
+    : never;
   offline: boolean;
   reread: () => void;
 }) {
@@ -476,7 +493,7 @@ function FileDetailView({
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
 
   const filesHref = spaceFilesHref(webBase, scene);
-  const allFilesHref = filesHref ? `${filesHref}?view=all` : undefined;
+  const allFilesHref = filesHref;
   const tasksHref = sceneRouteHref(webBase, scene, "tasks");
   const recordHref = spaceFileHref(webBase, scene, file.id) ?? "";
   const taskHref = file.task
@@ -489,6 +506,28 @@ function FileDetailView({
     selected && "author" in selected && selected.author.kind === "agent"
       ? selected.author.for
       : undefined;
+  const reviewVerdict: FileCopy["verdict"] =
+    review?.state === "done"
+      ? review.waiting
+        ? "to review"
+        : review.review === "accepted"
+          ? "accepted"
+          : review.review === "declined"
+            ? "declined"
+            : review.review === "changes_requested"
+              ? "returned"
+              : undefined
+      : undefined;
+  const canReview = Boolean(
+    review?.state === "done" &&
+    review.waiting &&
+    review.waitsOnId === reader &&
+    !offline &&
+    canActInSpace(space) &&
+    taskHref,
+  );
+  const showImagePreview =
+    !file.link && file.kind === "image" && previewsAsImage(file.name);
 
   const [dialog, setDialog] = useState<FileDialog>();
   const dialogId = useRef<string | undefined>(undefined);
@@ -528,6 +567,7 @@ function FileDetailView({
             href: taskHref,
             sponsor: sponsor?.name,
             sponsorFormer: sponsor?.former,
+            reviewHref: canReview ? taskHref : undefined,
           }
         : undefined,
     description: file.summary,
@@ -574,7 +614,21 @@ function FileDetailView({
           },
         ]
       : file.versions.map((version) =>
-          versionCopy(t, reader, locale, version, recordHref, timeZone, readAt),
+          versionCopy(
+            t,
+            reader,
+            locale,
+            version,
+            recordHref,
+            timeZone,
+            readAt,
+            showImagePreview && !("tombstone" in version)
+              ? spaceFileDownloadHref(webBase, scene, file.id, version.number)
+              : undefined,
+            review && version.number === review.deliverableVersion
+              ? { verdict: reviewVerdict, result: review.resultVersion }
+              : undefined,
+          ),
         ),
   };
 
@@ -642,6 +696,7 @@ function FileDetailView({
             ? t("web.files.fileClient.daysAgo", { count: linkStatusDays })
             : undefined,
         access: linkAudienceText(t, format, file.link.audience),
+        accessKind: file.link.audience?.kind,
         task:
           file.task && taskHref
             ? { title: file.task.title, key: file.task.key, href: taskHref }
@@ -707,7 +762,7 @@ function FileDetailView({
           compare: currentPair,
         }}
         files={fileRecords}
-        permissions={{ restore: mayRestore }}
+        permissions={{ restore: mayRestore, review: canReview }}
         link={linkCard}
         mayReportLink={false}
         showVersions={!file.link}
@@ -734,7 +789,7 @@ function FileDetailView({
           ) {
             router.replace(href, { scroll: false });
           } else {
-            router.push(href, { scroll: false });
+            router.push(href);
           }
         }}
         onAddress={(next) => {

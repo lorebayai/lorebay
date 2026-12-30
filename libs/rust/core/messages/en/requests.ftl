@@ -206,6 +206,11 @@ request-leave-agent-preview = Agent { $name } leaves: { $goals } goals released,
 request-leave-label-requests = Open requests
 request-leave-requests-pass = { $count } pass to { $name } (@{ $username }).
 request-leave-requests-named = Pass to { $name } (@{ $username }).
+request-leave-label-withdrawn = Requests withdrawn
+request-leave-requests-withdrawn = { $count ->
+    [one] { $count } request withdrawn.
+   *[other] { $count } requests withdrawn.
+}
 request-leave-preview-changed = What leaving { $space } does changed, so nothing was recorded. Decline this request and ask your agent for a fresh one to review.
 request-change-grew = Nothing was applied. Changed since you read it: { $lines }
 request-relay-not-allowed =

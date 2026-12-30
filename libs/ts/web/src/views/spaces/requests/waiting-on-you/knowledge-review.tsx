@@ -197,7 +197,28 @@ export function KnowledgeReview({
                     />
                   ) : (
                     <div className={css.changeActions}>
+                      {!seen && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            view(id);
+                          }}
+                        >
+                          {t("web.requests.knowledgeReview.markViewed")}
+                        </Button>
+                      )}
                       <ActionRow>
+                        {reject && (
+                          <Button
+                            data-decline-change
+                            onClick={() => {
+                              setDeclining(id);
+                            }}
+                          >
+                            {t("web.requests.decisionView.declineEllipsis")}
+                          </Button>
+                        )}
                         {accept && (
                           <ReadFirstButton
                             textKey={textKey}
@@ -214,26 +235,6 @@ export function KnowledgeReview({
                           >
                             {t("web.requests.knowledgeReview.approve")}
                           </ReadFirstButton>
-                        )}
-                        {reject && (
-                          <Button
-                            data-decline-change
-                            onClick={() => {
-                              setDeclining(id);
-                            }}
-                          >
-                            {t("web.requests.decisionView.declineEllipsis")}
-                          </Button>
-                        )}
-                        {!seen && (
-                          <Button
-                            variant="ghost"
-                            onClick={() => {
-                              view(id);
-                            }}
-                          >
-                            {t("web.requests.knowledgeReview.markViewed")}
-                          </Button>
                         )}
                       </ActionRow>
                     </div>

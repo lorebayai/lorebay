@@ -340,6 +340,29 @@ async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value
     assert_eq!(replay["request"]["status"], "resolved", "{replay}");
 }
 
+async fn refuse_after_comment(
+    server: &Server,
+    (owner, browser): (&Value, &Value),
+    (id, child): (&str, &Value),
+) {
+    let read_before_comment = approval(server, browser, &by_key(id)).await;
+    let comments = format!(
+        "{}/knowledge/proposals/{}/comments",
+        namespace_space_path("team"),
+        child["id"].as_str().unwrap()
+    );
+    let comment = json!({"body":"Keep a copy first."});
+    add(server, owner, &comments, comment).await;
+    let refused = browser_request(server, browser, Method::POST, &approve_path(id))
+        .json(&read_before_comment)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let refused: Value = refused.json().await.unwrap();
+    assert_eq!(refused["code"], "request.preview_changed", "{refused}");
+}
+
 #[tokio::test]
 async fn erase_proposal_waits_for_owner_browser_approval() {
     let users = [TEST_USERNAME, "bob"].map(|name| (name, TEST_PASSWORD));
@@ -385,22 +408,7 @@ async fn erase_proposal_waits_for_owner_browser_approval() {
     );
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let id = asked["request"]["id"].as_str().unwrap();
-    let read_before_comment = approval(&server, &browser, &by_key(id)).await;
-    let comments = format!(
-        "{}/knowledge/proposals/{}/comments",
-        namespace_space_path("team"),
-        child["id"].as_str().unwrap()
-    );
-    let comment = json!({"body":"Keep a copy first."});
-    add(&server, &owner, &comments, comment).await;
-    let refused = browser_request(&server, &browser, Method::POST, &approve_path(id))
-        .json(&read_before_comment)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(refused.status(), StatusCode::CONFLICT);
-    let refused: Value = refused.json().await.unwrap();
-    assert_eq!(refused["code"], "request.preview_changed", "{refused}");
+    refuse_after_comment(&server, (&owner, &browser), (id, child)).await;
     let approved = browser_request(&server, &browser, Method::POST, &approve_path(id))
         .json(&approval(&server, &browser, &by_key(id)).await)
         .send()

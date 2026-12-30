@@ -20,7 +20,8 @@ import { Textarea } from "@lorebay/ui/textarea";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { FrameSingleKeys } from "../../../../shell/app-frame";
 import { viewStateKey } from "../../../../shell/route-navigation";
 import { useTaskActor } from "./frame";
 import type { Ask, RequestPager } from "./model";
@@ -233,12 +234,15 @@ export function TaskQuestionControls({
   view,
   ask,
   onCloseSheet,
+  hideFallback = false,
 }: {
   view: TaskView;
   ask: Ask;
   onCloseSheet?: () => void;
+  hideFallback?: boolean;
 }) {
   const t = useTranslations();
+  const singleKeys = useContext(FrameSingleKeys);
   const answer = view.answerRecord;
   const actor = useTaskActor(ask.who);
   const receipt = useRef<HTMLSpanElement>(null);
@@ -282,7 +286,7 @@ export function TaskQuestionControls({
         }
       />
       <OutcomeLine outcome={view.answerNote} />
-      {!answer && <QuestionFallback ask={ask} />}
+      {!answer && !hideFallback && <QuestionFallback ask={ask} />}
       <div className={css.questionOptions}>
         <div
           ref={options}
@@ -303,6 +307,7 @@ export function TaskQuestionControls({
               tint: view.embedded ? actor?.tint : undefined,
             }}
             variant="stacked"
+            shortcuts={singleKeys}
             className={css.options}
             data-phone={view.phone || undefined}
             options={

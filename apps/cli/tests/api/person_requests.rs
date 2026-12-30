@@ -1147,3 +1147,42 @@ async fn shared_channel_request_decisions_return_generic_refusals() {
         );
     }
 }
+
+#[tokio::test]
+async fn decline_accepts_duplicate_short_link() {
+    let (server, space) = knowledge_context().await;
+    let existing = create_entry(&server, &space, "docs.old/setup.md", "Old", "Body").await;
+    let link = show_entry(&server, &space, "docs.old/setup.md").await["short_link"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dotted = create_entry(&server, &space, "guides/c#-style.md", "C#", "Body").await;
+    for (title, target, expected) in [
+        ("Copy link", link.as_str(), &existing["key"]),
+        ("Copy dot", "docs.old/setup.md", &existing["key"]),
+        ("Copy hash", "guides/c#-style.md", &dotted["key"]),
+    ] {
+        let req = create_person_request(&server, &space, title, "Dup", "Body").await;
+        let p = &req["proposals"][0];
+        let args = [
+            "knowledge",
+            "decline",
+            p["id"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--hash",
+            p["hash"].as_str().unwrap(),
+            "--reason",
+            "duplicate",
+            "--duplicate-of",
+            target,
+            "--json",
+        ];
+        let declined = server.run(&args).await;
+        assert_success(&declined);
+        assert_eq!(
+            body(&declined)["proposals"][0]["decline_duplicate_of"]["key"],
+            *expected
+        );
+    }
+}

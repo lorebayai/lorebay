@@ -118,7 +118,7 @@
     "evidence": "Evidence",
     "acceptCloses": "Accepting version {version} closes this review and tells <v>{agent}</v>.",
     "reviewVersion": "Review version {version}",
-    "acceptVersion": "Accept version {version}",
+    "acceptVersion": "Looks good",
     "declineRefused": "Choose a reason and enter another task in this space for a duplicate."
   },
   "suggest": {
@@ -199,6 +199,23 @@
     "agentForSponsor": "<agent></agent> for <sponsor></sponsor>",
     "startedAt": "Started {when}",
     "newWhilePaused": "{count, plural, one {# new while paused} other {# new while paused}}",
-    "exitFullScreen": "Exit full screen"
+    "exitFullScreen": "Exit full screen",
+    "agentWrote": "<strong>{agent}</strong> wrote {age}",
+    "nextStep": "Next: {step}",
+    "openAction": "Open",
+    "filesLabel": "Files",
+    "proposalLabel": "Proposal",
+    "seeSteps": "See the steps",
+    "agentLastWrote": "{agent} last wrote “{headline}”.",
+    "copyPromptFor": "Copy a prompt for {agent}",
+    "copyPromptFallback": "Prompt to copy by hand",
+    "quietFallback": "Quiet",
+    "mapLabel": "Map",
+    "ageAgo": "{age} ago",
+    "loadingChapters": "Loading chapters…",
+    "moreChaptersButton": "More chapters",
+    "newestFirst": "Newest first",
+    "oldestFirst": "Oldest first",
+    "taskOutlineLabel": "Task outline"
   }
 }

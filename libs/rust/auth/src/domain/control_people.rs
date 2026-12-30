@@ -5,11 +5,12 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     AgentRemovalPreview, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
     ControlOperation, ControlRequest, OrgRole, OwnSubject, Person, PersonError, PersonRequestEntry,
-    PersonRequestError, PrivateAgentWorkPreview, PrivateRequestsPreview, PrivateSpaceOwnersPreview,
-    ReadingLine, Refusal, RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, SpaceOwnersPreview,
-    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer,
-    Verdict, Write, WriteOperation, active_person_by_username, change_holds, departing_agent_line,
-    lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
+    PersonRequestError, PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
+    PrivateSpaceOwnersPreview, ReadingLine, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
+    RoleChange, SpaceOwnersPreview, SpacePassingGoalPreview, SpacePassingRequestsPreview,
+    SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
+    active_person_by_username, change_holds, departing_agent_line, lock_person_control_change,
+    namespace_name, person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -467,6 +468,8 @@ fn removal_lines(preview: PersonRemovalPreview) -> Vec<ReadingLine> {
     let mut lines = vec![access];
     lines.extend(owner_lines(departure.space_owners));
     lines.extend(departure.private_space_owners.map(private_owners_line));
+    lines.extend(goal_lines(departure.passing_goals));
+    lines.extend(departure.private_goals.map(private_goals_line));
     lines.extend(departure.agents.into_iter().map(agent_line));
     lines.extend(departure.private_work.map(private_work_line));
     let withdrawn = departure.withdrawn_requests.into_iter();
@@ -654,6 +657,50 @@ fn private_owners_line(private: PrivateSpaceOwnersPreview) -> ReadingLine {
         private_owner_text(private.spaces, private.yours),
         counts,
     )
+}
+
+fn goal_lines(goals: Vec<SpacePassingGoalPreview>) -> Vec<ReadingLine> {
+    let mut lines = Vec::<ReadingLine>::new();
+    for goal in goals {
+        let name = message!(
+            messages,
+            "person-remove-passing-goal-label",
+            space = MessageValue::Text(goal.space_name)
+        )
+        .english();
+        let person = goal.recipient;
+        let to = format!("{} {} (@{})", person.id, person.name, person.username);
+        let claim = (format!("goal {} {to}", goal.goal_id), 1);
+        let text = message!(
+            messages,
+            "person-remove-passing-goal-value",
+            key = MessageValue::Text(goal.key),
+            title = MessageValue::Text(goal.title),
+            name = MessageValue::Text(person.name),
+            username = MessageValue::Text(person.username)
+        )
+        .english();
+        if let Some(line) = lines.iter_mut().find(|line| line.value.name == name) {
+            line.value.value.push_str("; ");
+            line.value.value.push_str(&text);
+            line.claims.push(claim);
+        } else {
+            lines.push(ReadingLine::counted(name, text, [claim]));
+        }
+    }
+    lines
+}
+
+fn private_goals_line(private: PrivateGoalsPreview) -> ReadingLine {
+    let text = message!(
+        messages,
+        "person-remove-private-goals-value",
+        goals = approval_count(private.goals),
+        spaces = approval_count(private.spaces)
+    );
+    let counts = [("goals", private.goals), ("spaces", private.spaces)];
+    let name = message!(messages, "person-remove-private-goals-label").english();
+    ReadingLine::counted(name, text.english(), counts)
 }
 
 fn private_owner_text(spaces: u64, yours: u64) -> String {
