@@ -146,7 +146,9 @@
   gap: var(--space-md);
   min-inline-size: 0;
   max-block-size: calc(100dvh - 2 * var(--space-md));
-  padding-inline-start: var(--space-lg);
+  /* Leave room inside the scroller for the verdict focus ring. */
+  margin-inline-end: calc(-1 * var(--space-xs));
+  padding-inline: var(--space-lg) var(--space-xs);
   overflow-y: auto;
   overscroll-behavior: contain;
   border-inline-start: 1px solid var(--color-outline-subtle);
