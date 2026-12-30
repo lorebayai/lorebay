@@ -3725,7 +3725,9 @@ impl RequestProjection<'_> {
                         effects: None,
                         preview: None,
                         rationale: None,
-                        base_version: None,
+                        base_version: (row.kind == "goal_change")
+                            .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
+                            .flatten(),
                         target: ProposalWordTarget {
                             kind: "goal".into(),
                             id: goal.id.to_string(),

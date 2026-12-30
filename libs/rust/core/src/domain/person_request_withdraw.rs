@@ -445,15 +445,20 @@ pub(super) async fn withdrawn_error(
     parent: &request::Model,
     at: Option<DateTimeWithTimeZone>,
 ) -> Result<PersonRequestError, PersonRequestError> {
+    withdrawn_error_in((write.handle(), write.state()), caller, parent, at).await
+}
+
+pub(super) async fn withdrawn_error_in(
+    (handle, state): (crate::OperationHandle<'_>, &crate::LibraryState),
+    caller: &Caller,
+    parent: &request::Model,
+    at: Option<DateTimeWithTimeZone>,
+) -> Result<PersonRequestError, PersonRequestError> {
     let space = parent.space_id.map(|id| id.to_string());
-    let tenant = write
-        .caller()
-        .map(|caller| caller.tenant_id.clone())
-        .unwrap_or_default();
     let request = person_request_result(
-        &tenant,
+        &caller.tenant_id,
         Some(caller),
-        (write.handle(), write.state()),
+        (handle, state),
         space.as_deref(),
         ItemRef::Id(&parent.id.to_string()),
     )
@@ -466,13 +471,19 @@ pub(super) async fn withdrawn_error(
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let mut read = parent.clone();
     withhold_change_words(&mut read, is_party(caller, parent));
-    let detail = withdrawn_receipt(&read, write, caller, (actor, at.with_timezone(&Utc))).await?;
+    let detail = withdrawn_receipt(
+        &read,
+        (handle, state),
+        caller,
+        (actor, at.with_timezone(&Utc)),
+    )
+    .await?;
     Ok(PersonRequestError::Withdrawn(detail))
 }
 
 async fn withdrawn_receipt(
     parent: &request::Model,
-    write: &Write<'_>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     (actor, at): (&str, DateTime<Utc>),
 ) -> anyhow::Result<Message> {
@@ -486,7 +497,7 @@ async fn withdrawn_receipt(
             Value::Text,
         )
     };
-    if let Some(reason) = withdrawal_reason(parent, write.handle().catalogs()) {
+    if let Some(reason) = withdrawal_reason(parent, handle.catalogs()) {
         return Ok(if reason.english().ends_with(['.', '!', '?']) {
             message!(
                 messages,
@@ -511,9 +522,8 @@ async fn withdrawn_receipt(
             reason = Value::Text(cause.replace('_', " "))
         ));
     }
-    let time = write
-        .state()
-        .reader_time(write.transaction(), caller, at, TimeStyle::Time)
+    let time = state
+        .reader_time(handle.transaction(), caller, at, TimeStyle::Time)
         .await?;
     let detail = if parent.status == "withdrawn" && parent.decided_by.is_none() {
         // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.

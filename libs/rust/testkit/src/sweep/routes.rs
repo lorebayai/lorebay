@@ -14,6 +14,10 @@ use super::{Ledger, record, text};
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer",
     ),
     (
@@ -1187,6 +1191,8 @@ fn namespace_payload(
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals/propose") {
         request.json(&proposal_body())
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/edit-review") {
+        request.json(&json!({"request":target.request["key"],"version":1}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/changes") {
         request.json(&json!({"version":1,"title":"Updated launch","rationale":"The scope changed"}))
     } else if *method == Method::POST

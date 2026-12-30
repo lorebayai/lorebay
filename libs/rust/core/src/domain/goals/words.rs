@@ -321,6 +321,7 @@ pub(super) fn terms(
             })
         })
         .collect::<Result<_, GoalError>>()?;
+    let author = person(names, row.made_by_person_id)?;
     Ok(GoalTerms {
         version: row.version,
         outcome: text(&row.outcome, names)?,
@@ -336,11 +337,18 @@ pub(super) fn terms(
         budget: budget(row, names)?,
         gates,
         made: GoalMade {
-            by: person(names, row.made_by_person_id)?,
+            by: author.clone(),
             at: api_time(row.made_at),
             channel: row.made_channel.clone(),
             relayed: None,
-            edited: None,
+            edited: row.edited.then(|| {
+                lorebay_messages::message!(
+                    messages,
+                    "goal-edited-before-approving",
+                    owner = lorebay_messages::Value::Text(author.name.clone())
+                )
+                .english()
+            }),
             taken_back: None,
         },
     })

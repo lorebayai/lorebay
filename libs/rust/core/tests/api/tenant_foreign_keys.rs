@@ -3449,6 +3449,7 @@ async fn seed_proposal_and_version(
                 SPACE,
                 &req_id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: prop_id.clone(),
                     changes: Some(KnowledgeChanges::new(
                         None,

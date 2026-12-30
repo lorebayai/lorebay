@@ -331,6 +331,7 @@ async fn refresh_deletion(
                 SPACE,
                 &parent.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: proposal.to_owned(),
                     changes: None,
                     rationale: None,

@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeApprovalChanges, KnowledgeChanges, OutputMode, Page,
-    PersonRequestCommand, PersonRequestStatus,
+    ContentOptions, DeclineReason, GoalEditOptions, KnowledgeApprovalChanges, KnowledgeChanges,
+    OutputMode, Page, PersonRequestCommand, PersonRequestStatus,
 };
 use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
@@ -63,6 +63,7 @@ pub(super) async fn run(
     command: PersonRequestCommand,
     store: &Store,
     mode: OutputMode,
+    matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Accept {
@@ -77,6 +78,7 @@ pub(super) async fn run(
             option,
         } => answer(store, (space, person_request), (text, option)).await,
         PersonRequestCommand::Approve {
+            edit,
             space,
             person_request,
             no_wait,
@@ -88,8 +90,8 @@ pub(super) async fn run(
                 store,
                 (space, person_request),
                 (version.as_deref(), hash.as_deref()),
-                no_wait,
-                (mode, changes),
+                (no_wait, mode, changes),
+                (&edit, subcommand_matches(matches)?),
             )
             .await
         }
@@ -118,7 +120,7 @@ pub(super) async fn run(
             ..
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
-        other => run_rest(other, store, mode).await,
+        other => run_rest(other, store, mode, matches).await,
     }
 }
 
@@ -126,6 +128,7 @@ async fn run_rest(
     command: PersonRequestCommand,
     store: &Store,
     mode: OutputMode,
+    matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
         PersonRequestCommand::NotMe {
@@ -177,11 +180,15 @@ async fn run_rest(
             space,
             person_request,
         } => withdraw(store, space.as_deref(), &person_request).await,
-        other => run_proposal_write(other, store).await,
+        other => run_proposal_write(other, store, matches).await,
     }
 }
 
-async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
+async fn run_proposal_write(
+    command: PersonRequestCommand,
+    store: &Store,
+    matches: &clap::ArgMatches,
+) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Change {
             space,
@@ -214,6 +221,7 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             rationale,
         } => delete(store, (space, entry), version, rationale).await,
         PersonRequestCommand::Revise {
+            edit,
             space,
             person_request,
             proposal_id,
@@ -223,13 +231,22 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             revise(
                 store,
                 (space, person_request),
-                &proposal_id,
+                proposal_id.as_deref(),
                 (changes, rationale),
+                (&edit, subcommand_matches(matches)?),
             )
             .await
         }
         _ => Err(Failure::Usage("Unexpected request subcommand.".into())),
     }
+}
+
+fn subcommand_matches(matches: &clap::ArgMatches) -> Result<&clap::ArgMatches> {
+    matches
+        .subcommand_matches("request")
+        .and_then(|m| m.subcommand())
+        .map(|(_, m)| m)
+        .ok_or_else(invalid_response)
 }
 
 /// Where a request is served: in its space, or by ID in the signed-in namespace.
@@ -331,23 +348,8 @@ async fn decline(
         Some(current) => current,
         None => place.read(&key).await?,
     };
-    if current["target"]["kind"] == "goal" && current["kind"] == "ownership" {
-        let goal = current["target"]["id"]
-            .as_str()
-            .ok_or_else(invalid_response)?;
-        let RequestPlace::Space(space) = place else {
-            return Err(invalid_response());
-        };
-        let reason = input["text"]
-            .as_str()
-            .or_else(|| input["reason"].as_str())
-            .unwrap_or_default();
-        return goals::block_action(
-            (&space, goal),
-            "decline",
-            json!({"request":current["id"],"reason":reason}),
-        )
-        .await;
+    if let Some(outcome) = decline_goal_request(&place, &current, &input).await? {
+        return Ok(outcome);
     }
     if let (RequestPlace::Space(space), Some(duplicate_of)) =
         (&place, input["duplicate_of"].as_str().map(str::to_owned))
@@ -357,31 +359,60 @@ async fn decline(
                 .await?;
         input["duplicate_of"] = json!(resolved);
     }
-    if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
-        let goal = current["target"]["id"]
-            .as_str()
-            .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
-        let RequestPlace::Space(space) = place else {
-            return Err(Failure::local(CLI_USAGE, "The goal has no space."));
-        };
-        let reason = input["text"]
-            .as_str()
-            .or_else(|| input["reason"].as_str())
-            .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
-        return goals::decide_proposal(
-            (&space, goal),
-            current["id"].as_str(),
-            (
-                "decline",
-                current["target"]["version"].as_i64(),
-                Some(reason),
-                None,
-            ),
-        )
-        .await;
-    }
     decide_request(store, (&place, &key), "decline", input, Some(current)).await
+}
+
+async fn decline_goal_request(
+    place: &RequestPlace,
+    current: &Value,
+    input: &Value,
+) -> Result<Option<Outcome>> {
+    if current["target"]["kind"] != "goal" {
+        return Ok(None);
+    }
+    let reason = input["text"].as_str().or_else(|| input["reason"].as_str());
+    match current["kind"].as_str() {
+        Some("ownership") => {
+            let goal = current["target"]["id"]
+                .as_str()
+                .ok_or_else(invalid_response)?;
+            let RequestPlace::Space(space) = place else {
+                return Err(invalid_response());
+            };
+            goals::block_action(
+                (space, goal),
+                "decline",
+                json!({"request": current["id"], "reason": reason.unwrap_or_default()}),
+            )
+            .await
+            .map(Some)
+        }
+        Some("proposal") => {
+            let goal = current["target"]["id"]
+                .as_str()
+                .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
+            let RequestPlace::Space(space) = place else {
+                return Err(Failure::local(CLI_USAGE, "The goal has no space."));
+            };
+            let reason = reason
+                .filter(|text| !text.trim().is_empty())
+                .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
+            goals::decide_proposal(
+                (space, goal),
+                current["id"].as_str(),
+                (
+                    "decline",
+                    current["target"]["version"].as_i64(),
+                    Some(reason),
+                    None,
+                ),
+                None,
+            )
+            .await
+            .map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 async fn confirm_asked(
@@ -695,8 +726,9 @@ async fn delete(
 async fn revise(
     store: &Store,
     (supplied, person_request): (Option<String>, String),
-    proposal_id: &str,
+    proposal_id: Option<&str>,
     (changes, rationale): (KnowledgeChanges, Option<String>),
+    (edit, matches): (&GoalEditOptions, &clap::ArgMatches),
 ) -> Result<Outcome> {
     let named = records::named(
         store,
@@ -709,7 +741,13 @@ async fn revise(
     let (space, key) =
         Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP).await?;
     let (mut fields, digest) = content::knowledge_fields(changes)?;
-    fields.insert("proposal_id".into(), json!(proposal_id));
+    if let Some(proposal_id) = proposal_id {
+        fields.insert("proposal_id".into(), json!(proposal_id));
+    }
+    if let Some(mut edit) = goals::edit_body(&space, edit, matches).await? {
+        goals::mark_proposal(&mut edit);
+        fields.extend(edit.as_object().ok_or_else(invalid_response)?.clone());
+    }
     if let Some(rationale) = rationale {
         fields.insert("rationale".into(), json!(rationale));
     }
@@ -1542,8 +1580,8 @@ async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
     review: (Option<&str>, Option<&str>),
-    no_wait: bool,
-    (mode, changes): (OutputMode, KnowledgeApprovalChanges),
+    (no_wait, mode, changes): (bool, OutputMode, KnowledgeApprovalChanges),
+    (edit, matches): (&GoalEditOptions, &clap::ArgMatches),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
@@ -1552,6 +1590,13 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    if edit != &GoalEditOptions::default()
+        && !(current["target"]["kind"] == "goal" && current["kind"] == "proposal")
+    {
+        return Err(Failure::Usage(
+            "Goal edit flags apply only to goal proposals.".into(),
+        ));
+    }
     if changes.has_edits() {
         return approve_with_edits((&place, &key), current, review, changes, (no_wait, mode)).await;
     }
@@ -1571,6 +1616,7 @@ async fn approve(
             (&space, goal),
             current["id"].as_str(),
             ("approve", current["target"]["version"].as_i64(), None, None),
+            goals::edit_body(&space, edit, matches).await?,
         )
         .await;
     }

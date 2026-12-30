@@ -56,6 +56,7 @@ use crate::{
     goals::set,
     goals::propose,
     goals::writes::approve,
+    goals::writes::edit_review,
     goals::writes::propose_change,
     goals::writes::decline,
     goals::list,
