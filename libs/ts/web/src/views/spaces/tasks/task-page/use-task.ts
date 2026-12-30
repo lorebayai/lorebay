@@ -1063,7 +1063,7 @@ export function useTask(
   const hasDraft =
     readOnlyRequestDrafts.length > 0 ||
     Object.values(checkDrafts).some((draft) => Boolean(draft.words.trim())) ||
-    (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
+    openDeclineIds.some((id) => Boolean(requestDrafts[id]?.text)) ||
     openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useDraftMoveHold(hasDraft);
   const supplementVerdicts =
