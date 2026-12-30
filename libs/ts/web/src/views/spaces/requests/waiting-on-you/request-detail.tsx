@@ -1,7 +1,6 @@
 "use client";
 
 import { AnswerOptions } from "@lorebay/ui/answer-options";
-import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -21,8 +20,6 @@ import {
 } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
-import { Tile } from "@lorebay/ui/tile";
-import { ToolBadge } from "@lorebay/ui/vendor-mark";
 import {
   ArrowRight,
   ChevronDown,
@@ -30,7 +27,8 @@ import {
   CircleCheck,
   Ellipsis,
 } from "lucide-react";
-import { personInitials } from "@lorebay/ui/person-initials";
+import { ApprovalBlock } from "../approval-block";
+import { RequestCardHead } from "./request-card-head";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
@@ -144,6 +142,7 @@ export function RequestDetail({
   hasNextWaiting,
   phoneMoreTarget,
   inSplit = false,
+  restLabel,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -206,6 +205,8 @@ export function RequestDetail({
   phoneMoreTarget?: HTMLElement | null;
   /** Set when shown beside the Inbox list so the group already indicates blocking. */
   inSplit?: boolean;
+  /** Label for ReadFirstButton while text remains unread (e.g. "Read the rest" on a full page). */
+  restLabel?: string;
 }) {
   const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
   const t = useTranslations();
@@ -359,6 +360,27 @@ export function RequestDetail({
     : undefined;
   const isQuestionCard =
     request.kind === "Question" && !stepUp && !currentReceipt;
+  const isCard =
+    !stepUp &&
+    !currentReceipt &&
+    (request.kind === "Question" ||
+      Boolean(request.goalAction) ||
+      (request.kind === "Approval" &&
+        !request.review &&
+        !request.reviewError &&
+        !request.changes &&
+        !request.removedKnowledge?.length &&
+        !request.ownAgentApproval));
+  const isEraseFacts = Boolean(
+    request.approval &&
+    request.target.section === "knowledge" &&
+    request.approval.values.length > 1 &&
+    request.approval.values.every(
+      (row) => row.name === request.approval?.values[0]?.name,
+    ),
+  );
+  const usesApprovalBlock =
+    isCard && request.kind === "Approval" && !isEraseFacts;
   const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
   const advance = onNextWaiting;
   const nextLabel =
@@ -408,7 +430,20 @@ export function RequestDetail({
     ) : undefined);
   const shortAsker =
     (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
-  const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+  const showApprovalConsequence =
+    waiting &&
+    !actionOverride &&
+    !readOnlyHint &&
+    isCard &&
+    request.kind === "Approval" &&
+    !request.goalAction &&
+    request.target.section !== "knowledge" &&
+    !request.serverWorded &&
+    !request.agentJoin &&
+    !request.changes &&
+    !request.removedKnowledge?.length &&
+    !request.ownAgentApproval &&
+    isDecisionAllowed("Approved");
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
     <OutcomeLine
@@ -687,6 +722,7 @@ export function RequestDetail({
           <DecisionActions
             request={request}
             textKey={readKey}
+            restLabel={restLabel}
             phone={phone}
             initialForm={initialDecisionForm}
             decide={actionsSuspended ? () => undefined : onDecision}
@@ -703,7 +739,7 @@ export function RequestDetail({
                 : undefined
             }
             keepDecline={keptDecline}
-            presentation={proposal ? "proposal" : undefined}
+            presentation={proposal ? "proposal" : isCard ? "card" : undefined}
             stacked={phone}
           />
         </div>
@@ -750,7 +786,7 @@ export function RequestDetail({
         {request.note && ` · ${request.note}`}
       </p>
       {why}
-      {!receipt && request.ifNoAnswer && (
+      {isQuestionCard && !receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
           {request.ifNoAnswerBy
             ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
@@ -784,8 +820,8 @@ export function RequestDetail({
     );
   const inlineDesktopQuestionActions = isQuestionCard && !phone;
   const phoneDetailsTrigger = phone &&
-    isQuestionCard &&
-    !(isTrueAnswer && outcome) && (
+    isCard &&
+    !(isQuestionCard && isTrueAnswer && outcome) && (
       <div className={css.phoneDetailsRow}>
         <Button
           type="button"
@@ -871,10 +907,40 @@ export function RequestDetail({
       ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
       : space.label
     : undefined;
+  const asksLine =
+    request.goalAction === "confirm"
+      ? t(
+          outcome
+            ? "web.requests.requestDetail.saidGoalReached"
+            : "web.requests.requestDetail.saysGoalReached",
+          { name: shortAsker },
+        )
+      : request.kind === "Approval" && !request.goalAction
+        ? t(
+            outcome
+              ? "web.requests.requestDetail.askedApproval"
+              : "web.requests.requestDetail.asksApproval",
+            { name: shortAsker },
+          )
+        : t(
+            outcome
+              ? "web.requests.requestDetail.asked"
+              : "web.requests.requestDetail.asks",
+            { name: shortAsker },
+          );
+  const detailsDisclosure = !phone && isCard && (
+    <details className={css.detailsDisclosure}>
+      <summary className={css.detailsSummary}>
+        <span>{t("web.requests.requestDetail.seeDetails")}</span>
+        <Icon icon={ChevronDown} size="sm" />
+      </summary>
+      {secondaryDetails}
+    </details>
+  );
   return (
     <RequestPane
       topBar={topBar}
-      unified={isQuestionCard && !phone}
+      unified={isCard && !phone}
       footer={
         recovery ? (
           <>
@@ -890,92 +956,29 @@ export function RequestDetail({
         !held &&
         !currentReceipt &&
         !actionOverride &&
-        !isQuestionCard &&
+        !isCard &&
         (request.options?.length ?? 0) >= 3
       }
     >
       {back}
-      {isQuestionCard &&
-      phone &&
-      isTrueAnswer &&
-      outcome ? null : isQuestionCard ? (
+      {isQuestionCard && phone && isTrueAnswer && outcome ? null : isCard ? (
         <div
-          className={css.questionCenter}
-          data-question-center=""
+          className={isQuestionCard ? css.questionCenter : css.cardHead}
+          data-question-center={isQuestionCard ? "" : undefined}
           data-phone={phone || undefined}
         >
-          <div className={css.askerHead}>
-            <span className={css.askerMark} aria-hidden="true">
-              {actor.type === "person" ? (
-                <Avatar size="lg" className={css.askerTile}>
-                  <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
-                </Avatar>
-              ) : (
-                <Tile
-                  size="lg"
-                  tone={tones[actor.tint ?? 1]}
-                  letter={
-                    actor.initial ?? Array.from(shortAsker.trim())[0] ?? ""
-                  }
-                  className={css.askerTile}
-                />
-              )}
-              {actor.type !== "person" && actor.harness && (
-                <ToolBadge
-                  vendor={actor.harness}
-                  className={css.askerToolBadge}
-                  glyphClassName={css.askerToolGlyph}
-                />
-              )}
-            </span>
-            <div className={css.askerCopy}>
-              <strong className={css.askerName}>
-                {t(
-                  outcome
-                    ? "web.requests.requestDetail.asked"
-                    : "web.requests.requestDetail.asks",
-                  { name: shortAsker },
-                )}
-              </strong>
-              {askerSubline && (
-                <span className={css.askerSpace}>
-                  <bdi>{askerSubline}</bdi>
-                </span>
-              )}
-            </div>
-            {phone &&
-              !receipt &&
-              !outcome &&
-              effectiveManagement &&
-              !phoneMoreTarget && (
-                <span className={css.phoneCardMenu}>{effectiveManagement}</span>
-              )}
-            {phone &&
-              !receipt &&
-              !outcome &&
-              effectiveManagement &&
-              phoneMoreTarget &&
-              createPortal(effectiveManagement, phoneMoreTarget)}
-          </div>
-          <h2
-            data-pane-heading
-            tabIndex={-1}
-            className={
-              request.question.length > 80 ? css.longWords : css.question
-            }
-            dir="auto"
-          >
-            <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
-          </h2>
-          {!phone && (
-            <details className={css.detailsDisclosure}>
-              <summary className={css.detailsSummary}>
-                <span>{t("web.requests.requestDetail.seeDetails")}</span>
-                <Icon icon={ChevronDown} size="sm" />
-              </summary>
-              {secondaryDetails}
-            </details>
-          )}
+          <RequestCardHead
+            actor={actor}
+            shortAsker={shortAsker}
+            asksLine={asksLine}
+            askerSubline={askerSubline}
+            question={request.question}
+            wrapValues={wrapValues}
+            showPhoneMenu={phone && !receipt && !outcome}
+            effectiveManagement={effectiveManagement}
+            phoneMoreTarget={phoneMoreTarget}
+          />
+          {isQuestionCard && detailsDisclosure}
           {inlineDesktopQuestionActions && (
             <div className={css.inlineQuestionActions}>
               {error && (
@@ -1198,7 +1201,7 @@ export function RequestDetail({
           revised={revised}
           declineDrafts={declineDrafts}
           headShown
-          sheet={{ why }}
+          sheet={{ why: isCard ? undefined : why }}
         />
       ) : request.removedKnowledge?.length ? (
         <RemovedKnowledgeEvidence
@@ -1238,7 +1241,8 @@ export function RequestDetail({
         <DecisionEvidence
           request={request}
           navigation={navigation}
-          sheet={{ why: isQuestionCard ? undefined : why }}
+          skipPayment={usesApprovalBlock}
+          sheet={{ why: isCard ? undefined : why }}
         />
       )}
       {goneReasons.map(({ proposalId, title, value }) => (
@@ -1252,29 +1256,60 @@ export function RequestDetail({
           }}
         />
       ))}
-      {request.approval && (
+      {usesApprovalBlock ? (
         <>
-          {request.approval.values.length > 0 && (
-            <ApprovalFacts
-              values={request.approval.values}
-              compactCounts={request.target.section === "knowledge"}
-            />
-          )}
-          {request.approval.gate && (
+          <ApprovalBlock
+            values={request.approval?.values}
+            amount={request.amount}
+            payee={request.payee}
+            period={request.approvalPeriod}
+            preview={request.approval?.preview}
+          />
+          {request.approval?.gate && (
             <p className={css.subdued} dir="auto">
               {isolateValues(request.approval.gate, "", true)}
             </p>
           )}
-          {!!request.approval.preview?.length && (
-            <ul>
-              {request.approval.preview.map((line, index) => (
-                <li key={index}>
-                  <bdi>{isolateValues(line, "", true)}</bdi>
-                </li>
-              ))}
-            </ul>
+          {showApprovalConsequence && (
+            <p className={css.consequence} dir="auto">
+              {request.serverActed
+                ? t.rich("web.requests.requestDetail.afterApproveOnly", {
+                    asker: shortAsker,
+                    who: (chunks) => <bdi>{chunks}</bdi>,
+                  })
+                : t.rich("web.requests.requestDetail.afterApprove", {
+                    asker: shortAsker,
+                    brand: t("brand"),
+                    who: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+            </p>
           )}
         </>
+      ) : (
+        request.approval && (
+          <>
+            {request.approval.values.length > 0 && (
+              <ApprovalFacts
+                values={request.approval.values}
+                compactCounts={request.target.section === "knowledge"}
+              />
+            )}
+            {request.approval.gate && (
+              <p className={css.subdued} dir="auto">
+                {isolateValues(request.approval.gate, "", true)}
+              </p>
+            )}
+            {!!request.approval.preview?.length && (
+              <ul>
+                {request.approval.preview.map((line, index) => (
+                  <li key={index}>
+                    <bdi>{isolateValues(line, "", true)}</bdi>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )
       )}
       {receipt?.trail && (
         <ol
@@ -1331,7 +1366,7 @@ export function RequestDetail({
               })}
         </p>
       )}
-      {!isQuestionCard && !receipt && request.meanwhile && (
+      {!isCard && !receipt && request.meanwhile && (
         <p className={css.subdued} dir="auto">
           {t.rich("web.requests.requestDetail.meanwhile", {
             quote: (chunks) => <bdi>{chunks}</bdi>,
@@ -1339,6 +1374,7 @@ export function RequestDetail({
           })}
         </p>
       )}
+      {isCard && !isQuestionCard && detailsDisclosure}
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}

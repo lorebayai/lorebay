@@ -645,6 +645,15 @@ export function projectFocusedRequest(
     kind === "Approval" && words && "values" in words
       ? { values: words.values }
       : undefined;
+  const serverWorded =
+    words && "values" in words
+      ? Boolean(words.server_worded) || undefined
+      : undefined;
+  const serverActed =
+    words && "values" in words
+      ? Boolean(words.server_acted) || undefined
+      : undefined;
+  const agentJoin = isAgentJoinRequest(req) || undefined;
 
   const decisionVersions: {
     answer?: number;
@@ -796,6 +805,9 @@ export function projectFocusedRequest(
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
     person: !req.requester_agent_id,
     approval,
+    serverWorded,
+    serverActed,
+    agentJoin,
     targetRequestId: key,
     review,
     reviewError,

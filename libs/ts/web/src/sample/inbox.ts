@@ -176,9 +176,13 @@ export const requests = [
     minutes: 120,
     target: goalTarget(goal),
     question: payment.q,
-    amount: payment.fig,
-    payee: "Tidewater Print",
-    approvalPeriod: "October",
+    approval: {
+      values: [
+        { name: "Payee", value: "Tidewater Print" },
+        { name: "Amount", value: payment.fig },
+        { name: "Period", value: "October" },
+      ],
+    },
     due: 240,
     meanwhile: "Holding the print order.",
   },
@@ -536,8 +540,12 @@ const goalRequests: readonly Request[] = [
     minutes: storyGoalConfirmation.minutes,
     target: goalTarget(storyGoalReady),
     goalAction: "confirm",
-    goalFact: storyGoalReady,
-    achievement: storyGoalEvidence,
+    achievementChecks: storyGoalEvidence.checks.map((check) => ({
+      key: check.key,
+      wording: quotedWords(check.text, storyGoal.owner),
+      evidence: check.proof ? [`${check.href} · ${check.proof}`] : [],
+      source: check.claim ?? `${check.by} checked this · ${check.when}`,
+    })),
     meanwhile: undefined,
     options: undefined,
   },
@@ -567,8 +575,13 @@ export const alsoRequest: Request = {
   assignedToId: "dana",
   asker: "Tide",
   question: "Can we pay Tidewater Print for the November handouts?",
-  amount: "$380",
-  approvalPeriod: "November",
+  approval: {
+    values: [
+      { name: "Payee", value: "Tidewater Print" },
+      { name: "Amount", value: "$380" },
+      { name: "Period", value: "November" },
+    ],
+  },
   note: "Waiting on Dana Brooks",
 };
 
@@ -677,7 +690,16 @@ export function stateRequests(
           ),
         };
       if (request.id !== "R-33") return request;
-      if (state === "refused") return { ...request, amount: "$1,310" };
+      if (state === "refused")
+        return {
+          ...request,
+          approval: {
+            ...request.approval,
+            values: request.approval.values.map((row) =>
+              row.name === "Amount" ? { ...row, value: "$1,310" } : row,
+            ),
+          },
+        };
       if (state === "already-holds")
         return {
           ...request,
@@ -691,7 +713,10 @@ export function stateRequests(
       if (later && state === "ask-before")
         return {
           ...request,
-          askBefore: octoberPrintGate,
+          approval: {
+            values: request.approval.values,
+            gate: octoberPrintGate,
+          },
         };
       return request;
     });

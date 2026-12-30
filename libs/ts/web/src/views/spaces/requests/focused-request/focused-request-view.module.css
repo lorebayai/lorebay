@@ -55,6 +55,10 @@
   padding-inline: var(--space-md);
 }
 
+.page:has([data-request-pane][data-unified]) {
+  inline-size: min(var(--page-column-task) + 2 * var(--space-md), 100%);
+}
+
 .failed[data-phone] {
   text-align: center;
 }

@@ -151,11 +151,14 @@ export function DecisionEvidence({
   request,
   navigation,
   sheet,
+  skipPayment,
 }: {
   request: Request;
   navigation: RouteNavigation;
   /** Bands what is decided on the request's sheet, with its why after the band. */
   sheet?: { why?: ReactNode };
+  /** True when the caller renders ApprovalBlock in place of PaymentEvidence. */
+  skipPayment?: boolean;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
@@ -177,6 +180,7 @@ export function DecisionEvidence({
         <ul
           className={css.checks}
           data-single
+          data-quiet=""
           aria-label={t("web.requests.decisionView.checksLabel")}
         >
           {request.achievementChecks.map(
@@ -210,7 +214,7 @@ export function DecisionEvidence({
         </ul>
       </>
     );
-  if (amount)
+  if (amount && !skipPayment)
     return banded(
       <PaymentEvidence
         amount={amount}
@@ -447,22 +451,7 @@ function decisionsFor(
               payee: `\u2068${request.payee}\u2069`,
             })
           : (request.amount ?? "");
-    const yes =
-      paymentWords?.approve ??
-      (request.amount && request.payee
-        ? t("web.requests.decisionView.approveAmountPayee", {
-            amount: request.amount,
-            payee: `\u2068${request.payee}\u2069`,
-          })
-        : request.amount
-          ? t("web.requests.decisionView.approveAmount", {
-              amount: request.amount,
-            })
-          : request.payee
-            ? t("web.requests.decisionView.approvePayee", {
-                payee: `\u2068${request.payee}\u2069`,
-              })
-            : t("web.requests.decisionView.approve"));
+    const yes = paymentWords?.approve ?? t("web.requests.decisionView.approve");
     return {
       yes,
       verb: "Approved",
@@ -671,6 +660,7 @@ export function DecisionActions({
   declineDraft,
   keepDecline,
   textKey,
+  restLabel,
   dialog,
   dialogShell,
   dialogCancel,
@@ -680,7 +670,7 @@ export function DecisionActions({
   phone: boolean;
   initialForm?: number;
   stacked?: boolean;
-  presentation?: "record" | "compact-record" | "proposal";
+  presentation?: "record" | "compact-record" | "proposal" | "card";
   decide: (...details: Parameters<Decide>) => void;
   onConfirmGoal?: () => void;
   confirmationWords?: ConfirmationWords;
@@ -693,6 +683,7 @@ export function DecisionActions({
   declineDraft?: ReasonDraft;
   keepDecline?: boolean;
   textKey?: string;
+  restLabel?: string;
   children?: SplitDecisionLayout;
 }) {
   const t = useTranslations();
@@ -719,7 +710,8 @@ export function DecisionActions({
         : "lg"
       : "md";
   const stickyFooter = presentation === "compact-record";
-  const density = presentation ? "compact" : undefined;
+  const density =
+    presentation && presentation !== "card" ? "compact" : undefined;
 
   const stepUp = needsStepUp(request);
   const scope = request.stepUpScope;
@@ -994,6 +986,7 @@ export function DecisionActions({
       {showPrimary && (
         <ReadFirstButton
           textKey={textKey}
+          restLabel={restLabel}
           variant="primary"
           size={size}
           density={density}

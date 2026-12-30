@@ -518,6 +518,33 @@ export const TaskDrawerLongApprovalPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const LongApprovalPage: Story = {
+  name: "Standalone request page · long Approval",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedLongApproval,
+    actor: focusedScout.actor,
+    space: focusedOpsSpace,
+    provenance: focusedScout.provenance,
+    allowedVerbs: ["Approved", "Declined"],
+    back: {
+      href: focusedOpsSpace.href,
+      label: `Back to ${focusedOpsSpace.label}`,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      page.getByRole("button", { name: "Read the rest" }),
+    ).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+    await expect(page.getByRole("button", { name: "Decline" })).toBeEnabled();
+  },
+};
+
 export const TaskDrawerHeld: Story = {
   name: "Request drawer · held pick with Undo",
   args: {

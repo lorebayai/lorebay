@@ -242,6 +242,12 @@ const ruleRequest = {
   }),
 };
 
+const gateTerm = (name: string) =>
+  gate.approval.values.find((row) => row.name === name)?.value;
+const gateAmount = required(gateTerm("Amount"), gate.id);
+const gatePayee = required(gateTerm("Payee"), gate.id);
+const gatePeriod = required(gateTerm("Period"), gate.id);
+
 export const stepUpRecords = {
   goal: goalDecision(false, false),
   claimed: goalDecision(true, false),
@@ -259,11 +265,11 @@ export const stepUpRecords = {
     subject: {
       kind: "gate",
       title: "Approve the October print payment?",
-      confirm: `Approve ${gate.amount} to ${gate.payee}`,
+      confirm: `Approve ${gateAmount} to ${gatePayee}`,
       consequence: "Tide can send the October print order.",
-      amount: required(gate.amount, gate.id),
-      payee: required(gate.payee, gate.id),
-      period: required(gate.approvalPeriod, gate.id),
+      amount: gateAmount,
+      payee: gatePayee,
+      period: gatePeriod,
       gate: octoberPrintGate,
     },
   },

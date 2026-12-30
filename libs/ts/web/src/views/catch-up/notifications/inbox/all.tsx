@@ -8,6 +8,7 @@ import { Mark } from "@lorebay/ui/mark";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { QueueRow } from "@lorebay/ui/queue-row";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { personInitials } from "@lorebay/ui/person-initials";
@@ -506,6 +507,73 @@ export function ActivityRow({
       {unread && ` · ${t("web.catchUp.inbox.unreadSuffix")}`} · {time.label}
     </VisuallyHidden>
   );
+  if (item.request) {
+    const requestDetail =
+      error ??
+      (held
+        ? t("web.catchUp.inbox.openToUndo")
+        : actor || item.request.askerLabel || item.request.asker);
+    const requestState =
+      !error && !held && !item.waiting && (takenBack || item.outcomeState)
+        ? rowState
+        : undefined;
+    const requestWhen =
+      item.minutes >= 1440 ? fmt.age(item.minutes, "words") : time.label;
+    return (
+      <QueueRow
+        render={<li className={css.allRequestRow} />}
+        id={item.id}
+        allRow
+        kind={item.request.kind}
+        variant="compact"
+        phone={phone}
+        actor={rowActor(item, actors, org)}
+        when={requestWhen}
+        minutes={item.minutes}
+        space={spaceName}
+        showSpace={Boolean(otherSpace)}
+        showKind={display.kind}
+        showAge={display.age}
+        words={heading}
+        detail={requestDetail}
+        detailSuffix={requestState}
+        detailError={Boolean(error)}
+        unread={unread}
+        read={!unread}
+        reserveDot
+        pressed={Boolean(selected)}
+        href={href}
+        onLinkClick={
+          href
+            ? (event) => {
+                followRouteLink(event, href, onNavigate);
+              }
+            : undefined
+        }
+        choose={(keyboard) => {
+          if (!href) choose?.(item, keyboard);
+        }}
+        outcomeCue={Boolean(held)}
+        onUndo={undo && !(phone && choose && !href) ? undo : undefined}
+        trailing={
+          !phone && mark && item.updateId && !isOpenRequest(item) && !undo ? (
+            <IconButton
+              icon={unread ? MailOpen : BellRing}
+              label={
+                unread
+                  ? t("web.catchUp.inbox.markAsRead")
+                  : t("web.catchUp.inbox.markAsUnread")
+              }
+              disabled={readPending.has(`read:${item.updateId}`)}
+              onClick={() => {
+                mark(item, unread);
+              }}
+            />
+          ) : undefined
+        }
+      />
+    );
+  }
   return (
     <li
       className={css.activityRow}

@@ -52,6 +52,8 @@
 .paneCard[data-unified] .decisionFoot {
   border-block-start: 0;
   padding-block-start: 0;
+  max-block-size: none;
+  overflow-y: visible;
 }
 
 @media (width <= 640px) {

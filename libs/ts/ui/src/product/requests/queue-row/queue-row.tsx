@@ -18,7 +18,7 @@ import { partClassName } from "../../../styles/part-class-name";
 import { KindMark, type ActivityKind, type KindActor } from "../kind-mark";
 import { personInitials } from "../../shared/person-initials";
 import { CircleAlert, ChevronRight } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useRef, type MouseEvent, type ReactNode } from "react";
 import { useQueuePreview } from "./queue-preview";
 import css from "./queue-row.module.css";
 
@@ -30,16 +30,21 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   waitingWords?: readonly string[];
   detail: ReactNode;
   detailError?: boolean;
-  detailSuffix?: string;
+  detailSuffix?: ReactNode;
   pressed: boolean;
   choose: (keyboard: boolean) => void;
   onUndo?: () => void;
   outcomeCue?: boolean;
   href?: string;
+  onLinkClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
+  trailing?: ReactNode;
   actor: KindActor;
   phone?: boolean;
   variant?: "compact";
   unread?: boolean;
+  read?: boolean;
+  reserveDot?: boolean;
+  allRow?: boolean;
   /** Numeric wait age in minutes; waits under 24h hide unless showAge is on. */
   minutes?: number;
   space?: string;
@@ -80,10 +85,15 @@ export function QueueRow({
   onUndo,
   outcomeCue,
   href,
+  onLinkClick,
+  trailing,
   actor,
   phone,
   variant,
   unread,
+  read,
+  reserveDot,
+  allRow,
   minutes,
   space,
   showSpace,
@@ -113,7 +123,12 @@ export function QueueRow({
   const content =
     variant === "compact" ? (
       <>
-        {unread && <span className={css.unreadDot} aria-hidden="true" />}
+        {(unread || reserveDot) && (
+          <span
+            className={unread ? css.unreadDot : css.dotSpacer}
+            aria-hidden="true"
+          />
+        )}
         <span className={css.compactMark} aria-hidden="true">
           {actor.type === "person" ? (
             <Avatar size="md" className={css.compactTile}>
@@ -169,9 +184,13 @@ export function QueueRow({
             >
               {detailError && <Icon icon={CircleAlert} />}
               {(!phone || detailError || outcomeCue) && <span>{detail}</span>}
+              {(!phone || detailError || outcomeCue) && detailSuffix && (
+                <span className={css.quietSuffix}> · {detailSuffix}</span>
+              )}
               {showSpace && space && (
                 <span className={css.quietSuffix}>
-                  {(!phone || detailError || outcomeCue) && " · "}
+                  {(!phone || detailError || outcomeCue || detailSuffix) &&
+                    " · "}
                   <bdi>{space}</bdi>
                 </span>
               )}
@@ -278,6 +297,8 @@ export function QueueRow({
         "data-has-undo": onUndo ? "" : undefined,
         "data-phone": phone || undefined,
         "data-unread": unread || undefined,
+        "data-read": read || undefined,
+        "data-reserve-dot": reserveDot || undefined,
         "data-variant": variant,
         children: (
           <>
@@ -285,8 +306,10 @@ export function QueueRow({
               <a
                 href={href}
                 data-queue-row={id}
+                data-all-row={allRow ? id : undefined}
                 className={css.indexItem}
-                onClick={() => {
+                onClick={(event) => {
+                  onLinkClick?.(event);
                   choose(false);
                 }}
               >
@@ -296,6 +319,7 @@ export function QueueRow({
               <button
                 type="button"
                 data-queue-row={id}
+                data-all-row={allRow ? id : undefined}
                 aria-pressed={pressed}
                 className={css.indexItem}
                 onClick={() => {
@@ -326,6 +350,7 @@ export function QueueRow({
                 {t("ui.requests.queueRow.undo")}
               </Button>
             )}
+            {trailing && <span className={css.trailingAction}>{trailing}</span>}
           </>
         ),
       },

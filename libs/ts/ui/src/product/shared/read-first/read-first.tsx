@@ -79,6 +79,11 @@ export function useShowRestLabel(): string {
   return t("ui.shared.readFirst.showRest");
 }
 
+export function useReadRestLabel(): string {
+  const t = useTranslations();
+  return t("ui.shared.readFirst.readRest");
+}
+
 function isScrollableY(el: HTMLElement): boolean {
   const overflow = getComputedStyle(el).overflowY;
   return overflow === "auto" || overflow === "scroll" || overflow === "overlay";
@@ -307,12 +312,14 @@ export function TextEnd({
 export type ReadFirstButtonProps = ButtonProps & {
   textKey?: string;
   needsRest?: boolean;
+  restLabel?: string;
   onShowRest?: () => void;
 };
 
 export function ReadFirstButton({
   textKey,
   needsRest = false,
+  restLabel,
   onShowRest,
   onClick,
   onKeyDown,
@@ -389,7 +396,7 @@ export function ReadFirstButton({
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >
-      {unread ? showRestLabel : children}
+      {unread ? (restLabel ?? showRestLabel) : children}
     </Button>
   );
 }

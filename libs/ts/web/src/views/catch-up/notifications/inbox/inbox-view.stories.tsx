@@ -159,57 +159,33 @@ export const AllTaskRequests: Story = {
   args: { state: "all-server", served: taskRequests },
   play: async ({ canvas, canvasElement, userEvent }) => {
     const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
-    const { title, agent, sponsor } = taskQuestionAskers;
-    for (const label of [agent, `${sponsor}'s ${agent}`]) {
-      await expect(
-        canvas.getByRole("button", {
-          name: (name) =>
-            unisolate(name).startsWith(
-              `Question · ${title} · ${label} asks · `,
-            ),
-        }),
-      ).toBeVisible();
-    }
     for (const item of taskRequests) {
-      const detail = item.taskRequest;
-      if (!detail) throw new Error("Expected a source task and request words");
+      const question = item.request?.question;
+      if (!question) throw new Error("Expected a request question");
       const button = canvas.getByRole("button", {
-        name: (name) =>
-          name.includes(` · ${detail.title} · `) && name.includes(detail.words),
+        name: (name) => name.includes(question),
       });
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
       const view = within(row);
       await expect(
-        view.getByText(detail.title, { selector: "strong", exact: true }),
-      ).toBeVisible();
-      await expect(
-        view.getByText(detail.words, {
-          selector: '[aria-hidden="true"] bdi',
-          exact: true,
-        }),
+        view.getByText(question, { selector: "strong", exact: true }),
       ).toBeVisible();
       if (item.actor) {
         const label = unisolate(item.actor);
-        const name = unisolate(button.textContent);
-        await expect(name).toContain(label);
-        await expect(name.split(detail.title)).toHaveLength(2);
-        if (item.receipt) {
-          if (item.receipt.verb === "Declined") {
-            await expect(name.match(/declined/giu)).toHaveLength(1);
-            await expect(name).toContain(`${world.me.name} declined v1`);
-            await expect(name).toContain("wrong approach");
-            await expect(name).toContain("relayed by Lark");
-            await expect(name.match(/taken back/giu)).toHaveLength(1);
-          } else {
-            await expect(name.match(/approved/giu)).toHaveLength(1);
-          }
-          await expect(name).toContain(`Asked by ${unisolate(detail.asker)}`);
-        }
+        await expect(unisolate(button.textContent)).toContain(label);
       }
     }
     const decline = canvas.getByRole("button", {
-      name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
+      name: (name) => {
+        const found = taskRequests.find(
+          (item) =>
+            item.receipt?.verb === "Declined" &&
+            item.request?.question &&
+            name.includes(item.request.question),
+        );
+        return Boolean(found);
+      },
     });
     await userEvent.click(decline);
     const pane =
@@ -231,20 +207,6 @@ export const AllTaskRequestsPhone: Story = {
   args: { ...AllTaskRequests.args, phone: true },
   play: async ({ canvas, canvasElement, userEvent }) => {
     const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
-    const { title, agent, sponsor } = taskQuestionAskers;
-    for (const label of [agent, `${sponsor}'s ${agent}`]) {
-      await expect(
-        canvas.getByRole("button", {
-          name: (name) => {
-            const plain = unisolate(name);
-            return (
-              plain.startsWith("Question · ") &&
-              plain.includes(` · ${label} asks · ${title}`)
-            );
-          },
-        }),
-      ).toBeVisible();
-    }
     for (const item of taskRequests) {
       const detail = item.taskRequest;
       const question = item.request?.question;
@@ -264,8 +226,6 @@ export const AllTaskRequestsPhone: Story = {
             element?.tagName === "STRONG" && element.textContent === question,
         ),
       ).toBeVisible();
-      const plain = unisolate(button.textContent);
-      await expect(plain.split(question)).toHaveLength(2);
       await userEvent.click(button);
       const record = await within(canvasElement.ownerDocument.body).findByRole(
         "dialog",
@@ -274,7 +234,15 @@ export const AllTaskRequestsPhone: Story = {
       await userEvent.keyboard("{Escape}");
     }
     const decline = canvas.getByRole("button", {
-      name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
+      name: (name) => {
+        const found = taskRequests.find(
+          (item) =>
+            item.receipt?.verb === "Declined" &&
+            item.request?.question &&
+            name.includes(item.request.question),
+        );
+        return Boolean(found);
+      },
     });
     await userEvent.click(decline);
     const pane = await within(canvasElement.ownerDocument.body).findByRole(

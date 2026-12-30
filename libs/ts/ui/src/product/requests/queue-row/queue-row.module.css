@@ -292,19 +292,24 @@
   block-size: var(--space-icon-sm);
 }
 
-.indexEntry[data-variant="compact"][data-unread] .indexItem {
+.indexEntry[data-variant="compact"]:is([data-unread], [data-reserve-dot])
+  .indexItem {
   grid-template-columns:
     var(--queue-row-dot-size) var(--queue-row-tile-size) minmax(0, 1fr)
     auto;
   gap: var(--space-xs);
 }
 
-.unreadDot {
+.unreadDot,
+.dotSpacer {
   inline-size: var(--queue-row-dot-size);
   block-size: var(--queue-row-dot-size);
   border-radius: var(--radius-full);
-  background: var(--color-primary);
   flex: none;
+}
+
+.unreadDot {
+  background: var(--color-primary);
 }
 
 .indexEntry[data-variant="compact"] .indexItem[aria-pressed="true"] {
@@ -327,6 +332,43 @@
   font: var(--type-body-md);
   font-weight: 600;
   line-height: 1.35;
+}
+
+.indexEntry[data-variant="compact"][data-read] .indexWords,
+.indexEntry[data-variant="compact"][data-read] .shortenedWords {
+  font-weight: 400;
+}
+
+.trailingAction {
+  position: absolute;
+  inset-inline-end: var(--space-2xs);
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  z-index: 1;
+  margin-inline-end: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--easing-out);
+}
+
+.indexEntry:focus-within .trailingAction {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.indexEntry:has(.trailingAction):focus-within .compactEnd {
+  opacity: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .indexEntry:hover .trailingAction {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .indexEntry:has(.trailingAction):hover .compactEnd {
+    opacity: 0;
+  }
 }
 
 .indexAttribution,

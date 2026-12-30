@@ -137,7 +137,8 @@
   font: var(--type-body-sm);
 }
 
-.activityRow:has(+ .activityRow)::after {
+.activityRow:has(+ :is(.activityRow, .allRequestRow))::after,
+.allRequestRow:has(+ :is(.activityRow, .allRequestRow))::after {
   content: "";
   position: absolute;
   inset-inline-start: calc(
@@ -151,12 +152,21 @@
 }
 
 .activityRow[data-selected]::after,
-.activityRow:has(+ .activityRow[data-selected])::after {
+.activityRow:has(+ .activityRow[data-selected])::after,
+.allRequestRow:has(> [aria-pressed="true"])::after,
+.allRequestRow:has(+ .allRequestRow > [aria-pressed="true"])::after,
+.activityRow:has(+ .allRequestRow > [aria-pressed="true"])::after,
+.allRequestRow:has(+ .activityRow[data-selected])::after {
   content: none;
 }
 
-.activityRow[data-phone]:has(+ .activityRow)::after {
+.activityRow[data-phone]:has(+ :is(.activityRow, .allRequestRow))::after,
+.allRequestRow[data-phone]:has(+ :is(.activityRow, .allRequestRow))::after {
   inset-inline-start: 0;
+}
+
+.allRequestRow {
+  list-style: none;
 }
 
 .activityRow:hover {

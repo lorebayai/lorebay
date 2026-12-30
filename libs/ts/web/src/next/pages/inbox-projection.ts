@@ -497,6 +497,11 @@ export function requestView(
             ),
           }
         : undefined,
+    serverWorded:
+      "action" in words ? Boolean(words.server_worded) || undefined : undefined,
+    serverActed:
+      "action" in words ? Boolean(words.server_acted) || undefined : undefined,
+    agentJoin: isAgentJoin(row) || undefined,
     submittedVersion:
       "headline" in words
         ? words.version

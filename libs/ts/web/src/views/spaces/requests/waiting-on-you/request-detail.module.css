@@ -191,6 +191,33 @@
   padding-block: var(--space-lg);
 }
 
+.cardHead {
+  position: sticky;
+  inset-block-start: calc(-1 * var(--request-pane-top-padding));
+  z-index: 1;
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  margin-block-start: calc(-1 * var(--request-pane-top-padding));
+  padding-block: var(--request-pane-top-padding) var(--space-xs);
+  background: var(--color-surface-raised);
+}
+
+.cardHead[data-phone] {
+  inset-block-start: calc(-1 * var(--space-md));
+  margin-block-start: calc(-1 * var(--space-md));
+  padding-block: var(--space-md) var(--space-xs);
+  background: var(--color-surface);
+}
+
+.consequence {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .askerHead {
   display: flex;
   align-items: center;
