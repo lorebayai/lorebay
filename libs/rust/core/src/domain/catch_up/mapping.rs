@@ -41,6 +41,7 @@ const IGNORED: &[&str] = &[
     "goal.not_yet",
     "goal.ready_to_confirm",
     "goal.update_missed",
+    "goal.period_ended",
     "goal.verifier_joined",
     "goal.goal_mode_bound",
     "goal.owner_changed",
