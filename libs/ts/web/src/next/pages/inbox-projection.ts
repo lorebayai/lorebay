@@ -34,7 +34,10 @@ import type {
   InboxFilterChoices,
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import {
+  knowledgeBatchOutcome,
+  withdrawnBatchDecisions,
+} from "../../views/spaces/requests/knowledge-batch-receipt";
 import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
 import {
   spaceOnlyTarget,
@@ -205,7 +208,7 @@ export function withSettledProposals(
   if (!value && detail.row.state !== "open") return detail;
   const live = value?.proposals ?? [];
   const proposals = live.map((proposal) => {
-    if (proposal.state !== "open") return proposal;
+    if (proposal.state !== "open" || proposal.takenBackBy) return proposal;
     const done = settledRow[proposal.id];
     return done && done.change.hash === proposal.change.hash ? done : proposal;
   });
@@ -550,7 +553,12 @@ export function resolutionOutcome(
       row.reason ??
       row.cause?.replaceAll("_", " ") ??
       t("web.catchUp.inbox.askerWithdrew");
-    return { verb: "Withdrawn", answer, channel: "" };
+    return {
+      verb: "Withdrawn",
+      answer,
+      channel: "",
+      knowledgeDecisions: withdrawnBatchDecisions(t, row),
+    };
   }
   const resolution = row.resolution;
   if (!resolution) return;
@@ -574,7 +582,9 @@ export function resolutionOutcome(
       knowledgeDecisions: batch.decisions,
       closingKnowledgeDecision: batch.closing,
     };
-  const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
+  const verb = resolution.drops_goal
+    ? "Dropped"
+    : (verbForRequest(row, resolution.decision) ?? "Resolved");
   const answer = resolution.outcome_bare
     ? ""
     : (resolution.result_decline_detail ?? outcome);
@@ -819,13 +829,15 @@ export function updateActivity(
   const target = show?.not_me ?? update.not_me;
   const receipt = target && {
     verb: target.state === "voided" ? "Taken back" : "",
-    text:
+    text: "",
+    channel: "",
+    // A whole sentence, so the notice's actor isn't read as who was taken back.
+    closingDecision:
       target.state === "voided"
-        ? t("web.catchUp.inbox.takenBackByShort", {
+        ? t("web.catchUp.inbox.takenBackBy", {
             name: `\u2068${target.voided_by.name}\u2069`,
           })
-        : "",
-    channel: "",
+        : undefined,
     ...(detail && canReverseUpdate(detail) ? receiptReversal(target) : {}),
   };
   const action = show?.action;
@@ -836,6 +848,8 @@ export function updateActivity(
     text: show?.text ?? baseActivity.text,
     approvedText:
       target?.state === "available" ? detail?.approvedText : undefined,
+    approvedGoal:
+      target?.state === "available" ? detail?.approvedGoal : undefined,
     href:
       link(detail?.destination, ["task", "file", "knowledge", "request"]) ??
       link(show?.short_link, [
@@ -1031,12 +1045,7 @@ export function relayedDecisionActivity(
   const allowReverse = detail ? canReverseRelayed(detail) : canReverseList;
   const receipt = {
     verb: target?.state === "voided" ? "Taken back" : (distinctOutcome ?? ""),
-    text:
-      target?.state === "voided"
-        ? t("web.catchUp.inbox.takenBackByShort", {
-            name: `\u2068${target.voided_by.name}\u2069`,
-          })
-        : "",
+    text: "",
     closingDecision:
       target?.state === "voided"
         ? t("web.catchUp.inbox.takenBackBy", {

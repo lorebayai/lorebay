@@ -863,15 +863,26 @@ function proposalFacts(
 export function RevisedNotice({
   proposer,
   revised,
+  titles,
+  multiple,
   className,
   onShow,
 }: {
   proposer: KnowledgeReview["proposed_by"];
   revised: { at?: string | null; show: () => void };
+  titles?: string;
+  multiple?: boolean;
   className?: string;
   onShow: () => void;
 }) {
   const t = useTranslations();
+  const byline = {
+    name: () => (
+      <bdi>{proposer.kind === "lorebay" ? t("brand") : proposer.name}</bdi>
+    ),
+    when: () =>
+      revised.at && <RelativeTime dateTime={revised.at} variant="sentence" />,
+  };
   return (
     <Notice
       className={className}
@@ -882,19 +893,20 @@ export function RevisedNotice({
         onClick: onShow,
       }}
     >
-      {revised.at
-        ? t.rich("web.requestReview.evidence.revisedSince", {
-            name: () => (
-              <bdi>
-                {proposer.kind === "lorebay" ? t("brand") : proposer.name}
-              </bdi>
-            ),
-            when: () =>
-              revised.at && (
-                <RelativeTime dateTime={revised.at} variant="sentence" />
-              ),
-          })
-        : t("web.requestReview.evidence.entryChanged")}
+      {multiple
+        ? t("web.requestReview.evidence.batchRevised", { titles: titles ?? "" })
+        : revised.at
+          ? titles
+            ? t.rich("web.requestReview.evidence.namedRevisedSince", {
+                ...byline,
+                title: titles,
+              })
+            : t.rich("web.requestReview.evidence.revisedSince", byline)
+          : titles
+            ? t("web.requestReview.evidence.namedEntryChanged", {
+                title: titles,
+              })
+            : t("web.requestReview.evidence.entryChanged")}
     </Notice>
   );
 }
@@ -1558,15 +1570,29 @@ export function KnowledgeProposal({
   );
   if (around?.named)
     return (
-      <div ref={root} className={css.proposal}>
+      <div
+        ref={root}
+        className={css.proposal}
+        data-change={proposal.id}
+        tabIndex={-1}
+      >
         {takenBack && <p className={css.muted}>{takenBack}</p>}
         {evidence}
       </div>
     );
   return (
-    <Disclosure defaultOpen className={css.proposal}>
+    <Disclosure
+      defaultOpen
+      className={css.proposal}
+      data-change={proposal.id}
+      tabIndex={-1}
+    >
       <Title className={css.title}>
-        <DisclosureTrigger ref={heading} className={css.trigger}>
+        <DisclosureTrigger
+          ref={heading}
+          className={css.trigger}
+          data-change-trigger=""
+        >
           <span className={css.sectionHead}>
             <span>{proposal.title}</span>
             {state}
@@ -1763,7 +1789,10 @@ export function GoalProposal({
   showPreview = true,
   headingLevel = 3,
   sheet,
+  approved = false,
 }: {
+  /** Heads terms that are already approved. */
+  approved?: boolean;
   headingLevel?: EvidenceHeadingLevel;
   /** Draws the changed fields in a band, for a decision's own sheet. */
   sheet?: { why?: ReactNode; claim?: string };
@@ -1779,14 +1808,21 @@ export function GoalProposal({
     const { terms, owner } = review;
     return (
       <section
-        aria-label={t("web.requestReview.evidence.goal.termsLabel")}
+        aria-label={t(
+          approved
+            ? "web.requestReview.evidence.goal.approvedTermsLabel"
+            : "web.requestReview.evidence.goal.termsLabel",
+        )}
         className={css.review}
       >
         <Title className={css.title}>
           {keepTogether(
-            t("web.requestReview.evidence.goal.termsTitle", {
-              version: terms.version,
-            }),
+            t(
+              approved
+                ? "web.requestReview.evidence.goal.approvedTermsTitle"
+                : "web.requestReview.evidence.goal.termsTitle",
+              { version: terms.version },
+            ),
           )}
         </Title>
         <DescriptionList
@@ -2019,6 +2055,7 @@ export function GoalProposal({
 
 export function SelectedReview({
   request,
+  headingLevel,
   navigation,
   phone,
   spaceName,
@@ -2030,6 +2067,7 @@ export function SelectedReview({
   sheet,
 }: {
   request: Request;
+  headingLevel?: EvidenceHeadingLevel;
   navigation: RouteNavigation;
   phone: boolean;
   /** Resolved space name shown in the sheet band's opening line. */
@@ -2058,18 +2096,25 @@ export function SelectedReview({
       return (
         <ResultReview
           {...context}
+          headingLevel={headingLevel}
           phone={phone}
           review={review}
           sheet={sheet}
         />
       );
     case "goal":
-      return <GoalProposal review={review} sheet={sheet} />;
+      return (
+        <GoalProposal
+          review={review}
+          sheet={sheet}
+          headingLevel={headingLevel}
+        />
+      );
     case "goal-terms":
       return (
         <>
           {sheet?.why}
-          <GoalProposal review={review} />
+          <GoalProposal review={review} headingLevel={headingLevel} />
         </>
       );
     case "knowledge": {
@@ -2086,6 +2131,7 @@ export function SelectedReview({
         <KnowledgeProposal
           key={`${proposal.id}:${proposal.change.hash}`}
           {...context}
+          headingLevel={headingLevel}
           spaceName={spaceName}
           phone={phone}
           proposal={proposal}

@@ -17,6 +17,7 @@ use crate::error::{Failure, Result};
 use crate::http::{self, Http, required_text};
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
+use super::agent_files::format_link_reports;
 use super::knowledge_health::space_by_ids;
 use super::not_me;
 use super::pages::Paging;
@@ -1315,7 +1316,11 @@ fn format_deliverables(value: &Value) -> String {
             }
             let title = display_value(&item["title"]);
             if let Some(address) = item["link"]["address"].as_str() {
-                format!("{key} {title} (link: {address})")
+                let mut line = format!("{key} {title} (link: {address})");
+                if let Some(reports) = format_link_reports(&item["link"]["reports"]) {
+                    line.push_str(&format!(" — {reports}"));
+                }
+                line
             } else {
                 let role = display_value(&item["role"]);
                 let size = display_value(&item["size"]);
@@ -1426,6 +1431,26 @@ fn append_checkpoint(line: &mut String, item: &Value) {
     }
 }
 
+fn task_file_name_and_size(file: &Value) -> (String, String) {
+    let link = &file["link"];
+    if link.is_object() {
+        let mut name = link["title"]
+            .as_str()
+            .or_else(|| link["address"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(reports) = format_link_reports(&link["reports"]) {
+            name = format!("{name} ({reports})");
+        }
+        (name, "link".to_owned())
+    } else {
+        (
+            display_value(&file["file_name"]),
+            format!("{} bytes", display_value(&file["size"])),
+        )
+    }
+}
+
 fn task_files(files: &Value) -> String {
     let files = files.as_array().map(Vec::as_slice).unwrap_or_default();
     let author_column = if files.iter().any(|file| file["added_by"].is_object()) {
@@ -1436,20 +1461,7 @@ fn task_files(files: &Value) -> String {
     let rows: Vec<_> = files
         .iter()
         .map(|file| {
-            let link = &file["link"];
-            let (name, size) = if link.is_object() {
-                let name = link["title"]
-                    .as_str()
-                    .or_else(|| link["address"].as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                (name, "link".to_owned())
-            } else {
-                (
-                    display_value(&file["file_name"]),
-                    format!("{} bytes", display_value(&file["size"])),
-                )
-            };
+            let (name, size) = task_file_name_and_size(file);
             vec![
                 display_value(&file["key"]),
                 name,

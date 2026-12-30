@@ -135,6 +135,7 @@ const words = z.intersection(
             key: z.string(),
           }),
           difference: z.array(z.string()),
+          base_version: positive.optional(),
           removes_rule: z.boolean().optional(),
         }),
       ),
@@ -185,7 +186,7 @@ const operations = {
   confirm_goal: goalRevision,
   not_yet_goal: goal,
   accept_goal: goal,
-  decline_goal: goalVersion,
+  decline_goal: z.union([goalVersion, goal]),
   answer_goal: goal,
   ack_goal: goal,
   hand_off_request: empty,
@@ -245,6 +246,7 @@ const resolution = z.object({
   outcome_bare: z.boolean().optional(),
   outcome_names_take_back: z.boolean().optional(),
   result_decline_detail: z.string().optional(),
+  drops_goal: z.boolean().optional(),
   version: positive,
   bound: z.record(z.string(), z.unknown()),
   relay: requestRelay.nullable(),
@@ -587,12 +589,6 @@ export const getInboxNamespaceRequest = {
   ...getInboxRequest,
   path: "/v1/namespaces/{namespace}/requests/{request}",
   input: getInboxRequest.input.omit({ space: true }),
-} as const;
-
-/** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
-export const getLinkedInboxRequest = {
-  ...getInboxNamespaceRequest,
-  answer: z.union([inboxDetail, closedRequest.transform(() => undefined)]),
 } as const;
 
 export type InboxRequestDetail = z.output<typeof inboxDetail>;

@@ -75,6 +75,8 @@ pub const TOOLS: &[&str] = &[
     "join_goal",
     "block_goal",
     "answer_goal",
+    "accept_goal",
+    "offer_goal",
     "not_yet_goal",
     "pursue_goal",
     "release_goal",
@@ -314,6 +316,8 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
         "block_goal" => {
             json!({"goal_id":target.goal["id"],"on":target.goal["owner"]["id"],"needs":"Vendor login"})
         }
+        "accept_goal" => json!({"goal_id":target.goal["id"]}),
+        "offer_goal" => json!({"goal_id":target.goal["id"],"to":"bob"}),
         "answer_goal" => json!({"goal_id":target.goal["id"],"answer":"Use the team vault"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],

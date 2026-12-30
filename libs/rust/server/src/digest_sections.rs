@@ -205,6 +205,7 @@ fn row_words(
     let words = match &item.words {
         Some(RequestWords::Achievement(words)) => Some(words.wordings()),
         Some(RequestWords::BlockedGoal { needs }) => Some(needs.clone()),
+        Some(RequestWords::Ownership { ask, .. }) => Some(ask.clone()),
         Some(RequestWords::Approval(words)) => Some(words.action.clone()),
         Some(RequestWords::Proposal(_)) => rationale(item),
         Some(RequestWords::Question(words)) => Some(words.question.clone()),

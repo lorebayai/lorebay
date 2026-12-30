@@ -40,7 +40,7 @@
     "textOrLink": "Text or a link",
     "provideRequired": "Enter text or a link.",
     "continueToApproval": "Continue to approval",
-    "receiptLine": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}}{hasAnswer, select, yes { <v>{answer}</v>} other {}}",
+    "receiptLine": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Dropped {Dropped} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}}{hasAnswer, select, yes { <v>{answer}</v>} other {}}",
     "achieved": "Achieved",
     "goalOwnership": "Goal ownership",
     "amountToPayee": "{amount} to {payee}",
@@ -97,6 +97,8 @@
   "knowledgeReview": {
     "declineRemaining": "{count, plural, one {Decline # change} other {Decline # changes}}",
     "declinedBeforeRefusal": "{count, plural, one {# change was declined.} other {# changes were declined.}}",
+    "alreadyApproved": "Already approved: {titles}.",
+    "declineWaiting": "Still waiting: {titles}.",
     "viewed": "Viewed",
     "notViewed": "Not viewed",
     "settledOutcome": "{verb, select, Approved {Approved} Declined {Declined} other {{verb}}}{hasReason, select, yes { · <v>{reason}</v>} other {}}",
@@ -149,7 +151,11 @@
     "addressedLink": "Addressed ›",
     "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>",
     "ifNoAnswer": "If no answer: <v></v>",
-    "ifNoAnswerBy": "If no answer by {when}: <v></v>"
+    "ifNoAnswerBy": "If no answer by {when}: <v></v>",
+    "closedWithdrawn": "{named, select, yes {<who>{asker}</who> withdrew this question.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}} other {This isn’t needed any more.}}",
+    "closedStale": "This isn’t needed any more.",
+    "closedDecided": "This question was already answered.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}",
+    "closedNoAccess": "You don’t have access.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",

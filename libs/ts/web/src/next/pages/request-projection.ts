@@ -33,7 +33,10 @@ import {
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
 import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
-import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import {
+  knowledgeBatchOutcome,
+  withdrawnBatchDecisions,
+} from "../../views/spaces/requests/knowledge-batch-receipt";
 
 const minute = 60_000;
 
@@ -104,6 +107,7 @@ function requestKind(kind: string): Request["kind"] {
     case "result":
       return "Review";
     case "blocked_goal":
+    case "ownership":
     case "proposal":
       return "Goal decision";
     default:
@@ -743,6 +747,9 @@ export function projectFocusedRequest(
       };
     }
   } else if (req.status === "withdrawn") {
+    const knowledgeDecisions = withdrawnBatchDecisions(t, req);
+    if (knowledgeDecisions)
+      outcome = { verb: "Withdrawn", answer: "", knowledgeDecisions };
     notice = {
       words: t("web.requestProjection.notice.withdrawn"),
       detail:

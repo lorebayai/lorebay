@@ -79,6 +79,16 @@ function commentStory(
 }
 
 export const ReviewView: Story = { ...story("review"), name: "Review View" };
+export const WithdrawnBatchWithDecline: Story = {
+  ...story("review-withdrawn"),
+  name: "Withdrawn batch with a recorded decline",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    await expect(await page.findByText("Declined by")).toBeVisible();
+    await expect(page.getByText("Not needed")).toBeVisible();
+    await expect(page.getAllByText("Withdrawn").length).toBeGreaterThan(1);
+  },
+};
 export const ReviewViewPhone: Story = {
   ...story("review", true),
   name: "Review view on a phone",

@@ -264,6 +264,26 @@ export const ChangeEmailPhone: Story = {
   ...story("edit-email", true),
   name: "Change email on a phone",
 };
+export const ChangeEmailBoth: Story = {
+  ...story("edit-email"),
+  name: "Change email · Both addresses",
+  args: { initial: "edit-email", confirmBoth: true },
+};
+export const ChangeEmailBothPhone: Story = {
+  ...story("edit-email", true),
+  name: "Change email · Both addresses on a phone",
+  args: ChangeEmailBoth.args,
+};
+export const EmailPendingBothReload: Story = {
+  ...story("email-pending"),
+  name: "Email change pending · Both addresses, after reload",
+  args: { initial: "email-pending", confirmBoth: true },
+};
+export const EmailPendingBothReloadPhone: Story = {
+  ...story("email-pending", true),
+  name: "Email change pending · Both addresses, after reload on a phone",
+  args: EmailPendingBothReload.args,
+};
 export const EmailExpired: Story = {
   ...story("email-expired"),
   name: "Email links expired",

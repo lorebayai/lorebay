@@ -9,12 +9,28 @@
 }
 
 .spine {
+  display: flex;
+  justify-content: center;
   flex: 0 0 var(--space-target-touch);
   min-inline-size: 0;
   padding: var(--space-md) 0;
   cursor: pointer;
-  overflow-wrap: anywhere;
   transform-origin: calc(50% - 50% * var(--inline-direction-sign)) center;
+}
+
+.spine[data-edge] {
+  flex-basis: var(--space-lg);
+}
+
+.spine:focus-visible {
+  outline-color: var(--cover-ink);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.spineLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   writing-mode: vertical-rl;
 }
 
@@ -42,8 +58,10 @@
   );
 }
 
-.spine:hover {
-  filter: brightness(1.08);
+@media (hover: hover) and (pointer: fine) {
+  .spine:hover {
+    filter: brightness(1.08);
+  }
 }
 
 .levels {
