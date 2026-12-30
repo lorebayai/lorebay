@@ -381,8 +381,10 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | AddComment
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal
@@ -454,6 +456,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | WithdrawReport
         | OkAgent
         | PassPersonRequest
+        | HandOffRequest
         | MarkRequestOpened
         | RecordSpaceContextDelivery
         | CreateStepUp
@@ -584,8 +587,10 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | AddMember
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal
@@ -649,6 +654,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | MovePin
         | OkAgent
         | PassPersonRequest
+        | HandOffRequest
         | RecordRequestPickup
         | MarkRequestOpened
         | CreateStepUp

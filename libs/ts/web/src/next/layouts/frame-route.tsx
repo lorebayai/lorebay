@@ -197,8 +197,8 @@ type CountsScope = {
   full: boolean;
 };
 
-// No goal page is on the web, so search leads to none.
-const unbuiltRoutes: ReadonlySet<string> = new Set(["goal", "goals"]);
+// No Goals list page is on the web, so search leads to none.
+const unbuiltRoutes: ReadonlySet<string> = new Set(["goals"]);
 
 function canOpen(
   audience: Audience,
@@ -1358,6 +1358,7 @@ export default function FrameRoute({
       match?.id === "task" ||
       match?.id === "file" ||
       match?.id === "task_live" ||
+      match?.id === "goal" ||
       match?.id === "goal_live" ||
       match?.id === "goal_history" ||
       match?.id === "request_link" ||

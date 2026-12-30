@@ -886,6 +886,9 @@ Usage: `lorebay goal round [OPTIONS] --headline <HEADLINE> <GOAL>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -898,7 +901,7 @@ Usage: `lorebay goal round [OPTIONS] --headline <HEADLINE> <GOAL>`
 
 Set a goal with its checks and deadline
 
-Usage: `lorebay goal set [OPTIONS] --outcome <OUTCOME> --due <DUE>`
+Usage: `lorebay goal set [OPTIONS] --outcome <OUTCOME>`
 
 Requirements: at least one check is required; each `--gate` requires `--person`.
 
@@ -907,7 +910,8 @@ Requirements: at least one check is required; each `--gate` requires `--person`.
 | `--offer-to <OFFER_TO>` | No | Person invited to take ownership after the goal is set |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--outcome <OUTCOME>` | Yes | Outcome to achieve |
-| `--due <DUE>` | Yes | Deadline in YYYY-MM-DD |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--period <PERIOD>` | No | Repeat the goal with this period [possible values: day, week, two_weeks, month] |
 | `--title <TITLE>` | No | Title; defaults to the outcome at a word boundary |
 | `--constraints <CONSTRAINTS>` | No | Limits on pursuing this outcome |
 | `--cadence <CADENCE>` | No | Update interval |
@@ -940,11 +944,27 @@ Usage: `lorebay goal spend [OPTIONS] --amount <AMOUNT> --unit <UNIT> --basis <BA
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--amount <AMOUNT>` | Yes |  |
 | `--unit <UNIT>` | Yes |  |
 | `--basis <BASIS>` | Yes | [possible values: metered, estimated, subscription_share] |
 | `--as-of <AS_OF>` | No | RFC 3339 report time; defaults to now |
+
+### `lorebay goal standing`
+
+Repeat an active finite goal period by period
+
+Usage: `lorebay goal standing [OPTIONS] --period <PERIOD> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--period <PERIOD>` | Yes | Repeating period [possible values: day, week, two_weeks, month] |
+| `--budget <BUDGET>` | No | Per-period budget, such as 400 usd or $400 |
 
 ### `lorebay goal update`
 
@@ -958,6 +978,9 @@ Conflict: `--done` cannot be combined with `--stopped`.
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -1980,6 +2003,9 @@ Conflict: `--body` cannot be combined with `--body-file`.
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<TASK>` | Yes | Task key, ID, text reference, address or short link |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -2050,6 +2076,9 @@ Conditional requirement: `--reason` is required when `--state failed`.
 | `--reason <REASON>` | No |  |
 | `--headline <HEADLINE>` | No | One-line result headline |
 | `--body-file <PATH\|->` | No | JSON file with the remaining finish fields, or - for stdin |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -2226,6 +2255,19 @@ Takes no command-specific flags or arguments.
 
 Operator commands for one account
 
+#### `lorebayd account close`
+
+Start a waiting close for one account and mail its verified address
+
+Usage: `lorebayd account close [OPTIONS] --by <BY> --reason <REASON> --proof <PROOFS> <ACCOUNT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ACCOUNT>` | Yes | Account UUID or verified email address |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the account is being closed; never include an address or anyone's content |
+| `--proof <PROOFS>` | Yes | Give twice: one known before the request and learned without the mailbox or account; no address or content |
+
 #### `lorebayd account export`
 
 Write one account's allowlisted records to a new owner-only JSON file
@@ -2242,7 +2284,31 @@ Usage: `lorebayd account export [OPTIONS] --to <TO> --by <BY> --reason <REASON> 
 
 ### `lorebayd act`
 
-Inspect recorded operator acts
+List, finish and cancel recorded operator acts
+
+#### `lorebayd act cancel`
+
+Cancel a waiting operator act
+
+Usage: `lorebayd act cancel [OPTIONS] --by <BY> --reason <REASON> <ACT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ACT>` | Yes | Operator act UUID |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the act is being cancelled; never include an address or anyone's content |
+
+#### `lorebayd act finish`
+
+Finish a waiting account close act and start account deletion
+
+Usage: `lorebayd act finish [OPTIONS] --by <BY> --reason <REASON> <ACT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ACT>` | Yes | Operator act UUID |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the act is being finished; never include an address or anyone's content |
 
 #### `lorebayd act list`
 

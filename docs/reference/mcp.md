@@ -40,7 +40,7 @@ links, see [Rules](../rules.md).
 | [`block_goal`](#block_goal) | Write | `goal_id`, `on`, `needs` | Block a goal you pursue on a non-Viewer person of its space, with exactly what you need. |
 | [`cancel_task`](#cancel_task) | Write (destructive) | `task_id`, `reason` | Cancel a held Working or Waiting task using task_id, ending it as Canceled while preserving any partial result (finished and Planned tasks return task.state_invalid). |
 | [`change_task`](#change_task) | Write (destructive) | `task_id` | Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. |
-| [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task for the same sponsor. |
+| [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task. |
 | [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal achieved on your person's word, by goal_id. |
 | [`create_space`](#create_space) | Write | `name` | Create a new space for your person and start working in it. |
 | [`create_task`](#create_task) | Write | `title`, `parent` | Plan a child task under parent, the ID of a Working task you hold. |
@@ -170,7 +170,10 @@ Append a checkpoint with a required one-line headline and optional body, steps, 
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `steps` | `object \| null` | No |  |
 | `steps.done` | `integer` | Yes | min 0, max 9223372036854775807. |
 | `steps.of` | `integer` | Yes | min 1, max 9223372036854775807. |
@@ -217,7 +220,10 @@ Post a goal update as its pursuing agent. Links delivered results, reports healt
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `stopped` | `string` | No | min len 1, max len 2000. |
 | `verified` | `array` | No |  |
 | `verified[].check` | `string` | Yes |  |
@@ -255,7 +261,10 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `used` | `array` | No |  |
 | `used[].task_id` | `string` | Yes |  |
 | `used[].version` | `integer` | Yes | min 1. |
@@ -264,7 +273,7 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 
 **Annotations:** Write
 
-Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Standing goals also need period and exactly one of period_amount or unsplit. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -273,7 +282,10 @@ Record your cumulative spend on a goal you pursue or hold work under. Give amoun
 | `basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
+| `period` | `integer` | No | min 1. |
+| `period_amount` | `number` | No | min 0. |
 | `unit` | `string` | No | max len 32. |
+| `unsplit` | `number` | No | min 0. |
 
 ## `answer_goal`
 
@@ -482,7 +494,7 @@ Rename a held Working or Waiting task, file or move it under a goal, or replace 
 
 **Annotations:** Write
 
-Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Claim a planned task or take the next attempt on a returned done task. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. For a returned task, only the original sponsor's agents can claim it while that sponsor can write in the space. Other agents receive task.other_sponsor. If the original sponsor can no longer write there, an agent whose sponsor can write there may take the next attempt. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -644,7 +656,10 @@ End a held Working or Waiting task as done or failed using task_id (titles are c
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `state` | `string` | Yes | Values: `done`, `failed`. |
 | `task_id` | `string` | Yes |  |
 | `tried` | `string` | No | min len 1, max len 20000. |

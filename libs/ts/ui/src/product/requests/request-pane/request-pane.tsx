@@ -26,6 +26,10 @@ import styles from "./request-pane.module.css";
 export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   children?: ReactNode;
   topBar?: ReactNode;
+  /** Compact single-line identifying header kept above the scroll area once the card heading scrolls away. */
+  pinnedHeader?: ReactNode;
+  /** Ref attached to the internal scrolling body element. */
+  scrollBodyRef?: Ref<HTMLDivElement>;
   head?: ReactNode;
   words?: ReactNode;
   evidence?: ReactNode;
@@ -35,6 +39,8 @@ export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   flow?: boolean;
   /** Renders question card body and answers in one undivided 520px column. */
   unified?: boolean;
+  /** Marks non-question approval and goal cards for the wider 640px column and scroll fade. */
+  wideCard?: boolean;
   compact?: boolean;
 };
 
@@ -42,6 +48,8 @@ export function RequestPane({
   children,
   className,
   topBar,
+  pinnedHeader,
+  scrollBodyRef,
   head,
   words,
   evidence,
@@ -49,6 +57,7 @@ export function RequestPane({
   outcome,
   flow,
   unified,
+  wideCard,
   compact,
   render,
   ...props
@@ -65,11 +74,25 @@ export function RequestPane({
         "data-flow": flow || undefined,
         "data-compact": compact || undefined,
         "data-unified": unified || undefined,
+        "data-wide-card": wideCard || undefined,
         "data-has-top-bar": topBar ? "" : undefined,
         children: (
           <>
             {topBar && <div className={styles.topBar}>{topBar}</div>}
-            <div className={styles.paneBody}>
+            <div ref={scrollBodyRef} className={styles.paneBody}>
+              {pinnedHeader && (
+                <div
+                  className={styles.pinnedHeader}
+                  aria-hidden="true"
+                  data-pinned-question=""
+                >
+                  <div className={styles.pinnedHeaderBar}>
+                    <div className={styles.pinnedHeaderText} dir="auto">
+                      {pinnedHeader}
+                    </div>
+                  </div>
+                </div>
+              )}
               {head}
               {words}
               {evidence}

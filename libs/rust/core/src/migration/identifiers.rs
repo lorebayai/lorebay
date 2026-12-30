@@ -452,10 +452,12 @@ pub(super) enum SpacePersonRequest {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestAssignment {
+    ByPersonId,
     Cause,
     CreatedAt,
     FromPersonId,
     Id,
+    Reason,
     RequestId,
     Table,
     TenantId,
@@ -1366,6 +1368,8 @@ pub(super) enum SpaceGoalSpendReport {
     CreatedAt,
     GoalId,
     Id,
+    PeriodAmount,
+    PeriodNumber,
     RoundId,
     SpaceId,
     SponsorPersonId,
@@ -1373,6 +1377,7 @@ pub(super) enum SpaceGoalSpendReport {
     TenantId,
     Unit,
     UnitKey,
+    UnsplitAmount,
 }
 
 #[derive(DeriveIden)]
@@ -1406,6 +1411,7 @@ pub(super) enum SpaceGoalPeriod {
     MissingAt,
     Number,
     Outcome,
+    Result,
     StartsAt,
     Table,
     TenantId,

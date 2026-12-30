@@ -61,7 +61,7 @@ use super::{
 };
 use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
 use crate::entity::{
-    space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
+    member, space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_knowledge_version as version, space_person_request,
     space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
     space_task, space_task_result, space_task_verdict,
@@ -78,7 +78,8 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
-    LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength, WriteOperation,
+    LibraryState, OperationHandle, RequestAudience, SpaceLimits, TenantKind, VendorStrength,
+    WriteOperation,
 };
 use crate::{StoredReason, read_role};
 
@@ -86,6 +87,7 @@ use crate::{StoredReason, read_role};
 #[serde(untagged)]
 pub enum DecisionBound {
     Agent { agent: String, space: String },
+    Empty {},
     Goal { goal: String },
     GoalRevision { goal: String, revision: i64 },
     GoalVersion { goal: String, version: i64 },
@@ -238,6 +240,10 @@ pub struct ApprovalWords {
     #[builder(default = false)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub server_worded: bool,
+    /// Lorebay or its host performs an action itself when this approval is granted.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_acted: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -469,7 +475,9 @@ pub struct PersonRequestPerson {
 pub struct RequestAssignment {
     pub from: Option<PersonRequestPerson>,
     pub to: Option<PersonRequestPerson>,
+    pub by: Option<PersonRequestPerson>,
     pub cause: String,
+    pub reason: Option<String>,
     pub at: i64,
 }
 
@@ -652,6 +660,9 @@ pub struct PersonRequestListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deciders: Option<Vec<PersonRequestPerson>>,
     pub words: Option<RequestWords>,
     /// Says why nothing is left to change, to the parties of a request still open.
     #[builder(default = None)]
@@ -930,16 +941,19 @@ async fn project_nonempty_requests(
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds, mode)).await?;
+    let rosters = decider_rosters(handle.transaction(), tenant, reader, rows, mode).await?;
     let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals, &goals);
-    extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
+    extend_projection_people(&mut people, rows, (&holds, &verdicts, &relays, &rosters));
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
-    let ((spaces, private), roles, tasks, attached) =
-        projection_context(handle, caller, rows, mode).await?;
-    let ctx = (tenant, caller, reader);
-    let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
-    let link = &mut linkable_entries;
-    let erase = load_erase_targets((handle, state), ctx, (rows, mode, &roles), link).await?;
+    let tail = load_projection_tail(
+        (handle, state),
+        (tenant, caller, reader),
+        rows,
+        (&relays, &mut linkable_entries),
+        (mode, now),
+    )
+    .await?;
     let data = ProjectionData {
         relays: &relays,
         not_me: &not_me,
@@ -948,31 +962,64 @@ async fn project_nonempty_requests(
         picks: &picks,
         now,
         approvals: &approvals,
+        rosters: &rosters,
         children: &children,
         versions: &versions,
         differences: &differences,
         duplicates: &duplicates,
         linkable_entries: &linkable_entries,
-        erase_targets: &erase,
+        erase_targets: &tail.erase,
         assignments: &assignments,
         names: &names,
         former: &former,
-        roles: &roles,
-        spaces: &spaces,
-        private: &private,
-        attached: &attached,
-        tasks: &tasks,
+        roles: &tail.roles,
+        spaces: &tail.spaces,
+        private: &tail.private,
+        attached: &tail.attached,
+        tasks: &tail.tasks,
         goals: &goals,
         goal_pursuits: &goal_pursuits,
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
-        extras: &extras,
+        extras: &tail.extras,
         caller,
         mode,
     };
-    let projection = data.into_projection();
-    project_and_read_changes((handle, state), reader, &projection, rows).await
+    project_and_read_changes((handle, state), reader, &data.into_projection(), rows).await
+}
+
+struct ProjectionTail {
+    spaces: HashMap<Uuid, SpaceIdentity>,
+    private: HashSet<Uuid>,
+    roles: HashMap<Uuid, Option<SpaceRole>>,
+    tasks: HashMap<Uuid, space_task::Model>,
+    attached: HashMap<Uuid, Vec<Uuid>>,
+    extras: RequestExtras,
+    erase: HashMap<Uuid, entry::Model>,
+}
+
+async fn load_projection_tail(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    ctx: (&str, Option<&Caller>, Option<&Caller>),
+    rows: &[space_person_request::Model],
+    (relays, linkable_entries): (&HashMap<Uuid, relay::Model>, &mut HashSet<Uuid>),
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
+) -> Result<ProjectionTail, PersonRequestError> {
+    let ((spaces, private), roles, tasks, attached) =
+        projection_context(handle, ctx.1, rows, mode).await?;
+    let extras = load_request_extras((handle, state), ctx, (rows, relays), (mode, now)).await?;
+    let erase =
+        load_erase_targets((handle, state), ctx, (rows, mode, &roles), linkable_entries).await?;
+    Ok(ProjectionTail {
+        spaces,
+        private,
+        roles,
+        tasks,
+        attached,
+        extras,
+        erase,
+    })
 }
 
 async fn project_and_read_changes(
@@ -1009,6 +1056,7 @@ struct ProjectionData<'a> {
     picks: &'a HashMap<Uuid, EffectivePick>,
     now: DateTime<Utc>,
     approvals: &'a [space_agent_approval::Model],
+    rosters: &'a HashMap<Uuid, Vec<member::Model>>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
     differences: &'a HashMap<Uuid, ProposalDifference>,
@@ -1044,6 +1092,7 @@ impl<'a> ProjectionData<'a> {
             picks: self.picks,
             now: self.now,
             approvals: self.approvals,
+            rosters: self.rosters,
             agents: &self.extras.0,
             bare_agents: &self.extras.1,
             vendor_marks: &self.extras.2,
@@ -1447,12 +1496,17 @@ pub(super) fn show_viewer_role(values: &mut [ApprovalValue]) {
     }
 }
 
+type ProjectionExtension<'a> = (
+    &'a [space_request_hold::Model],
+    &'a HashMap<Uuid, space_task_verdict::Model>,
+    &'a HashMap<Uuid, relay::Model>,
+    &'a HashMap<Uuid, Vec<member::Model>>,
+);
+
 fn extend_projection_people(
     people: &mut Vec<String>,
     rows: &[space_person_request::Model],
-    holds: &[space_request_hold::Model],
-    verdicts: &HashMap<Uuid, space_task_verdict::Model>,
-    relays: &HashMap<Uuid, relay::Model>,
+    (holds, verdicts, relays, rosters): ProjectionExtension<'_>,
 ) {
     people.extend(
         rows.iter()
@@ -1466,6 +1520,7 @@ fn extend_projection_people(
             .values()
             .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
             .flatten()
+            .chain(rosters.values().flatten().map(|member| member.account_id))
             .map(|id| id.to_string()),
     );
 }
@@ -1686,7 +1741,11 @@ fn projection_people(
         ]);
     }
     for assignment in assignments {
-        people.extend([assignment.from_person_id, assignment.to_person_id]);
+        people.extend([
+            assignment.from_person_id,
+            assignment.to_person_id,
+            assignment.by_person_id,
+        ]);
     }
     people.extend(approvals.iter().map(|row| Some(row.person_id)));
     people
@@ -1709,6 +1768,7 @@ struct RequestProjection<'a> {
     picks: &'a HashMap<Uuid, EffectivePick>,
     now: DateTime<Utc>,
     approvals: &'a [space_agent_approval::Model],
+    rosters: &'a HashMap<Uuid, Vec<member::Model>>,
     agents: &'a RequestAgentNames,
     bare_agents: &'a RequestAgentNames,
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
@@ -1777,8 +1837,8 @@ impl RequestProjection<'_> {
     ) -> Result<PersonRequestListItem, PersonRequestError> {
         let proposals = self.proposals(row)?;
         let history = self.history(row)?;
-        let admission = self.join_admission(row);
-        let may_decide = self.may_decide_join(admission.as_ref());
+        let may_decide = self.may_decide_join(self.join_admission(row).as_ref());
+        let deciders = self.deciders_for(row)?;
         let (reason, reason_code, reason_values) = self.effective_reason(row)?;
         Ok(PersonRequestListItem {
             taken_back_decisions: self.taken_back_decisions(row),
@@ -1786,8 +1846,9 @@ impl RequestProjection<'_> {
             reason,
             reason_code,
             reason_values,
-            agent_join: admission,
-            decisions: self.parent_decisions(row, may_decide, &proposals),
+            agent_join: self.join_admission(row),
+            decisions: self.parent_decisions(row, may_decide, &proposals, deciders.as_deref()),
+            deciders,
             words: self.request_words(row)?,
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
@@ -1808,9 +1869,7 @@ impl RequestProjection<'_> {
             source_task_title: None,
             source_task_deleted: false,
             id: row.id.to_string(),
-            key: row
-                .number
-                .map(|number| format_key(KeyKind::Request, number)),
+            key: row.number.map(|n| format_key(KeyKind::Request, n)),
             short_link: request_short_link(self.settings, &row.link_token),
             status: PersonRequestStatus::try_from(row.status.as_str())?,
             state: request_state(row)?,
@@ -2022,32 +2081,102 @@ impl RequestProjection<'_> {
         .then(|| task.title.clone())
     }
 
+    fn deciders_for(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<Option<Vec<PersonRequestPerson>>, PersonRequestError> {
+        if !matches!(
+            self.mode,
+            RequestProjectionMode::Full | RequestProjectionMode::FullWithHeldEdits
+        ) || self.held_spaces(row).next().is_some()
+        {
+            return Ok(None);
+        }
+        let Some(caller) = self.caller.filter(|caller| !caller.is_agent()) else {
+            return Ok(None);
+        };
+        if row.waits_on != stored_id(caller.person_id()) {
+            return Ok(None);
+        }
+        let Some(space_id) = row.space_id else {
+            return Ok(None);
+        };
+        let roster = self.rosters.get(&space_id).map_or(&[][..], Vec::as_slice);
+        let approvals: Vec<_> = self
+            .approvals
+            .iter()
+            .filter(|approval| approval.request_id == row.id)
+            .cloned()
+            .collect();
+        let ids = super::request_hand_off::request_deciders(
+            row,
+            caller.tenant_kind,
+            roster,
+            &approvals,
+            self.has_rule_change(row),
+        );
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let mut people = ids
+            .into_iter()
+            .map(|id| person(self.names, id))
+            .collect::<Result<Vec<_>, _>>()?;
+        people.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        Ok(Some(people))
+    }
+
+    fn has_rule_change(&self, row: &space_person_request::Model) -> bool {
+        if row.kind != "knowledge" {
+            return false;
+        }
+        let voided: BTreeSet<_> = self
+            .holds
+            .iter()
+            .filter(|hold| {
+                hold.request_id == row.id && hold.state == "held" && hold.kind == "not_me"
+            })
+            .filter_map(|hold| hold.decision_id)
+            .collect();
+        self.children.iter().any(|(child, entry)| {
+            child.request_id == row.id
+                && (child.status == "pending"
+                    || child.decision_id.is_some_and(|id| voided.contains(&id)))
+                && entry
+                    .as_ref()
+                    .is_some_and(|entry| super::knowledge_rules::is_rule_change(entry, child))
+        })
+    }
+
     fn parent_decisions(
         &self,
         row: &space_person_request::Model,
         may_decide: bool,
         proposals: &[KnowledgeProposal],
+        deciders: Option<&[PersonRequestPerson]>,
     ) -> Vec<RequestDecision> {
         if row.status != "pending" || self.held_spaces(row).next().is_some() {
-            Vec::new()
-        } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
+            return Vec::new();
+        }
+        let mut decisions = if row.kind == "goal_proposal" || row.kind == "goal_change" {
             self.goal_proposal_decisions(row)
         } else if row.kind == "ownership" {
             self.ownership_decisions(row)
         } else if row.kind == "blocked_goal" {
             if row.waits_on.map(|id| id.to_string()).as_deref()
-                != self.caller.map(Caller::person_id)
+                == self.caller.map(Caller::person_id)
             {
-                return Vec::new();
+                vec![result_decision(
+                    "answer_goal",
+                    "Answer",
+                    vec![DecisionRequiredParts::Name("answer".into())],
+                    DecisionBound::Goal {
+                        goal: row.goal_id.map(|id| id.to_string()).unwrap_or_default(),
+                    },
+                )]
+            } else {
+                Vec::new()
             }
-            vec![result_decision(
-                "answer_goal",
-                "Answer",
-                vec![DecisionRequiredParts::Name("answer".into())],
-                DecisionBound::Goal {
-                    goal: row.goal_id.map(|id| id.to_string()).unwrap_or_default(),
-                },
-            )]
         } else if row.kind == "achievement" {
             self.achievement_decisions(row)
         } else if row.kind == "result" {
@@ -2074,7 +2203,11 @@ impl RequestProjection<'_> {
             self.decider_decisions(row)
         } else {
             Vec::new()
+        };
+        if deciders.is_some() {
+            decisions.push(hand_off_decision());
         }
+        decisions
     }
 
     fn ownership_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
@@ -2837,7 +2970,12 @@ impl RequestProjection<'_> {
                         .to_person_id
                         .map(|id| person(self.names, id))
                         .transpose()?,
+                    by: assignment
+                        .by_person_id
+                        .map(|id| person(self.names, id))
+                        .transpose()?,
                     cause: assignment.cause.clone(),
+                    reason: assignment.reason.clone(),
                     at: wire_time(assignment.created_at),
                 })
             })
@@ -3275,6 +3413,7 @@ impl RequestProjection<'_> {
             meanwhile: None,
             leave_handoffs: None,
             server_worded: false,
+            server_acted: true,
         }))
     }
 
@@ -3425,18 +3564,29 @@ fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
     }
 }
 
-// Every stored assignment is a passing on: Core has no hand off or reassign operation.
 fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
     history
         .iter()
-        .map(|assignment| RequestHandOff {
-            kind: RequestHandOffKind::PassedOn,
-            from: assignment.from.clone(),
-            to: assignment.to.clone(),
-            by: None,
-            reason: assignment.cause.clone(),
-            at: assignment.at,
-            not_me: None,
+        .map(|assignment| {
+            let kind = if assignment.cause == "handed_off" {
+                RequestHandOffKind::HandOff
+            } else if assignment.by.is_some() {
+                RequestHandOffKind::Reassigned
+            } else {
+                RequestHandOffKind::PassedOn
+            };
+            let reason = assignment.reason.clone().unwrap_or_else(|| {
+                super::request_arrivals_format::cause_sentence(&assignment.cause).to_owned()
+            });
+            RequestHandOff {
+                kind,
+                from: assignment.from.clone(),
+                to: assignment.to.clone(),
+                by: assignment.by.clone(),
+                reason,
+                at: assignment.at,
+                not_me: None,
+            }
         })
         .collect()
 }
@@ -3803,6 +3953,63 @@ fn pending_decisions(proposals: &[KnowledgeProposal]) -> Vec<RequestDecision> {
         .collect()
 }
 
+fn hand_off_decision() -> RequestDecision {
+    RequestDecision {
+        operation: "hand_off_request".into(),
+        label: "Hand off".into(),
+        required_parts: vec![
+            DecisionRequiredParts::Name("to".into()),
+            DecisionRequiredParts::Name("reason".into()),
+        ],
+        bound: DecisionBound::Empty {},
+        requires_step_up: false,
+        channel_limit: "ordinary".into(),
+    }
+}
+
+async fn decider_rosters(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    reader: Option<&Caller>,
+    rows: &[space_person_request::Model],
+    mode: RequestProjectionMode<'_>,
+) -> Result<HashMap<Uuid, Vec<member::Model>>, PersonRequestError> {
+    let Some(caller) = reader.filter(|c| !c.is_agent() && c.tenant_kind != TenantKind::Personal)
+    else {
+        return Ok(HashMap::new());
+    };
+    if !matches!(
+        mode,
+        RequestProjectionMode::Full | RequestProjectionMode::FullWithHeldEdits
+    ) {
+        return Ok(HashMap::new());
+    }
+    let space_ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| {
+            row.status == "pending"
+                && row.operation.is_none()
+                && row.waits_on == stored_id(caller.person_id())
+        })
+        .filter_map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if space_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut rosters = HashMap::<Uuid, Vec<member::Model>>::new();
+    for member in MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .active_in_spaces(tenant, &space_ids)
+        .await?
+    {
+        rosters.entry(member.space_id).or_default().push(member);
+    }
+    Ok(rosters)
+}
+
 fn result_decision(
     operation: &str,
     label: &str,
@@ -3850,6 +4057,7 @@ fn request_words(
             meanwhile: row.meanwhile.clone(),
             leave_handoffs: super::control_members::leave_handoffs(row),
             server_worded: false,
+            server_acted: row.host_kind.is_some() || row.operation.is_some(),
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,

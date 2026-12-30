@@ -28,6 +28,7 @@ import type { Ask, RequestPager } from "./model";
 import css from "./task-request-controls.module.css";
 import { isAskForReader } from "./model";
 import { usePressHold } from "../../requests/use-press-hold";
+import { ApprovalBlock } from "../../requests/approval-block";
 import type { TaskView } from "./use-task";
 
 export function TaskRequestPager({
@@ -77,42 +78,22 @@ export function TaskApprovalEvidence({
   const t = useTranslations();
   const { values, preview, amount, payee, period, gate } = approval;
   const subline = [payee, period].filter(Boolean).join(" · ");
-  const hasDetails =
+  const hasBlock =
     Boolean(values?.length) ||
     Boolean(amount || subline) ||
-    Boolean(preview?.length) ||
-    Boolean(meanwhile) ||
-    Boolean(gate);
+    Boolean(preview?.length);
+  const hasDetails = hasBlock || Boolean(meanwhile) || Boolean(gate);
   if (!hasDetails) return null;
   return (
     <div className={css.evidence}>
-      {values && values.length > 0 ? (
-        <dl className={css.values}>
-          {values.map(({ name, value }, index) => (
-            <div key={`${name}:${String(index)}`}>
-              <dt>{name}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : (
-        (amount || subline) && (
-          <div className={css.terms}>
-            {amount && <strong>{amount}</strong>}
-            {subline && <span>{subline}</span>}
-          </div>
-        )
-      )}
-      {preview && preview.length === 1 ? (
-        <p className={css.previewLine}>{preview[0]}</p>
-      ) : (
-        !!preview?.length && (
-          <ul className={css.preview}>
-            {preview.map((line, index) => (
-              <li key={index}>{line}</li>
-            ))}
-          </ul>
-        )
+      {hasBlock && (
+        <ApprovalBlock
+          values={values}
+          amount={amount}
+          payee={payee}
+          period={period}
+          preview={preview}
+        />
       )}
       {meanwhile && (
         <p className={css.meanwhile}>
