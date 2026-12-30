@@ -3,6 +3,7 @@ use lorebay_http::apply_body_limit;
 pub(crate) mod bearings;
 pub(crate) mod findings;
 pub(crate) mod history;
+pub(crate) mod outline;
 pub(crate) mod plans;
 pub(crate) mod rounds;
 pub(crate) mod spend;
@@ -88,6 +89,10 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
             .route(
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
                 get(history::history::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline",
+                get(outline::outline::<S>),
             )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",

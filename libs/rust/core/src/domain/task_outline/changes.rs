@@ -8,7 +8,7 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::cursor::Revision;
+use super::cursor::{CursorRead, Revision, Subject};
 use super::{
     OutlineRead, Records, TaskError, TaskOutlineContent as Content, TaskOutlineHeaderField as Field,
 };
@@ -18,13 +18,12 @@ use crate::events::{
     Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED, KNOWLEDGE_EDITED,
     KNOWLEDGE_MOVED, KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED,
     KNOWLEDGE_TAKEN_BACK, Position, REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD,
-    REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED, TASK_VERDICT_VOIDED, backfill_position,
-    outline_event_id, read_events,
+    REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED, TASK_VERDICT_VOIDED, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
-use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
+use crate::{Allowance, CallContext, CallOperation, CallTarget, Caller, messages};
 
-pub(super) const OUTSIDE_OUTLINE: [&str; 4] = [
+pub(in crate::domain) const OUTSIDE_OUTLINE: [&str; 4] = [
     "request.opened",
     "request.reminder_due",
     "file.store_ended",
@@ -125,17 +124,17 @@ impl Changes {
         through: Position,
         continuation: bool,
     ) -> Result<Self, TaskError> {
-        let tx = read.handle.transaction();
-        let age = read.state.now_millis()?.saturating_sub(base.issued_at);
-        if age < 0
-            || age as u128 >= read.state.settings().core.changes_kept.as_millis()
-            || (!continuation && base.parent_id != read.task.parent_id)
-            || base.position > through
-            || (base.position != Position::START
-                && (base.position < backfill_position(tx).await.map_err(anyhow::Error::from)?
-                    || base.anchor.is_none()
-                    || outline_event_id(tx, base.position).await? != base.anchor))
-        {
+        base.validate(
+            &CursorRead {
+                handle: read.handle,
+                state: read.state,
+                caller: read.caller,
+                subject: Subject::Task(read.task),
+            },
+            through,
+        )
+        .await?;
+        if !continuation && base.parent_id != read.task.parent_id {
             return Err(reset());
         }
         if base.position == through {
@@ -146,7 +145,7 @@ impl Changes {
     }
 
     async fn select(read: &OutlineRead<'_>, mut events: Vec<Event>) -> Result<Self, TaskError> {
-        let count_reader = request_count_reader(read, &events);
+        let count_reader = request_count_reader(read.caller, &events);
         filter_space_outline_events(read, &mut events);
         let requests = request_tasks(read, &events).await?;
         let mut changes = Self::default();
@@ -263,6 +262,26 @@ pub(super) async fn load_outline_events(
     through: Option<Position>,
     field: &'static str,
 ) -> Result<Vec<Event>, TaskError> {
+    load_events(
+        &CursorRead {
+            handle: read.handle,
+            state: read.state,
+            caller: read.caller,
+            subject: Subject::Task(read.task),
+        },
+        after,
+        through,
+        field,
+    )
+    .await
+}
+
+pub(in crate::domain) async fn load_events(
+    read: &CursorRead<'_>,
+    after: Position,
+    through: Option<Position>,
+    field: &'static str,
+) -> Result<Vec<Event>, TaskError> {
     let limit = read.state.settings().core.tasks.outline_changes;
     let mut events = read_events(read.handle.transaction(), after, limit + 1)
         .await
@@ -285,9 +304,12 @@ pub(super) async fn load_outline_events(
             REQUEST_HOLD_TAKEN_BACK.name,
         ]
         .contains(&event.kind.as_str())
-            && event.tenant_id == Some(read.task.tenant_id)
+            && event.tenant_id == Some(read.subject.scope().1)
     });
-    if events.iter().any(|event| resets_context(read, event)) {
+    if events
+        .iter()
+        .any(|event| resets_space_context(read.subject.scope().2, event))
+    {
         return Err(reset_for(field));
     }
     Ok(events)
@@ -300,7 +322,7 @@ pub(super) fn filter_space_outline_events(read: &OutlineRead<'_>, events: &mut V
     });
 }
 
-pub(super) fn event_task(
+pub(in crate::domain) fn event_task(
     event: &Event,
     request: Option<Uuid>,
     requests: &HashMap<Uuid, Uuid>,
@@ -335,7 +357,10 @@ pub(super) fn is_unrebuildable_base(event: &Event) -> bool {
                 != Some(true))
 }
 
-pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> Vec<&'a Event> {
+pub(in crate::domain) fn knowledge_events<'a>(
+    events: &'a [Event],
+    extra: Option<&str>,
+) -> Vec<&'a Event> {
     events
         .iter()
         .filter(|event| {
@@ -352,7 +377,7 @@ pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> 
         .collect()
 }
 
-pub(super) fn has_knowledge_conflict(
+pub(in crate::domain) fn has_knowledge_conflict(
     rows: &[space_person_request::Model],
     events: &[&Event],
     extra: Option<&str>,
@@ -370,7 +395,7 @@ pub(super) fn has_knowledge_conflict(
         })
 }
 
-pub(super) fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
+fn resets_space_context(space_id: Uuid, event: &Event) -> bool {
     let space = event.refs.space_id;
     // A rename updates agent memberships across the tenant in one write.
     matches!(
@@ -380,7 +405,7 @@ pub(super) fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
             | "person.grants_changed"
             | "person.space_role_cap_changed"
     ) || (event.kind == "space.hold_changed" && space.is_none())
-        || (space == Some(read.task.space_id)
+        || (space == Some(space_id)
             && matches!(
                 event.kind.as_str(),
                 "space.changed"
@@ -396,8 +421,8 @@ pub(super) fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
             ))
 }
 
-fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid> {
-    if read.caller.is_agent()
+pub(in crate::domain) fn request_count_reader(caller: &Caller, events: &[Event]) -> Option<Uuid> {
+    if caller.is_agent()
         || !events.iter().any(|event| {
             !matches!(
                 event.kind.as_str(),
@@ -407,7 +432,7 @@ fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid
     {
         return None;
     }
-    stored_id(read.caller.person_id())
+    stored_id(caller.person_id())
 }
 
 pub(super) async fn changed_children(
@@ -442,7 +467,7 @@ pub(super) async fn changed_children(
 }
 
 #[derive(Deserialize, PartialEq, Serialize)]
-pub(super) struct Guard {
+pub(in crate::domain) struct Guard {
     from: Option<DateTimeWithTimeZone>,
     fingerprint: String,
     allowed: Vec<bool>,
@@ -478,12 +503,12 @@ pub(super) async fn erasure_fingerprint(
 
 impl Guard {
     pub async fn read(
-        read: &OutlineRead<'_>,
+        read: &CursorRead<'_>,
         from: Option<DateTimeWithTimeZone>,
     ) -> Result<Self, TaskError> {
         let digest = erasure_fingerprint(
             read.handle.transaction(),
-            read.task.tenant_id,
+            read.subject.scope().1,
             from,
             read.state.settings().core.tasks.outline_changes,
         )
@@ -492,16 +517,21 @@ impl Guard {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        let space = read.task.space_id.to_string();
-        let calls = ["get_file", "get_request", "get_knowledge"].map(|operation| CallContext {
-            caller: read.caller,
-            operation: CallOperation::Read(operation),
-            target: CallTarget::Space(&space),
-            space: None,
-            person_add: None,
-            new_agent: false,
-            host_kind: None,
-        });
+        let space = read.subject.scope().2.to_string();
+        let calls = read
+            .subject
+            .reads()
+            .iter()
+            .map(|operation| CallContext {
+                caller: read.caller,
+                operation: CallOperation::Read(operation),
+                target: CallTarget::Space(&space),
+                space: None,
+                person_add: None,
+                new_agent: false,
+                host_kind: None,
+            })
+            .collect::<Vec<_>>();
         let allowed = read
             .state
             .allow_caller_policy_batch(read.handle.transaction(), &calls)
@@ -518,7 +548,7 @@ impl Guard {
 
     pub async fn check(
         &self,
-        read: &OutlineRead<'_>,
+        read: &CursorRead<'_>,
         floor: Option<DateTimeWithTimeZone>,
     ) -> Result<(), TaskError> {
         if floor < self.from || *self != Self::read(read, self.from).await? {
@@ -528,7 +558,7 @@ impl Guard {
     }
 }
 
-pub(super) fn reset() -> TaskError {
+pub(in crate::domain) fn reset() -> TaskError {
     reset_for("since")
 }
 
@@ -558,7 +588,7 @@ pub(super) async fn request_tasks(
         .collect())
 }
 
-pub(super) fn request_id(event: &Event) -> Option<Uuid> {
+pub(in crate::domain) fn request_id(event: &Event) -> Option<Uuid> {
     let record = event.refs.record.as_ref()?;
     if record.kind == "request" {
         return Some(record.id);

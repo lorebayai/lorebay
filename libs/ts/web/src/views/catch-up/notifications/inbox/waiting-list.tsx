@@ -122,6 +122,7 @@ export function WaitingList({
   function queueRow(row: Request, otherwise: ReactNode) {
     const outcome = outcomes[row.id];
     const error = errors?.[row.id];
+    const phoneLine = (phone && error && view.shortErrors?.[row.id]) || error;
     const held = undo(row);
     return (
       <QueueRow
@@ -142,7 +143,7 @@ export function WaitingList({
           outcome || unavailable?.[row.id] ? undefined : waitingWords
         }
         detail={
-          error ??
+          phoneLine ??
           (phone && held
             ? t("web.catchUp.inbox.openToUndo")
             : outcome

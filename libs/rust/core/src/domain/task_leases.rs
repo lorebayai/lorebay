@@ -29,7 +29,7 @@ use super::task_access::{
     TaskAccessError, TaskAction, check_cancel_task, display_error, ended_refusal,
 };
 use super::task_links::queue_upstream_canceled;
-use super::task_state::{change_state, record_state_change};
+use super::task_state::{change_state, record_goal_states, record_state_change};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::StoredReason;
@@ -196,11 +196,7 @@ pub async fn cancel_task(
         now,
     )?;
     flag_event(write, &caller.tenant_id, &row, &before, now).await?;
-    let row = row
-        .into_active_model()
-        .reset_all()
-        .update(write.transaction())
-        .await?;
+    let row = save_canceled_row(write, row).await?;
     record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
     task_event(
         write,
@@ -222,6 +218,16 @@ pub async fn cancel_task(
     .await?;
     super::goals::refresh_task_goals(write, &affected).await?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+async fn save_canceled_row(write: &Write<'_>, row: task::Model) -> Result<task::Model, TaskError> {
+    let row = row
+        .into_active_model()
+        .reset_all()
+        .update(write.transaction())
+        .await?;
+    record_goal_states(write.transaction(), from_ref(&row), row.state_changed_at).await?;
+    Ok(row)
 }
 
 pub(in crate::domain) async fn has_unlocked_open_children(
@@ -1016,6 +1022,9 @@ async fn apply_lapse(
             .reset_all()
             .update(write.transaction())
             .await?;
+        if kind != TASK_UNCLAIMED {
+            record_goal_states(write.transaction(), from_ref(&row), row.state_changed_at).await?;
+        }
         if kind == TASK_CANCELED {
             let roots = from_ref(&row);
             finish_canceled_task(write, &tenant, None, (roots, descendants), (end_ms, end_tz))
@@ -1742,6 +1751,7 @@ async fn cancel_cascaded_planned(
         .transpose()?;
     let actor_agent = caller.and_then(Caller::agent_id);
     let mut reasons = BTreeMap::<StoredReason, Vec<Uuid>>::new();
+    let mut canceled = Vec::new();
     for task in planned.iter_mut() {
         let Some(parent_number) = task.parent_id.and_then(|id| numbers.get(&id).copied()) else {
             continue;
@@ -1750,6 +1760,7 @@ async fn cancel_cascaded_planned(
         reasons.entry(reason).or_default().push(task.id);
         task.state = "canceled".into();
         task.ended_at = Some(ended_at);
+        canceled.push(task.clone());
     }
     if reasons.is_empty() {
         return Ok(());
@@ -1776,6 +1787,7 @@ async fn cancel_cascaded_planned(
         .build()
         .end_departed_tasks(&grouped, model, false)
         .await?;
+    record_goal_states(write.transaction(), &canceled, ended_at).await?;
     Ok(())
 }
 

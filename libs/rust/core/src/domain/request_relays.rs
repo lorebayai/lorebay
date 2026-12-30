@@ -224,7 +224,8 @@ fn target_key(target: RelayTarget<'_>) -> Result<String, PersonRequestError> {
 
 pub(super) struct RelayContext {
     pub sign_in: RelaySignIn,
-    pub quote: String,
+    pub quote: Option<String>,
+    pub channel: &'static str,
     pub removed: Vec<String>,
 }
 
@@ -427,7 +428,12 @@ pub(super) async fn relay_words(
     )?;
     Ok(Some(RelayContext {
         sign_in,
-        quote,
+        quote: Some(quote),
+        channel: if caller.channel == Some(ActorChannel::Mcp) {
+            "chat_relay"
+        } else {
+            "cli_relay"
+        },
         removed: cleaner.into_removals(),
     }))
 }
@@ -703,7 +709,7 @@ impl RelayContext {
             vendor_code: Set(self.sign_in.vendor.code.clone()),
             vendor_name: Set(self.sign_in.vendor.name.clone()),
             vendor_strength: Set(self.sign_in.vendor.strength.clone()),
-            via_chat: Set(caller.channel == Some(ActorChannel::Mcp)),
+            channel: Set(self.channel.to_owned()),
             quote: Set(self.quote.clone()),
             voided_by: Set(None),
             voided_at: Set(None),

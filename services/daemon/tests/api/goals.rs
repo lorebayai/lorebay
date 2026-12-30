@@ -334,6 +334,53 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn goal_outline_reads_typed_records_through_web_api() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"], "headline":"Drafting launch email"}),
+    )
+    .await;
+    let response = request(
+        &server,
+        &agent,
+        Method::GET,
+        &format!("{GOALS}/G-1/outline"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let outline: Value = response.json().await.unwrap();
+    assert_eq!(outline["kind"], "goal");
+    assert_eq!(outline["key"], "G-1");
+    assert_eq!(outline["chapters"][0]["name"], "Drafting launch email");
+    assert!(
+        outline["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["kind"] == "round")
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn missing_goal_plan_admits_max_blockers_with_short_texts() {
     let configured = Server::executable_configured(None, |config| {
         config["texts"]["title"] = json!(20);
