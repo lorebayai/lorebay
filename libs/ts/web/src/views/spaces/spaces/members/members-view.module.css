@@ -96,6 +96,7 @@
   gap: var(--space-3xs);
   align-items: center;
   align-self: center;
+  font: var(--type-body-md);
 }
 
 .moreWaiting svg {
@@ -106,8 +107,17 @@
   grid-template-columns: auto minmax(0, 1fr);
 }
 
-.page[data-space-phone] .waitingCard > a {
+.page[data-space-phone] .waitingCard > div {
+  display: contents;
+}
+
+.page[data-space-phone] .waitingCard :is(p, a) {
   grid-column: 1 / -1;
+}
+
+.page[data-space-phone] .waitingCard p {
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
 }
 
 .waitingNotice {

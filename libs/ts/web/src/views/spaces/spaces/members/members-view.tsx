@@ -1254,6 +1254,7 @@ function Roster({
             {firstWait.askerKind === "agent" ? (
               <Agent
                 name={firstWait.name}
+                tileSize={phone ? "lg" : "md"}
                 harness={firstWait.harness}
                 tint={firstWait.tint}
               />
@@ -1280,7 +1281,7 @@ function Roster({
             {waitHref && (
               <Button
                 variant="primary"
-                size={phone ? "touch" : "md"}
+                size={phone ? "page-action" : "lg"}
                 aria-label={t("web.spaceManage.members.answerAsker", {
                   name: firstWait.name,
                 })}
