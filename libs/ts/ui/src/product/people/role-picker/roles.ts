@@ -2,6 +2,7 @@ export type MemberRoleOption = {
   id: string;
   label: string;
   description: string;
+  badge?: string;
 };
 
 export const coreRoles: readonly MemberRoleOption[] = [

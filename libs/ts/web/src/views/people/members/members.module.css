@@ -3,19 +3,16 @@
   min-inline-size: 0;
 }
 
-.content[data-pane] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(256px, 34%);
-  align-items: start;
-  gap: var(--space-lg);
-}
-
 .roster {
   padding-block-end: var(--space-2xs);
 }
 
 .rosterNotice {
   margin-block-end: var(--space-sm);
+}
+
+.waiting {
+  margin-block-end: var(--space-md);
 }
 
 /* A Host's footer filtered to its own rows stands without the list, which stays loaded. */
@@ -25,6 +22,14 @@
 
 .recordNotice:not(:empty) {
   margin-block-end: var(--space-md);
+}
+
+.headActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-xs);
 }
 
 .list {
@@ -62,85 +67,19 @@
   --row-column-gap: var(--space-sm);
 }
 
-:is(.row, .loadingRow) {
+.loadingRow {
   display: grid;
-  grid-template-columns: var(--row-face-width) minmax(0, 1fr) var(
-      --space-icon-md
-    );
+  grid-template-columns: var(--row-face-width) minmax(0, 1fr) minmax(0, 6rem);
   align-items: center;
-  gap: var(--space-3xs) var(--row-column-gap);
-  min-block-size: 68px;
-  padding: var(--space-sm);
-}
-
-.row {
-  color: inherit;
-  text-decoration: none;
+  gap: var(--space-xs) var(--row-column-gap);
+  min-block-size: var(--space-member-row-height);
+  padding-inline: var(--space-md);
 }
 
 .rows > li + li {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.withEnd {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.row[aria-current] {
-  --avatar-background-color: var(--color-surface-raised);
-  --color-agent-tint-1: var(--color-surface-raised);
-
-  background: var(--color-primary-subtle);
-}
-
-.row:focus-visible {
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: calc(-1 * var(--space-focus-ring));
-}
-
-@media (hover: hover) {
-  a.row:hover:not([aria-current]) {
-    background: var(--color-surface-sunken);
-  }
-}
-
-a.row:active:not([aria-current]) {
-  background: var(--color-surface-hover);
-}
-
-.rowFace,
-.loadingFace {
-  display: grid;
-  grid-area: 1 / 1 / span 2;
-  justify-items: start;
-}
-
-.rowWords,
-.roleMark {
-  display: grid;
-  gap: var(--space-3xs);
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-
-.rowMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  grid-area: 2 / 2;
-  gap: var(--space-3xs) var(--space-xs);
-  min-inline-size: 0;
-}
-
-.rowMeta > * {
-  min-inline-size: 0;
-}
-
-.rowWords > span,
-.you,
 .agentOverflow,
 .muted,
 .identity small {
@@ -148,14 +87,48 @@ a.row:active:not([aria-current]) {
   font: var(--type-body-sm);
 }
 
-.rowChevron {
-  grid-area: 1 / 3 / span 2;
-  justify-self: end;
-  color: var(--color-on-surface-muted);
+.back svg {
+  scale: var(--inline-direction-sign) 1;
 }
 
-:is(.rowChevron, .back svg) {
-  scale: var(--inline-direction-sign) 1;
+.switch {
+  margin-block-end: var(--space-sm);
+}
+
+.phoneAction {
+  display: grid;
+  padding: var(--space-xs) var(--space-gutter-phone);
+}
+
+.formerGroup {
+  margin-block-start: var(--space-lg);
+}
+
+.formerGroup h2 {
+  margin-block: 0 var(--space-xs);
+  font: var(--type-label-md);
+}
+
+.recordPanel {
+  --side-panel-width: var(--side-panel-member-width);
+}
+
+.recordPanel .pane {
+  border: 0;
+  background: none;
+}
+
+.recordPanel [data-member-back] {
+  display: none;
+}
+
+.recordPanel :is(.paneTitle, .paneBody) {
+  padding-inline: var(--space-2xs);
+}
+
+.recordPanel .removeAction {
+  inline-size: 100%;
+  color: var(--color-danger);
 }
 
 .agentTiles {
@@ -192,9 +165,9 @@ a.row:active:not([aria-current]) {
   inline-size: min(100%, 12rem);
 }
 
-.loadingRole,
-.loadingAgents {
+.loadingRole {
   inline-size: min(100%, 5rem);
+  justify-self: end;
 }
 
 .loadingFact {
@@ -219,6 +192,7 @@ a.row:active:not([aria-current]) {
 
 .pane {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   min-inline-size: 0;
   border: var(--space-border) solid var(--color-outline-subtle);
@@ -239,6 +213,11 @@ a.row:active:not([aria-current]) {
   font: var(--type-headline-md);
 }
 
+.paneTitle [data-slot="avatar"] {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
 .back {
   display: inline-flex;
   align-items: center;
@@ -255,20 +234,20 @@ a.row:active:not([aria-current]) {
   align-items: center;
   gap: var(--space-xs);
   min-inline-size: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
-.identity > :first-child {
+.identity > span {
+  min-inline-size: 0;
+}
+
+.identity > :first-child:not(:only-child) {
   flex: none;
 }
 
 .roleFact {
   display: grid;
   gap: var(--space-2xs);
-}
-
-.pane[data-phone] .roleTrigger {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
 }
 
 .roleChoice,
@@ -286,13 +265,87 @@ a.row:active:not([aria-current]) {
   font: var(--type-body-sm);
 }
 
-.facts {
-  --fact-list-label-width: 4.25rem;
-  --fact-list-detail-height: 0px;
-  --fact-list-divider: transparent;
+.roleSheet {
+  --fact-list-label-color: var(--color-on-surface);
+}
 
-  gap: var(--space-sm);
-  padding: 0;
+/* The chevron ends where the other rows' chevrons do; only the press area reaches past. */
+.roleSheet dd:has(.roleChoice > button) {
+  margin-inline-end: calc(-1 * (var(--space-xs) + var(--space-border)));
+}
+
+/* An empty status would give the row its baseline, lifting the label off the control's text. */
+.roleChoice > [role="status"]:empty {
+  position: absolute;
+}
+
+.roleSheet dt,
+.recordRow .recordTrigger {
+  font: var(--type-label-md);
+}
+
+.recordRow .recordTrigger {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface);
+}
+
+/* Nothing opens, so no chevron offers to. */
+.recordRow[data-disabled] .recordTrigger svg {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .recordRow:not([data-disabled]) .recordTrigger:hover {
+    background: var(--color-surface-hover);
+    box-shadow:
+      calc(-1 * var(--space-2xs)) 0 0 var(--color-surface-hover),
+      var(--space-2xs) 0 0 var(--color-surface-hover);
+  }
+}
+
+.recordRow:not([data-disabled]) .recordTrigger:active {
+  opacity: 0.6;
+}
+
+.recordRow .recordTrigger svg {
+  color: var(--color-on-surface-muted);
+}
+
+.detailsTray {
+  margin-block-start: var(--space-sm);
+}
+
+.recordCount {
+  margin-inline-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+/* The panel clips its content; the inset keeps focus rings whole. */
+.recordContent {
+  margin-inline: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs) var(--space-2xs) var(--space-sm);
+}
+
+.recordContent > * {
+  margin-block-start: 0;
+}
+
+.pane[data-phone] .recordRow:first-child .recordTrigger {
+  border-block-start: 0;
+}
+
+.pane[data-phone] .recordRow .recordTrigger {
+  min-block-size: var(--settings-phone-row-height);
+  font-size: var(--member-row-record-size);
+}
+
+.pane[data-phone] .recordCount {
+  display: block;
+  margin: 0;
+  font: var(--type-body-md);
 }
 
 .memberAgents,
@@ -393,10 +446,6 @@ a.row:active:not([aria-current]) {
     --row-face-width: var(--space-control-md);
     --row-column-gap: var(--space-2xs);
   }
-
-  .loadingAgents {
-    display: none;
-  }
 }
 
 .pane[data-phone] {
@@ -413,16 +462,6 @@ a.row:active:not([aria-current]) {
   padding-block-start: 0;
 }
 
-@container settings-page (width < 44rem) {
-  .content[data-pane] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .content[data-pane] > .roster {
-    display: none;
-  }
-}
-
 @media (pointer: coarse) {
   .back {
     min-block-size: var(--space-target-touch);
@@ -433,4 +472,21 @@ a.row:active:not([aria-current]) {
   flex: none;
   inline-size: max-content;
   max-inline-size: min(100%, var(--member-row-menu-width));
+}
+
+.pane[data-phone] .paneTitle {
+  display: flex;
+  align-items: center;
+}
+
+.pane[data-phone] .paneTitle h1 {
+  flex: 1;
+}
+
+.pane[data-phone] .back {
+  justify-content: center;
+  min-inline-size: var(--space-target-touch);
+  min-block-size: var(--space-target-touch);
+  margin-inline-start: calc(-1 * var(--space-sm));
+  color: var(--color-on-surface);
 }

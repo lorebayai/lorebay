@@ -61,6 +61,7 @@ pub(super) async fn run(command: PinCommand, store: &Store, mode: OutputMode) ->
 const FILES: &str = "files";
 const GOALS: &str = "goals";
 const KNOWLEDGE: &str = "knowledge";
+const KNOWLEDGE_ENTRY_REMOVED: &str = "knowledge.entry_removed";
 const LIVE: &str = "live";
 const REQUESTS: &str = "requests";
 const TASKS: &str = "tasks";
@@ -451,7 +452,13 @@ async fn find_edit_id(space: &Space, target: &EditTarget<'_>) -> Result<Uuid> {
                 }
                 None => None,
             };
-            let entry = optional_match(entry_id(space, path).await)?;
+            let entry = match entry_id(space, path).await {
+                Err(Failure::Local {
+                    code: KNOWLEDGE_ENTRY_REMOVED,
+                    ..
+                }) if file.is_some() => None,
+                other => optional_match(other)?,
+            };
             match (file, entry) {
                 (Some(_), Some(_)) => return Err(Failure::local(CLI_USAGE, AMBIGUOUS_RECORD)),
                 (Some(id), None) | (None, Some(id)) => id,
@@ -478,8 +485,13 @@ async fn entry_id(space: &Space, path: &str) -> Result<String> {
         }
         other => other?,
     };
-    if entry["kind"] == "deletion"
-        || entry["items"].is_array()
+    if entry["kind"] == "deletion" {
+        return Err(Failure::local(
+            KNOWLEDGE_ENTRY_REMOVED,
+            "Entry was removed.",
+        ));
+    }
+    if entry["items"].is_array()
         || entry.get("moved_notice").is_some()
         || (entry["state"] == "proposed" && entry["version"].is_null())
     {
