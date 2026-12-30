@@ -5,16 +5,23 @@ use uuid::Uuid;
 
 use crate::fold_letters;
 
-// Servers must agree on these thresholds so pagination scores match across a fleet.
+// Servers must agree on these rules so pagination scores match across a fleet.
 const WHOLE_WORD_MAX_CHARS: usize = 2;
-const SHARED_START_MIN_CHARS: usize = 4;
-const SHARED_START_MAX_DIFF_CHARS: usize = 3;
-// Word-count field width in the packed sort key (up to 65,535 distinct words per field).
-const SCORE_SHIFT: u32 = 16;
+const MIN_BASE_CHARS: usize = 3;
+const START_MIN_CHARS: usize = 6;
+const START_MAX_ADDED: usize = 2;
+const MAX_BASES: usize = 5;
+// Five fields pack into 61 bits (1 + 4 * 15), capping each weighted sum at 32,767.
+const SCORE_SHIFT: u32 = 15;
 const SCORE_FIELD_MAX: i64 = (1 << SCORE_SHIFT) - 1;
 
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "variants order from weakest to strongest match"
+)]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum MatchKind {
+    Start,
     Form,
     Plain,
 }
@@ -25,11 +32,63 @@ pub(super) struct SearchHit {
     pub id: Uuid,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TermMark {
+    kind: MatchKind,
+    near: bool,
+    term: usize,
+}
+
+pub(super) struct Rarity {
+    finding: Vec<bool>,
+    weights: Vec<i64>,
+}
+
+#[derive(Clone, Copy)]
+struct BaseSpan {
+    prefix_len: usize,
+    tail: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct Bases {
+    items: [BaseSpan; MAX_BASES],
+    len: usize,
+}
+
+impl Bases {
+    fn of(word: &str) -> Self {
+        let mut bases = Self {
+            items: [BaseSpan {
+                prefix_len: 0,
+                tail: "",
+            }; MAX_BASES],
+            len: 0,
+        };
+        push_base(word, word.len(), "", &mut bases);
+        if let Some(stripped) = word
+            .strip_suffix("'s")
+            .or_else(|| word.strip_suffix("\u{2019}s"))
+        {
+            push_base(word, stripped.len(), "", &mut bases);
+            push_ending_bases(word, stripped, &mut bases);
+            return bases;
+        }
+        push_ending_bases(word, word, &mut bases);
+        bases
+    }
+
+    fn slice(&self) -> &[BaseSpan] {
+        &self.items[..self.len]
+    }
+}
+
 pub(super) struct SearchTerm {
+    bases: Bases,
     chars: usize,
     cjk: bool,
     needle: String,
-    shared_start: bool,
+    uses_forms: bool,
     whole_word: bool,
     word: String,
 }
@@ -40,28 +99,38 @@ impl SearchTerm {
         let cjk = contains_cjk(&word);
         let has_alpha = word.chars().any(char::is_alphabetic);
         let whole_word = !cjk && has_alpha && chars <= WHOLE_WORD_MAX_CHARS;
-        let shared_start = !cjk && has_alpha && chars >= SHARED_START_MIN_CHARS;
-        let needle = if shared_start {
-            let prefix = chars
-                .saturating_sub(SHARED_START_MAX_DIFF_CHARS)
-                .max(SHARED_START_MIN_CHARS);
+        let uses_forms = !cjk && has_alpha && chars >= MIN_BASE_CHARS;
+        let bases = Bases::of(&word);
+        let needle = if uses_forms {
+            // Every base starts within one char of its length; Start allows two chars removed.
+            // E.g. "policy" -> "poli" (min(5, 4) = 4), "policies" -> "polic" (min(5, 6) = 5).
+            let shortest = bases
+                .slice()
+                .iter()
+                .map(|base| word[..base.prefix_len].chars().count() + base.tail.len())
+                .min()
+                .unwrap_or(chars);
+            let prefix = shortest
+                .saturating_sub(1)
+                .min(chars.saturating_sub(2))
+                .max(2);
             word.chars().take(prefix).collect()
         } else {
             word.clone()
         };
         Self {
+            bases,
             chars,
             cjk,
             needle,
-            shared_start,
+            uses_forms,
             whole_word,
             word,
         }
     }
 
-    pub(super) fn find_snippet_match(&self, haystack: &str) -> Option<(bool, Range<usize>)> {
-        self.find_match(haystack)
-            .map(|(kind, span)| (kind == MatchKind::Plain, span))
+    pub(super) fn find(&self, haystack: &str) -> Option<Range<usize>> {
+        self.find_match(haystack).map(|(_, span)| span)
     }
 
     fn best_in(&self, haystack: &str) -> Option<MatchKind> {
@@ -70,7 +139,7 @@ impl SearchTerm {
 
     fn find_match(&self, haystack: &str) -> Option<(MatchKind, Range<usize>)> {
         let step = self.needle.chars().next()?.len_utf8();
-        let mut first_form = None;
+        let mut best: Option<(MatchKind, Range<usize>)> = None;
         let mut offset = 0;
         while let Some(relative) = haystack[offset..].find(&self.needle) {
             let at = offset + relative;
@@ -81,32 +150,43 @@ impl SearchTerm {
             if kind == MatchKind::Plain {
                 return Some((MatchKind::Plain, at..end));
             }
-            first_form.get_or_insert((kind, at..end));
+            if best.as_ref().is_none_or(|(prev, _)| kind > *prev) {
+                best = Some((kind, at..end));
+            }
         }
-        first_form
+        best
     }
 
     fn check_at(&self, haystack: &str, at: usize) -> Option<(MatchKind, usize)> {
-        if self.cjk || (!self.whole_word && !self.shared_start) {
+        if self.cjk || (!self.whole_word && !self.uses_forms) {
             return Some((MatchKind::Plain, at + self.word.len()));
         }
         if !is_boundary(haystack[..at].chars().rev()) {
             return None;
         }
-        if !self.shared_start {
+        if !self.uses_forms {
             let end = at + self.word.len();
             return is_boundary(haystack[end..].chars()).then_some((MatchKind::Plain, end));
         }
-        let end = next_word_end(haystack, at);
-        let candidate = &haystack[at..end];
+        let candidate = candidate_word(haystack, at);
+        let end = at + candidate.len();
         if candidate == self.word {
             return Some((MatchKind::Plain, end));
         }
-        let (lcp, cand_chars) = shared_prefix_and_len(&self.word, candidate);
-        let ok = lcp >= SHARED_START_MIN_CHARS
-            && self.chars.saturating_sub(lcp) <= SHARED_START_MAX_DIFF_CHARS
-            && cand_chars.saturating_sub(lcp) <= SHARED_START_MAX_DIFF_CHARS;
-        ok.then_some((MatchKind::Form, end))
+        let cand_bases = Bases::of(candidate);
+        if self.shares_base(candidate, &cand_bases) {
+            return Some((MatchKind::Form, end));
+        }
+        is_start_match(&self.word, self.chars, candidate).then_some((MatchKind::Start, end))
+    }
+
+    fn shares_base(&self, candidate: &str, cand_bases: &Bases) -> bool {
+        self.bases.slice().iter().any(|&left| {
+            cand_bases
+                .slice()
+                .iter()
+                .any(|&right| base_eq(&self.word, left, candidate, right))
+        })
     }
 }
 
@@ -127,16 +207,16 @@ impl KnowledgeSearch {
         self.terms.is_empty()
     }
 
-    /// Returns a lower-is-better packed sort key, or `None` when no typed word matches.
-    pub(super) fn score(
+    /// Records every typed word that matches one entry; empty when none match.
+    pub(super) fn marks(
         &self,
         name_folded: &str,
         text_folded: &str,
         summary_newlines: usize,
-    ) -> Option<i64> {
+    ) -> Vec<TermMark> {
         let (summary_folded, body_folded) = split_summary(text_folded, summary_newlines);
-        let (mut matched, mut near, mut plain) = (0_usize, 0_usize, 0_usize);
-        for term in &self.terms {
+        let mut found = Vec::new();
+        for (term_index, term) in self.terms.iter().enumerate() {
             let near_hit = term.best_in(name_folded).max(term.best_in(summary_folded));
             let body_hit = if near_hit == Some(MatchKind::Plain) {
                 None
@@ -146,38 +226,297 @@ impl KnowledgeSearch {
             let Some(kind) = near_hit.max(body_hit) else {
                 continue;
             };
-            matched += 1;
-            near += usize::from(near_hit.is_some());
-            plain += usize::from(kind == MatchKind::Plain);
+            found.push(TermMark {
+                kind,
+                near: near_hit.is_some(),
+                term: term_index,
+            });
         }
-        let all_plain = plain == self.terms.len();
-        (matched > 0).then(|| pack_sort_key(all_plain, matched, near, plain))
+        found
     }
 
-    /// Picks the best matched word found only in the body, for snippet display.
-    pub(super) fn snippet_term(
+    /// Computes common words and integer weights over the readable entries searched.
+    pub(super) fn rarity(
         &self,
+        entries: &[Vec<TermMark>],
+        percent: usize,
+        min_entries: usize,
+    ) -> Rarity {
+        let count = entries.len();
+        let mut df = vec![0_usize; self.terms.len()];
+        for entry in entries {
+            for mark in entry {
+                df[mark.term] += 1;
+            }
+        }
+        let enough = count >= min_entries;
+        let mut finding: Vec<bool> = df
+            .iter()
+            .map(|&seen| !(enough && (seen as u128) * 100 > (count as u128) * (percent as u128)))
+            .collect();
+        if !finding.is_empty() && finding.iter().all(|&keep| !keep) {
+            finding.fill(true);
+        }
+        let weights = df
+            .into_iter()
+            .map(|seen| {
+                if seen == 0 {
+                    0
+                } else {
+                    i64::from(((count + 1) / seen).ilog2() + 1)
+                }
+            })
+            .collect();
+        Rarity { finding, weights }
+    }
+
+    /// Returns a lower-is-better packed sort key, or `None` when no finding word matches.
+    pub(super) fn sort_key(&self, rarity: &Rarity, marks: &[TermMark]) -> Option<i64> {
+        if !marks.iter().any(|mark| rarity.finding[mark.term]) {
+            return None;
+        }
+        let (mut matched, mut strong, mut near, mut plain) = (0_i64, 0_i64, 0_i64, 0_i64);
+        let mut plain_count = 0_usize;
+        for mark in marks {
+            let weight = rarity.weights[mark.term];
+            matched = matched.saturating_add(weight);
+            if mark.kind >= MatchKind::Form {
+                strong = strong.saturating_add(weight);
+            }
+            if mark.near {
+                near = near.saturating_add(weight);
+            }
+            if mark.kind == MatchKind::Plain {
+                plain = plain.saturating_add(weight);
+                plain_count += 1;
+            }
+        }
+        let all_plain = plain_count == self.terms.len();
+        Some(pack_sort_key(all_plain, (matched, strong, near, plain)))
+    }
+
+    /// Picks the best line holding a finding word and its strongest anchor word.
+    pub(super) fn passage<'a>(
+        &'a self,
+        rarity: &Rarity,
         name_folded: &str,
         summary_folded: &str,
-        body_folded: &str,
-    ) -> Option<&SearchTerm> {
-        self.terms
+        content: &'a str,
+    ) -> Option<(&'a str, &'a SearchTerm)> {
+        let body_only: Vec<bool> = self
+            .terms
             .iter()
-            .filter(|term| {
-                term.best_in(name_folded).is_none() && term.best_in(summary_folded).is_none()
+            .enumerate()
+            .map(|(index, term)| {
+                rarity.finding[index]
+                    && term.best_in(name_folded).is_none()
+                    && term.best_in(summary_folded).is_none()
             })
-            .filter_map(|term| Some(((term.best_in(body_folded)?, term.chars), term)))
-            .max_by_key(|(rank, _)| *rank)
-            .map(|(_, term)| term)
+            .collect();
+        if !body_only.iter().any(|&flag| flag) {
+            return None;
+        }
+        let mut triggered = false;
+        let mut best: Option<((usize, i64, usize), &'a str, &'a SearchTerm)> = None;
+        for line in content.lines() {
+            let folded = fold_letters(line);
+            let Some((rank, anchor, line_triggers)) = self.score_line(rarity, &body_only, &folded)
+            else {
+                continue;
+            };
+            triggered |= line_triggers;
+            if best.as_ref().is_none_or(|(prev, _, _)| rank > *prev) {
+                best = Some((rank, line, anchor));
+            }
+        }
+        triggered
+            .then_some(best)
+            .flatten()
+            .map(|(_, line, term)| (line, term))
+    }
+
+    fn score_line(
+        &self,
+        rarity: &Rarity,
+        body_only: &[bool],
+        folded: &str,
+    ) -> Option<((usize, i64, usize), &SearchTerm, bool)> {
+        let (mut finding_count, mut weight_sum, mut strong_count) = (0_usize, 0_i64, 0_usize);
+        let mut line_triggers = false;
+        let mut anchor: Option<((i64, usize, MatchKind), &SearchTerm)> = None;
+        for (index, term) in self.terms.iter().enumerate() {
+            let Some(kind) = term.best_in(folded) else {
+                continue;
+            };
+            let weight = rarity.weights[index];
+            if rarity.finding[index] {
+                finding_count += 1;
+            }
+            weight_sum = weight_sum.saturating_add(weight);
+            if kind >= MatchKind::Form {
+                strong_count += 1;
+            }
+            line_triggers |= body_only[index];
+            let anchor_rank = (weight, term.chars, kind);
+            if anchor.as_ref().is_none_or(|(prev, _)| anchor_rank > *prev) {
+                anchor = Some((anchor_rank, term));
+            }
+        }
+        if finding_count == 0 {
+            return None;
+        }
+        anchor.map(|(_, term)| {
+            (
+                (finding_count, weight_sum, strong_count),
+                term,
+                line_triggers,
+            )
+        })
     }
 }
 
-fn pack_sort_key(all_plain: bool, matched: usize, near: usize, plain: usize) -> i64 {
+fn pack_sort_key(all_plain: bool, (matched, strong, near, plain): (i64, i64, i64, i64)) -> i64 {
     let exact = i64::from(all_plain);
-    let m = (matched as i64).min(SCORE_FIELD_MAX);
-    let n = (near as i64).min(SCORE_FIELD_MAX);
-    let p = (plain as i64).min(SCORE_FIELD_MAX);
-    -((exact << (SCORE_SHIFT * 3)) | (m << (SCORE_SHIFT * 2)) | (n << SCORE_SHIFT) | p)
+    let m = matched.min(SCORE_FIELD_MAX);
+    let s = strong.min(SCORE_FIELD_MAX);
+    let n = near.min(SCORE_FIELD_MAX);
+    let p = plain.min(SCORE_FIELD_MAX);
+    -((exact << (SCORE_SHIFT * 4))
+        | (m << (SCORE_SHIFT * 3))
+        | (s << (SCORE_SHIFT * 2))
+        | (n << SCORE_SHIFT)
+        | p)
+}
+
+fn push_base(word: &str, prefix_len: usize, tail: &'static str, bases: &mut Bases) {
+    let prefix = &word[..prefix_len];
+    if prefix.chars().count() + tail.len() < MIN_BASE_CHARS {
+        return;
+    }
+    let candidate = BaseSpan { prefix_len, tail };
+    let seen = bases
+        .slice()
+        .iter()
+        .any(|&b| base_eq(word, b, word, candidate));
+    if !seen && bases.len < bases.items.len() {
+        bases.items[bases.len] = candidate;
+        bases.len += 1;
+    }
+}
+
+fn push_ending_bases(full: &str, word: &str, bases: &mut Bases) {
+    if !word.ends_with("ss")
+        && let Some(stem) = word.strip_suffix('s')
+    {
+        push_base(full, stem.len(), "", bases);
+    }
+    if let Some(stem) = word.strip_suffix("es")
+        && (stem.ends_with(['s', 'x', 'z', 'o']) || stem.ends_with("ch") || stem.ends_with("sh"))
+    {
+        push_base(full, stem.len(), "", bases);
+    }
+    if let Some(stem) = word
+        .strip_suffix("ies")
+        .or_else(|| word.strip_suffix("ied"))
+    {
+        push_base(full, stem.len(), "y", bases);
+    }
+    push_verb_bases(full, word, bases);
+}
+
+fn push_verb_bases(full: &str, word: &str, bases: &mut Bases) {
+    let stem = if let Some(rest) = word.strip_suffix("ed") {
+        if let Some(before_eed) = word.strip_suffix("eed")
+            && !has_ascii_vowel(before_eed)
+        {
+            return;
+        }
+        rest
+    } else if let Some(rest) = word.strip_suffix("ing") {
+        rest
+    } else {
+        return;
+    };
+    if !has_ascii_vowel(stem) {
+        return;
+    }
+    if ends_doubled(stem) {
+        push_base(full, stem.len(), "", bases);
+        push_base(full, stem.len() - 1, "", bases);
+    } else if is_silent_e_stem(stem) {
+        push_base(full, stem.len(), "e", bases);
+    } else {
+        push_base(full, stem.len(), "", bases);
+        push_base(full, stem.len(), "e", bases);
+    }
+}
+
+fn base_eq(left_word: &str, left: BaseSpan, right_word: &str, right: BaseSpan) -> bool {
+    let left_prefix = &left_word[..left.prefix_len];
+    let right_prefix = &right_word[..right.prefix_len];
+    left_prefix.len() + left.tail.len() == right_prefix.len() + right.tail.len()
+        && left_prefix
+            .bytes()
+            .chain(left.tail.bytes())
+            .eq(right_prefix.bytes().chain(right.tail.bytes()))
+}
+
+fn is_ascii_vowel(ch: char) -> bool {
+    matches!(ch, 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+}
+
+fn is_ascii_consonant(ch: char) -> bool {
+    ch.is_ascii_alphabetic() && !is_ascii_vowel(ch)
+}
+
+fn has_ascii_vowel(text: &str) -> bool {
+    text.chars().any(is_ascii_vowel)
+}
+
+fn ends_doubled(stem: &str) -> bool {
+    let mut chars = stem.chars().rev();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(last), Some(prev))
+            if last == prev && matches!(last, 'b' | 'd' | 'g' | 'l' | 'm' | 'n' | 'p' | 'r' | 't')
+    )
+}
+
+fn is_silent_e_stem(stem: &str) -> bool {
+    let mut chars = stem.chars();
+    match (chars.next(), chars.next(), chars.next(), chars.next()) {
+        (Some(v), Some(c), None, None) => {
+            is_ascii_vowel(v) && is_ascii_consonant(c) && !matches!(c, 'w' | 'x')
+        }
+        (Some(c1), Some(v), Some(c2), None) => {
+            is_ascii_consonant(c1)
+                && is_ascii_vowel(v)
+                && is_ascii_consonant(c2)
+                && !matches!(c2, 'w' | 'x')
+        }
+        _ => false,
+    }
+}
+
+fn is_start_match(left: &str, left_chars: usize, right: &str) -> bool {
+    let right_chars = right.chars().count();
+    let (short, short_chars, long, long_chars) = if left_chars <= right_chars {
+        (left, left_chars, right, right_chars)
+    } else {
+        (right, right_chars, left, left_chars)
+    };
+    short_chars >= START_MIN_CHARS
+        && long_chars - short_chars <= START_MAX_ADDED
+        && long.starts_with(short)
+}
+
+fn candidate_word(haystack: &str, at: usize) -> &str {
+    let raw = &haystack[at..next_word_end(haystack, at)];
+    let cut = raw
+        .char_indices()
+        .find_map(|(index, ch)| is_cjk(ch).then_some(index))
+        .unwrap_or(raw.len());
+    raw[..cut].trim_end_matches(is_apostrophe)
 }
 
 /// Splits `text_folded` into `(summary_folded, body_folded)` using the raw summary's line count.
@@ -232,6 +571,10 @@ fn is_word_char(character: char) -> bool {
     character.is_alphanumeric() || is_combining_mark(character)
 }
 
+fn is_boundary_char(character: char) -> bool {
+    is_word_char(character) && !is_cjk(character)
+}
+
 fn is_apostrophe(character: char) -> bool {
     matches!(character, '\'' | '\u{2019}')
 }
@@ -239,49 +582,32 @@ fn is_apostrophe(character: char) -> bool {
 fn is_boundary(mut chars: impl Iterator<Item = char>) -> bool {
     match chars.next() {
         None => true,
-        Some(ch) if is_word_char(ch) => false,
-        Some(ch) if is_apostrophe(ch) => chars.next().is_none_or(|next| !is_word_char(next)),
+        Some(ch) if is_boundary_char(ch) => false,
+        Some(ch) if is_apostrophe(ch) => chars.next().is_none_or(|next| !is_boundary_char(next)),
         Some(_) => true,
     }
 }
 
-fn shared_prefix_and_len(left: &str, right: &str) -> (usize, usize) {
-    let (mut l_chars, mut r_chars) = (left.chars(), right.chars());
-    let (mut lcp, mut right_len) = (0, 0);
-    loop {
-        match (l_chars.next(), r_chars.next()) {
-            (Some(a), Some(b)) if a == b => {
-                lcp += 1;
-                right_len += 1;
-            }
-            (_, Some(_)) => {
-                right_len += 1 + r_chars.count();
-                break;
-            }
-            _ => break,
-        }
-    }
-    (lcp, right_len)
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{1100}'..='\u{11FF}'
+            | '\u{3005}'
+            | '\u{3007}'
+            | '\u{3040}'..='\u{312F}'
+            | '\u{3130}'..='\u{318F}'
+            | '\u{31A0}'..='\u{31FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{A960}'..='\u{A97F}'
+            | '\u{AC00}'..='\u{D7FF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{3FFFF}'
+    )
 }
 
 fn contains_cjk(word: &str) -> bool {
-    word.chars().any(|ch| {
-        matches!(
-            ch,
-            '\u{1100}'..='\u{11FF}'
-                | '\u{3005}'
-                | '\u{3007}'
-                | '\u{3040}'..='\u{312F}'
-                | '\u{3130}'..='\u{318F}'
-                | '\u{31A0}'..='\u{31FF}'
-                | '\u{3400}'..='\u{4DBF}'
-                | '\u{4E00}'..='\u{9FFF}'
-                | '\u{A960}'..='\u{A97F}'
-                | '\u{AC00}'..='\u{D7FF}'
-                | '\u{F900}'..='\u{FAFF}'
-                | '\u{20000}'..='\u{3FFFF}'
-        )
-    })
+    word.chars().any(is_cjk)
 }
 
 #[cfg(test)]
@@ -318,10 +644,11 @@ mod tests {
             ("a", "a cat", Some(MatchKind::Plain)),
             ("a", "cat", None),
             ("is", "this", None),
-            ("the", "other", Some(MatchKind::Plain)),
-            ("cat", "cats", Some(MatchKind::Plain)),
-            ("cats", "cat", None),
+            ("the", "other", None),
+            ("cat", "cats", Some(MatchKind::Form)),
+            ("cats", "cat", Some(MatchKind::Form)),
             ("api", "api\u{4ED5}\u{69D8}", Some(MatchKind::Plain)),
+            ("foo", "foo'\u{4ED5}", Some(MatchKind::Plain)),
             ("20", "2026", Some(MatchKind::Plain)),
             ("4", "q4", Some(MatchKind::Plain)),
             ("2026", "2026\u{5E74}\u{5EA6}", Some(MatchKind::Plain)),
@@ -339,7 +666,22 @@ mod tests {
             ("policies", "policy", Some(MatchKind::Form)),
             ("10000", "10001", None),
             ("doctor's", "doctor", Some(MatchKind::Form)),
-            ("abababac", "ababababac", Some(MatchKind::Form)),
+            ("fridge", "friday", None),
+            ("charity", "charts", None),
+            ("medical", "media", None),
+            ("car", "card", None),
+            ("caring", "car", None),
+            ("notes", "not", None),
+            ("booking", "booked", Some(MatchKind::Form)),
+            ("stop", "stopped", Some(MatchKind::Form)),
+            ("filing", "file", Some(MatchKind::Form)),
+            ("boxes", "box", Some(MatchKind::Form)),
+            ("rechnung", "rechnungen", Some(MatchKind::Start)),
+            ("rechnungen", "rechnung", Some(MatchKind::Start)),
+            ("intern", "internal", Some(MatchKind::Start)),
+            ("approve", "approval", None),
+            ("budget", "budgetary", None),
+            ("abababac", "ababababac", None),
             ("abababac", "abab abababac", Some(MatchKind::Plain)),
             (
                 "\u{6771}\u{4EAC}",
@@ -360,22 +702,40 @@ mod tests {
     #[test]
     fn knowledge_search_prefers_exact_full_matches_and_spans() {
         let card = KnowledgeSearch::new("card");
-        assert_eq!(
-            card.terms[0].find_snippet_match("discard a card here"),
-            Some((true, 10..14))
-        );
+        assert_eq!(card.terms[0].find("discard a card here"), Some(10..14));
         let limits = KnowledgeSearch::new("limits");
         assert_eq!(
-            limits.terms[0].find_snippet_match("preliminary limit and limits"),
-            Some((true, 22..28))
+            limits.terms[0].find("preliminary limit and limits"),
+            Some(22..28)
         );
         let emp = KnowledgeSearch::new("employee employer");
-        let single_near = emp.score("a", "employee\nother", 0).unwrap();
-        let both_body = emp.score("b", "notes\nemployee and employer", 0).unwrap();
+        let emp_entries = [
+            emp.marks("a", "employee\nother", 0),
+            emp.marks("b", "notes\nemployee and employer", 0),
+        ];
+        let emp_rarity = emp.rarity(&emp_entries, 50, 10);
+        let single_near = emp.sort_key(&emp_rarity, &emp_entries[0]).unwrap();
+        let both_body = emp.sort_key(&emp_rarity, &emp_entries[1]).unwrap();
         assert!(both_body < single_near);
-        let multi = KnowledgeSearch::new("when is the fridge cleared");
-        let fridge = multi.score("a", "notes\nthe fridge is cleared", 0).unwrap();
-        let filler = multi.score("b", "when is the\nbody", 0).unwrap();
-        assert!(fridge < filler);
+        let rare = KnowledgeSearch::new("the boiler");
+        let rare_entries = [
+            rare.marks("a", "the kettle", 0),
+            rare.marks("b", "the door", 0),
+            rare.marks("c", "the lights", 0),
+            rare.marks("d", "boiler", 0),
+        ];
+        let rare_rarity = rare.rarity(&rare_entries, 50, 10);
+        let common_hit = rare.sort_key(&rare_rarity, &rare_entries[0]).unwrap();
+        let rare_hit = rare.sort_key(&rare_rarity, &rare_entries[3]).unwrap();
+        assert!(rare_hit < common_hit);
+        let kind = KnowledgeSearch::new("intern boxes");
+        let kind_entries = [
+            kind.marks("internal", "other", 0),
+            kind.marks("other", "notes\nbox", 0),
+        ];
+        let kind_rarity = kind.rarity(&kind_entries, 50, 10);
+        let start_near = kind.sort_key(&kind_rarity, &kind_entries[0]).unwrap();
+        let form_body = kind.sort_key(&kind_rarity, &kind_entries[1]).unwrap();
+        assert!(form_body < start_near);
     }
 }
