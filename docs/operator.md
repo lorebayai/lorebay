@@ -15,9 +15,11 @@ restore marks).
   counts once at most, and an export requires it.
 - Do not put an email address or anyone's content in `--by`, `--reason` or either
   `--proof`.
-- Every act is stored permanently in `operator_act` with its ID, command, target
-  account ID, org ID when present, proofs, `--by`, `--reason`, state and times.
-  No retention or account deletion removes it.
+- Every act is stored permanently in `operator_act` with its ID, command,
+  `--by`, `--reason`, state and timestamps. Account and org acts also keep the
+  account ID, org ID when present and proofs; a message keeps its hash and fixed
+  recipient IDs and delivery marks in `operator_act_recipient`. No retention or
+  account deletion removes these records.
 
 ## Commands
 
@@ -132,11 +134,50 @@ refused (users file, Host preview refusal, Host
 the close carry `metadata.operator_act`, and each organization's audit log
 shows actor `operator` with the operator's name and reason.
 
+### Send a message to every account
+
+```bash
+lorebayd message send --subject <text> --body <file> --by <name> --reason <text> --config /etc/lorebay/lorebayd.json
+lorebayd message send --subject <text> --body <file> --by <name> --reason <text> --confirm <count> --config /etc/lorebay/lorebayd.json
+```
+
+The first form prints `recipients=<n>` and sends nothing. Confirm that count
+to fix the recipients by account ID and send each one a plain-text message.
+The audience includes stopped accounts with verified addresses and excludes
+unverified accounts and accounts being deleted. An account created afterwards
+is never added. An address that becomes unverified, or an account being deleted
+before its send, is skipped. Transactional email and `help_email` are required;
+replies go to `help_email`.
+
+The subject is one non-empty line within `operator.text_limit`, with no control
+characters. The body file must be non-empty UTF-8, within `operator.body_limit`
+(100,000 characters by default).
+Its paragraphs are kept in both the plain-text and HTML mail. Each recipient's
+footer explains why this email is always sent.
+
+Run the same trimmed subject and exact body again to resume. A preview of an
+existing message prints `act=<id> recipients=<fixed n> left=<pending n>`.
+Confirmation must match that fixed count. Only pending recipients are sent:
+each is marked before calling the provider, so stopping a run cannot cause a
+second send to an address whose first send might have been accepted.
+
+`not_sent=<account-id>` means a definite provider refusal; that recipient stays
+pending. Rate limits or credential refusals stop the run and release its lease
+so it can resume immediately. `possibly_sent=<account-id>` means the provider's
+answer was uncertain, including a timeout, and that recipient is never retried.
+`skipped=<account-id>` identifies an ineligible recipient. The final line is
+`act=<id> sent=<n> possibly_sent=<n> skipped=<n> left=<n>`.
+
+Two runs cannot send the same message concurrently. If a crashed run holds its
+lease, wait until the printed time: a lease lasts the provider timeout plus
+60 seconds and is renewed before every send. A completed message prints its
+final counts without taking a lease or sending again.
+
 ### Restoring a database
 
-Before releasing a restored database, copy `operator_act`,
-`operator_act_recipient` and message marks from the replaced database whenever
-it survives. If the replaced database
+Before releasing a restored database, copy operator act records and message
+marks (`operator_act` and `operator_act_recipient`, preserving their IDs) from
+the replaced database whenever it survives. If the replaced database
 is lost, do not re-run any message started before the restore.
 
 ### List operator acts
@@ -146,4 +187,6 @@ lorebayd act list --by <name> --reason <text> --config /etc/lorebay/lorebayd.jso
 ```
 
 Lists every recorded operator act in ID order with its state, command, account
-ID, org ID when present, operator name, reason, proofs and timestamps.
+ID, org ID when present, operator name, reason, proofs and timestamps. Messages
+show `account=-`, their hash, fixed recipient count, and recipient account IDs
+and delivery states.

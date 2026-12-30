@@ -2439,6 +2439,24 @@ Usage: `lorebayd allowlist remove [OPTIONS] <ADDRESS>`
 | --- | --- | --- |
 | `<ADDRESS>` | Yes |  |
 
+### `lorebayd message`
+
+Send a plain-text message to this server's verified accounts
+
+#### `lorebayd message send`
+
+Preview the recipient count, or confirm it to send or resume the same message
+
+Usage: `lorebayd message send [OPTIONS] --subject <SUBJECT> --body <BODY> --by <BY> --reason <REASON>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--subject <SUBJECT>` | Yes | One-line subject, with no control characters |
+| `--body <BODY>` | Yes | UTF-8 plain-text file, read once, limited by operator.body_limit |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the message is being sent; never include an address or anyone's content |
+| `--confirm <CONFIRM>` | No | Confirm the displayed recipient count; the same subject and text resume their fixed audience |
+
 ### `lorebayd org`
 
 Operator commands for an organization

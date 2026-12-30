@@ -338,16 +338,30 @@ export function AppearanceStory({ state }: Args) {
   );
 }
 
-export function DeletedStory({ state }: Args) {
-  const [outcome, setOutcome] = useState(state);
+export function StoryLanguageProvider({
+  enabled = true,
+  children,
+}: {
+  enabled?: boolean;
+  children: ReactNode;
+}) {
   const [language, setLanguage] = useState("en");
-  const languageSlot = (
+  const languageSlot = enabled ? (
     <LanguageMenu
       options={languageOptions(["en", "qaa"])}
       selected={language}
       onSelect={setLanguage}
     />
+  ) : null;
+  return (
+    <LanguageSlotContext.Provider value={languageSlot}>
+      {children}
+    </LanguageSlotContext.Provider>
   );
+}
+
+export function DeletedStory({ state }: Args) {
+  const [outcome, setOutcome] = useState(state);
   let view;
   if (outcome === "loading") view = <DeletedAccountView state="loading" />;
   else if (outcome === "offline")
@@ -412,11 +426,9 @@ export function DeletedStory({ state }: Args) {
       );
   }
   return (
-    <LanguageSlotContext.Provider
-      value={outcome === "no-language" ? null : languageSlot}
-    >
+    <StoryLanguageProvider enabled={outcome !== "no-language"}>
       {view}
-    </LanguageSlotContext.Provider>
+    </StoryLanguageProvider>
   );
 }
 
