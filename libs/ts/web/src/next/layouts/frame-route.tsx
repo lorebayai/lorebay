@@ -198,7 +198,7 @@ type CountsScope = {
 };
 
 // No goal page is on the web, so search leads to none.
-const unbuiltRoutes: ReadonlySet<string> = new Set(["goal", "goals"]);
+const unbuiltRoutes: ReadonlySet<string> = new Set(["goals"]);
 
 function canOpen(
   audience: Audience,
@@ -1327,6 +1327,7 @@ export default function FrameRoute({
     phonePage:
       match?.id === "task" ||
       match?.id === "task_live" ||
+      match?.id === "goal" ||
       match?.id === "goal_live" ||
       match?.id === "goal_history"
         ? "full"

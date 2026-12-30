@@ -21,7 +21,7 @@ type Update = {
 
 export interface UpdatesTabProps {
   byline?: readonly ProvenanceSegment[];
-  current?: { title: string; age: string };
+  current?: { title: string; age: string; ageText?: string };
   updates: readonly Update[];
   next?: string;
 }
@@ -89,10 +89,11 @@ export function UpdatesTab({
             <div>
               <h2>{current.title}</h2>
               <p>
-                {t.rich("web.goalPages.updates.ageAgo", {
-                  age: current.age,
-                  v: bdi,
-                })}
+                {current.ageText ??
+                  t.rich("web.goalPages.updates.ageAgo", {
+                    age: current.age,
+                    v: bdi,
+                  })}
               </p>
             </div>
           </li>

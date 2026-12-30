@@ -53,6 +53,7 @@ export interface ConfirmAchievedViewProps extends SceneNavigation {
   agent: string;
   preview: GoalConfirmation;
   review?: boolean;
+  retryOnUnknown?: boolean;
   phone: boolean;
   focused?: boolean;
   focusedHref?: string;
@@ -140,7 +141,9 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     requestId,
     subject.revision,
   );
-  const submission = useGoalDecisionSubmission(decisionKey);
+  const submission = useGoalDecisionSubmission(decisionKey, {
+    retryOnUnknown: props.retryOnUnknown,
+  });
   const focusedHref =
     focused &&
     allowedRouteHref(

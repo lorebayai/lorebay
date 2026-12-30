@@ -489,7 +489,7 @@ const sharedRoutes = {
   goal: {
     path: "/[namespace]/[space]/goals/[key]",
     surface: "goal_page",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["goals", "requests", "comments", "files"],
