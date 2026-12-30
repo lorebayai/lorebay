@@ -1,24 +1,27 @@
-use crate::catch_up::shared_channel_state;
-use crate::knowledge::erase_proposal::erase_text;
-use crate::request_reads::RequestReadExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, AskedRequest, Caller, DecisionTarget, Event, FormAnswer, FormOffer, FormOutcome,
-    KnowledgeChanges, KnowledgeTarget, KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput,
-    NotMeRead, NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent,
-    PersonRequestError, PersonRequestFilters, PersonRequestRejection, PersonRequestSource,
-    PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer,
-    SpaceRole, TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters, add_space_member,
-    answer_request, answer_request_in_form, answer_request_in_namespace, approve_person_request,
-    delete_knowledge_entry, list_agent_waiting_requests, list_person_requests, not_me_knowledge,
-    not_me_request, read_events, read_form_offer, read_not_me_states, read_person_request,
+    ActorChannel, AllowAll, AskedRequest, Caller, DecisionTarget, Event, FormAnswer, FormOffer,
+    FormOutcome, KnowledgeChanges, KnowledgeTarget, KnowledgeVersionKind, LibraryState,
+    NotMeKnowledgeInput, NotMeRead, NotMeRequestInput, PageOptions, PersonRequest,
+    PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn,
+    RelayVendor, RequestAnswer, SpaceRole, TextSettings, VersionedKnowledgeTarget,
+    WaitingRequestFilters, add_space_member, answer_request, answer_request_in_form,
+    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
+    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
+    read_decisions_in, read_events, read_form_offer, read_not_me_states, read_person_request,
     reject_person_request, submit_person_request, submit_person_requests, withdraw_person_request,
 };
+use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
 use serde_json::json;
 use uuid::Uuid;
+
+use crate::catch_up::shared_channel_state;
+use crate::knowledge::erase_proposal::erase_text;
+use crate::request_reads::RequestReadExt;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
@@ -183,6 +186,7 @@ async fn form_note(fixture: &Fixture) {
             .as_deref(),
         Some("It has fewer junctions.")
     );
+    assert_form_notification(fixture, Some("Take the coastal route.")).await;
     let decision = decision(fixture, &asked.request.details.id).await;
     let reopened = void(&state, &fixture.person, &asked.request.details.id, decision).await;
     assert_eq!(reopened.details.status, PersonRequestStatus::Pending);
@@ -200,6 +204,33 @@ async fn form_note(fixture: &Fixture) {
     .await
     .unwrap();
     assert_eq!(page.items[0].expect_full().outcome, "Answered");
+    assert_form_notification(fixture, None).await;
+}
+
+async fn assert_form_notification(fixture: &Fixture, answer: Option<&str>) {
+    let events = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.resolved"
+    })
+    .await
+    .unwrap();
+    let id = events
+        .iter()
+        .find(|event| event.kind == "request.resolved")
+        .unwrap()
+        .id;
+    let tx = begin_read(&fixture.database).await.unwrap();
+    let settings = fixture.state.settings();
+    let reads = read_decisions_in(
+        &tx,
+        &fixture.person,
+        &AllowAll,
+        (&settings.web_base.parse().unwrap(), settings),
+        &[id],
+    )
+    .await
+    .unwrap();
+    assert_eq!(reads[&id].words.as_deref(), answer);
+    assert_eq!(reads[&id].voided, answer.is_none());
 }
 
 #[tokio::test]

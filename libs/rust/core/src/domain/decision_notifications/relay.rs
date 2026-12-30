@@ -411,7 +411,13 @@ fn relay_read(
         request_kind: request.map_or_else(String::new, |request| request_wire_kind(request).into()),
         target_key: key,
         target_title: title,
-        words: row.quote.clone(),
+        words: if row.channel == "form" && row.mapped_option_id.is_none() {
+            request
+                .filter(|request| request.decision_id == Some(row.id))
+                .and_then(|request| request.resolution_text.clone())
+        } else {
+            row.quote.clone()
+        },
         space_id: Some(row.space_id),
         decided_at: Some(row.created_at.to_utc()),
         link,
