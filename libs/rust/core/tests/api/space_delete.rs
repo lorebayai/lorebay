@@ -810,6 +810,9 @@ async fn seed_round(f: &Fixture, at: PursuitTarget<'_>) {
 }
 
 async fn seed_goal_suggestions(f: &Fixture, at: PursuitTarget<'_>) {
+    lorebay_core::record_agent_call(&f.state, &f.agent)
+        .await
+        .unwrap();
     let suggestions = f.state_with(Gates {
         surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
         ..Gates::default()
