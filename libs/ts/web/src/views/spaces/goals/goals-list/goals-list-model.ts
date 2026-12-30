@@ -1,17 +1,9 @@
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { Request } from "../../requests/request";
-import type { GoalCheck } from "../goal-page/goal-model";
+import { goalDate, utcDay, type GoalCheck } from "../goal-page/goal-model";
 import type { UpdatesTabProps } from "../goal-page/updates-tab";
 import type { GoalGateDraft } from "../new-goal/goal-setup-view";
 
-export const goalGroups = [
-  "Waiting on people",
-  "Off track",
-  "At risk",
-  "Update missing",
-  "On track",
-  "Finished",
-] as const;
 export const goalHealthOrder = [
   "Off track",
   "Blocked goal",
@@ -143,26 +135,132 @@ export function goalGates({
   return gate ? [gate, ...(addedGates ?? [])] : (addedGates ?? []);
 }
 
-export function goalGroup(goal: GoalListGoal): (typeof goalGroups)[number] {
-  if (goal.finished) return "Finished";
+export function scopedGoalRequest(
+  goal: GoalListGoal,
+): GoalListRequest | undefined {
+  const request = goal.request;
+  if (!request) return undefined;
   if (
-    goal.health === "Proposed" ||
-    (goal.request && goal.request.kind !== "approval")
-  )
-    return "Waiting on people";
-  if (
-    goal.health === "Off track" ||
-    goal.health === "At risk" ||
-    goal.health === "Update missing"
-  )
-    return goal.health;
-  return "On track";
+    request.spaceId !== goal.spaceId ||
+    request.goalKey !== goal.key ||
+    (request.goalId && request.goalId !== goal.id)
+  ) {
+    return undefined;
+  }
+  return request;
+}
+
+export function goalWaitsOnReader(
+  goal: GoalListGoal,
+  readerId: string,
+): boolean {
+  if (goal.finished || !readerId) return false;
+  const request = scopedGoalRequest(goal);
+  return Boolean(request?.deciderId && request.deciderId === readerId);
+}
+
+export function goalWaitsOnOther(
+  goal: GoalListGoal,
+  readerId: string,
+): GoalListRequest | undefined {
+  if (goal.finished) return undefined;
+  const request = scopedGoalRequest(goal);
+  if (!request) return undefined;
+  if (readerId && request.deciderId === readerId) return undefined;
+  if (request.deciderId || request.decider) return request;
+  return undefined;
+}
+
+export function goalDaysLate(
+  goal: GoalListGoal,
+  today: string,
+  reference: string,
+): number {
+  if (goal.finished || goal.period) return 0;
+  const due = goalDate(goal.due, reference);
+  if (!due) return 0;
+  const days = utcDay(today) - utcDay(due);
+  return days > 0 ? days : 0;
+}
+
+export function goalUrgencyRank(
+  goal: GoalListGoal,
+  readerId: string,
+  today: string,
+  reference: string,
+): number {
+  if (goalWaitsOnReader(goal, readerId)) return 0;
+  if (goalDaysLate(goal, today, reference) > 0) return 1;
+  if (goal.health === "Off track" || goal.health === "Blocked goal") return 2;
+  if (goal.health === "At risk") return 3;
+  if (goalWaitsOnOther(goal, readerId)) return 4;
+  return 5;
+}
+
+export function goalLastChange(goal: GoalListGoal): string | undefined {
+  if (goal.health === "Update missing") return goal.reason;
+  const updates = goal.updates?.updates;
+  if (updates?.length) {
+    const latest = [...updates].sort(
+      (a, b) => Date.parse(b.date) - Date.parse(a.date),
+    )[0];
+    if (latest) return latest.title;
+  }
+  return goal.updated;
 }
 
 export function goalRank(goal: GoalListGoal) {
   return goal.finished
     ? goalHealthOrder.length
     : goalHealthOrder.indexOf(goal.health ?? "On track");
+}
+
+function sortDueKey(goal: GoalListGoal, reference: string): number {
+  if (goal.period) return Number.POSITIVE_INFINITY;
+  const canonical = goalDate(goal.due, reference);
+  return canonical ? Date.parse(canonical) : Number.POSITIVE_INFINITY;
+}
+
+export function sortGoals(
+  goals: readonly GoalListGoal[],
+  {
+    readerId,
+    today,
+    reference,
+    sort,
+    compare,
+  }: {
+    readerId: string;
+    today: string;
+    reference: string;
+    sort: "urgency" | "deadline";
+    compare: (a: string, b: string) => number;
+  },
+): GoalListGoal[] {
+  return [...goals].sort((first, second) => {
+    if (first.finished && second.finished) {
+      const byDate = compare(second.finishedOn ?? "", first.finishedOn ?? "");
+      if (byDate !== 0) return byDate;
+      return compare(first.id, second.id);
+    }
+    if (first.finished || second.finished) return first.finished ? 1 : -1;
+
+    if (sort === "urgency") {
+      const rankDiff =
+        goalUrgencyRank(first, readerId, today, reference) -
+        goalUrgencyRank(second, readerId, today, reference);
+      if (rankDiff !== 0) return rankDiff;
+    }
+
+    const dueDiff =
+      sortDueKey(first, reference) - sortDueKey(second, reference);
+    if (dueDiff !== 0) return dueDiff;
+
+    const titleDiff = compare(first.title, second.title);
+    if (titleDiff !== 0) return titleDiff;
+
+    return compare(first.id, second.id);
+  });
 }
 
 export function checkTally(checks: readonly GoalListCheck[]) {

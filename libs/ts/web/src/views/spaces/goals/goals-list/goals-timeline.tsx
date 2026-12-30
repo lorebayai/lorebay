@@ -1,17 +1,27 @@
-import { useLocale, useTranslations } from "#translator";
-import { Figure } from "@lorebay/ui/figure";
+"use client";
+
+import { useTranslations } from "#translator";
+import { CheckPipsBar } from "@lorebay/ui/check-pips";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
 import {
   calendarDay,
   TimelineChart,
-  TimelineChartDraft,
-  timelineChartTable,
   type TimelineChartHealth,
   type TimelineChartItem,
 } from "@lorebay/ui/timeline-chart";
 import { goalDate } from "../goal-page/goal-model";
-import { healthTone } from "./goal-list-record";
-import type { GoalListGoal } from "./goals-list-model";
-import { healthLabel, periodCode, shortName } from "./goal-words";
+import { goalDaysLate, type GoalListGoal } from "./goals-list-model";
+import {
+  goalBarProps,
+  goalCadenceWord,
+  goalDaysLateWord,
+  goalRowWords,
+  healthLabel,
+  healthTone,
+} from "./goal-words";
 import css from "./goals-list-view.module.css";
 
 const timelineHealth = {
@@ -29,41 +39,98 @@ const periodAppearance = {
   open: "open",
 } as const;
 
-const dayMilliseconds = 86400000;
+const dayMilliseconds = 86_400_000;
 
 export function GoalsTimeline({
   goals,
   today,
+  reference,
+  readerId,
   phone,
+  compare,
+  hrefFor,
+  onOpenGoal,
+  onShowList,
 }: {
   goals: readonly GoalListGoal[];
   today: string;
+  reference: string;
+  readerId: string;
   phone: boolean;
+  compare: (a: string, b: string) => number;
+  hrefFor: (goal: GoalListGoal) => string | undefined;
+  onOpenGoal: (goal: GoalListGoal) => void;
+  onShowList?: () => void;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
-  const dated: TimelineChartItem[] = [];
-  const standing: TimelineChartItem[] = [];
   const currentDay = calendarDay(today);
-  let earliest: number | undefined;
-  let latest: number | undefined;
-  let proposed = 0;
-  let finished = 0;
-  let undated = 0;
 
-  for (const goal of goals) {
-    const { key, title, health, period } = goal;
-    if (health === "Proposed") {
-      proposed++;
-      continue;
-    }
-    if (goal.finished) {
-      finished++;
-      continue;
-    }
+  const ordered = phone
+    ? [...goals].sort((first, second) => {
+        const firstRepeat = Boolean(first.period);
+        const secondRepeat = Boolean(second.period);
+        if (firstRepeat !== secondRepeat) return firstRepeat ? 1 : -1;
+
+        const firstDue = firstRepeat
+          ? undefined
+          : goalDate(first.due, reference);
+        const secondDue = secondRepeat
+          ? undefined
+          : goalDate(second.due, reference);
+
+        const firstLate = goalDaysLate(first, today, reference);
+        const secondLate = goalDaysLate(second, today, reference);
+        if (firstLate > 0 !== secondLate > 0) return firstLate > 0 ? -1 : 1;
+
+        if (firstDue && secondDue) {
+          const diff = calendarDay(firstDue) - calendarDay(secondDue);
+          if (diff !== 0) return diff;
+        } else if (firstDue || secondDue) {
+          return firstDue ? -1 : 1;
+        }
+
+        const titleDiff = compare(first.title, second.title);
+        if (titleDiff !== 0) return titleDiff;
+        return compare(first.id, second.id);
+      })
+    : goals;
+
+  const items: TimelineChartItem[] = ordered.map((goal) => {
+    const { id, title, health, period } = goal;
+    const daysLate = goalDaysLate(goal, today, reference);
+    const lateText = daysLate > 0 ? goalDaysLateWord(t, daysLate) : undefined;
+    const due = goalDate(goal.due, reference);
+    const rawWords = goalRowWords(t, goal, readerId, daysLate, {
+      timelinePhone: phone,
+    });
+    const offTrackText = healthLabel(t, "Off track");
+    const words = rawWords
+      .filter((word) => {
+        // On desktop timelines, the red bar already signals off track on dated rows.
+        if (!phone && due && !period && word.text === offTrackText)
+          return false;
+        return true;
+      })
+      .map(({ text, dot, tone }) => ({
+        text,
+        tone: dot === false && tone === "quiet" ? undefined : tone,
+        dot,
+      }));
+    const bar = goalBarProps(goal);
+    const beside = <CheckPipsBar states={bar.states} unit={bar.unit} />;
+    const href = hrefFor(goal);
     const base = {
-      id: key,
-      owner: { label: goal.owner, agendaLabel: shortName(goal.owner) },
+      id,
+      label: title,
+      href,
+      onOpen: href
+        ? () => {
+            onOpenGoal(goal);
+          }
+        : undefined,
+      beside,
+      words,
+      lateText,
       state: health
         ? {
             label: healthLabel(t, health),
@@ -72,98 +139,89 @@ export function GoalsTimeline({
           }
         : undefined,
     };
+
     if (period) {
-      const periods = goal.periods ?? [];
-      const held = periods.filter(({ outcome }) => outcome === "held").length;
-      const closed = periods.filter(({ outcome }) => outcome !== "open").length;
-      standing.push({
+      const periods = (goal.periods ?? []).slice(-8);
+      return {
         ...base,
         kind: "recurring",
-        keyLabel: key,
-        label: title,
-        cadence: t("web.goalPages.timeline.cadence", {
-          code: periodCode(period),
-          value: period,
-        }),
-        periods: periods.map(({ id, label, outcome }) => ({
-          id,
+        cadence: goalCadenceWord(t, period),
+        periods: periods.map(({ id: periodId, label, outcome }) => ({
+          id: periodId,
           label,
           appearance: periodAppearance[outcome],
         })),
-        summary: closed
-          ? t("web.goalPages.timeline.heldPeriods", { held, closed })
-          : undefined,
         next: goal.periodEnds,
-      });
-      continue;
+      };
     }
-    const due = goalDate(goal.due, today);
+
     if (!due) {
-      undated++;
-      continue;
+      return {
+        ...base,
+        kind: "undated",
+      };
     }
-    dated.push({
+
+    const startDay = goal.started ? calendarDay(goal.started) : undefined;
+    const dueDay = calendarDay(due);
+    const validStart =
+      startDay !== undefined && Number.isFinite(startDay) && startDay <= dueDay;
+
+    return {
       ...base,
       kind: "span",
-      label: `${key} ${title}`,
-      start: goal.started,
+      start: validStart ? goal.started : undefined,
       due,
-    });
-    earliest = Math.min(
-      earliest ?? currentDay,
-      calendarDay(goal.started ?? due),
-    );
-    latest = Math.max(latest ?? currentDay, calendarDay(due));
+    };
+  });
+
+  let earliest: number | undefined;
+  let latest: number | undefined;
+  for (const item of items) {
+    if (item.kind !== "span") continue;
+    const dueDay = calendarDay(item.due);
+    const startDay = item.start ? calendarDay(item.start) : dueDay;
+    earliest = Math.min(earliest ?? currentDay, Math.min(startDay, dueDay));
+    latest = Math.max(latest ?? currentDay, dueDay);
   }
 
-  const items = [...dated, ...standing];
-  const from =
-    earliest === undefined
-      ? undefined
-      : new Date((earliest - 2) * dayMilliseconds).toISOString().slice(0, 10);
-  const to =
-    latest === undefined
-      ? undefined
-      : new Date((latest + 4) * dayMilliseconds).toISOString().slice(0, 10);
-  const parts: string[] = [];
-  if (proposed)
-    parts.push(t("web.goalPages.timeline.proposedGoals", { count: proposed }));
-  if (finished)
-    parts.push(t("web.goalPages.timeline.finishedGoals", { count: finished }));
-  if (undated)
-    parts.push(t("web.goalPages.timeline.undatedGoals", { count: undated }));
+  const windowFrom = Math.min(earliest ?? currentDay, currentDay) - 2;
+  const windowTo = Math.max(latest ?? currentDay, currentDay) + 4;
+  const from = new Date(windowFrom * dayMilliseconds)
+    .toISOString()
+    .slice(0, 10);
+  const to = new Date(windowTo * dayMilliseconds).toISOString().slice(0, 10);
 
   return (
-    <>
-      <Figure
-        name={t("web.goalPages.timeline.figureName")}
-        table={timelineChartTable(t, items, { today, locale })}
-        state={
-          items.length
-            ? undefined
-            : {
-                kind: "empty",
-                message: t("web.goalPages.timeline.empty"),
-                illustration: <TimelineChartDraft />,
-              }
-        }
-      >
-        <TimelineChart
-          name={t("web.goalPages.timeline.chartName")}
-          items={items}
-          today={today}
-          from={from}
-          to={to}
-          markers="leading"
-          variant={phone ? "agenda" : "lanes"}
-          agendaGroups={phone}
-        />
-      </Figure>
-      {parts.length > 0 && (
-        <p className={css.notShown}>
-          {t("web.goalPages.timeline.notShown", { items: parts.join(" · ") })}
-        </p>
+    <div className={css.timeline}>
+      {phone && onShowList && (
+        <div className={css.phoneViewSwitch}>
+          <SegmentedControl
+            size="touch"
+            className={css.phoneSegmented}
+            aria-label={t("web.goalPages.list.goalView")}
+            value="timeline"
+            onValueChange={(value) => {
+              if (value === "list") onShowList();
+            }}
+          >
+            <SegmentedControlItem value="list">
+              {t("web.goalPages.list.viewList")}
+            </SegmentedControlItem>
+            <SegmentedControlItem value="timeline">
+              {t("web.goalPages.list.viewTimeline")}
+            </SegmentedControlItem>
+          </SegmentedControl>
+        </div>
       )}
-    </>
+      <TimelineChart
+        name={t("web.goalPages.timeline.chartName")}
+        items={items}
+        today={today}
+        from={from}
+        to={to}
+        variant={phone ? "dates" : "rows"}
+      />
+    </div>
   );
 }

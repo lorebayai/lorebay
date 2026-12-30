@@ -1,110 +1,82 @@
 "use client";
 
-import { useTranslations } from "#translator";
-import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import { useLocale, useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { CheckPipsBar } from "@lorebay/ui/check-pips";
+import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
+import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Notice } from "@lorebay/ui/notice";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+} from "@lorebay/ui/phone-sheet";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { ListToolbar } from "@lorebay/ui/space-list";
+import {
+  CalendarRange,
+  Ellipsis,
+  List,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
+import {
+  useContext,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { isReleased } from "../../../../capabilities";
+import { FrameWebBase, PhoneHeaderActions } from "../../../../shell/app-frame";
 import {
   NamedOrderMotion,
-  sameFilters,
   useNamedOrderMotion,
 } from "../../../../shell/list-motion";
-import { FrameWebBase } from "../../../../shell/app-frame";
-import { useWebSettings } from "../../../../shell/web-settings";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
-  allowedSourceHref,
-  viewStateKey,
   sceneRouteHref,
   sceneScopeKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import { isReleased } from "../../../../capabilities";
-import { Skeleton } from "@lorebay/ui/skeleton";
-import { OverlayPresence } from "../../../../shell/overlay-presence";
-import { Button } from "@lorebay/ui/button";
-import { CapabilityLine } from "@lorebay/ui/capability-line";
-import { PromptCopyAction } from "../../prompt-copy-action";
-import type { FilterSelections } from "@lorebay/ui/filter-bar";
-import { Notice } from "@lorebay/ui/notice";
-import { ReasonField } from "@lorebay/ui/reason-field";
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@lorebay/ui/segmented-control";
-import {
-  Agent,
-  AgentName,
-  Cancel,
-  Dock,
-  Face,
-  Group,
-  Header,
-  ListToolbar,
-  Modal,
-  RecordLayout,
-  RecordPane,
-  Row,
-  RowGroup,
-} from "@lorebay/ui/space-list";
-import type { WaitingAction } from "@lorebay/ui/waiting-card";
-import { ChevronDown, Plus } from "lucide-react";
-import {
-  useContext,
-  useId,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
-import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import {
-  PageListState,
-  NoListMatches,
-  OfflineNotice,
-} from "../../../../shell/state-view";
-import {
-  CheckThisView,
-  type CheckFinding,
-} from "../check-this/check-this-view";
+import { OfflineNotice, PageListState } from "../../../../shell/state-view";
+import { useWebSettings } from "../../../../shell/web-settings";
+import { goalDate } from "../goal-page/goal-model";
 import {
   GoalSetupView,
   type GoalSetupDraft,
 } from "../new-goal/goal-setup-view";
-import { keepTogether } from "../../space-words";
-import { goalDate } from "../goal-page/goal-model";
-import { ChecksFigure, GoalListRecord, healthTone } from "./goal-list-record";
-import { openedCheck } from "../goal-page/checks-tab";
 import {
-  checkTally,
-  goalGroup,
-  goalGroups,
+  goalDaysLate,
   goalHealthOrder,
-  goalRank,
-  hasAchievementBasis,
-  reviewedGoalProposal,
+  goalLastChange,
+  sortGoals,
   type GoalListGoal,
-  type GoalListRequest,
 } from "./goals-list-model";
-import {
-  ConfirmAchievedView,
-  type GoalDecisionResult,
-} from "../confirm-achieved/confirm-achieved-view";
-import { needsStepUp } from "../../requests/request";
-import { SelectedReview } from "../../requests/waiting-on-you/review-evidence";
 import { GoalsTimeline } from "./goals-timeline";
-import { healthLabel } from "./goal-words";
-import { PaymentReview } from "./payment-review";
+import {
+  goalBarProps,
+  goalCadenceWord,
+  goalDaysLateWord,
+  goalRowWords,
+  healthLabel,
+  type GoalRowWord,
+} from "./goal-words";
 import css from "./goals-list-view.module.css";
 
 export type GoalListAddress = {
   query: string;
   filters: FilterSelections;
-  sort: string;
+  sort?: string;
   page: number;
-  record?: string;
   mode?: "list" | "timeline";
 };
 
-export type GoalListDialog =
-  { kind: "create" | "request" } | { kind: "check"; id: string };
+export type GoalListDialog = { kind: "create" };
 
 export interface GoalsListViewProps extends SceneNavigation {
   phone: boolean;
@@ -112,7 +84,7 @@ export interface GoalsListViewProps extends SceneNavigation {
   reader: string;
   readerId: string;
   goals: readonly GoalListGoal[];
-  /** ISO day the Timeline draws as Today. */
+  /** ISO day the list and Timeline treat as Today. */
   today?: string;
   address: GoalListAddress;
   state?:
@@ -132,233 +104,68 @@ export interface GoalsListViewProps extends SceneNavigation {
     ComponentProps<typeof GoalSetupView>,
     "today" | "members" | "initialKind" | "repeats" | "showSettings"
   >;
-  finishedOpen?: boolean;
-  openWork?: boolean;
-  openUpdates?: boolean;
-  initialPaymentDecline?: boolean;
-  initialCheck?: string;
-  requesters?: Readonly<
-    Record<string, { name: string; harness?: string; tint?: 1 | 2 | 3 }>
-  >;
   onAddress: (address: GoalListAddress) => void;
   onDialog: (dialog?: GoalListDialog) => void;
   onOpenGoal: (goal: GoalListGoal) => void;
   onCreate: (draft: GoalSetupDraft) => void;
-  onCheck: (goal: GoalListGoal, finding: CheckFinding) => void;
-  onDecide: (
-    goal: GoalListGoal,
-    verb: string,
-    reason?: string,
-  ) => GoalDecisionResult | Promise<GoalDecisionResult>;
-  onConfirm?: (
-    goal: GoalListGoal,
-    requestId: string,
-    revision: number,
-    passes: readonly string[],
-  ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onRetry: () => void;
   onBack?: () => void;
 }
 
 const presets = ["Waiting on people", "Mine", "Repeating", "Finished"] as const;
 const states = ["Active", "Achieved", "Dropped"] as const;
-const sortValues = ["Worst first", "Nearest deadline"] as const;
-const groupKeys = {
-  "Waiting on people": "web.goalPages.words.groupWaitingOnPeople",
-  "Off track": "web.goalPages.words.healthOffTrack",
-  "At risk": "web.goalPages.words.healthAtRisk",
-  "Update missing": "web.goalPages.words.healthUpdateMissing",
-  "On track": "web.goalPages.words.healthOnTrack",
-  Finished: "web.goalPages.words.groupFinished",
-} as const;
+const allowedDesktopViews = ["list", "timeline"] as const;
+const allowedListOnlyViews = ["list"] as const;
+const allowedSorts = ["urgency", "deadline"] as const;
+const defaultChoice = {
+  view: "list",
+  sort: "urgency",
+  facts: {
+    owner: false,
+    lastChange: false,
+    finished: false,
+  },
+};
+
 const presetKeys = {
   "Waiting on people": "web.goalPages.words.groupWaitingOnPeople",
   Mine: "web.goalPages.words.presetMine",
   Repeating: "web.goalPages.words.presetRepeating",
   Finished: "web.goalPages.words.groupFinished",
 } as const;
+
 const stateKeys = {
   Active: "web.goalPages.words.stateActive",
   Achieved: "web.goalPages.words.healthAchieved",
   Dropped: "web.goalPages.words.healthDropped",
   Proposed: "web.goalPages.words.healthProposed",
 } as const;
-const sortKeys = {
-  "Worst first": "web.goalPages.words.sortWorstFirst",
-  "Nearest deadline": "web.goalPages.words.sortNearestDeadline",
-} as const;
 
-function GoalListFold({
-  label,
-  goals,
-  children,
-  open,
-  onToggle,
-}: {
-  label: string;
-  goals: readonly GoalListGoal[];
-  children: ReactNode;
-  open?: boolean;
-  onToggle?: (open: boolean) => void;
-}) {
-  const checks = goals.flatMap((goal) => goal.checks);
-  return (
-    <details
-      open={open}
-      onToggle={
-        onToggle
-          ? (event) => {
-              onToggle(event.currentTarget.open);
-            }
-          : undefined
-      }
-      className={css.fold}
-    >
-      <summary>
-        <strong>{keepTogether(label)}</strong>
-        <span className={css.foldFigure}>
-          <ChecksFigure checks={checks} trackOnly />
-        </span>
-        <ChevronDown className={css.foldChevron} size={16} aria-hidden="true" />
-      </summary>
-      <RowGroup>{children}</RowGroup>
-    </details>
-  );
+function normalizeSort(value: string | undefined): "urgency" | "deadline" {
+  if (value === "deadline" || value === "Nearest deadline") return "deadline";
+  return "urgency";
 }
 
-function RequestDecision({
-  goal,
-  request,
-  byline,
-  phone,
-  onClose,
-  onDecide,
-  navigation,
-}: {
-  goal: GoalListGoal;
-  request: GoalListRequest;
-  byline: ReactNode;
-  phone: boolean;
-  onClose: () => void;
-  onDecide: (verb: string, reason?: string) => void;
-  navigation: GoalsListViewProps["navigation"];
-}) {
-  const t = useTranslations();
-  const [writing, setWriting] = useState(false);
-  const [reason, setReason] = useState("");
-  const formId = useId();
-  const decline = useRef<HTMLButtonElement>(null);
-  const decided = useRef(false);
-  const proposal = reviewedGoalProposal(goal, request);
-  function decide(verb: string, reason?: string) {
-    if (decided.current) return;
-    decided.current = true;
-    onDecide(verb, reason);
-  }
-  const offer = request.kind === "offer";
-  const size = phone ? "touch" : "lg";
+function localToday(): string {
+  const now = new Date();
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function WordBadge({ word }: { word: GoalRowWord }) {
   return (
-    <Modal
-      title={request.question}
-      phone={phone}
-      scrollBody
-      onClose={onClose}
-      action={
-        writing ? (
-          <>
-            <Cancel
-              onClick={() => {
-                setWriting(false);
-                setReason("");
-                requestAnimationFrame(() => decline.current?.focus());
-              }}
-            />
-            <Button size={size} variant="primary" type="submit" form={formId}>
-              {t("web.goalPages.list.declineProposal")}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              size={size}
-              ref={decline}
-              onClick={() => {
-                if (offer) decide("Declined");
-                else setWriting(true);
-              }}
-            >
-              {offer
-                ? t("web.goalPages.list.declinePlain")
-                : t("web.goalPages.payment.decline")}
-            </Button>
-            <Button
-              size={size}
-              variant="primary"
-              onClick={() => {
-                decide(offer ? "Accepted" : "Approved");
-              }}
-            >
-              {offer
-                ? t("web.goalPages.list.accept")
-                : t("web.goalPages.list.approve")}
-            </Button>
-          </>
-        )
-      }
-    >
-      <div className={css.requestFacts}>
-        {byline}
-        <p>
-          {keepTogether(
-            t("web.goalPages.list.waitingOnYouAge", { age: request.age }),
-          )}
-        </p>
-        {proposal ? (
-          <SelectedReview
-            request={proposal}
-            navigation={navigation}
-            phone={phone}
-          />
-        ) : (
-          request.terms && <p>{keepTogether(request.terms)}</p>
-        )}
-        {writing && (
-          <form
-            id={formId}
-            onSubmit={(event) => {
-              event.preventDefault();
-              decide("Declined", reason.trim());
-            }}
-            onKeyDown={(event) => {
-              if (event.defaultPrevented || event.nativeEvent.isComposing)
-                return;
-              if (
-                event.key === "Enter" &&
-                !event.shiftKey &&
-                !event.altKey &&
-                !event.ctrlKey &&
-                !event.metaKey &&
-                event.target instanceof HTMLTextAreaElement
-              ) {
-                event.preventDefault();
-                event.currentTarget.requestSubmit();
-              }
-            }}
-          >
-            <ReasonField
-              label={t("web.goalPages.payment.whyDecline")}
-              variant="optional"
-              options={[]}
-              size={phone ? "phone" : "default"}
-              value={{ selectedId: null, text: reason }}
-              onValueChange={({ text }) => {
-                setReason(text);
-              }}
-            />
-          </form>
-        )}
-      </div>
-    </Modal>
+    <span className={css.rowWord} data-tone={word.tone}>
+      {word.dot && (
+        <span
+          className={css.wordDot}
+          data-tone={word.tone}
+          aria-hidden="true"
+        />
+      )}
+      <span>{word.text}</span>
+    </span>
   );
 }
 
@@ -368,7 +175,7 @@ export function GoalsListView(props: GoalsListViewProps) {
   const base = props.webBase ?? frameBase;
   const { spaceId } = props;
   const back = sceneRouteHref(base, props, "space") ? props.onBack : undefined;
-  if (!sceneRouteHref(base, props, "goals"))
+  if (!sceneRouteHref(base, props, "goals")) {
     return (
       <AddressStateView
         state="no-access"
@@ -377,6 +184,7 @@ export function GoalsListView(props: GoalsListViewProps) {
         onBack={back}
       />
     );
+  }
   const goals = props.goals.filter(
     (goal) => goal.id && goal.spaceId === spaceId,
   );
@@ -411,41 +219,61 @@ function ScopedGoalsList({
   dialog,
   notice,
   create,
-  finishedOpen,
-  openWork,
-  openUpdates,
-  initialPaymentDecline,
-  initialCheck,
-  requesters,
   onAddress,
   onDialog,
   onOpenGoal,
   onCreate,
-  onCheck,
-  onDecide,
-  onConfirm,
   onRetry,
   onBack,
 }: GoalsListViewProps) {
   const t = useTranslations();
+  const locale = useLocale();
   const format = useFormats();
-  const pageSize = useWebSettings().lists.rows;
-  const [localFolded, setFoldedOpen] = useState(false);
-  const foldedOpen = finishedOpen ?? localFolded;
-  const [chosenCheck, setChosenCheck] = useState<{
-    goal: string;
-    id?: string;
-  }>();
-  const [openCheckKey, setOpenCheckKey] = useState<{
-    goalId: string;
-    checkId: string;
-  }>();
-  const returnFocus = useRef<HTMLElement>(null);
+  const dateFmt = formats(locale, "UTC");
+  const settings = useWebSettings();
+  const pageSize = settings.lists.rows;
+  const searchAfter = settings.lists.searchAfter;
+
+  const timelineReleased = isReleased("goals_timeline", navigation.released);
+  const [choice, updateChoice, resetChoice] = useDisplayChoice({
+    listKind: phone ? "goals.phone" : "goals",
+    person: readerId,
+    defaults: defaultChoice,
+    allowedViews: timelineReleased ? allowedDesktopViews : allowedListOnlyViews,
+    allowedSorts,
+  });
+
+  const [phoneMoreOpen, setPhoneMoreOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const pendingSheetRef = useRef<"display" | "create" | undefined>(undefined);
+  const moreOriginRef = useRef<HTMLButtonElement>(null);
+
+  const effectiveView: "list" | "timeline" = timelineReleased
+    ? address.mode === "timeline"
+      ? "timeline"
+      : address.mode === "list"
+        ? "list"
+        : choice.view === "timeline"
+          ? "timeline"
+          : "list"
+    : "list";
+  const effectiveSort = normalizeSort(address.sort ?? choice.sort);
+
+  const narrowed =
+    Boolean(address.query.trim()) ||
+    Object.values(address.filters).some((values) => values.length > 0);
+  const long = goals.length > searchAfter;
+  const [wasLong, setWasLong] = useState(long);
+  if (long && !wasLong) setWasLong(true);
+  const [wasNarrowed, setWasNarrowed] = useState(narrowed);
+  if (narrowed && !wasNarrowed) setWasNarrowed(true);
+
   const {
     list: orderList,
     intent: orderIntent,
     select: selectOrder,
-  } = useNamedOrderMotion(address.sort);
+  } = useNamedOrderMotion(effectiveSort);
+
   if (state === "unknown" || state === "no-access") {
     return (
       <AddressStateView
@@ -461,18 +289,35 @@ function ScopedGoalsList({
   }
   if (state === "loading") {
     return (
-      <div className={css.page} data-space-phone={phone || undefined}>
-        <Header title={t("web.goalPages.list.title")} />
-        <div
-          role="status"
-          aria-busy="true"
-          aria-label={t("web.goalPages.list.loading")}
-        >
-          {[1, 2, 3].map((row) => (
-            <Skeleton key={row} shape="block" />
-          ))}
+      <section
+        className={css.page}
+        data-space-phone={phone || undefined}
+        data-view="list"
+      >
+        <div className={css.column}>
+          {phone ? (
+            <h1 className={css.visuallyHidden}>
+              {t("web.goalPages.list.title")}
+            </h1>
+          ) : (
+            <header className={css.header}>
+              <h1 className={css.title}>{t("web.goalPages.list.title")}</h1>
+            </header>
+          )}
+          <div
+            className={css.loadingSheet}
+            role="status"
+            aria-busy="true"
+            aria-label={t("web.goalPages.list.loading")}
+          >
+            {[1, 2, 3, 4].map((row) => (
+              <div key={row} className={css.loadingRow}>
+                <Skeleton shape="text" />
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      </section>
     );
   }
 
@@ -483,182 +328,102 @@ function ScopedGoalsList({
     : (blockedReason ??
       (!mayWrite ? t("web.goalPages.list.readOnly") : undefined));
   const unavailable = state !== "ready" || restriction !== undefined;
-  const scope = { namespace, spaceId, spaceSlug, navigation };
-  const allowedGoal = ({ key }: GoalListGoal) =>
-    sceneRouteHref(webBase, scope, "goal", key);
-  const checkForms = isReleased("goal_check_forms", navigation.released);
-  const eligible = goals.map((goal) => {
-    const mayCheck = Boolean(
-      goal.mayCheck &&
-      !goal.finished &&
-      !unavailable &&
-      checkForms &&
-      allowedGoal(goal),
-    );
-    const request =
-      goal.request?.spaceId === spaceId &&
-      goal.request.goalKey === goal.key &&
-      (!goal.request.goalId || goal.request.goalId === goal.id)
-        ? goal.request
-        : undefined;
-    const proposal = request?.kind === "proposal" || request?.kind === "change";
-    const review = proposal ? reviewedGoalProposal(goal, request) : undefined;
-    return {
-      ...goal,
-      mayCheck,
-      checks: goal.checks.map((check) => {
-        const href = allowedSourceHref(
-          webBase,
-          navigation,
-          check.proof?.href,
-          undefined,
-          { spaceId },
-        );
-        return {
-          ...check,
-          canCheck:
-            mayCheck && !!check.canCheck && Boolean(check.wordingVersion),
-          proof: href && check.proof ? { ...check.proof, href } : undefined,
-          proofWords: href
-            ? check.proofWords
-            : (check.proof?.label ?? check.proofWords),
-        };
-      }),
-      request:
-        request && proposal
-          ? {
-              ...request,
-              approval: undefined,
-              mayDecide:
-                !!review && !needsStepUp(review) && !!request.mayDecide,
-            }
-          : request,
-    };
-  });
-  const { query, sort, page, record, filters } = address;
-  const timelineReleased = isReleased("goals_timeline", navigation.released);
-  const timelineAvailable =
-    timelineReleased && state !== "error" && goals.length > 0;
-  const timeline = timelineAvailable && address.mode === "timeline";
-  const selected = timeline
-    ? undefined
-    : eligible.find(
-        ({ key }) =>
-          key === record && sceneRouteHref(webBase, scope, "goal", key),
-      );
-  const pendingRequest = selected?.request;
-  const approvedTarget = pendingRequest?.approval?.target;
-  const request =
-    pendingRequest &&
-    (!approvedTarget ||
-      (approvedTarget.spaceId === spaceId &&
-        approvedTarget.objectKey === selected.key)) &&
-    (pendingRequest.kind !== "confirm" ||
-      (isReleased("achievement_requests", navigation.released) &&
-        hasAchievementBasis(selected)))
-      ? pendingRequest
-      : undefined;
   const showCreate = !!create && !dialog && !unavailable;
-  const desktopCreate = !phone && goals.length > 0 && showCreate;
-  const decisionKey =
-    request &&
-    viewStateKey(
-      request.id,
-      request.kind,
-      request.question,
-      request.terms,
-      request.approval?.submittedVersion,
-      request.approval?.amount,
-      request.approval?.payee,
-      request.proposal?.goalId,
-      request.proposal?.version,
-    );
-  const size = phone ? "touch" : "lg";
-  const findCheck =
-    selected && dialog?.kind === "check"
-      ? selected.checks.find(
-          ({ id, canCheck }) =>
-            id === dialog.id &&
-            (canCheck ||
-              (openCheckKey?.goalId === selected.id &&
-                openCheckKey.checkId === id)),
-        )
-      : undefined;
-  if (
-    findCheck &&
-    selected &&
-    (openCheckKey?.goalId !== selected.id ||
-      openCheckKey.checkId !== findCheck.id)
-  )
-    setOpenCheckKey({ goalId: selected.id, checkId: findCheck.id });
-  if (!findCheck && openCheckKey) setOpenCheckKey(undefined);
-  const checkId =
-    selected && chosenCheck?.goal === selected.key
-      ? chosenCheck.id
-      : (initialCheck ??
-        (phone
-          ? undefined
-          : selected?.checks.find(
-              ({ state, canCheck }) => canCheck && state === "failed",
-            )?.id));
-  function readCheck({ goalId, checkId }: { goalId: string; checkId: string }) {
-    const goal = eligible.find(({ id }) => id === goalId);
-    const check = goal?.checks.find(
-      ({ id, canCheck }) =>
-        id === checkId &&
-        (canCheck ||
-          (openCheckKey?.goalId === goalId &&
-            openCheckKey.checkId === checkId)),
-    );
-    return goal && check?.wordingVersion
-      ? { goal, check, wordingVersion: check.wordingVersion }
-      : undefined;
-  }
-  const canCheckId = (id: string) =>
-    selected?.checks.some((check) => check.id === id && check.canCheck);
+  const scope = { namespace, spaceId, spaceSlug, navigation };
+  const resolvedToday = today ?? create?.today ?? localToday();
   const dateReference =
-    create?.today ??
-    goals.find(({ due }) => due && /^\d{4}-\d{2}-\d{2}/u.test(due))?.due ??
+    resolvedToday ||
+    goals.find(({ due }) => due && /^\d{4}-\d{2}-\d{2}/u.test(due))?.due ||
     "2000-01-01";
-  const dateOrder = (date?: string) => {
-    const canonical = goalDate(date, dateReference);
-    return canonical ? Date.parse(canonical) : Infinity;
-  };
+
+  const { query, page, filters } = address;
+  const stateFilter = filters.state ?? [];
+  const viewFilter = filters.view?.at(-1);
+  const finishedFilterOn =
+    viewFilter === "Finished" ||
+    stateFilter.includes("Achieved") ||
+    stateFilter.includes("Dropped");
+  const showFinished = Boolean(choice.facts.finished) || finishedFilterOn;
+
+  const isError = state === "error";
+  const isEmpty = !isError && goals.length === 0;
+  const timeline =
+    timelineReleased && !isError && !isEmpty && effectiveView === "timeline";
+
+  const phoneAlsoShow: "nothing" | "owner" | "lastChange" = choice.facts.owner
+    ? "owner"
+    : choice.facts.lastChange
+      ? "lastChange"
+      : "nothing";
+
+  const displayChanged =
+    effectiveView !== "list" ||
+    effectiveSort !== "urgency" ||
+    Boolean(choice.facts.owner) ||
+    Boolean(choice.facts.lastChange) ||
+    Boolean(choice.facts.finished);
 
   function matches(goal: GoalListGoal, selections: FilterSelections) {
     if (
+      query.trim() &&
       ![goal.key, goal.title, goal.reason, goal.owner, goal.agent?.name].some(
         (value) => value !== undefined && matchesFoldedText(value, query),
       )
-    )
+    ) {
       return false;
+    }
     const view = selections.view?.at(-1);
     const recordState =
       goal.finished ?? (goal.health === "Proposed" ? "Proposed" : "Active");
-    return (
-      (!selections.owner?.length || selections.owner.includes(goal.ownerId)) &&
-      (!selections.health?.length ||
-        (!!goal.health && selections.health.includes(goal.health))) &&
-      (!selections.state?.length || selections.state.includes(recordState)) &&
-      (!view ||
-        (view === "Mine" && goal.ownerId === readerId) ||
-        (view === "Repeating" && !!goal.period) ||
-        view === goalGroup(goal))
-    );
+    if (selections.owner?.length && !selections.owner.includes(goal.ownerId))
+      return false;
+    if (
+      selections.health?.length &&
+      (!goal.health || !selections.health.includes(goal.health))
+    )
+      return false;
+    if (selections.state?.length && !selections.state.includes(recordState))
+      return false;
+    if (view) {
+      if (view === "Mine") return goal.ownerId === readerId;
+      if (view === "Repeating") return Boolean(goal.period);
+      if (view === "Finished") return Boolean(goal.finished);
+      if (view === "Waiting on people") {
+        return (
+          !goal.finished &&
+          (goal.health === "Proposed" ||
+            Boolean(goal.request && goal.request.kind !== "approval"))
+        );
+      }
+    }
+    return true;
   }
-  const ordered = eligible
-    .filter((goal) => matches(goal, filters))
-    .sort((first, second) => {
-      if (first.finished && second.finished)
-        return format.compare(second.finishedOn ?? "", first.finishedOn ?? "");
-      if (first.finished || second.finished) return first.finished ? 1 : -1;
-      if (
-        sort === "Nearest deadline" &&
-        dateOrder(first.due) !== dateOrder(second.due)
-      )
-        return dateOrder(first.due) - dateOrder(second.due);
-      return goalRank(first) - goalRank(second);
-    });
+
+  const allMatching = goals.filter((goal) => matches(goal, filters));
+  const visibleGoals = allMatching.filter(
+    (goal) => showFinished || !goal.finished,
+  );
+  const onlyFinishedHidden =
+    !isError &&
+    !isEmpty &&
+    !narrowed &&
+    !showFinished &&
+    goals.length > 0 &&
+    goals.every((goal) => Boolean(goal.finished));
+
+  const sorted = sortGoals(visibleGoals, {
+    readerId,
+    today: resolvedToday,
+    reference: dateReference,
+    sort: effectiveSort,
+    compare: format.compare,
+  });
+
+  const hasSearchQuery = Boolean(query.trim());
+  const isNoMatch =
+    !isError && !isEmpty && !onlyFinishedHidden && sorted.length === 0;
+  const showToolbar = !isError && !isEmpty && (wasLong || wasNarrowed);
+
   function filterField<T extends string>(
     id: string,
     label: string,
@@ -671,17 +436,13 @@ function ScopedGoalsList({
       options: values.map((value) => ({
         value,
         label: labelOf?.(value),
-        count: eligible.filter((goal) => matches(goal, { [id]: [value] }))
-          .length,
+        count: goals.filter((goal) => matches(goal, { [id]: [value] })).length,
       })),
     };
   }
-  const sortOptions = sortValues.map((value) => ({
-    value,
-    label: t(sortKeys[value]),
-  }));
+
   const ownerById = new Map(
-    eligible.map(({ ownerId, owner }) => [ownerId, owner]),
+    goals.map(({ ownerId, owner }) => [ownerId, owner]),
   );
   const filterFields = [
     filterField("view", t("web.goalPages.list.fieldView"), presets, (value) =>
@@ -706,360 +467,394 @@ function ScopedGoalsList({
       (id) => ownerById.get(id) ?? id,
     ),
   ];
-  const toolbar = goals.length > 0 && (
-    <ListToolbar
-      phone={phone}
-      compactFilters
-      label={t("web.goalPages.list.searchGoals")}
-      query={query}
-      onQueryChange={(query) => {
-        onAddress({ ...address, query, page: 0 });
-      }}
-      fields={filterFields}
-      filters={filters}
-      onApply={({ filters, sort }) => {
-        if (sort && sameFilters(filters, address.filters)) selectOrder(sort);
-        onAddress({ ...address, page: 0, filters, sort: sort ?? address.sort });
-      }}
-      onFiltersChange={(filters) => {
-        onAddress({ ...address, filters, page: 0 });
-      }}
-      sort={sort}
-      onSortChange={(sort) => {
-        selectOrder(sort);
-        onAddress({ ...address, sort, page: 0 });
-      }}
-      sortOptions={sortOptions}
-      getResultCount={(values) =>
-        eligible.filter((goal) => matches(goal, values)).length
+
+  const viewChoices = timelineReleased
+    ? {
+        options: [
+          { id: "list", label: t("web.goalPages.list.viewList") },
+          { id: "timeline", label: t("web.goalPages.list.viewTimeline") },
+        ],
+        value: effectiveView,
+        onChange: (next: string) => {
+          const mode = next === "timeline" ? "timeline" : "list";
+          updateChoice({ view: mode });
+          onAddress({ ...address, mode, page: 0 });
+        },
       }
+    : undefined;
+
+  const sortChoices =
+    phone && timeline
+      ? undefined
+      : {
+          options: [
+            { id: "urgency", label: t("web.goalPages.words.sortMostUrgent") },
+            {
+              id: "deadline",
+              label: t("web.goalPages.words.sortNearestDeadline"),
+            },
+          ],
+          value: effectiveSort,
+          onChange: (next: string) => {
+            const nextSort = normalizeSort(next);
+            selectOrder(nextSort);
+            updateChoice({ sort: nextSort });
+            onAddress({ ...address, sort: nextSort, page: 0 });
+          },
+        };
+
+  const desktopFacts = [
+    {
+      id: "owner",
+      label: t("web.goalPages.list.fieldOwner"),
+      shown: Boolean(choice.facts.owner),
+    },
+    {
+      id: "lastChange",
+      label: t("web.goalPages.list.factLastChange"),
+      shown: Boolean(choice.facts.lastChange),
+    },
+    {
+      id: "finished",
+      label: t("web.goalPages.list.factAchievedAndDropped"),
+      shown: Boolean(choice.facts.finished),
+    },
+  ];
+
+  const alsoShowOptions = [
+    { id: "nothing", label: t("web.goalPages.list.alsoShowNothing") },
+    { id: "owner", label: t("web.goalPages.list.fieldOwner") },
+    { id: "lastChange", label: t("web.goalPages.list.factLastChange") },
+  ];
+
+  const handleResetDisplay = () => {
+    resetChoice();
+    onAddress({
+      ...address,
+      sort: undefined,
+      mode: undefined,
+      page: 0,
+    });
+  };
+
+  const displayControl = (
+    <DisplayMenu
+      presentation={phone ? "sheet" : "popover"}
+      open={phone ? displayOpen : undefined}
+      onOpenChange={phone ? setDisplayOpen : undefined}
+      finalFocus={phone ? () => moreOriginRef.current : undefined}
+      views={!phone ? viewChoices : undefined}
+      sorts={sortChoices}
+      alsoShow={
+        phone
+          ? {
+              options: alsoShowOptions,
+              value: phoneAlsoShow,
+              onChange: (next) => {
+                updateChoice({
+                  facts: {
+                    owner: next === "owner",
+                    lastChange: next === "lastChange",
+                  },
+                });
+              },
+            }
+          : undefined
+      }
+      facts={
+        phone
+          ? [
+              {
+                id: "finished",
+                label: t("web.goalPages.list.factAchievedAndDropped"),
+                shown: Boolean(choice.facts.finished),
+              },
+            ]
+          : desktopFacts
+      }
+      onFactChange={(id, shown) => {
+        updateChoice({ facts: { [id]: shown } });
+      }}
+      changed={displayChanged}
+      onReset={handleResetDisplay}
     />
   );
 
-  function closeRecord() {
-    onAddress({ ...address, record: undefined });
-    requestAnimationFrame(() =>
-      returnFocus.current?.focus({ preventScroll: true }),
-    );
-  }
-
-  function row(goal: GoalListGoal) {
-    const status = goal.finished ?? goal.health;
-    const canOpen = Boolean(sceneRouteHref(webBase, scope, "goal", goal.key));
-    const compact = phone && canOpen;
-    const latestUpdate =
-      compact &&
-      goal.request?.kind !== "proposal" &&
-      goal.updates?.updates.length
-        ? [...goal.updates.updates].sort(
-            (a, b) => Date.parse(b.date) - Date.parse(a.date),
-          )[0]
-        : undefined;
-    const line = latestUpdate ? latestUpdate.title : goal.reason;
-    return (
-      <Row
-        key={goal.key}
-        title={goal.title}
-        reason={keepTogether(line)}
-        wrapReason
-        wholeReason={compact}
-        leading={compact ? null : <Face name={goal.owner} />}
-        status={status ? healthLabel(t, status) : undefined}
-        tone={healthTone(status)}
-        figure={compact ? undefined : <ChecksFigure checks={goal.checks} />}
-        selected={selected?.key === goal.key}
-        onOpen={
-          canOpen
-            ? () => {
-                returnFocus.current =
-                  document.activeElement instanceof HTMLElement
-                    ? document.activeElement
-                    : null;
-                setChosenCheck(undefined);
-                onAddress({ ...address, record: goal.key });
-              }
-            : undefined
-        }
-      />
-    );
-  }
-
-  function pageRows(items: readonly GoalListGoal[]) {
-    const start =
-      Math.min(page, Math.max(0, Math.ceil(items.length / pageSize) - 1)) *
-      pageSize;
-    return (
-      <>
-        {items.slice(start, start + pageSize).map(row)}
-        {items.length > pageSize && (
-          <nav
-            className={css.pagination}
-            aria-label={t("web.goalPages.list.pagesLabel")}
-          >
-            <Button
-              disabled={!start}
-              onClick={() => {
-                onAddress({ ...address, page: page - 1 });
-              }}
-            >
-              {t("web.goalPages.list.previous")}
-            </Button>
-            <span role="status">
-              {t("web.goalPages.list.pageRange", {
-                start: start + 1,
-                end: Math.min(start + pageSize, items.length),
-                total: items.length,
-              })}
-            </span>
-            <Button
-              disabled={start + pageSize >= items.length}
-              onClick={() => {
-                onAddress({ ...address, page: page + 1 });
-              }}
-            >
-              {t("web.goalPages.list.next")}
-            </Button>
-          </nav>
-        )}
-      </>
-    );
-  }
-
-  const start = (
-    <Button
-      size={size}
-      leadingIcon={Plus}
-      variant={selected ? "secondary" : "primary"}
-      disabled={unavailable}
-      onClick={() => {
-        onDialog({ kind: "create" });
-      }}
-    >
-      {t("web.goalPages.list.newGoal")}
-    </Button>
-  );
-  const listBody = (
-    <div ref={orderList} className={css.list}>
-      {state === "error" ? (
-        <PageListState
-          title={t("web.goalPages.list.loadErrorTitle")}
-          line={t("web.goalPages.list.loadErrorLine")}
-          action={{ label: t("web.goalPages.list.tryAgain"), onClick: onRetry }}
-          pose="error"
-        />
-      ) : !goals.length ? (
-        <PageListState
-          title={t("web.goalPages.list.emptyTitle")}
-          line={t("web.goalPages.list.emptyLine")}
-          action={
-            showCreate
-              ? {
-                  label: t("web.goalPages.list.newGoal"),
-                  onClick: () => {
-                    onDialog({ kind: "create" });
-                  },
-                }
-              : undefined
-          }
-        />
-      ) : !ordered.length ? (
-        <NoListMatches
-          message={t("web.goalPages.list.noMatch")}
-          onClear={() => {
-            onAddress({ query: "", filters: {}, sort, page: 0 });
+  const phoneMoreSheet = phone && !isError && !isEmpty && (
+    <>
+      <PhoneHeaderActions>
+        <IconButton
+          ref={moreOriginRef}
+          icon={Ellipsis}
+          label={t("web.goalPages.list.listOptions")}
+          aria-haspopup="dialog"
+          onClick={() => {
+            setPhoneMoreOpen(true);
           }}
         />
-      ) : (
-        goalGroups.map((group) => {
-          const rows = ordered.filter((goal) => goalGroup(goal) === group);
-          if (!rows.length) return null;
-          if (group === "Finished") {
-            const checks = rows.flatMap((goal) => [...goal.checks]);
-            return (
-              <GoalListFold
-                key={group}
-                label={t("web.goalPages.list.finishedFold", {
-                  count: rows.length,
-                  ...checkTally(checks),
-                })}
-                goals={rows}
-                open={foldedOpen}
-                onToggle={setFoldedOpen}
-              >
-                {pageRows(rows)}
-              </GoalListFold>
-            );
+      </PhoneHeaderActions>
+      <PhoneSheet
+        open={phoneMoreOpen}
+        onOpenChange={(nextOpen) => {
+          setPhoneMoreOpen(nextOpen);
+          if (!nextOpen && pendingSheetRef.current) {
+            const next = pendingSheetRef.current;
+            pendingSheetRef.current = undefined;
+            requestAnimationFrame(() => {
+              if (next === "display") setDisplayOpen(true);
+              else onDialog({ kind: "create" });
+            });
           }
-          if (group === "Waiting on people") {
-            rows.sort(
-              (first, second) =>
-                Number(Boolean(second.request?.mayDecide)) -
-                  Number(Boolean(first.request?.mayDecide)) ||
-                (second.request?.minutes ?? 0) - (first.request?.minutes ?? 0),
-            );
-            const visible: GoalListGoal[] = [];
-            const otherProposals: GoalListGoal[] = [];
-            for (const goal of rows) {
-              const fold =
-                goal.health === "Proposed" && goal.ownerId !== readerId;
-              (fold ? otherProposals : visible).push(goal);
-            }
-            const count = otherProposals.length;
-            return (
-              <Group
-                key={group}
-                title={t(groupKeys[group])}
-                count={rows.length}
-              >
-                {visible.map(row)}
-                {count > 0 && (
-                  <GoalListFold
-                    goals={otherProposals}
-                    label={t("web.goalPages.list.proposedWaiting", { count })}
-                  >
-                    {otherProposals.map(row)}
-                  </GoalListFold>
-                )}
-              </Group>
-            );
-          }
-          return (
-            <Group key={group} title={t(groupKeys[group])} count={rows.length}>
-              {group === "On track" ? pageRows(rows) : rows.map(row)}
-            </Group>
-          );
-        })
-      )}
-    </div>
-  );
-  const list = (
-    <NamedOrderMotion
-      list={orderList}
-      intent={orderIntent}
-      order={sort}
-      query={query}
-      filters={address.filters}
-      rowSelector="[data-space-list-row]"
-    >
-      {listBody}
-    </NamedOrderMotion>
-  );
-  const requester = request?.askerId
-    ? requesters?.[request.askerId]
-    : undefined;
-  const byline =
-    request &&
-    (request.kind === "offer" ||
-    (request.kind === "confirm" && !selected?.agent) ? (
-      <span className={css.person}>
-        <Face name={request.asker} />
-        <span>
-          {t.rich("web.goalPages.waiting.asks", {
-            who: () => <bdi>{request.asker}</bdi>,
-          })}
-        </span>
-      </span>
-    ) : (
-      <Agent
-        name={request.asker}
-        harness={requester?.harness}
-        tint={requester?.tint}
-        small
-        label
-        labelContent={t.rich("web.goalPages.waiting.asks", {
-          who: () => (
-            <AgentName name={request.asker} harness={requester?.harness} />
-          ),
-        })}
-      />
-    ));
-  const mayDecide =
-    !!request?.mayDecide &&
-    !unavailable &&
-    (!request.approval || !needsStepUp(request.approval)) &&
-    (request.kind !== "confirm" || (!!request.confirmation && !!onConfirm));
-  const openRequest = () => {
-    onDialog({ kind: "request" });
-  };
-  const waiting: WaitingAction | undefined =
-    request && mayDecide
-      ? {
-          id: request.id,
-          heading: t("web.goalPages.waiting.heading"),
-          lead: byline,
-          title: request.question,
-          short: request.question,
-          detail: keepTogether(
-            t("web.goalPages.record.askedAgo", { age: request.age }),
-          ),
-          openLabel: t("web.goalPages.waiting.review"),
-          openDirect: openRequest,
-          actions: (
-            <Button size={size} variant="primary" onClick={openRequest}>
-              {t("web.goalPages.waiting.review")}
-            </Button>
-          ),
-        }
-      : undefined;
-  const openGoal = selected && allowedGoal(selected) && (
-    <Button
-      size={size}
-      variant={waiting || selected.prompt ? "secondary" : "primary"}
-      onClick={() => {
-        onOpenGoal(selected);
-      }}
-    >
-      {t("web.goalPages.list.openGoal")}
-    </Button>
-  );
-  const copyPrompt = selected?.prompt && (
-    <PromptCopyAction
-      key={viewStateKey(selected.id, selected.prompt.text)}
-      {...selected.prompt}
-      size={size}
-      variant="primary"
-      hideIcon
-      disabled={unavailable}
-      fallbackLabel={t("web.goalPages.list.goalPromptManual")}
-    />
-  );
-  const checkPage = selected && openedCheck(selected.checks, checkId, phone);
-  const checkFooter = checkPage && canCheckId(checkPage.id) && (
-    <div className={css.panelDock}>
-      <Button
-        variant="primary"
-        size="touch"
-        onClick={() => {
-          onDialog({ kind: "check", id: checkPage.id });
         }}
       >
-        {t("web.goalPages.list.checkThis")}
-      </Button>
-    </div>
+        <PhoneSheetContent
+          variant="anchored"
+          title={t("web.goalPages.list.listOptions")}
+          finalFocus={() => moreOriginRef.current}
+        >
+          {showCreate && (
+            <PhoneSheetAction
+              icon={Plus}
+              onClick={() => {
+                pendingSheetRef.current = "create";
+              }}
+            >
+              {t("web.goalPages.list.newGoal")}
+            </PhoneSheetAction>
+          )}
+          {timelineReleased && (
+            <PhoneSheetAction
+              icon={timeline ? List : CalendarRange}
+              onClick={() => {
+                const next = timeline ? "list" : "timeline";
+                setPhoneMoreOpen(false);
+                updateChoice({ view: next });
+                onAddress({ ...address, mode: next, page: 0 });
+              }}
+            >
+              {timeline
+                ? t("web.goalPages.list.viewList")
+                : t("web.goalPages.list.viewTimeline")}
+            </PhoneSheetAction>
+          )}
+          <PhoneSheetAction
+            icon={SlidersHorizontal}
+            onClick={() => {
+              pendingSheetRef.current = "display";
+            }}
+          >
+            {t("web.goalPages.list.display")}
+          </PhoneSheetAction>
+        </PhoneSheetContent>
+      </PhoneSheet>
+    </>
   );
-  const goalFooter = phone ? (
-    <div className={css.panelDock}>
-      {waiting && (
+
+  function formatDateValue(goal: GoalListGoal): {
+    text?: string;
+    late?: boolean;
+  } {
+    if (goal.finished) {
+      const finishedDay = goalDate(goal.finishedOn ?? goal.due, dateReference);
+      return {
+        text: finishedDay
+          ? dateFmt.monthDay(finishedDay)
+          : (goal.finishedOn ?? goal.due),
+      };
+    }
+    if (goal.period) {
+      return { text: goalCadenceWord(t, goal.period) };
+    }
+    const daysLate = goalDaysLate(goal, resolvedToday, dateReference);
+    if (daysLate > 0) {
+      return { text: goalDaysLateWord(t, daysLate), late: true };
+    }
+    const dueDay = goalDate(goal.due, dateReference);
+    return { text: dueDay ? dateFmt.monthDay(dueDay) : goal.due };
+  }
+
+  function openLinkHandler(goal: GoalListGoal) {
+    return (event: MouseEvent<HTMLAnchorElement>) => {
+      if (
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onOpenGoal(goal);
+    };
+  }
+
+  function renderGoalRow(goal: GoalListGoal) {
+    const href = sceneRouteHref(webBase, scope, "goal", goal.key);
+    const daysLate = goalDaysLate(goal, resolvedToday, dateReference);
+    const words = goalRowWords(t, goal, readerId, daysLate, { phone });
+    const bar = goalBarProps(goal);
+    const dateInfo = formatDateValue(goal);
+    const lastChange = goalLastChange(goal);
+
+    if (phone) {
+      const extraFact =
+        phoneAlsoShow === "owner"
+          ? goal.owner
+          : phoneAlsoShow === "lastChange"
+            ? lastChange
+            : undefined;
+      const word = words[0];
+      const inner = (
         <>
-          <div className={css.dockContext}>
-            {byline}
-            <div>
-              <strong>{waiting.short}</strong>
-              <small>{t("web.goalPages.waiting.heading")}</small>
-            </div>
+          <div className={css.phoneTop}>
+            <span className={css.phoneTitle} dir="auto">
+              {goal.title}
+            </span>
+            {(word || extraFact) && (
+              <span className={css.phoneTrailing}>
+                {word && <WordBadge word={word} />}
+                {extraFact && (
+                  <span className={css.phoneExtra} dir="auto">
+                    {extraFact}
+                  </span>
+                )}
+              </span>
+            )}
           </div>
-          <Button variant="primary" size="touch" onClick={openRequest}>
-            {t("web.goalPages.waiting.review")}
-          </Button>
+          <div className={css.phoneBottom}>
+            <div className={css.phoneBar}>
+              <CheckPipsBar states={bar.states} unit={bar.unit} />
+            </div>
+            {dateInfo.text && (
+              <span
+                className={css.phoneDate}
+                data-late={dateInfo.late || undefined}
+              >
+                {dateInfo.text}
+              </span>
+            )}
+          </div>
         </>
+      );
+      return (
+        <li key={goal.id} className={css.listItem} data-row-id={goal.id}>
+          {href ? (
+            <a
+              href={href}
+              className={css.phoneRow}
+              onClick={openLinkHandler(goal)}
+            >
+              {inner}
+            </a>
+          ) : (
+            <div className={css.phoneRow}>{inner}</div>
+          )}
+        </li>
+      );
+    }
+
+    const facts: ReactNode[] = [];
+    if (choice.facts.owner && goal.owner) {
+      facts.push(
+        <span key="owner" className={css.rowFact} dir="auto">
+          {goal.owner}
+        </span>,
+      );
+    }
+    if (choice.facts.lastChange && lastChange) {
+      facts.push(
+        <span key="lastChange" className={css.rowFact} dir="auto">
+          {lastChange}
+        </span>,
+      );
+    }
+
+    const inner = (
+      <>
+        <div className={css.rowMain}>
+          <span className={css.rowTitle} dir="auto">
+            {goal.title}
+          </span>
+          {facts.length > 0 && <div className={css.rowFacts}>{facts}</div>}
+          {words.length > 0 && (
+            <div className={css.rowWords}>
+              {words.map((word) => (
+                <WordBadge key={word.text} word={word} />
+              ))}
+            </div>
+          )}
+        </div>
+        <div className={css.rowBar}>
+          <CheckPipsBar states={bar.states} unit={bar.unit} />
+        </div>
+        <span className={css.rowDate} data-late={dateInfo.late || undefined}>
+          {dateInfo.text}
+        </span>
+      </>
+    );
+
+    return (
+      <li key={goal.id} className={css.listItem} data-row-id={goal.id}>
+        {href ? (
+          <a href={href} className={css.row} onClick={openLinkHandler(goal)}>
+            {inner}
+          </a>
+        ) : (
+          <div className={css.row}>{inner}</div>
+        )}
+      </li>
+    );
+  }
+
+  const startIndex =
+    Math.min(page, Math.max(0, Math.ceil(sorted.length / pageSize) - 1)) *
+    pageSize;
+  const pagedGoals = sorted.slice(startIndex, startIndex + pageSize);
+
+  const listBody = (
+    <div ref={orderList}>
+      {phone ? (
+        <ul className={css.list} role="list">
+          {pagedGoals.map(renderGoalRow)}
+        </ul>
+      ) : (
+        <div className={css.sheet}>
+          <ul className={css.list} role="list">
+            {pagedGoals.map(renderGoalRow)}
+          </ul>
+        </div>
       )}
-      {copyPrompt}
-      {openGoal}
-    </div>
-  ) : (
-    <div className={css.panelActions}>
-      {openGoal}
-      {copyPrompt}
+      {sorted.length > pageSize && (
+        <nav
+          className={css.pagination}
+          aria-label={t("web.goalPages.list.pagesLabel")}
+        >
+          <Button
+            disabled={!startIndex}
+            onClick={() => {
+              onAddress({ ...address, page: page - 1 });
+            }}
+          >
+            {t("web.goalPages.list.previous")}
+          </Button>
+          <span role="status">
+            {t("web.goalPages.list.pageRange", {
+              start: startIndex + 1,
+              end: Math.min(startIndex + pageSize, sorted.length),
+              total: sorted.length,
+            })}
+          </span>
+          <Button
+            disabled={startIndex + pageSize >= sorted.length}
+            onClick={() => {
+              onAddress({ ...address, page: page + 1 });
+            }}
+          >
+            {t("web.goalPages.list.next")}
+          </Button>
+        </nav>
+      )}
     </div>
   );
 
@@ -1068,106 +863,177 @@ function ScopedGoalsList({
       data-section-search=""
       className={css.page}
       data-space-phone={phone || undefined}
+      data-view={timeline ? "timeline" : "list"}
     >
-      {blockedReason && !offline && readOnlyNotice && (
-        <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
-      )}
-      <Header
-        title={t("web.goalPages.list.title")}
-        reflowTitle
-        actions={
-          (timelineAvailable || desktopCreate) && (
-            <>
-              {timelineAvailable && (
-                <SegmentedControl
-                  size="page-action"
-                  aria-label={t("web.goalPages.list.goalView")}
-                  value={timeline ? "timeline" : "list"}
-                  onValueChange={(value) => {
-                    onAddress({
-                      ...address,
-                      mode: value === "timeline" ? "timeline" : undefined,
-                      record: value === "timeline" ? undefined : address.record,
-                    });
-                  }}
-                >
-                  <SegmentedControlItem value="list">
-                    {t("web.goalPages.list.viewList")}
-                  </SegmentedControlItem>
-                  <SegmentedControlItem value="timeline">
-                    {t("web.goalPages.list.viewTimeline")}
-                  </SegmentedControlItem>
-                </SegmentedControl>
-              )}
-              {desktopCreate && start}
-            </>
-          )
-        }
-      />
-      {state !== "error" && spaceBanner}
-      {offline && <OfflineNotice onRetry={onRetry} />}
-      {blockedReason && !offline && !readOnlyNotice && (
-        <CapabilityLine cause="read-only" className={css.readOnlyLine}>
-          {blockedReason}
-        </CapabilityLine>
-      )}
-      {notice && (
-        <Notice tone="success" role="status">
-          {notice}
-        </Notice>
-      )}
-      {timeline ? (
-        <GoalsTimeline
-          goals={eligible}
-          today={
-            today ?? create?.today ?? new Date().toISOString().slice(0, 10)
-          }
-          phone={phone}
-        />
-      ) : (
-        <>
-          {(!selected || phone) && toolbar}
-          <RecordLayout
-            list={list}
-            toolbar={selected && !phone ? toolbar : undefined}
+      {phoneMoreSheet}
+      {phone && !isError && !isEmpty && displayControl}
+      <div className={css.column}>
+        {blockedReason && !offline && readOnlyNotice && (
+          <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
+        )}
+        {!isError &&
+          !isEmpty &&
+          (phone ? (
+            <h1 className={css.visuallyHidden}>
+              {t("web.goalPages.list.title")}
+            </h1>
+          ) : (
+            <header className={css.header}>
+              <h1 className={css.title}>{t("web.goalPages.list.title")}</h1>
+              <div className={css.headerActions}>
+                {displayControl}
+                {showCreate && (
+                  <Button
+                    size="md"
+                    leadingIcon={Plus}
+                    variant="primary"
+                    disabled={unavailable}
+                    onClick={() => {
+                      onDialog({ kind: "create" });
+                    }}
+                  >
+                    {t("web.goalPages.list.newGoal")}
+                  </Button>
+                )}
+              </div>
+            </header>
+          ))}
+        {!isError && spaceBanner}
+        {offline && <OfflineNotice onRetry={onRetry} />}
+        {blockedReason && !offline && !readOnlyNotice && (
+          <CapabilityLine cause="read-only" className={css.readOnlyLine}>
+            {blockedReason}
+          </CapabilityLine>
+        )}
+        {notice && (
+          <Notice tone="success" role="status">
+            {notice}
+          </Notice>
+        )}
+        {showToolbar && (
+          <div className={css.toolbar}>
+            <ListToolbar
+              phone={phone}
+              immediatePhone
+              label={t("web.goalPages.list.searchGoals")}
+              query={query}
+              onQueryChange={(nextQuery) => {
+                onAddress({ ...address, query: nextQuery, page: 0 });
+              }}
+              fields={filterFields}
+              filters={filters}
+              onFiltersChange={(nextFilters) => {
+                onAddress({ ...address, filters: nextFilters, page: 0 });
+              }}
+              getResultCount={(values) =>
+                goals.filter((goal) => matches(goal, values)).length
+              }
+            />
+          </div>
+        )}
+
+        {isError ? (
+          <div className={css.centeredState}>
+            <PageListState
+              pose="error"
+              title={t("web.goalPages.list.loadErrorTitle")}
+              line={t("web.goalPages.list.loadErrorLine")}
+              action={{
+                label: t("web.goalPages.list.loadAgain"),
+                onClick: onRetry,
+              }}
+            />
+          </div>
+        ) : isEmpty ? (
+          <div className={css.centeredState}>
+            <PageListState
+              title={t("web.goalPages.list.emptyTitle")}
+              line={t("web.goalPages.list.emptyLine")}
+              action={
+                showCreate
+                  ? {
+                      label: t("web.goalPages.list.newGoal"),
+                      onClick: () => {
+                        onDialog({ kind: "create" });
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        ) : onlyFinishedHidden ? (
+          <div className={css.onlyFinished}>
+            <p>{t("web.goalPages.list.onlyFinishedLine")}</p>
+            <Button
+              variant="secondary"
+              size={phone ? "touch" : "md"}
+              onClick={() => {
+                updateChoice({ facts: { finished: true } });
+              }}
+            >
+              {t("web.goalPages.list.showThem")}
+            </Button>
+          </div>
+        ) : isNoMatch ? (
+          <div className={css.centeredState}>
+            <PageListState
+              pose="not-found"
+              title={
+                hasSearchQuery
+                  ? t("web.goalPages.list.noMatchQueryTitle", {
+                      query: query.trim(),
+                    })
+                  : t("web.goalPages.list.noMatchFilterTitle")
+              }
+              line={
+                hasSearchQuery
+                  ? t("web.goalPages.list.noMatchQueryLine")
+                  : t("web.goalPages.list.noMatchFilterLine")
+              }
+              action={{
+                label: hasSearchQuery
+                  ? t("web.goalPages.list.clearSearch")
+                  : t("web.goalPages.list.clearFilters"),
+                onClick: () => {
+                  onAddress({
+                    ...address,
+                    query: hasSearchQuery ? "" : query,
+                    filters: hasSearchQuery ? filters : {},
+                    page: 0,
+                  });
+                },
+              }}
+            />
+          </div>
+        ) : timeline ? (
+          <GoalsTimeline
+            goals={sorted}
+            today={resolvedToday}
+            reference={dateReference}
+            readerId={readerId}
+            phone={phone}
+            compare={format.compare}
+            hrefFor={(goal) => sceneRouteHref(webBase, scope, "goal", goal.key)}
+            onOpenGoal={onOpenGoal}
+            onShowList={() => {
+              updateChoice({ view: "list" });
+              onAddress({ ...address, mode: "list", page: 0 });
+            }}
+          />
+        ) : (
+          <NamedOrderMotion
+            list={orderList}
+            intent={orderIntent}
+            order={effectiveSort}
+            query={query}
+            filters={address.filters}
+            rowSelector="[data-row-id]"
           >
-            {selected && (
-              <RecordPane
-                phone={phone}
-                pinned
-                title={selected.title}
-                onClose={closeRecord}
-                returnFocus={returnFocus}
-                footer={checkPage ? checkFooter : goalFooter}
-              >
-                <GoalListRecord
-                  key={selected.key}
-                  goal={selected}
-                  phone={phone}
-                  reader={reader}
-                  readerId={readerId}
-                  waiting={waiting}
-                  unavailable={restriction}
-                  offline={offline}
-                  requester={byline}
-                  openCheck={checkId}
-                  openUpdates={openUpdates}
-                  openWork={openWork}
-                  onOpenCheck={(id) => {
-                    setChosenCheck({ goal: selected.key, id });
-                  }}
-                  onCheck={(id) => {
-                    if (canCheckId(id)) onDialog({ kind: "check", id });
-                  }}
-                />
-              </RecordPane>
-            )}
-          </RecordLayout>
-        </>
-      )}
-      {phone && goals.length > 0 && showCreate && !selected && (
-        <Dock>{start}</Dock>
-      )}
+            {listBody}
+          </NamedOrderMotion>
+        )}
+      </div>
+
       {dialog?.kind === "create" && create && !unavailable && (
         <GoalSetupView
           {...create}
@@ -1181,117 +1047,6 @@ function ScopedGoalsList({
           onAction={onCreate}
         />
       )}
-      <OverlayPresence
-        selection={
-          selected && findCheck
-            ? { goalId: selected.id, checkId: findCheck.id }
-            : undefined
-        }
-        selectionKey={
-          selected && findCheck && viewStateKey(selected.id, findCheck.id)
-        }
-        canShow={(shown) => !timeline && !!readCheck(shown)}
-      >
-        {(shown, lifecycle) => {
-          const record = readCheck(shown);
-          if (!record) return null;
-          const { check, goal } = record;
-          return (
-            <CheckThisView
-              {...scope}
-              webBase={webBase}
-              goalKey={goal.key}
-              checkScope={{
-                spaceId: goal.spaceId,
-                goalKey: goal.key,
-                checkId: check.id,
-              }}
-              lifecycle={lifecycle}
-              phone={phone}
-              check={check}
-              goal={goal.title}
-              wordingVersion={record.wordingVersion}
-              canDecide={check.mayDecide}
-              decider={check.decider}
-              readOnly={!check.canCheck}
-              onClose={() => {
-                onDialog();
-              }}
-              onSave={(finding) => {
-                if (lifecycle.open && check.canCheck) onCheck(goal, finding);
-              }}
-            />
-          );
-        }}
-      </OverlayPresence>
-      {dialog?.kind === "request" &&
-        selected &&
-        request &&
-        mayDecide &&
-        (request.kind === "confirm" && request.confirmation && onConfirm ? (
-          <ConfirmAchievedView
-            {...scope}
-            webBase={webBase}
-            goalKey={selected.key}
-            goalId={selected.id}
-            subject={{
-              kind: "request",
-              goalId: selected.id,
-              spaceId,
-              goalKey: selected.key,
-              requestId: request.id,
-              revision: request.confirmation.revision,
-            }}
-            preview={request.confirmation.preview}
-            context={selected.title}
-            agent={request.asker}
-            phone={phone}
-            authority={{ confirm: mayDecide, notYet: mayDecide }}
-            onClose={() => {
-              onDialog();
-            }}
-            onConfirm={({ subject, passes }) => {
-              if (subject.kind === "request")
-                return onConfirm(
-                  selected,
-                  subject.requestId,
-                  subject.revision,
-                  passes,
-                );
-            }}
-            onNotYet={({ reason }) => onDecide(selected, "Not yet", reason)}
-          />
-        ) : request.approval ? (
-          <PaymentReview
-            key={decisionKey}
-            request={request.approval}
-            goalTitle={selected.title}
-            byline={byline}
-            phone={phone}
-            initialDecline={Boolean(initialPaymentDecline)}
-            onClose={() => {
-              onDialog();
-            }}
-            onDecide={(verb, reason) => {
-              void onDecide(selected, verb, reason);
-            }}
-          />
-        ) : (
-          <RequestDecision
-            key={decisionKey}
-            goal={selected}
-            request={request}
-            navigation={navigation}
-            byline={byline}
-            phone={phone}
-            onClose={() => {
-              onDialog();
-            }}
-            onDecide={(verb, reason) => {
-              void onDecide(selected, verb, reason);
-            }}
-          />
-        ))}
     </section>
   );
 }
