@@ -18,7 +18,7 @@ use super::knowledge_proposals::{proposal_allowed, proposal_viewable};
 use super::knowledge_rebase::EntrySnapshot;
 use super::knowledge_rules::is_rule_change;
 use super::person_request_apply::{
-    apply_person_request, close_if_decided, entry_batches, finish_applied_side_effects,
+    apply_person_request, close_if_decided, entries_batches, finish_applied_side_effects,
     lock_delete_proposal_pins, persist_approval, prepare_bound_target, record_resolved_decision,
     reload_entry, reload_proposal,
 };
@@ -252,9 +252,7 @@ async fn lock_batch_tasks_and_collect_batches(
     plan: &BatchPlan,
 ) -> Result<BTreeSet<Uuid>, PersonRequestError> {
     let mut all_batches = BTreeSet::from([pre_parent.id]);
-    for &entry_id in &plan.open_delete_entries {
-        all_batches.extend(entry_batches(write, entry_id).await?);
-    }
+    all_batches.extend(entries_batches(write, &plan.open_delete_entries).await?);
     let batch_ids: Vec<Uuid> = all_batches.iter().copied().collect();
     let mut task_ids: BTreeSet<Uuid> = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -285,12 +283,11 @@ async fn lock_batch_entries(
         .held_void_entries(&batch_ids)
         .await?;
     let entry_ids: BTreeSet<Uuid> = plan.all_target_entries.union(&held_void).copied().collect();
-    let knowledge = KnowledgeRepository::builder()
+    KnowledgeRepository::builder()
         .connection(write.transaction())
-        .build();
-    for id in entry_ids {
-        knowledge.lock_by_id(&id.to_string()).await?;
-    }
+        .build()
+        .lock_ids(&entry_ids)
+        .await?;
     Ok(())
 }
 
@@ -299,15 +296,13 @@ async fn recheck_swept_batches(
     open_delete_entries: &BTreeSet<Uuid>,
     all_batches: &BTreeSet<Uuid>,
 ) -> Result<(), PersonRequestError> {
-    for &entry_id in open_delete_entries {
-        if entry_batches(write, entry_id)
-            .await?
-            .iter()
-            .any(|batch| !all_batches.contains(batch))
-        {
-            write.mark_stale_plan();
-            return Err(PersonRequestError::StalePlan);
-        }
+    if entries_batches(write, open_delete_entries)
+        .await?
+        .iter()
+        .any(|batch| !all_batches.contains(batch))
+    {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
     }
     Ok(())
 }
@@ -332,9 +327,9 @@ async fn lock_parents_and_pending_proposals(
     let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();
-    for &entry_id in &plan.all_target_entries {
-        proposals.pending_for_entry_locked(entry_id).await?;
-    }
+    proposals
+        .pending_for_entries_locked(&plan.all_target_entries)
+        .await?;
     let children = proposals.children(&[parent_id]).await?;
     verify_batch_plan(write, &children, plan)?;
     Ok((parents, children))

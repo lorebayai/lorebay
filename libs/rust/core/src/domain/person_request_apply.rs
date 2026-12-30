@@ -924,16 +924,27 @@ pub(super) async fn entry_batches(
     write: &Write<'_>,
     entry: Uuid,
 ) -> Result<Vec<Uuid>, PersonRequestError> {
+    entries_batches(write, &BTreeSet::from([entry])).await
+}
+
+/// The batches a sweep of these entries may settle: with an open proposal on them, or a held Not me.
+pub(super) async fn entries_batches(
+    write: &Write<'_>,
+    entries: &BTreeSet<Uuid>,
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut batches = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_parent_ids_for_entry(entry)
+        .pending_parent_ids_for_entries(entries)
         .await?;
     batches.extend(
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .held_void_parent_ids_for_entry(entry)
+            .held_void_parent_ids_for_entries(entries)
             .await?,
     );
     Ok(batches)
