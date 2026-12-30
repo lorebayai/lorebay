@@ -21,12 +21,12 @@ locally over HTTPS.
   create a space and connect from the Agents page (optional skill plugin:
   [skill/README.md](skill/README.md)):
 
-```bash
-install -m 0755 lorebay /usr/local/bin/
-cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
-lorebay login --device --server https://lorebay.example.com
-lorebay space create Team
-```
+  ```bash
+  install -m 0755 lorebay /usr/local/bin/
+  cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
+  lorebay login --device --server https://lorebay.example.com
+  lorebay space create Team
+  ```
 
 - **Contribute:** set up tools in
   [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools); pull request and
