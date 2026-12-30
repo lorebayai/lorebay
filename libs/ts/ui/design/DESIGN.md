@@ -382,7 +382,7 @@ page's question, never a row of numbers.
   / "Ask for changes" (result); "Decline" / "Approve" (approval); "That's right" / "Not me" (relayed
   answer); act / "Cancel" (other). Fixed names: "Add an agent", "Connect your AI", "Copy prompt",
   "Edit", "Members". Failed/quiet/canceled tasks offer "Copy a prompt for `<agent>`" (or "Ask
-  `<name>`"). Agent approvals stay unambiguous ("After you approve, Tide can pay."). Sheets,
+  `<name>`"). Agent approvals stay unambiguous ("After you approve, `<agent>` can go ahead. Lorebay itself does nothing." when the server confirms it does not act itself). Sheets,
   dialogs, small pages and one-field editors: bottom row, two equal buttons edge to edge, "Cancel"
   first, main last; lone button full width; stack main-first if a label wraps; 1–3 words; never small
   buttons at start edge under a field. Immediate choices omit Save unless they incur a cost. Rows,
@@ -935,8 +935,13 @@ here.
   dialog that confirms the action.
 - **One card for what waits.** Inbox, Home, a request's own page and chat share
   one card: who asks (tile with tool mark), the question (never scrolls away),
-  the answers or item to approve, one closed gray line (above the buttons on a
-  computer, under them on a phone) and the action buttons.
+  the answers or item to approve (name/value pairs in one quiet block for
+  approvals, checks and evidence links in one quiet block for goal
+  confirmations), the consequence sentence where the server does not act itself,
+  one closed gray line (above the buttons on a computer, under them on a phone)
+  and two equal action buttons (side by side on a computer with main last,
+  stacked main-first at 48px on a phone). A standalone approval or goal card
+  uses the 640px task column token (`--page-column-task-width`).
 - **Answer options.** Up to four 48px options stacked across the card's width;
   the recommended option stands first and filled, ending with the asker's tile
   and "recommends." Extra choices sit behind "Show N more answers." Keys 1–4
@@ -952,7 +957,10 @@ here.
 - **Own-agent Approvals.** Show the agent's wanted act, full recipient set,
   destination, role and cost line inside the one 560px waiting card, with
   "Decline" and "Approve" at the foot (stacked on a phone, Approve on top).
-- **Inbox All.** Same list form, grouped by day; read rows use normal weight.
+- **Inbox All.** Same compact request row for requests (tile, 1-line title,
+  actor and outcome when resolved, wait past a day), with a fixed unread-dot
+  gutter, error detail, Undo and mark-read action, grouped by day; read rows use
+  normal weight.
 - **FullScreenView.** Single-object pages on phones use an arrow, 22px serif
   title and ⋯. Questions, approvals, role changes and removals use the bottom
   sheet with a handle (no ×), not a full-screen dialog.

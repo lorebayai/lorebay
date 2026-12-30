@@ -22,6 +22,8 @@ import {
   resolvedToday,
   spaceHref,
   stateRequests,
+  storyGoalEvidence,
+  storyGoalReady,
 } from "./inbox";
 import { quotedWords } from "./goal-words";
 import { knowledgeSample, projectLibrary, reviewFixture } from "./knowledge";
@@ -90,7 +92,7 @@ const goal = required(
   stateRequests("goal-achieved", false, true).find(({ id }) => id === "R-41"),
   "R-41",
 );
-const achievement = required(goal.achievement, goal.id);
+const achievement = storyGoalEvidence;
 const ruleProposal = required(
   reviewFixture("rule-approval").queue.find(({ id }) => id === "R-15"),
   "R-15",
@@ -133,7 +135,7 @@ function goalDecision(claimed: boolean, worst: boolean, revised = false) {
   const checks: GoalConfirmation["checks"] = achievement.checks.map((check) => {
     const evidence = {
       label: worst ? (longEvidence[check.key] ?? check.proof) : check.proof,
-      url: check.href ?? null,
+      url: check.href,
       attached: null,
     };
     const finding = {
@@ -142,7 +144,7 @@ function goalDecision(claimed: boolean, worst: boolean, revised = false) {
         revised && check.key === "C-2"
           ? "Every published quote matches the signed interview notes"
           : check.text,
-        goal.goalFact?.owner ?? world.me.name,
+        storyGoalReady.owner,
       ),
       state_line: `${check.by} · ${check.when}`,
       source: check.by,
@@ -242,6 +244,12 @@ const ruleRequest = {
   }),
 };
 
+const gateTerm = (name: string) =>
+  gate.approval.values.find((row) => row.name === name)?.value;
+const gateAmount = required(gateTerm("Amount"), gate.id);
+const gatePayee = required(gateTerm("Payee"), gate.id);
+const gatePeriod = required(gateTerm("Period"), gate.id);
+
 export const stepUpRecords = {
   goal: goalDecision(false, false),
   claimed: goalDecision(true, false),
@@ -259,11 +267,11 @@ export const stepUpRecords = {
     subject: {
       kind: "gate",
       title: "Approve the October print payment?",
-      confirm: `Approve ${gate.amount} to ${gate.payee}`,
+      confirm: `Approve ${gateAmount} to ${gatePayee}`,
       consequence: "Tide can send the October print order.",
-      amount: required(gate.amount, gate.id),
-      payee: required(gate.payee, gate.id),
-      period: required(gate.approvalPeriod, gate.id),
+      amount: gateAmount,
+      payee: gatePayee,
+      period: gatePeriod,
       gate: octoberPrintGate,
     },
   },

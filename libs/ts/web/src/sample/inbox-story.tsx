@@ -680,7 +680,17 @@ export function InboxStory({
           setSource((previous) =>
             previous.map((request) =>
               refusals.some(([id]) => id === request.id)
-                ? { ...request, amount: "$1,310" }
+                ? {
+                    ...request,
+                    approval: request.approval && {
+                      ...request.approval,
+                      values: request.approval.values.map((row) =>
+                        row.name === "Amount"
+                          ? { ...row, value: "$1,310" }
+                          : row,
+                      ),
+                    },
+                  }
                 : request,
             ),
           );

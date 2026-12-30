@@ -33,6 +33,20 @@ and path beside its space.
 When the kind of an Approval says nothing is left to change, the person who
 decides it reads that sentence above the actions.
 
+Plain approvals and goal decisions share the same 520px waiting card (640px on
+their own page): asker tile and asks line (`<agent> asks for your approval`,
+`<agent> says this goal is reached`), the question kept visible at the top, one
+quiet `surface-sunken` block for the agent's name/value pairs (label at start,
+value at end, wrapping when long) or goal checks with their source and evidence
+links, the consequence line while open and decidable (`After you approve,
+<agent> can go ahead. Lorebay itself does nothing.` when the server confirms it
+does not act itself), closed `See details` below what is decided (sheet on a
+phone), and two equal buttons (`Decline` and `Approve`, or `Not yet` and
+`Confirm`) side by side on a computer with main last and stacked main-first on
+a phone. Long approval text keeps `"Show the rest"` inside a card and
+`"Read the rest"` on a full page until the end is shown, while `Decline` stays
+enabled.
+
 The empty heading reads `Nothing is waiting on you in <name>.` with the
 current namespace's name, centered with a 112px seal, one line, and one button
 (tabs stay, Display hides). An open request for an agent to join that the

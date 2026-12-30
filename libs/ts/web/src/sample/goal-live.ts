@@ -742,8 +742,14 @@ function requestById(id: string): Request {
   if (!found) throw new Error(`No sample request ${id}`);
   return found;
 }
+const rawPayment = requestById("R-33");
+const paymentTerm = (name: string) =>
+  rawPayment.approval?.values.find((row) => row.name === name)?.value;
 const payment: Request = {
-  ...requestById("R-33"),
+  ...rawPayment,
+  amount: rawPayment.amount ?? paymentTerm("Amount"),
+  payee: rawPayment.payee ?? paymentTerm("Payee"),
+  approvalPeriod: rawPayment.approvalPeriod ?? paymentTerm("Period"),
   effect: "Approving lets Tide send the print order to Tidewater Print.",
 };
 const resultSource = requestById("R-35");
