@@ -786,6 +786,9 @@ async fn withdraw_proposals_and_entries(
     (selected, proposal_id): (&[proposal::Model], Option<&str>),
     (actor, now): (Uuid, i64),
 ) -> Result<(), PersonRequestError> {
+    super::knowledge_files::end_proposal_files(write, selected, Some(actor))
+        .await
+        .map_err(crate::KnowledgeError::from)?;
     let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();

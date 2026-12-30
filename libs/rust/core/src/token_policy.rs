@@ -170,6 +170,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::SetPersonalContext => return Err(token.control()),
         WriteOperation::AcceptGoal
         | WriteOperation::AcceptTask
+        | WriteOperation::AckGoal
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddComment
         | WriteOperation::AddFinding
@@ -186,6 +187,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
+        | WriteOperation::AttachKnowledge
         | WriteOperation::BindGoal
         | WriteOperation::BlockGoal
         | WriteOperation::CancelTask

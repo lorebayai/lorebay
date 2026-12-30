@@ -705,26 +705,7 @@ async fn apply_departure_with_reasons(
         .as_deref()
         .map(require_stored_id)
         .transpose()?;
-    let proposals = KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .children(&requests)
-        .await?;
-    let unpublished = proposals
-        .into_iter()
-        .filter(|(proposal, _)| proposal.status == "pending" && proposal.action == "create")
-        .map(|(proposal, _)| proposal.knowledge_id)
-        .collect::<BTreeSet<_>>();
-    KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .release_unpublished(&unpublished.into_iter().collect::<Vec<_>>(), input.now)
-        .await?;
-    KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .withdraw_requests(&requests, actor, input.now)
-        .await?;
+    withdraw_departing_proposals(write, &requests, actor, input.now).await?;
     withdraw_departure_requests(
         write.transaction(),
         &rows,
@@ -736,6 +717,42 @@ async fn apply_departure_with_reasons(
     queue_departure_withdrawals(write, &rows, input)?;
     finish_departure(write, tenant, input, (&rows, actor)).await?;
     Ok(counts)
+}
+
+async fn withdraw_departing_proposals(
+    write: &mut Write<'_>,
+    requests: &[Uuid],
+    actor: Option<Uuid>,
+    now: i64,
+) -> Result<(), AgentMembershipError> {
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .children(requests)
+        .await?
+        .into_iter()
+        .map(|(proposal, _)| proposal)
+        .filter(|proposal| proposal.status == "pending")
+        .collect::<Vec<_>>();
+    super::knowledge_files::end_proposal_files(write, &proposals, actor)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let unpublished = proposals
+        .iter()
+        .filter(|proposal| proposal.action == "create")
+        .map(|proposal| proposal.knowledge_id)
+        .collect::<BTreeSet<_>>();
+    KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .release_unpublished(&unpublished.into_iter().collect::<Vec<_>>(), now)
+        .await?;
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw_requests(requests, actor, now)
+        .await?;
+    Ok(())
 }
 
 async fn withdraw_departing_host_joins(

@@ -157,6 +157,7 @@ request-decision-noun = { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer
     [accept_task] acceptance
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -340,6 +341,7 @@ task-take-back-leaves-returned = Takes { $task } out of Returned
 request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
 
+request-relayed-acknowledgment = Acknowledged
 request-agent-departure-label = Effects
 request-agent-departure-effects = { $spaces } spaces, { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
 request-agent-departure-tasks = Tasks canceled

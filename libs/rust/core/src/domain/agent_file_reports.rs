@@ -9,7 +9,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::{file_scopes, unknown_file};
-use super::agent_files::{agent_file_refs, file_person_names};
+use super::agent_files::{agent_file_refs, check_attachment_access, file_person_names};
 use super::agent_names::agent_names_for_caller;
 use super::file_scan::classify_file_kind;
 use super::key::{ItemRef, KeyKind, format_key};
@@ -128,7 +128,7 @@ pub async fn report_file_link(
         .await
         .map_err(|error| unknown_file(error.into()))?;
     let identity = active_space_identity(&space);
-    let (file, task) = lock_live_file(write.transaction(), space.space.id, at.file).await?;
+    let (file, task) = lock_live_file(write.transaction(), (caller, &space), at.file).await?;
     if file.link_address.is_none() {
         return Err(AgentFileError::NotLinkFile);
     }
@@ -180,7 +180,7 @@ pub async fn withdraw_file_report(
         .await
         .map_err(|error| unknown_file(error.into()))?;
     let identity = active_space_identity(&space);
-    let (file, task) = lock_live_file(write.transaction(), space.space.id, at.file).await?;
+    let (file, task) = lock_live_file(write.transaction(), (caller, &space), at.file).await?;
     if file.link_address.is_none() {
         write.finish_without_record();
         return hydrate_report_outcome(
@@ -276,12 +276,12 @@ async fn load_live_file_for_read(
     let identity = space.identity(handle).await?;
     let item = ItemRef::parse(KeyKind::File, at.file);
     let tx = handle.transaction();
-    let file = AgentFileRepository::builder()
-        .connection(tx)
-        .build()
+    let files = AgentFileRepository::builder().connection(tx).build();
+    let file = files
         .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    check_attachment_access(&files, (caller, space.role), &file).await?;
     ensure_not_tombstoned(tx, &file).await?;
     let task = match file.task_id {
         Some(task_id) => {
@@ -298,13 +298,13 @@ async fn load_live_file_for_read(
 
 async fn lock_live_file(
     tx: &DatabaseTransaction,
-    space_id: Uuid,
+    (caller, space): (&Caller, &AuthorizedSpace),
     file_ref: &str,
 ) -> Result<(agent_file::Model, Option<space_task::Model>), AgentFileError> {
     let item = ItemRef::parse(KeyKind::File, file_ref);
     let files = AgentFileRepository::builder().connection(tx).build();
     let found = files
-        .in_space(&space_id.to_string(), item)
+        .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
     // Lock `space_task` before `space_agent_file` to match `link_agent_file` and arrival flushing.
@@ -322,6 +322,7 @@ async fn lock_live_file(
         .lock_by_id(found.id)
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    check_attachment_access(&files, (caller, space.role), &file).await?;
     ensure_not_tombstoned(tx, &file).await?;
     Ok((file, task))
 }

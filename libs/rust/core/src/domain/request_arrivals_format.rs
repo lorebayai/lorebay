@@ -868,6 +868,7 @@ pub(super) fn format_goal_notice(
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_acknowledged" => "A blocked goal was acknowledged",
             "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
@@ -917,6 +918,10 @@ fn private_goal_notice_words(
                 .is_some_and(|pursuit| pursuit.ended_at.is_some());
             reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
         }
+        "goal_acknowledged" => {
+            let request = lookups.requests.get(&row.request_id?)?;
+            acknowledged_goal_words(row, request, &actor)?
+        }
         "goal_answered" => {
             let request = lookups.requests.get(&row.request_id?)?;
             if request.status == "pending" {
@@ -948,6 +953,25 @@ fn private_goal_notice_words(
         _ => dropped_words(goal, goal_key, task_key, &actor),
     };
     Some(words)
+}
+
+fn acknowledged_goal_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    actor: &str,
+) -> Option<String> {
+    let key = format!("R-{}", request.number?);
+    match request
+        .acknowledged_for
+        .filter(|_| request.waits_on == row.actor_person_id)
+    {
+        Some(by) => format!(
+            "{actor} has seen {key} and expects to answer by {}.",
+            agent_time(by.to_utc(), &TimeZone::UTC, TimeStyle::DateClock)
+        ),
+        None => format!("{actor} has seen {key}."),
+    }
+    .into()
 }
 
 fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i64) -> String {

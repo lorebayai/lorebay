@@ -711,7 +711,7 @@ pub(super) async fn run_jobs(
     run_jobs_with(store, job_parts(store, state), jobs).await
 }
 
-fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
+pub(super) fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
     let mut parts = Parts::default();
     parts.insert(state.clone());
     parts.insert(state.settings().core.clone());
