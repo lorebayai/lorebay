@@ -1,18 +1,21 @@
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
+use sea_orm::DatabaseTransaction;
+
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    ActorChannel, AgentFileName, AgentFileSummary, AskQuestion, Caller, CancelTaskInput,
-    CreatedTask, FileAt, GoalAccept, GoalAnswer, GoalBlock, GoalDecline, GoalError,
-    GoalHealthValue, GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input,
-    LibraryState, NewAgentFile, NewAgentFileStore, NewPlanItem, NewPlanRevision, NewRoundFinding,
-    NewRoundUsed, NotePassageInput, OpenNoteInput, PersonRequestTarget, RequestAnswer,
-    ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskState, TaskTitle, accept_goal, answer_goal, answer_request, ask_question, block_goal,
-    cancel_task, change_task, claim_task, decline_goal, finish_task, get_goal_outline as outline,
-    not_me_request, offer_goal, put_agent_file_part, read_person_request, report_agent_file,
-    start_agent_file_store,
+    ActorChannel, AgentFileName, AgentFileSummary, AllowAll, Allowance, AskQuestion, CallContext,
+    CallTarget, Caller, CallerPolicy, CancelTaskInput, CreatedTask, FileAt, GoalAccept, GoalAnswer,
+    GoalBlock, GoalDecline, GoalError, GoalHealthValue, GoalOffer, GoalOutlineContent as Content,
+    GoalOutlineInput as Input, LibraryState, NewAgentFile, NewAgentFileStore, NewPlanItem,
+    NewPlanRevision, NewRoundFinding, NewRoundUsed, NotePassageInput, OpenNoteInput,
+    PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode,
+    TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
+    answer_request, ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal,
+    finish_task, get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
+    read_person_request, report_agent_file, start_agent_file_store,
 };
 use serde_json::json;
 
@@ -881,6 +884,99 @@ async fn outline_changes_refresh_parent_when_child_is_planned() {
         let fresh = lapses(&full);
         assert!(fresh > lapses(&before));
         assert_eq!(lapses(&delta), fresh);
+    })
+    .await;
+}
+
+struct RefuseSpaceTaskRead;
+
+impl CallerPolicy for RefuseSpaceTaskRead {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        Box::pin(async move {
+            if matches!(call.target, CallTarget::Space(_)) {
+                RefuseRead {
+                    operation: "get_task",
+                    space_id: None,
+                }
+                .allow(tx, call)
+                .await
+            } else {
+                AllowAll.allow(tx, call).await
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn outline_hides_tasks_results_and_requests_when_space_task_read_is_refused() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "Choose launch region").await;
+        let question: AskQuestion = serde_json::from_value(json!({
+            "to": t.sam.person_id(), "question": "Which region?", "task_id": task.task_id.expose(),
+            "options": [{"label": "Europe"}, {"label": "Asia"}]
+        }))
+        .unwrap();
+        t.state
+            .run_write(async |w| ask_question(w, &t.quill, SPACE, question).await)
+            .await
+            .unwrap();
+        finish_planned_task(&t.state, &t.quill, &task, "Draft email").await;
+        let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        assert!(
+            full.objects
+                .iter()
+                .any(|o| matches!(o.content, Content::Task(_)))
+        );
+        assert!(
+            full.objects
+                .iter()
+                .any(|o| matches!(o.content, Content::Result { .. }))
+        );
+        assert!(
+            full.objects
+                .iter()
+                .any(|o| matches!(o.content, Content::Request(_)))
+        );
+        let denied = f.state_with(Gates {
+            clock: Some(t.clock.clone()),
+            caller_policy: Some(Arc::new(RefuseSpaceTaskRead)),
+            ..Gates::default()
+        });
+        let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        assert!(!hidden.objects.iter().any(|o| matches!(
+            o.content,
+            Content::Task(_) | Content::Result { .. } | Content::Request(_) | Content::Outcome(_)
+        )));
+        let header = hidden.header.unwrap();
+        assert!(header.goal.work.results.is_empty());
+        assert!(header.requests.is_empty());
+        let reset = outline(
+            &denied,
+            &t.sam,
+            at("G-1"),
+            Input::builder().since(Some(Text(full.revision))).build(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(reset, GoalError::Validation { field, .. } if field == "since"));
     })
     .await;
 }

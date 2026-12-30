@@ -9,6 +9,7 @@ use super::{Chapter, GoalOutlineContent as Content, GoalOutlineHeader, Objects, 
 use crate::domain::agent_names::agent_names_for_caller;
 use crate::domain::goals::requests::word_blocks;
 use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
+use crate::domain::live::readable_live_tasks;
 use crate::domain::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, effective_requests, project_requests_at,
 };
@@ -54,14 +55,10 @@ pub(super) async fn records(
         .build()
         .under_goal(read.goal.id)
         .await?;
-    let targets = rows.iter().map(|t| Target::Task(t.id, t.random_id));
-    let visible = c
-        .policy_allowed(c.unerased(targets).await.map_err(from_task)?)
-        .await
-        .map_err(from_task)?;
+    let visible = readable_live_tasks(c.state, tx, Some(c.caller), &rows).await?;
     let rows = rows
         .into_iter()
-        .filter(|t| visible.contains(&Target::Task(t.id, t.random_id)))
+        .filter(|t| visible.contains(&t.id))
         .collect::<Vec<_>>();
     if let Some(h) = header.as_deref_mut() {
         let visible = rows
