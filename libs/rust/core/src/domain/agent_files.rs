@@ -11,10 +11,12 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::export_build::load_export_people;
 use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
@@ -83,6 +85,8 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
+    NotLinkFile,
+    #[error("{}", self.message().english())]
     NotTaskFile,
     #[error("{}", self.message().english())]
     NotUploaded,
@@ -125,7 +129,7 @@ pub enum AgentFileError {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVersionState {
     /// The work was canceled. Answered only; never stored.
@@ -421,6 +425,7 @@ impl AgentFileError {
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::InvalidVersion(_)
             | Self::NotCheckFile
+            | Self::NotLinkFile
             | Self::NotTaskFile
             | Self::RemovePreview { .. } => "validation.failed",
             Self::PartChanged { .. } => "file.part_changed",
@@ -479,6 +484,7 @@ impl AgentFileError {
                 message!(messages, "core-validation-failed-file-remove-preview")
             }
             Self::NotFound => message!(messages, "agent-file-not-found"),
+            Self::NotLinkFile => message!(messages, "file-link-required"),
             Self::NotTaskFile => message!(messages, "file-restore-task-file"),
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),
@@ -573,19 +579,19 @@ pub(super) async fn insert_registration(
             error: AgentFileTextError::Empty,
         });
     }
-    let tries = write.state().settings().core.short_link_tries;
+    let core = &write.state().settings().core;
     let transaction = write.transaction();
     let mut sanitizer = TextSanitizer::new();
     let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
-        open_store_admission((transaction, tries), &task, name).await?
+        open_store_admission((transaction, core.short_link_tries), &task, name).await?
     } else {
-        open_person_store((transaction, tries), &task, name).await?
+        open_person_store((transaction, core.short_link_tries), &task, name).await?
     };
     let key = format_key(KeyKind::File, file.number);
     let summary = input
         .summary
-        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer))
+        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer, core.texts.summary))
         .transpose()?;
     let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
@@ -795,8 +801,29 @@ pub(super) async fn file_person_names<'a>(
     rows: &[agent_file::Model],
     versions: impl IntoIterator<Item = &'a version::Model>,
 ) -> Result<HashMap<String, String>, DbErr> {
-    let ids: Vec<String> = rows
-        .iter()
+    let ids = file_person_ids(rows, versions);
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let keys: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+    people_names(connection, tenant, &keys).await
+}
+
+pub(super) async fn export_file_person_names<'a>(
+    connection: &impl ConnectionTrait,
+    tenant: &str,
+    rows: &[agent_file::Model],
+    versions: impl IntoIterator<Item = &'a version::Model>,
+) -> Result<HashMap<String, String>, DbErr> {
+    let ids: Vec<Uuid> = file_person_ids(rows, versions).into_iter().collect();
+    load_export_people(connection, tenant, ids).await
+}
+
+fn file_person_ids<'a>(
+    rows: &[agent_file::Model],
+    versions: impl IntoIterator<Item = &'a version::Model>,
+) -> BTreeSet<Uuid> {
+    rows.iter()
         .filter_map(|row| row.recorded_for_person_id)
         .chain(
             versions
@@ -809,14 +836,7 @@ pub(super) async fn file_person_names<'a>(
                 })
                 .flatten(),
         )
-        .map(|id| id.to_string())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    people_names(connection, tenant, &ids).await
+        .collect()
 }
 
 pub(super) fn file_adder(
@@ -994,15 +1014,21 @@ fn clean_file_summary(
     summary: AgentFileSummary,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<String, AgentFileError> {
     let mut summary = String::from(summary);
     sanitizer.clean(&mut summary, &format!("{key}'s description"));
-    AgentFileSummary::try_from(summary)
-        .map(String::from)
-        .map_err(|error| AgentFileError::Text {
+    let summary = String::from(AgentFileSummary::try_from(summary).map_err(|error| {
+        AgentFileError::Text {
             field: "description",
             error,
-        })
+        }
+    })?);
+    crate::check_length(&summary, limit).map_err(|over| AgentFileError::Text {
+        field: "description",
+        error: AgentFileTextError::TooManyCharacters(over),
+    })?;
+    Ok(summary)
 }
 
 pub(super) fn deleted_file_names(

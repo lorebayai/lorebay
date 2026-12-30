@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::json;
@@ -57,7 +57,7 @@ pub struct SpaceRoleCapInput {
 impl SpaceRoleCapInput {
     pub fn new(cap: Option<SpaceRole>, set_by: impl AsRef<str>) -> Result<Self, SpaceRoleCapError> {
         let set_by = set_by.as_ref().trim();
-        if !(1..=100).contains(&set_by.chars().count()) || set_by.chars().any(char::is_control) {
+        if set_by.is_empty() || set_by.chars().any(char::is_control) {
             return Err(SpaceRoleCapError::Invalid {
                 field: "set_by",
                 detail: message!(messages, "core-validation-failed-space-role-cap-setter"),
@@ -94,6 +94,7 @@ pub struct CappedSpacePreview {
     pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
+    pub requests_withdrawn: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -156,13 +157,7 @@ pub async fn change_space_role_cap(
     confirm: bool,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
     write.begin_person_host_change(WriteOperation::ChangeSpaceRoleCap, tenant, person)?;
-    if kind == TenantKind::Personal {
-        return Err(SpaceRoleCapError::Invalid {
-            field: "person",
-            detail: message!(messages, "core-validation-failed-space-role-cap-person"),
-        });
-    }
-    let input = SpaceRoleCapInput::new(input.cap, input.set_by)?;
+    let input = checked_cap_input(write, kind, input)?;
     let host_preview = ask_entitlements(write, tenant, person, input.cap, confirm).await?;
 
     let transaction = write.transaction();
@@ -209,6 +204,33 @@ pub async fn change_space_role_cap(
             .filter_map(ChangedSpace::capped_role)
             .collect(),
     })
+}
+
+fn checked_cap_input(
+    write: &Write<'_>,
+    kind: TenantKind,
+    input: SpaceRoleCapInput,
+) -> Result<SpaceRoleCapInput, SpaceRoleCapError> {
+    if kind == TenantKind::Personal {
+        return Err(SpaceRoleCapError::Invalid {
+            field: "person",
+            detail: message!(messages, "core-validation-failed-space-role-cap-person"),
+        });
+    }
+    let input = SpaceRoleCapInput::new(input.cap, input.set_by)?;
+    let count = |value: usize| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    crate::check_length(&input.set_by, write.state().settings().core.texts.name).map_err(
+        |over| SpaceRoleCapError::Invalid {
+            field: "set_by",
+            detail: message!(
+                messages,
+                "core-validation-failed-too-many-chars",
+                max = count(over.limit),
+                actual = count(over.actual)
+            ),
+        },
+    )?;
+    Ok(input)
 }
 
 pub(super) fn record_space_role_cap(
@@ -438,8 +460,8 @@ async fn preview_lowered_space(
         Default::default()
     };
     let (promotions, new_owners) = preview_owners(&space.successors, people)?;
-    let requests = if space.archived {
-        Vec::new()
+    let (requests, requests_withdrawn) = if space.archived {
+        (Vec::new(), 0)
     } else {
         preview_passing_requests(
             (write, now),
@@ -466,6 +488,7 @@ async fn preview_lowered_space(
         goals,
         agents,
         requests,
+        requests_withdrawn,
     })
 }
 
@@ -504,6 +527,7 @@ async fn preview_raised_space(
         goals: Vec::new(),
         agents,
         requests: Vec::new(),
+        requests_withdrawn: 0,
     })
 }
 

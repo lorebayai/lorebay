@@ -46,10 +46,17 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         Command::Erase {
             space,
             entry,
+            proposal,
             name,
             yes,
-        } => super::knowledge_erase::erase(store, (space, entry), name, (yes, mode)).await,
+        } => {
+            super::knowledge_erase::erase(store, (space, entry, proposal), name, (yes, mode)).await
+        }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
+        Command::History { .. }
+        | Command::List { .. }
+        | Command::Rules { .. }
+        | Command::Show { .. } => run_read_command(command, store).await,
         Command::Health { .. }
         | Command::NotMe { .. }
         | Command::ReviewDate { .. }
@@ -102,6 +109,27 @@ async fn run_health_command(command: Command, store: &Store, mode: OutputMode) -
     }
 }
 
+async fn run_read_command(command: Command, store: &Store) -> Result<Outcome> {
+    match command {
+        Command::History { space, entry, page } => history(store, (space, entry), page).await,
+        Command::List {
+            space,
+            folder,
+            keyword,
+            page,
+        } => list(store, space.as_deref(), page, (folder, keyword)).await,
+        Command::Rules { space, page } => {
+            knowledge_rules::list(store, space.as_deref(), page).await
+        }
+        Command::Show {
+            space,
+            entry,
+            version,
+        } => show(store, space.as_deref(), &entry, version).await,
+        _ => Err(Failure::local(CLI_USAGE, "Unexpected knowledge command.")),
+    }
+}
+
 async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
     match command {
         Command::Edit {
@@ -123,12 +151,6 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             yes,
             version,
         } => delete_entry(store, space.as_deref(), &entry, version, yes).await,
-        Command::History { space, entry, page } => history(store, (space, entry), page).await,
-        Command::List {
-            space,
-            folder,
-            page,
-        } => list(store, space.as_deref(), page, folder).await,
         Command::Restore {
             space,
             entry,
@@ -141,22 +163,18 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             version,
             rule,
         } => mark_rule(store, space.as_deref(), &entry, version, rule).await,
-        Command::Rules { space, page } => {
-            knowledge_rules::list(store, space.as_deref(), page).await
-        }
-        Command::Show {
-            space,
-            entry,
-            version,
-        } => show(store, space.as_deref(), &entry, version).await,
         Command::Approve { .. }
         | Command::Decline { .. }
         | Command::Erase { .. }
         | Command::Dismiss { .. }
         | Command::Health { .. }
+        | Command::History { .. }
+        | Command::List { .. }
         | Command::NotMe { .. }
         | Command::Proposals(_)
         | Command::ReviewDate { .. }
+        | Command::Rules { .. }
+        | Command::Show { .. }
         | Command::UpToDate { .. } => {
             Err(Failure::local(CLI_USAGE, "Unexpected knowledge command."))
         }
@@ -413,17 +431,18 @@ async fn list(
     store: &Store,
     supplied: Option<&str>,
     page: Page,
-    folder: Option<String>,
+    (folder, keyword): (Option<String>, Option<String>),
 ) -> Result<Outcome> {
     let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let mut command = "knowledge list".to_owned();
-    let query = folder
-        .into_iter()
-        .map(|folder| {
-            command.push_str(&format!(" {}", output::shell_word(&folder)));
-            ("prefix", folder)
-        })
-        .collect::<Vec<_>>();
+    let mut query = Vec::new();
+    if let Some(words) = keyword {
+        command.push_str(&format!(" --keyword={}", output::shell_word(&words)));
+        query.push(("keyword", words));
+    } else if let Some(folder) = folder {
+        command.push_str(&format!(" {}", output::shell_word(&folder)));
+        query.push(("prefix", folder));
+    }
     command.push_str(&format!(" --space {}", space.argument()));
     list_page(
         &space.session,
@@ -612,6 +631,12 @@ async fn decline_proposal(
     (reason, duplicate_of, text): (Option<DeclineReason>, Option<String>, Option<String>),
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP).await?;
+    let duplicate_of = match duplicate_of {
+        Some(value) => Some(
+            records::same_space_item(&space, &value, RecordKind::Entry, "--duplicate-of").await?,
+        ),
+        None => None,
+    };
     let mut body = json!({"hash":hash});
     for (field, value) in [
         ("reason", reason.map(|r| r.as_str().to_owned())),

@@ -330,6 +330,9 @@ Never use a key for another write.
 
 ## When pursuing a goal
 
+When only one person can unblock the goal, call `block_goal` with that
+person and exactly what you need.
+
 Pursue a goal only when your person asks, such as by pasting "Work on G-1 in
 annual-plans". Call `pursue_goal` before planning, and take your bearings from
 its answer, or later from `get_goal_bearings`. Record the whole plan with
@@ -512,7 +515,9 @@ task: keep yours open or end it by the normal rules, and don't cancel it
 because the Approval waits.
 
 A space's Knowledge is the person's to erase, never yours: for
-`erase_knowledge` pass `entry` with `name`, the entry's name exactly.
+`erase_knowledge` pass `entry`, or pass `proposal` alone for a decided or stale
+proposal's text, with `name`, the entry's name exactly (for a new entry's
+proposal, the proposed name).
 Only an Owner of the space can approve it, and nothing is erased until they do.
 
 An Approval counts only when its person clicks Approve in their browser. Give

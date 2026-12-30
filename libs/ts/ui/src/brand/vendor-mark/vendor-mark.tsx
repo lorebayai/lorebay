@@ -63,3 +63,21 @@ export function VendorMark({
     </svg>
   );
 }
+
+/** Corner badge for a tool mark; renders nothing when the vendor has no mark. */
+export function ToolBadge({
+  vendor,
+  className,
+  glyphClassName,
+}: {
+  vendor: string;
+  className?: string;
+  glyphClassName?: string;
+}) {
+  if (!findTool(vendor)?.mark) return null;
+  return (
+    <span className={className}>
+      <VendorMark vendor={vendor} kind="tool" className={glyphClassName} />
+    </span>
+  );
+}

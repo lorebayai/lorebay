@@ -31,6 +31,12 @@ pub(crate) struct ResolvedPick {
     pub scope_held: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum TaskRequestScope {
+    All,
+    BlockingOnly,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PickDeadlines(BTreeMap<Uuid, Option<DateTime<Utc>>>);
 
@@ -322,17 +328,35 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         tasks: Select<task::Entity>,
         now: DateTime<Utc>,
     ) -> Result<PickDeadlines, DbErr> {
+        self.task_deadlines_for(tasks, now, TaskRequestScope::BlockingOnly)
+            .await
+    }
+
+    pub async fn all_task_deadlines(
+        &self,
+        tasks: Select<task::Entity>,
+        now: DateTime<Utc>,
+    ) -> Result<PickDeadlines, DbErr> {
+        self.task_deadlines_for(tasks, now, TaskRequestScope::All)
+            .await
+    }
+
+    async fn task_deadlines_for(
+        &self,
+        tasks: Select<task::Entity>,
+        now: DateTime<Utc>,
+        scope_kind: TaskRequestScope,
+    ) -> Result<PickDeadlines, DbErr> {
         let ids = QuerySelect::query(&mut tasks.select_only().column(task::Column::Id))
             .clear_order_by()
             .to_owned();
-        self.deadlines(
-            request::Entity::find()
-                .filter(request::Column::FromTaskId.in_subquery(ids))
-                .filter(request::Column::Blocking.eq(true))
-                .filter(held_void_scope()),
-            now,
-        )
-        .await
+        let mut scope = request::Entity::find()
+            .filter(request::Column::FromTaskId.in_subquery(ids))
+            .filter(held_void_scope());
+        if matches!(scope_kind, TaskRequestScope::BlockingOnly) {
+            scope = scope.filter(request::Column::Blocking.eq(true));
+        }
+        self.deadlines(scope, now).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
@@ -482,7 +506,7 @@ pub(super) fn held_not_me_by(person: Option<Uuid>) -> SelectStatement {
 }
 
 /// Requests a hold can still change: pending ones, and resolved ones a held Not me can reopen.
-pub(super) fn held_void_scope() -> Condition {
+pub(crate) fn held_void_scope() -> Condition {
     Condition::any()
         .add(request::Column::Status.eq("pending"))
         .add(request::Column::Id.in_subquery(held_not_me(Column::RequestId)))

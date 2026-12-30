@@ -31,6 +31,7 @@
     "settings": "Settings"
   },
   "userMenu": {
-    "helpAndSignOut": "Help and sign out"
+    "helpAndSignOut": "Settings, help, and sign out",
+    "allSettings": "All settings"
   }
 }

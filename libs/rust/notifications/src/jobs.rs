@@ -13,6 +13,7 @@ pub fn jobs(
     registry: Arc<TypeRegistry>,
     settings: DeliverySettings,
     bus: Arc<dyn LiveBus>,
+    previous_email_batch: u64,
 ) -> Vec<Arc<dyn Job>> {
     let capabilities = settings.notifier.capabilities();
     let directory = settings.directory.clone();
@@ -32,6 +33,9 @@ pub fn jobs(
             emails,
             capabilities,
         )),
-        Arc::new(NotificationRetentionJob::new(bus, clock)),
+        Arc::new(
+            NotificationRetentionJob::new(bus, clock)
+                .with_batches(emails.notification_clean_up_batch, previous_email_batch),
+        ),
     ]
 }

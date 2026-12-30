@@ -14,7 +14,8 @@ use crate::preferences::preferences_for_accounts;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::types::{
-    ANSWER_NOT_SENT_KEY, DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY, WAITING_KEY,
+    ANSWER_NOT_SENT_KEY, DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY,
+    SPACES_GOALS_RECEIVED, SPACES_REMOVED, SPACES_REQUESTS_RECEIVED, WAITING_KEY,
     is_owner_succession, is_question, is_waiting_question,
 };
 use crate::zone::read_time_zones;
@@ -366,9 +367,17 @@ fn primary_recipients(
 /// Identifies the actor when the Inbox suppresses their own update. Security notices, new waiting
 /// requests, unsent answers and automatic changes of ownership still reach them.
 fn own_action_of(event: &Event, notice: &NotificationType, security: bool) -> Option<Uuid> {
+    let org_departure_transfer = matches!(
+        notice.key.as_str(),
+        SPACES_GOALS_RECEIVED | SPACES_REQUESTS_RECEIVED | SPACES_REMOVED
+    ) && matches!(
+        event.metadata.get("cause").and_then(Value::as_str),
+        Some("person_left" | "person_removed")
+    );
     let still_told = security
         || matches!(notice.key.as_str(), WAITING_KEY | ANSWER_NOT_SENT_KEY)
-        || is_owner_succession(event);
+        || is_owner_succession(event)
+        || org_departure_transfer;
     event
         .actor
         .as_ref()

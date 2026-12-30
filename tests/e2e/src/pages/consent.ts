@@ -25,8 +25,11 @@ export class ConsentPage {
     await expect(
       this.page.locator('input[type="radio"][name="posting"]'),
     ).toHaveCount(0);
-    // "Only to you" is preselected, with the question folded behind one line.
-    const change = this.page.getByText("Change this.", { exact: true });
+    // "Only to you" is preselected, with the question behind "Change".
+    const change = this.page.getByRole("button", {
+      name: "Change who reads its replies",
+      exact: true,
+    });
     const shared = posting.getByRole("radio", {
       name: "In a shared team channel",
       exact: true,

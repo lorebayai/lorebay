@@ -73,7 +73,7 @@ import { world } from "@lorebay/ui/story-data";
 import { useContext, useLayoutEffect, useState } from "react";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import { crewAddress, fileFixtures, linkRecord } from "./space-files";
-import { resolveFileSelection } from "./file-address";
+import { resolveFileSelection, sampleFileComparison } from "./file-address";
 import {
   crewRequestDelta,
   goalWithCrewPayment,
@@ -103,6 +103,102 @@ import {
   type TaskAuthority,
   type TaskResultHistory,
 } from "./space-tasks";
+
+function comparisonFiles(state: string): FileViewRecord[] {
+  const files = fileFixtures(state);
+  const first = requiredFixture(files[0], "file view");
+  if (state === "restored-list" || state === "restore-deleted-latest") {
+    const earlier = requiredFixture(
+      first.versions.find(({ number }) => number === 1),
+      first.title,
+    );
+    return [
+      {
+        ...first,
+        versions: [
+          {
+            ...earlier,
+            number: 3,
+            author: { name: sharedFrame.viewer.name },
+            restoredFrom: 1,
+            result: undefined,
+            verdict: undefined,
+            verified: undefined,
+            checkIds: undefined,
+            deleted:
+              state === "restore-deleted-latest"
+                ? {
+                    by: sharedFrame.viewer.name,
+                    date: "Nov 25",
+                    reason: "Removed an outdated handout",
+                  }
+                : undefined,
+          },
+          ...first.versions,
+        ],
+      },
+      ...files.slice(1),
+    ];
+  }
+  if (
+    ![
+      "compare",
+      "compare-csv",
+      "compare-large",
+      "compare-deleted",
+      "compare-hidden",
+    ].includes(state)
+  )
+    return files;
+  const csv = state === "compare-csv";
+  const file = csv
+    ? requiredFixture(
+        files.find(({ kindCode }) => kindCode === "csv"),
+        "CSV file",
+      )
+    : first;
+  const versions = file.versions.length >= 2 ? file.versions : first.versions;
+  const hidden = state === "compare-hidden";
+  const difference = csv
+    ? "  request,channel\r\n- Troubleshooting,phone\r\n+ Troubleshooting,email\r\n"
+    : `  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ Requests from the help center${hidden ? "\u200B" : ""} reach the same queue.\n`;
+  const unavailable =
+    state === "compare-large"
+      ? "too_large"
+      : state === "compare-deleted"
+        ? "deleted"
+        : undefined;
+  const sample: FileViewRecord = {
+    ...file,
+    document: undefined,
+    versions: versions.map((version) =>
+      unavailable === "deleted" && version.number === 1
+        ? {
+            ...version,
+            deleted: {
+              by: sharedFrame.viewer.name,
+              date: version.date,
+              reason: "Removed a draft with an outdated support number",
+            },
+          }
+        : version,
+    ),
+    comparison: {
+      difference: unavailable ? null : difference,
+      unavailable,
+      largest: unavailable === "too_large" ? "256 KB" : undefined,
+      sides: [1, 2].map((number) => ({
+        number,
+        hiddenRuns: hidden && number === 2 ? 1 : undefined,
+        download:
+          unavailable === "too_large"
+            ? `data:text/markdown,${encodeURIComponent(versions.find((copy) => copy.number === number)?.source ?? "")}`
+            : undefined,
+      })),
+    },
+  };
+  return [sample, ...files.filter(({ id }) => id !== sample.id)];
+}
 
 function blobDownload(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
@@ -345,7 +441,7 @@ function FileRecordStory({
   const spaceName = routed?.space.name ?? "Crew launch";
   const spaceHref = routed?.space.href ?? crewAddress;
   const allFilesHref = spaceHref + "/files";
-  const [fixtures] = useState(() => records ?? fileFixtures(state));
+  const [fixtures] = useState(() => records ?? comparisonFiles(state));
   const ownSession = useFileSession();
   const pins = useStoryPins();
   const routedPinReader = useSpaceStoryReader();
@@ -361,35 +457,12 @@ function FileRecordStory({
     const suffix =
       state === "older-version"
         ? "?v=1"
-        : state === "compare" || state === "compare-picture"
-          ? "?compare=1..2"
-          : "";
+        : state === "restore-deleted-latest"
+          ? "?v=2"
+          : state.startsWith("compare")
+            ? "?compare=1..2"
+            : "";
     return resolveFileAddress(sourceFiles, recordHref ?? first.href + suffix);
-  });
-  const [dialog, setDialog] = useState<FileViewProps["dialog"]>(() => {
-    const file = sourceFiles.find(({ id }) => id === address.record);
-    const action =
-      state === "delete-version"
-        ? ({ kind: "delete", version: 2 } as const)
-        : state === "remove-attachment"
-          ? ({ kind: "remove" } as const)
-          : undefined;
-    if (!action || !file) return;
-    const version =
-      "version" in action
-        ? action.version
-        : (address.version ?? file.versions[0]?.number);
-    if (version === undefined) return;
-    return {
-      offerId: `${state}:${file.id}:${String(version)}`,
-      action,
-      subject: {
-        namespace: world.org.slug,
-        spaceId,
-        recordId: file.id,
-        version,
-      },
-    };
   });
   const [availability, setAvailability] = useState(() =>
     availabilityFor(state),
@@ -459,6 +532,34 @@ function FileRecordStory({
     routedPinReader?.access.id ?? access.id,
     viewer,
   );
+  const [dialog, setDialog] = useState<FileViewProps["dialog"]>(() => {
+    const file = sourceFiles.find(({ id }) => id === address.record);
+    const action =
+      state === "delete-version"
+        ? ({ kind: "delete", version: 2 } as const)
+        : state === "remove-attachment"
+          ? ({ kind: "remove" } as const)
+          : undefined;
+    if (!action || !file) return;
+    const version =
+      "version" in action
+        ? action.version
+        : (address.version ?? file.versions[0]?.number);
+    if (version === undefined) return;
+    return {
+      offerId: `${state}:${file.id}:${String(version)}`,
+      action,
+      selectedVersion: version,
+      subject: {
+        namespace: world.org.slug,
+        namespaceId: world.org.id,
+        viewerId: pinReader.id,
+        spaceId,
+        recordId: file.id,
+        version,
+      },
+    };
+  });
   const pinSpace = routed?.space.id ?? routedPinReader?.spaceId ?? "crew";
   const pinAccess = {
     readable: !unavailable,
@@ -545,8 +646,11 @@ function FileRecordStory({
     );
   }
   const files = sourceFiles.map((file): FileViewRecord => {
+    const versioned = fileWithResult(file, results, taskRecords);
     const loaded = fileAtAddress(
-      fileWithResult(file, results, taskRecords),
+      file.id === address.record
+        ? sampleFileComparison(versioned, address.compare)
+        : versioned,
       address,
       results,
     );
@@ -737,7 +841,8 @@ function FileRecordStory({
   ): FileActionResult {
     const refusal = { kind: "refused" } as const;
     if (
-      subject.namespace !== world.org.slug ||
+      subject.namespaceId !== world.org.id ||
+      subject.viewerId !== pinReader.id ||
       subject.spaceId !== spaceId ||
       subject.recordId !== file.id ||
       ("version" in action && subject.version !== action.version) ||
@@ -792,6 +897,12 @@ function FileRecordStory({
         setNotice(`Version ${String(action.version)} deleted`);
         break;
       case "restore": {
+        if (state === "restore-refused")
+          return {
+            kind: "refused",
+            message: "There isn’t enough storage to restore this file.",
+            limit: { figure: "2 GB", setBy: world.org.name },
+          };
         const rawFile = sourceFiles.find(({ href }) => href === file.href);
         if (!rawFile) return refusal;
         const number =
@@ -1099,7 +1210,8 @@ function FileRecordStory({
 
       spacePageLayout
       scrollPhoneWorkspace
-      hideDesktopHeader={unavailable}
+      hideDesktopHeader={!allFiles || unavailable}
+      phonePage={allFiles || unavailable ? undefined : "full"}
       onNavigate={navigate}
       {...spaceMenu.frame(fileFrame.spaces, navigate)}
       onSignOut={

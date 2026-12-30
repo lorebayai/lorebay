@@ -41,7 +41,11 @@ type Props = {
   backHref?: string;
   nextHref: string;
   step: "code" | "setup";
-  codeRules?: { authenticator: string; backup: string };
+  codeRules?: {
+    authenticator: string;
+    backup: string;
+    authenticatorFormat?: "six-digits";
+  };
 };
 
 const phoneMedia = "(width <= 640px)";
@@ -143,6 +147,7 @@ export function SecondStepClient({
             qrPayload: uri,
             authenticatorHref: uri,
             codeRule: codeRules?.authenticator,
+            codeFormat: codeRules?.authenticatorFormat,
             qrOpen,
             verification:
               invalid && !pending
@@ -183,6 +188,7 @@ export function SecondStepClient({
         refusal={refusal}
         focusKey={result}
         codeRules={codeRules}
+        authenticatorFormat={codeRules?.authenticatorFormat}
         initialMethod={method}
         controls={controls({ intent: "verify", method })}
         methodHref={methodHref}

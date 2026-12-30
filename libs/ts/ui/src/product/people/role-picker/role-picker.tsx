@@ -17,6 +17,8 @@ import { Icon } from "../../../icon";
 import {
   ConfirmDialog,
   type ConfirmDialogProps,
+  type ConfirmDialogRow,
+  type ConfirmDialogSection,
 } from "../../../patterns/confirm-dialog";
 import {
   PhoneSheet,
@@ -71,7 +73,7 @@ export function roleCaption(t: Translate, person: RolePickerPerson) {
   });
 }
 
-function RoleDetails({
+export function RoleDetails({
   option,
   id,
 }: {
@@ -83,6 +85,9 @@ function RoleDetails({
       <span className={styles.roleText}>
         <span className={styles.roleName}>
           <span id={id ? `${id}-name` : undefined}>{option.label}</span>
+          {option.badge && (
+            <span className={styles.roleBadge}>{option.badge}</span>
+          )}
         </span>
         <span
           id={id ? `${id}-description` : undefined}
@@ -406,47 +411,46 @@ function impactActions(
   option: MemberRoleOption,
 ) {
   const self = person.self ? "yes" : "no";
-  const name = `\u2068${firstName(person.name)}\u2069`;
+  const fullName = `\u2068${person.name}\u2069`;
+  const shortName = `\u2068${firstName(person.name)}\u2069`;
   const role = option.label;
   const roleId = option.id;
   return {
     keep: person.self
       ? t("ui.people.rolePicker.keepYourRole")
       : t("ui.people.rolePicker.keepNamedRole", {
-          name,
+          name: fullName,
           role: currentLabel,
           roleId: person.current,
         }),
-    confirm: t("ui.people.rolePicker.makeRole", { self, name, role, roleId }),
+    confirm: t("ui.people.rolePicker.makeRoleButton", {
+      self,
+      name: fullName,
+      role,
+      roleId,
+    }),
+    chooserConfirm: t("ui.people.rolePicker.makeRole", {
+      self,
+      name: shortName,
+      role,
+      roleId,
+    }),
     title: t("ui.people.rolePicker.makeRoleTitle", {
       self,
-      name,
+      name: fullName,
       role,
       roleId,
     }),
     now: t("ui.people.rolePicker.keepReading", {
       self,
-      name,
+      name: fullName,
       organization: `\u2068${person.organization}\u2069`,
     }),
+    nowPhone: t("ui.people.rolePicker.keepReadingPhone", {
+      self,
+      name: fullName,
+    }),
   };
-}
-
-function ImpactAgent({ agent }: { agent: RoleChangeImpact["agents"][number] }) {
-  const t = useTranslations();
-  return (
-    <span className={styles.impactAgent}>
-      <AgentMark
-        name={agent.name}
-        harness={agent.harness}
-        tone={agent.tone}
-        nested
-      />
-      <span className={styles.onlyReads}>
-        {t("ui.people.rolePicker.onlyReads")}
-      </span>
-    </span>
-  );
 }
 
 export type RoleImpactDialogProps = Pick<
@@ -458,12 +462,22 @@ export type RoleImpactDialogProps = Pick<
   | "onConfirm"
   | "finalFocus"
   | "trigger"
+  | "notice"
   | "children"
+  | "consequences"
+  | "confirmDisabled"
+  | "confirmLoading"
+  | "confirmLoadingLabel"
+  | "dismissible"
 > & {
   person: RolePickerPerson;
   impact: RoleChangeImpact;
   /** Replaces the Now row's line that the person keeps reading. */
   nowContent?: ReactNode;
+  /** Optional summary rows added to the visible facts before the disclosure on desktop. */
+  passFacts?: readonly ConfirmDialogRow[];
+  /** Concise handoff sentence folded into the phone summary instead of desktop rows. */
+  passSummary?: string;
   /** Whether to show the Stops row. Defaults to true. */
   showStops?: boolean;
   /** Whether to show the Passes row. Defaults to true. */
@@ -474,13 +488,15 @@ export type RoleImpactDialogProps = Pick<
   returnsContent?: ReactNode;
   currentLabel: string;
   option: MemberRoleOption;
-  presentation?: "dialog" | "full";
+  presentation?: "dialog" | "sheet" | "full";
 };
 
 export function RoleImpactDialog({
   person,
   impact,
   nowContent,
+  passFacts,
+  passSummary,
   showStops = true,
   showPasses = true,
   passesContent,
@@ -493,62 +509,143 @@ export function RoleImpactDialog({
   const t = useTranslations();
   const labels = impactActions(t, person, currentLabel, option);
   const moreAgents = impact.moreAgents ?? 0;
+  const totalAgents = impact.agents.length + moreAgents;
+  const singleAgent =
+    impact.agents.length === 1 && moreAgents === 0
+      ? impact.agents[0]
+      : undefined;
+
+  const facts: ConfirmDialogRow[] = [];
+  if (showStops && totalAgents > 0) {
+    facts.push(
+      singleAgent
+        ? [
+            <span className={styles.impactAgent} key={singleAgent.name}>
+              <AgentMark
+                name={singleAgent.name}
+                harness={singleAgent.harness}
+                tone={singleAgent.tone}
+                nested
+              />
+            </span>,
+            t("ui.people.rolePicker.canOnlyReadToo"),
+            `agent:${singleAgent.name}`,
+          ]
+        : [
+            t("ui.people.rolePicker.agentsCount", { count: totalAgents }),
+            t("ui.people.rolePicker.canOnlyReadToo"),
+            "agents-read-only",
+          ],
+    );
+  }
+  if (passFacts?.length) {
+    for (const row of passFacts) {
+      if (facts.length < 3) facts.push(row);
+    }
+  }
+
+  const details: ConfirmDialogSection[] = [];
+  if (showStops && totalAgents > 0) {
+    const agentRows: ConfirmDialogRow[] = impact.agents.map((agent, index) => [
+      <span
+        className={styles.impactAgent}
+        key={`${String(index)}:${agent.name}`}
+      >
+        <AgentMark
+          name={agent.name}
+          harness={agent.harness}
+          tone={agent.tone}
+          nested
+        />
+      </span>,
+      t("ui.people.rolePicker.onlyReads"),
+      `detail-agent:${String(index)}:${agent.name}`,
+    ]);
+    if (moreAgents > 0) {
+      agentRows.push([
+        t("ui.people.rolePicker.moreAgents", { count: moreAgents }),
+        "",
+        "more-agents",
+      ]);
+    }
+    details.push({
+      id: "agents",
+      heading: t("ui.people.rolePicker.agentsHeading"),
+      rows: agentRows,
+    });
+  }
+  if (showPasses) {
+    const passBody = passesContent ?? impact.passes;
+    if (passBody !== "") {
+      details.push({
+        id: "passes",
+        heading: t("ui.people.rolePicker.passes"),
+        contentStyle: "plain",
+        content: <div className={styles.passes}>{passBody}</div>,
+      });
+    }
+  }
+  if (returnsContent !== undefined && returnsContent !== null) {
+    details.push({
+      id: "returns",
+      heading: t("ui.people.rolePicker.returns"),
+      contentStyle: "plain",
+      content: <div className={styles.passes}>{returnsContent}</div>,
+    });
+  }
+
+  const isSheet = presentation === "sheet";
+  const baseDescription =
+    nowContent ?? (isSheet && showStops ? labels.nowPhone : labels.now);
+  const phoneSummaryParts: ReactNode[] = [baseDescription];
+  if (isSheet) {
+    const hasAgent = showStops && totalAgents > 0;
+    const named = singleAgent?.name.trim();
+    if (hasAgent && passSummary) {
+      const agentClause = named
+        ? t("ui.people.rolePicker.namedAgentReadsOnlyShort", {
+            name: `\u2068${named}\u2069`,
+          })
+        : t("ui.people.rolePicker.agentReadsOnlyShort", {
+            count: totalAgents,
+          });
+      phoneSummaryParts.push(
+        `${agentClause}; ${passSummary.charAt(0).toLowerCase()}${passSummary.slice(1)}`,
+      );
+    } else if (hasAgent) {
+      phoneSummaryParts.push(
+        named
+          ? t("ui.people.rolePicker.namedAgentReadsOnlyToo", {
+              name: `\u2068${named}\u2069`,
+            })
+          : t("ui.people.rolePicker.agentReadsOnlyToo", {
+              count: totalAgents,
+            }),
+      );
+    } else if (passSummary) {
+      phoneSummaryParts.push(passSummary);
+    }
+  }
+  const description =
+    isSheet && phoneSummaryParts.length > 1
+      ? phoneSummaryParts.map((part, index) => (
+          <span key={String(index)}>
+            {index > 0 ? " " : null}
+            {part}
+          </span>
+        ))
+      : baseDescription;
+
   return (
     <ConfirmDialog
       {...props}
       presentation={presentation}
       title={labels.title}
+      description={description}
+      facts={isSheet ? [] : facts}
+      details={details}
       cancelLabel={labels.keep}
       confirmLabel={labels.confirm}
-      consequences={
-        <dl className={styles.impactDetails}>
-          <div>
-            <dt>{t("ui.people.rolePicker.now")}</dt>
-            <dd className={styles.passes}>{nowContent ?? labels.now}</dd>
-          </div>
-          {showStops && (
-            <div>
-              <dt>{t("ui.people.rolePicker.stops")}</dt>
-              <dd>
-                {impact.agents.length ? (
-                  <ul className={styles.impactAgents}>
-                    {impact.agents.map((agent, index) => (
-                      <li key={index}>
-                        <ImpactAgent agent={agent} />
-                      </li>
-                    ))}
-                    {moreAgents > 0 && (
-                      <li>
-                        {t("ui.people.rolePicker.moreAgents", {
-                          count: moreAgents,
-                        })}
-                      </li>
-                    )}
-                  </ul>
-                ) : moreAgents > 0 ? (
-                  t("ui.people.rolePicker.onlyRead", { count: moreAgents })
-                ) : (
-                  t("ui.people.rolePicker.noAgents")
-                )}
-              </dd>
-            </div>
-          )}
-          {showPasses && (
-            <div>
-              <dt>{t("ui.people.rolePicker.passes")}</dt>
-              <dd className={styles.passes}>
-                {passesContent ?? impact.passes}
-              </dd>
-            </div>
-          )}
-          {returnsContent !== undefined && (
-            <div>
-              <dt>{t("ui.people.rolePicker.returns")}</dt>
-              <dd className={styles.passes}>{returnsContent}</dd>
-            </div>
-          )}
-        </dl>
-      }
     />
   );
 }
@@ -598,7 +695,7 @@ function RolePickerFullScreenOpen({
   const confirmLabel =
     selected && draft !== person.current
       ? impactActions(t, person, roleLabel(roles, person.current), selected)
-          .confirm
+          .chooserConfirm
       : t("ui.people.rolePicker.chooseNewRole");
   function close() {
     onOpenChange(false);

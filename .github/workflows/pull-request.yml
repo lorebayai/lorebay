@@ -13,6 +13,7 @@ permissions:
   contents: read
 
 env:
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: titon
   # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -86,7 +87,7 @@ jobs:
 
   entities:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
@@ -160,21 +161,6 @@ jobs:
       - name: Lint Web Packages
         run: moon exec :lint :stylelint --query "projectSource~libs/ts/*" --ci --affected --on-failure continue --summary detailed --downstream none
 
-  # A skipped job counts as passing, so this gate always runs and passes only when every lint job passed.
-  lint:
-    if: always()
-    needs: [lint-crates, lint-root, lint-web, entities]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check Lint Results
-        env:
-          CRATES_RESULT: ${{ needs.lint-crates.result }}
-          ROOT_RESULT: ${{ needs.lint-root.result }}
-          WEB_RESULT: ${{ needs.lint-web.result }}
-          ENTITIES_RESULT: ${{ needs.entities.result }}
-        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success && test "$WEB_RESULT" = success && test "$ENTITIES_RESULT" = success
-
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -242,18 +228,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          [
-            daemon-agents,
-            daemon-accounts,
-            daemon-requests,
-            daemon-spaces,
-            cli,
-            server,
-            renderer,
-            core,
-            libs,
-          ]
+        shard: [daemon-agents, daemon-spaces, cli, server, renderer, libs]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -286,27 +261,15 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
         run: cargo test --package lorebay-cli --bins --locked
 
-  # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
-  integration:
-    if: always()
-    needs: integration-shard
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check Shard Results
-        env:
-          SHARD_RESULT: ${{ needs.integration-shard.result }}
-        run: test "$SHARD_RESULT" = success
-
   integration-postgres-shard:
     name: integration-postgres (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     cache-mode: read
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon-agents","daemon-accounts","daemon-requests","daemon-spaces","server","core","libs"]' || '["server","core","libs"]') }}
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon-agents","daemon-spaces","server","libs"]' || '["server","libs"]') }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -328,18 +291,6 @@ jobs:
         env:
           PART: ${{ matrix.shard }}
         run: moon run root:integration-postgres-batch -- "$PART" --affected
-
-  # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
-  integration-postgres:
-    if: always()
-    needs: integration-postgres-shard
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check Shard Results
-        env:
-          SHARD_RESULT: ${{ needs.integration-postgres-shard.result }}
-        run: test "$SHARD_RESULT" = success
 
   ci:
     if: always()

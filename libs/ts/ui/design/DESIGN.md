@@ -167,6 +167,8 @@ typography:
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-md: {fontFamily: Fraunces, fontSize: 22px, fontWeight: 600, lineHeight: 1.25, fontVariation: "'WONK' 0"}
+  task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
+  task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
@@ -224,6 +226,7 @@ spacing:
   breakpoint-sm: 640px
   breakpoint-md: 1024px
   breakpoint-lg: 1280px
+  breakpoint-xl: 1600px
 ---
 
 # Lorebay
@@ -312,13 +315,15 @@ page's question, never a row of numbers.
 - **Phone:** inside a space, name with switcher, search and ⋯, then Overview, Goals, Tasks and More
   (what More opens becomes the fourth tab); no title under a tab. Single-object page: arrow, 22px
   serif title, ⋯ (Knowledge keeps its colored head). Bottom bar on every tab page; none on
-  questions, approvals or sheets (arrow or handle instead); foot buttons sit above it. Path shows
-  only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
+  questions, approvals, results to check or sheets (arrow or handle instead); foot buttons sit above
+  it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
-  and phone fields). Widths: 640px one thing (task, goal), settings and Search (not a dialog);
-  880px lists of people, agents, spaces or records; 1080px Home and Overview; full width Tasks,
-  Goals, Files and Knowledge (reading prose ≤680px); 400px side panel always over the page. List
-  rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
+  and phone fields). Widths: 640px one thing (goal, or task below 1000px), settings and Search (not
+  a dialog); task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
+  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
+  up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
+  lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
+  desktop, 50px for People, and 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
   pages: centered seal, title, one line, one button — 112px in app, 184px outside when no record's
@@ -339,15 +344,18 @@ page's question, never a row of numbers.
   someone typed one. Clicks open the page (except Knowledge beside its column, Inbox beside its
   list, and pageless items like a person in the 400px panel).
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
-  Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
-  people ("You" first, then names in order, no bars). **Files** opens directly on its list (no card
-  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
+  Role) and Show (Email, Work, Former members, plus organization-only member fields). "You" labels
+  the reader in sort order. **Files** opens directly on its list. **Logs:** sentences under date
+  headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
 - **Knowledge:** raised sheet (32px sides, 24px under, 10px radius, `shadow-sheet`), colored head,
   column (Folders first with count after name, then Entries) and strips (≤2 named; middle folders
-  24px edges, name on hover/focus). Text ≤680px wide. Home/folders show one waiting line, then
+  24px edges, name on hover/focus). An opened pane uses one column with 32px
+  side gutters on a computer and 16px on a phone. At a pane width of 1000px,
+  the side gutters grow to 48px and a 304px side column holds the reading
+  controls. The pane centers its content above 1240px. Home/folders show one waiting line, then
   "Agents read most" (5 bars) and 14-day reads in folder colors.
 - **Limits:** name, `x of y`, bar (line under only when it costs or stops something). **Bars:** one
   part per check (8 periods for repeating goals); timeline bars show time only. **Results:** full
@@ -538,7 +546,7 @@ button labels only.
 - Fraunces appears in `display-lg`, `headline-lg` and `headline-md`. Enable
   optical sizing and use the variation of each type token.
 - Interface text is `body-md` (at least 14px). Long-form reading uses `body-lg`
-  (16px) in a column no wider than 680px in Knowledge.
+  (16px) in a narrow Knowledge pane and 18px in a wide pane.
 - Instrument Sans uses weights 400, 500 and 600 only.
 - All interface text is in sentence case. Capitals appear only in
   `mono-label`.
@@ -566,7 +574,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   switcher. On phones inside a space, the top bar shows the space name with
   switcher, search and ⋯, followed by Overview, Goals, Tasks and More (what
   More opens becomes the fourth tab), with no title under a tab; the bottom bar
-  appears on every tab page and never on a question, approval or sheet. A
+  appears on every tab page and never on a question, approval, result to check
+  or sheet. A
   single-object phone page shows an arrow, 22px serif title and ⋯ (Knowledge
   keeps its colored head). The path appears above the title only one level
   deeper than the menu (`‹ Tasks`); none inside Knowledge. Settings uses the
@@ -577,10 +586,12 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
 
   | Page | Width |
   | --- | --- |
-  | One thing (task, goal) and settings | 640px |
-  | List of people, agents, spaces or records | 880px |
+  | One thing (goal, or task below 1000px) and settings | 640px |
+  | Task page from 1000px (740px + 64px + 304px) | 1108px |
+  | List of people, agents, spaces or records | 880px, up to 1120px on wide pages |
   | Home and Space Overview | 1080px |
-  | Tasks, Goals, Files and Knowledge (prose ≤680px) | Full width |
+  | Tasks and Goals lists | Up to 1120px centered |
+  | Files and Knowledge | Full width |
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
@@ -869,7 +880,8 @@ Which file to use where is in the [brand README](brand/README.md).
 | --- | --- |
 | Already in the organization | Waving. |
 | Request emails or digest off | Asleep. |
-| Tool connected or added, agent added, CLI signed in, password saved | Laughing with a check. |
+| CLI signed in, password saved | Laughing with a check. |
+| Tool connected or added, agent added | Centered teal check mark (no seal). |
 | Check your email, a link is on its way, request emails or digest on | Letter. |
 | Email preference offline | Worried. |
 | Unavailable address, including no access and not found | Binoculars. |
@@ -940,9 +952,11 @@ here.
   title and ⋯. Questions, approvals, role changes and removals use the bottom
   sheet with a handle (no ×), not a full-screen dialog.
 - **StepUpGate.** For signed-in approvals, keep the app frame and use the one
-  560px raised card in [Every screen](#every-screen). After "Approve", the
-  password or confirmation field replaces the buttons in place while the full
-  text stays visible above it.
+  560px raised card in [Every screen](#every-screen). A Rule approval uses a
+  question title and sends "Approve" on the first press; when the server asks
+  for confirmation, the password or confirmation field replaces the buttons in
+  place while the full text stays visible above it. Settings reauthentication
+  keeps the settings page in view with one dialog or sheet.
 - **Icon buttons.** A ghost icon button has a transparent background and a
   muted icon. Hover uses `button-hover` and `on-surface`. A pressed toggle is
   `primary`. A disabled ghost icon button stays transparent and uses
@@ -972,15 +986,20 @@ here.
   copy; long text keeps the main button reading "Read the rest" on a full page
   (or "Show the rest" inside a card) until seen whole. Two buttons share the
   card width equally ("Cancel" or "Decline" first, main last; stacked
-  main-first on phones).
+  main-first on phones). Account deleted uses the scoped `bare` outcome
+  layout with a 30px title, 48px primary link, and an instant language menu at
+  the foot.
 - **Standalone form and card actions.** Use 40px on desktop and at least
   48px on phones and touch screens held sideways. Show password has a
   44px touch target. Both frames reserve safe-area insets and scroll
   their content inside them.
 - **Consent.** Who acts for whom and where, the warning, where sign-in returns
   to, what the tool can do, what it gets and who reads it stay in sight. The
-  full text sits in "What exactly". Center the tool and organization or agent
-  as a party pair (40px tiles, 24px marks, 18px arrow).
+  full text sits in "What exactly" (above the buttons on a computer, below them
+  on a phone opening a sheet). Center the tool and organization or agent as a
+  party pair (56px tiles, 28px marks, 18px arrow), or a single centered 56px
+  tool tile when choosing the organization, with the tool name and verification
+  status beneath (omitted on a single verified choose-org tile).
 - **Connector diagrams.** Lead with the copyable connector name and
   address. Show two static setup diagrams side by side above 500px of
   content width and stacked below it. Keep each diagram at least 190px
@@ -995,10 +1014,12 @@ here.
   motion reveal it immediately.
 - **QR code.** Keep the scannable symbol dark on light in both themes with
   a clear quiet zone. In two-step sign-in, show the selectable key in groups
-  of four and copy it as one string. Put the key beside the QR in the
-  numbered desktop setup. On a phone, lead with the authenticator link and
-  manual key, and let the user reveal the QR for another device. Where the
-  setup is a page of its own, center the QR, link and key under its title.
+  of four and copy it as one string. In the desktop setup dialog, center the
+  QR and fold the manual key behind a closed “Can’t scan it?” disclosure; keep
+  the key open in the key-only fallback. On a phone, lead with the
+  authenticator link and manual key, and let the user reveal the QR for
+  another device. Where the setup is a page of its own, center the QR, link
+  and key under its title.
 - **Verification codes.** Give a six-digit app code six cells in two groups
   of three, with one native field for typing, pasting and autofill. Check the
   complete code and keep the digits available for correction on a wrong
@@ -1065,9 +1086,10 @@ here.
   username on a phone, put the prefix above the field and make Save full width.
   Keep the field's `outline-strong` border at rest and identify availability and
   errors with a message and icon below it. Start checking 300ms after editing
-  stops. Show up to three free suggestions for an address that's taken and keep
-  the old-links guidance under the result. Show Save when the value changes and
-  enable it when the address is free.
+  stops. The availability line and its suggestions can sit outside a closed
+  address editor. Show up to three suggestions for a taken address, each with
+  a Use action. Keep old-link guidance with the editor. Show Save when the
+  value changes and enable it when the address is available.
 - **Checkboxes.** `primary` when on, with the label on the right. Unchecked
   checkboxes have an `outline-strong` border. A disabled checkbox, whether
   unchecked, checked or mixed, has a
@@ -1085,7 +1107,7 @@ here.
   In narrow containers stack the cards and place the icon beside the text.
   The 16px radio uses an `outline-strong` edge when unchecked, and a
   `primary` ring around an `on-primary` center when checked.
-- **Switches.** Use a 28 × 16 pill with a 12px thumb, `primary` when on
+- **Switches.** Use a 28 × 16 pill with a 12px thumb (40 × 24 with a 20px thumb on phones up to 640 px), `primary` when on
   and `outline-strong` when off. Settings rows put the label and optional
   description before the switch. On a phone or with a coarse pointer, tap
   anywhere in the row to change it. A managed setting shows its current
@@ -1176,14 +1198,17 @@ here.
   A quoted selection uses a sunken block with up to three visible lines.
   Chips fade and shrink on removal. Quoted blocks and reduced-motion chips
   leave immediately.
-- **Agent rows.** Mark (with tool logo), name, what it does now and one state
-  on one line. Space, tool and last seen sit in Display. An agent that asks or
-  failed stands above the list.
-- **People rows.** Face, name and role on one line (sorted by name, "You"
-  beside the reader's name, arrow at end). Email, Work, Former members and any
-  organization-only member fields sit in Display. People who haven't answered
-  stand above the list, never only in a tab. Clicking a person opens the 400px
-  panel (a screen on phone).
+- **Agent rows.** Mark (with tool logo), name and one state when something
+  waits, failed or is blocked. Rows stay quiet by default; Work (and Working
+  or Idle) and Former members sit in Display. What waits on you stands above
+  the list. Clicking an agent opens the 400px panel, whose name links to the
+  agent's page when the reader may open it.
+- **People rows.** Face, name and role on one line, 50px on a computer and
+  56px on a phone, sorted by name or role.
+  "You" labels the reader in place and the arrow ends the row. Email, Work,
+  Former members and any organization-only member fields sit in Display. People who haven't
+  answered stand above the list, never only in a tab. Clicking a person opens
+  the 400px overlay panel (a screen on phone).
 - **Audit rows.** One sentence says who did what. Dates are headings; Details
   inside the opened row holds keys and addresses.
 - **Supporting files.** The FileTile composition opens and closes its
@@ -1224,10 +1249,19 @@ here.
   inline). CSV previews keep heading and row numbers in view. Image zoom stays
   over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
-  radius, `shadow-sheet`), colored head and folder strips (≤2 named; middle
-  folders are 24px edges with name on hover/focus). Home and folders show one
-  waiting line, then "Agents read most" (five bars) and 14-day reads in folder
-  colors. Text sits up to 680px wide.
+  radius, `shadow-sheet`), colored head and folder strips. On desktop, the
+  browsing, reading, and editing sheet ends 48px below its longest column,
+  is at least 480px tall, and scrolls with the page as it grows. Show Knowledge,
+  the immediate parent, and up to two preceding 24px edges with names on
+  hover and focus. On desktop folder pages, keep the Knowledge toolbar above
+  the sheet and put New folder in the cover's menu for editors. Home and
+  folders show a waiting line when there are changes the reader can review.
+  When read activity is available, "Agents read most" (five bars) and 14-day
+  reads follow in folder colors. Nested folders inherit their parent's color.
+  From a pane width of 1000px the figures sit side by side at equal width and
+  height. The cover and the rest of the pane share the same edges.
+  On phones, opening a folder or entry replaces the space tabs with the
+  current level's colored back header. The bottom bar remains available.
 - **Knowledge entry rows.** Two separate groups in the 276px column (320px
   from 1600px): Folders first (book mark, name, count right after name), then
   Entries (page mark, name). Never one mixed list. Rules first, then A–Z.
@@ -1239,9 +1273,16 @@ here.
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
   reason/whole entry sit behind the closed line under the buttons). Rule
   changes ask for a fresh sign-in.
+- **Waiting change.** While a change waits, a band in the folder's color,
+  mixed lightly into the sheet, stands above the Byline: the words, then a
+  primary Review at the end for a reader who may review. Review wraps under
+  the words when both don't fit on one line. A Rule's line stays before it.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
-  then 16px reading text up to 680px wide. Closed sections sit at the end
-  ("Links N", "Used by N tasks", "Versions N", "Details").
+  then 16px reading text and closed sections ("Links N", "Used by N tasks",
+  "Versions N", "Details"). At a pane width of 1000px, the prose grows to
+  18px with a 1.65 line height and a 740px measure. The sections move beside
+  it, with Contents first. Contents and Links stay open in that column.
+  The editor writes on the reading column.
 - **Object references.** Link the title with an `outline-strong` underline and
   use `primary` on fine-pointer hover. Keys and version numbers appear only in
   Details, and in Search when someone typed one. Unavailable and deleted
@@ -1335,9 +1376,18 @@ here.
 - **Feed entry.** Space mark, subject and time; unread dot; actor, sentence
   and optional state per change.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
-  row on desktop, five from 1500px), waiting or unopenable files first.
-- **Goal history list.** One chapter per row, dates and author beside headline,
-  older chapters folded into named months.
+  row on desktop, five from 1500px), files waiting on the reader (`To review`)
+  first, then newest, then stable ID. Unscanned and declined/canceled warnings
+  stay visible on both desktop and phone even when Display facts are off.
+  Up to 20 files without `?q=`, a named search icon opens the field in place;
+  above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
+  rows with a 36 px thumbnail, one-line title, combined status marks, and a
+  Display button opening a bottom sheet.
+- **Goal history list.** Centered 640px column (widened to 960px from 1000px)
+  with a back link to the goal. One-line closed chapter rows show a check mark
+  (or red X and "Failed" when the chapter had an unreplaced failure), headline
+  and date; author, summary, cover thumbnail and key events sit inside the
+  expanded body. Older chapters fold into named months.
 - **StatFigure.** A teal rule leads into a proportional `number-xl` with
   a label below. A comparison in words sits at the end of the row or moves
   below when space runs out. Paired numbers share a comparison below them
@@ -1525,22 +1575,38 @@ here.
   proposals without decisions. On a phone or in a relay, use a sentence with
   the deadline and added check. For a reworded check, mark inserted and removed
   words and tell the decider which finding clears.
-- **Goal live view.** A solid road runs through the completed chapter
-  stations to Now. The dashed road continues through Next to the pier. A
-  station has a one-line icon in a quiet round, a headline and its dates.
-  Failed checks use the check's own mark. Now gives the chapter headline
-  and working, waiting and failed rows. Short windows show two rows, with
-  waiting and failed first, and a count opens Work. Next names the steps
-  that fit and a count opens Plan. The finish keeps its due date and
-  check marks. The pier is the view's one illustration.
-  A task uses the same road, with a checkpoint at each station and Latest
-  files at the end. Show up to three file covers, dash drafts and group
-  supporting files under their count. Pending proposals belong on the
-  shelf. Done ends the road with two bars, Failed breaks the bars and
-  Canceled strikes them. Earlier checkpoints share a named station when
-  they cannot fit, with one accessible strip tick per checkpoint. Now
-  keeps the last-change time and up to three child strips sit beneath
-  the road. The phone Outline leads with the reader's requests.
+- **Goal live view.** The Outline view is the default for both tasks and
+  goals and uses one shared component: centered 640px column under 1000px, or
+  740px main column with a 64px gap and a sticky 304px side column at 1000px
+  and wider (closed checks, files, plan and earlier-period lines move into the
+  side column with no duplication). Under the title, show the 24px agent square
+  with its 14px corner tool mark and "<agent> wrote <age>" (or "Quiet for
+  <age>"), then "Next: <step>", the active step as an open raised sheet (22px
+  serif headline, "<done> of <total>", 6px bar, newest file with "Open"), and
+  done steps newest first as one-line collapsible rows (green check or red X
+  with "Failed"). Expanding any step reveals its decisions, checks, files and
+  actions inline. On a phone, show a compact back arrow, 22px title and `⋯`
+  menu (holding Files, Map, Open tasks, History and link actions), no per-row
+  `⋯` menus, flat 56px done rows and an 8px progress bar; a quiet run centers
+  a 44px agent square with a 16px corner tool mark, "Quiet for <age>", the last
+  checkpoint quote, and stacked 48px primary CTA ("Copy a prompt for <agent>"
+  for the sponsor, "Ask <sponsor>" for teammates, none for viewers) with "See
+  the steps". Urgent waiting requests sit above the steps.
+  The Canvas map view remains selectable from the view switch (and phone `⋯`
+  menu). A solid road runs through the completed chapter stations to Now. The
+  dashed road continues through Next to the pier. A station has a one-line icon
+  in a quiet round, a headline and its dates. Failed checks use the check's own
+  mark. Now gives the chapter headline and working, waiting and failed rows.
+  Short windows show two rows, with waiting and failed first, and a count
+  opens Work. Next names the steps that fit and a count opens Plan. The finish
+  keeps its due date and check marks. The pier is the view's one illustration.
+  A task uses the same road, with a checkpoint at each station and Latest files
+  at the end. Show up to three file covers, dash drafts and group supporting
+  files under their count. Pending proposals belong on the shelf. Done ends the
+  road with two bars, Failed breaks the bars and Canceled strikes them. Earlier
+  checkpoints share a named station when they cannot fit, with one accessible
+  strip tick per checkpoint. Now keeps the last-change time and up to three
+  child strips sit beneath the road.
 - **Goal road levels.** Overview fits the whole road, alternates its
   captions and folds the oldest stations into a count that opens
   Earlier chapters in Outline. Chapters is the default and gives one
@@ -1578,18 +1644,19 @@ here.
   phones. Update the working clock once a minute and keep the other time
   labels fixed.
 - **ChapterSpine.** Track chapters in reading order and align the across
-  cells with the lanes. Identify the live chapter with Now
-  and a dashed continuation. Show the latest phase first in narrow layouts,
-  with its details and live clock, followed by compact summaries of prior
-  phases. Use a sentence trail in notifications. State the final outcome in
-  words and gather long earlier histories under a disclosure.
+  cells with the lanes. Identify the live chapter with Now and a dashed
+  continuation. In the down variant, show quiet one-line closed rows newest
+  first, marking failed phases with "Failed" in danger color. Use a sentence
+  trail in notifications. State the final outcome in words and gather long
+  earlier histories under a disclosure.
 - **UpdateCard.** On goal pages and in widgets, show the derived goal state
   first. When the reported state differs, attribute it to the agent beside
-  the derived state and keep any explanation below the full quotation. Show
-  the next due date. An overdue update keeps the derived state and names
-  who owed it and when. A goal awaiting its first update shows a dashed slot
-  with the assignee and due date. History puts the next due date above dated
-  reports, newest first, or follows the latest update with earlier reports.
+  the derived state and keep any explanation below the full quotation. Pair
+  agent authors with their tool mark. Show the next due date. An overdue
+  update keeps the derived state and names who owed it and when. A goal
+  awaiting its first update shows a dashed slot with the assignee and due date.
+  History puts the next due date above dated reports, newest first, or follows
+  the latest update with earlier reports.
 - **Navigation.** Current AppShell sidebar and SettingsNav items use a raised
   sheet with `on-surface` text and muted icon. Member views use the "People N /
   Agents N" segmented switch. Inside a space on a phone, show Overview, Goals,
@@ -1607,10 +1674,12 @@ here.
   to the folder that opened the level. Reduced motion makes level changes
   immediate.
 - **Display menu.** Every list shows its first facts and one Display button
-  (sliders icon) at the end of its title row; on a phone it stands inside ⋯.
-  The menu holds View, Group (such as by goal), Sort, Show and Reset, applies
-  at once and is remembered for the person and list. What waits, is late,
-  failed or blocked shows even when its fact is off.
+  (sliders icon) at the end of its title row (or inside its toolbar once
+  search and filters appear); on a phone it stands inside ⋯. The popover is
+  280px wide, aligned to the end edge. The menu holds View, Group (such as by
+  goal), Sort, Show and Reset, applies at once and is remembered for the
+  person and list. What waits, is late, failed or blocked shows even when its
+  fact is off.
 - **ListPage.** The head of a list page holds the title, one count, one
   search (over 20 rows), one filter, Display and one main button. Keep the
   filters visible when nothing matches, with a Clear button. Use skeleton rows
@@ -1620,11 +1689,16 @@ here.
   actions with a confirmation and Undo in the same bar. On a phone,
   selection mode replaces the header and tabs with Cancel, the count and
   Select all at the top, and labeled actions at the bottom.
-- **GroupedList.** Omit empty groups. Closed groups show their count (such as
-  "Planned 3"). One list holds one kind of thing; what waits stands above as
-  its own group. Rows are one line, same height (44px; 56px for goals, spaces,
-  rows with a button and phone rows), ending in `…`, with wait time at the end
-  once over a day.
+- **GroupedList.** Omit empty groups (except when a `sheet` group carries a
+  continuation or retry footer). The `sheet` variant keeps urgent open groups
+  under fixed 36px `surface-sunken` bands (no 3-row overflow hiding), puts the
+  orange attention pill only on "Waiting on you", keeps `footer` controls
+  outside row counts, and renders closed groups ("Planned 3", "Done 12") as
+  flat disclosure rows. One list holds one kind of thing; what waits stands
+  above as its own group. `GroupedListRow` renders one line, same height
+  (44px desktop, 50px for People; 56px phone), mark 18px, title keeping at least 45% before
+  optional facts drop, ending in `…`, with wait time at the end once over a
+  day.
 - **SortableList.** Reorder with pointer, touch or keyboard (Space to pick up
   or drop, Up/Down to move, Escape to cancel). Home and Overview "Edit
   layout" holds one list: toggle cards on or off and drag to reorder (all
@@ -1670,17 +1744,23 @@ here.
   filters immediately and shows Clear when non-empty. On a phone, filters open
   in a bottom sheet and apply immediately. Breakdown counts sit inside the
   filter menu beside each choice.
-- **DetailPage.** One centered 640px column for tasks and goals, with no facts
-  column beside it (Knowledge keeps its full-width workspace with prose ≤680px).
-  Put title, state and what waits first, then closed sections with counts
-  ("Activity 24") and "Details" for keys, exact times and provenance.
-- **Settings layout.** One centered 640px column. On phones, grouped rows open
-  pages above the bottom tabs.
+- **DetailPage.** One centered 640px column for goals and tasks below 1000px
+  (from 1000px, task pages pair a 740px main column with a 304px side column
+  separated by a 64px gap and 1px hairline; Knowledge keeps its full-width
+  workspace). Put title, state and what waits first, then closed sections with
+  counts ("Activity 24") and "Details" for keys, exact times and provenance.
+- **Settings layout.** One centered 640px column (widening to 880px from
+  1000px of page width via container query; 1280px viewports keep 640px). A
+  list in Settings can use the 880px column at every width, widening to 1120px
+  when the page has 1240px of room. On phones, a single `← <Title>` head line
+  opens pages above the bottom tabs.
 - **Settings tray.** A card without a head bar holding settings rows.
 - **Reading preferences.** Motion and text size segments keep the widths
   their labels need, at least 44px high on touch.
-- **Phone settings index.** One grouped sheet opening personal sections from
-  Me, each row navigating to its page with a back arrow.
+- **Phone settings index.** One inline tab page opened from Me, sitting
+  directly above the bottom tabs with Me selected (no dialog, no handle, no
+  back arrow, no org/search header). Each row opens its page with a single
+  `← <Title>` header.
 - **Settings rows.** 52px high on desktop: 160px label, value beside it,
   "Edit" at the end. "Edit" opens the 460px question sheet with that one
   field; switches and menus change in the row at once. On phones (56px high),
@@ -1698,9 +1778,14 @@ here.
   260px wide. The identity leads, Profile and Settings precede the three-way
   Theme control, and Sign out is separated at the foot. Up and Down visit
   Theme once and Left and Right apply a choice while the menu stays open.
-  The phone's Me tab uses grouped 56px rows with summaries. Appearance
-  opens a bottom sheet with Light, Dark and Match my device. Choosing one
-  applies it and closes the sheet.
+  The phone's Me tab renders as an inline page above the bottom tabs with Me
+  selected: face, name and `⋯` (Appearance, available Tokens, Help and Sign
+  out), followed by grouped 56px iconless unmarked rows (My agents with its
+  waiting count when non-zero, Profile, Sign-in & security, Notifications,
+  All settings where additional rows exist, and permitted org rows such as
+  Members). Tapping another tab navigates directly while Back returns to the
+  previous page. Appearance opens a bottom sheet with Light, Dark and Match my
+  device. Choosing one applies it and closes the sheet.
 - **Tooltips.** A short label on `inverse-surface` with `shadow-float`.
   First hover waits `duration-tooltip-delay`, then the tip fades and grows
   from its trigger at 97% scale over 150ms. Neighboring tips and keyboard
@@ -1727,13 +1812,21 @@ here.
   recent visits before typing. On phones, search fills the screen with Cancel
   beside the field.
 - **ConfirmDialog.** 460px (560px when reading more), one title (≤8 words),
-  one sentence (≤20 words), at most three rows (access loss, lost work and
-  costs always visible, never only behind the disclosure), and one closed line
-  "See what changes" (above buttons on computer, under buttons on phone).
+  one sentence (≤20 words), at most three rows (access loss, lost work,
+  costs, and server lines for removals or role changes always visible, never
+  only behind the disclosure), and one closed line "See what changes" (above
+  buttons on computer, under buttons on phone). Notices about a changed
+  preview or refusal stay pinned above the buttons while details scroll.
   Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
   a handle, main button on top (48px), Cancel below, no ×, and the quiet line
-  opening details on a second bottom sheet with `Back`. When confirmation
-  requires typed text or a reason, the disabled label names what is missing.
+  opening details on a second bottom sheet with `Back`. Outside press cancels
+  unless the sheet is working or holds typed text (in a caller field, a reason
+  field, or type-to-confirm). Escape from the phone "What changes" view
+  returns to the question and restores focus to "See what changes"; normal
+  Escape cancels unless the sheet is working or non-dismissible. While
+  working, Cancel, Back, Escape, outside click and swipe do nothing. Leaving
+  an organization uses a sheet header with Close. When confirmation requires
+  typed text or a reason, the disabled label names what is missing.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -1829,11 +1922,13 @@ here.
   sits below the line. If nothing has loaded, center the full offline
   moment with its worried seal and primary Load again button. Actions in
   centered page states and offline notices span the content width on a phone.
-- **Sample rows.** Tasks, Files and Spend use labeled, noninteractive
-  dashed geometry. Task samples move the title and agent line below the
-  state and age at narrow container widths. Tasks offer Connect your AI
-  when there is no agent, or a copy prompt action when there is an agent,
-  with no action for viewers.
+- **Sample rows.** Tasks and Spend use labeled, noninteractive dashed
+  geometry. Task samples move the title and agent line below the state and
+  age at narrow container widths. Tasks offer Connect your AI when there is
+  no agent, or a copy prompt action when there is an agent, with no action
+  for viewers. Empty Files omits the page title and centers a 112 px seal
+  with `No files yet`, one line, and one action (`Connect your AI` for a
+  writer without an agent, otherwise `See the tasks`).
 - **Comment threads.** List comments in chronological order and indent
   replies one level. Only roots take replies, and only an author edits or
   deletes a comment. Before deleting a comment on the web, ask “Delete this
@@ -1862,8 +1957,9 @@ here.
   the text. Backspace beside a pill selects it first and removes it on the
   next press. The Post comment button and Command or Control with Enter
   post.
-- **Reading view.** 16px (`body-lg`) prose in a column up to 680px wide in
-  Knowledge (full width on phones). Entry links use a book chip; unresolved
+- **Reading view.** Knowledge reads at 16px in a narrow pane, including on
+  phones. From a pane width of 1000px it reads at 18px up to 740px wide,
+  with reading controls in the 304px side column. Entry links use a book chip; unresolved
   links are struck through and labeled "link broken". External links are
   underlined and open in a new tab with a hidden notice.
 - **Result reader.** Fills its page; files are named tabs (phone: `1 of 3`).
@@ -1876,10 +1972,13 @@ here.
 - **LinePicker.** Chooses consecutive lines of a text to share. Each line is
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
-- **Markdown editor.** Opens in place of the entry in the same frame, head and
-  width: title in the head, "Draft saved", ⋯, × and "Publish" (or "Send for
-  approval"). One required sentence line ("In one sentence"), icon tools and
-  text on one start edge; raw Markdown lives behind ⋯.
+- **Markdown editor.** The editor shares the reading frame and cover, with
+  the editable title in the cover. The required "In one sentence" field
+  and the expanding Markdown body align with the writing column.
+  The cover's options hold Preview, Kind, and available file and review
+  date actions. On a phone, formatting tools and the folder for an existing
+  entry are in the options too. "Publish" or "Send for approval" sits in the
+  cover on a computer and at the foot on a phone.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
   at most eight lines tall and scrolling past that. On a sunken host, mix 6%
@@ -1952,6 +2051,9 @@ here.
 
 ```yaml
 components:
+  knowledge-pane: {width: 1240px}
+  knowledge-pane-reading: {width: 740px}
+  knowledge-pane-side: {width: 304px}
   home-page: {width: 81rem}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
@@ -1961,6 +2063,21 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
+  display-menu-popover: {width: 310px}
+  queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-tile: {size: 32px}
+  queue-row-badge: {size: 16px}
+  queue-row-dot: {size: 7px}
+  request-pane-column: {width: 520px}
+  request-pane-top: {padding: 36px}
+  request-pane-foot: {height: 24rem}
+  request-pane-question: {size: 26px}
+  request-pane-question-long: {size: 22px}
+  request-pane-badge: {size: 18px}
+  request-pane-badge-glyph: {size: 12px}
+  answer-options-gap: {size: 10px}
+  answer-options-badge: {size: 12px}
+  answer-options-badge-glyph: {size: 8px}
   request-pane-phone: {width: 390px}
   request-pane-action-phone: {height: 48px}
   queue-row-undo: {width: 48px}
@@ -1992,6 +2109,7 @@ components:
   member-row-small-icon: {size: 14px}
   member-row-link-icon: {size: 18px}
   member-row-phone: {height: 52px, rounded: 8px}
+  member-row-record: {size: 0.9375rem}
   member-row-impact-label: {width: 60px}
   member-row-story: {width: 1162px}
   role-picker-menu: {width: 300px}
@@ -2422,6 +2540,9 @@ components:
   sort-control-icon: {size: 14px}
   sort-control-phone: {height: 36px}
   sort-control-reorder: {size: 200ms}
+  display-menu: {width: 280px}
+  space-member-row: {height: 50px}
+  space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
   sortable-list-control: {rounded: 8px}
@@ -2445,6 +2566,9 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
+  file-upload-row: {height: 56px}
+  file-upload-glyph: {size: 36px}
+  file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}
   file-tile-supporting-fade: {size: 200ms}
@@ -2720,6 +2844,8 @@ components:
   agent-row-undo-timer: {width: "{spacing.target-touch}", height: 3px}
   harness-logo-claude: {textColor: "#d97757"}
   harness-logo-gemini: {textColor: "#8e75b2"}
+  harness-logo-antigravity: {textColor: "#121317"}
+  harness-logo-antigravity-dark: {textColor: "#ffffff"}
   agent-mark-picker: {width: 320px, rounded: 12px}
   agent-mark-picker-option: {rounded: 8px}
   agent-quote: {backgroundColor: "color-mix(in oklab, var(--color-agent-tint-1) 14%, var(--color-surface-raised))", typography: "400 0.875rem/1.45 var(--font-instrument-sans)", rounded: "{rounded.md}", padding: 10px}
@@ -2769,7 +2895,7 @@ components:
   scroll-area-narrow-tile: {width: 150px}
   scroll-area-wide-tile: {width: 192px}
   scroll-area-paddle-press: {size: 0.94}
-  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 400px}
+  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 412px}
   table-header: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface-muted}", typography: "{typography.label-sm}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-row: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.body-md}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-caption: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.headline-sm}", padding: "{spacing.sm}"}
@@ -3046,7 +3172,7 @@ components:
   tooltip-scale: {size: 0.97}
   scrim: {backgroundColor: "{colors.scrim}"}
   dialog: {backgroundColor: "{colors.surface-overlay}", textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: 20px, width: "{spacing.dialog-max}"}
-  dialog-divided: {width: 600px}
+  sheet-read: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
   phone-sheet: {rounded: 18px, padding: 18px}
@@ -3115,8 +3241,12 @@ components:
   step-up-gate-story-header: {height: 56px}
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
-  focused-page: {width: 460px, height: "{spacing.dialog-max}"}
-  focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
+  focused-page: {width: 412px, height: "{spacing.dialog-max}"}
+  focused-page-seal: {width: 184px}
+  focused-page-bare: {width: 412px}
+  focused-page-bare-seal: {height: 184px}
+  focused-page-bare-title: {size: 30px}
+  focused-page-sheet: {padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}
@@ -3124,10 +3254,10 @@ components:
   focused-page-phone: {height: 600px}
   focused-page-phone-action: {height: "{spacing.2xl}"}
   focused-page-facts: {rounded: "{spacing.xs}"}
-  focused-page-code: {typography: "600 1.375rem/1.2 var(--font-ibm-plex-mono)"}
+  focused-page-code: {typography: "600 2rem/1.2 var(--font-ibm-plex-mono)"}
   focused-page-code-tracking: {size: 0.08em}
-  focused-page-party-tile: {rounded: 11px}
-  focused-page-party-mark: {size: 24px}
+  focused-page-party-tile: {size: 56px, rounded: 14px}
+  focused-page-party-mark: {size: 28px}
   focused-page-arrow: {size: 18px}
   focused-page-story-stage: {width: 754px}
   focused-page-story-phone-narrow: {width: 310px}
@@ -3250,17 +3380,31 @@ components:
   settings-nav-icon: {size: 18px}
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
-  settings-layout-page: {width: 800px}
+  settings-layout-page: {width: 640px}
+  settings-layout-page-wide: {width: 880px}
+  settings-layout-list: {width: 880px}
+  settings-layout-list-wide: {width: 1120px}
   page-column-record: {width: 1120px}
+  page-column-task: {width: 640px}
+  page-column-task-result: {width: 640px}
+  page-column-task-wide: {width: 1108px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
   page-column-link: {width: 53rem}
   page-column-editor: {width: 48rem}
+  task-phone-header: {height: 56px}
+  task-phone-progress: {width: 240px, height: 8px}
+  task-phone-mark-lg: {size: 44px, rounded: 11px, typography: "600 1.0625rem/1 var(--font-instrument-sans)"}
+  task-phone-mark-xl: {size: 56px, rounded: 16px, typography: "600 1.375rem/1 var(--font-instrument-sans)"}
+  task-phone-badge-sm: {size: 14px, rounded: 5px}
+  task-phone-badge-lg: {size: 22px, rounded: 6px}
+  task-phone-badge-xl: {size: 26px, rounded: 9px}
   settings-layout-icon: {size: 14px}
   settings-phone-layout-icon: {size: 18px}
-  settings-phone-row: {height: 50px}
-  settings-row-label-min: {width: 150px}
-  settings-row-label-max: {width: 220px}
+  settings-phone-row: {height: 56px}
+  settings-row: {height: 52px}
+  settings-row-label-min: {width: 160px}
+  settings-row-label-max: {width: 160px}
   settings-row-leading: {size: 18px}
   settings-row-icon: {size: 14px}
   danger-zone-count: {width: 56px, typography: "500 0.9375rem/1.1 var(--font-ibm-plex-mono)"}
@@ -3274,19 +3418,32 @@ components:
   provider-mark-sign-in: {width: 440px}
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
-  confirm-dialog: {width: 460px, padding: 20px}
-  confirm-dialog-counted-effects: {width: 600px}
+  confirm-dialog: {width: 460px, padding: 24px}
+  confirm-dialog-reading: {width: 560px}
+  confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
+  confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
+  confirm-dialog-summary-sheet: {size: 1rem}
+  confirm-dialog-fact: {typography: "400 0.9375rem/1.45 var(--font-instrument-sans)", padding: 10px}
+  confirm-dialog-detail: {typography: "400 0.875rem/1.45 var(--font-instrument-sans)"}
+  confirm-dialog-detail-heading: {typography: "600 0.875rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-disclosure: {typography: "500 0.9375rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-action-gap: {size: 10px}
+  confirm-dialog-section-gap: {size: 14px}
+  confirm-dialog-sheet-top: {size: 10px}
+  confirm-dialog-actions-gap: {size: 20px}
   consequence-list:
     padding: 14px
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"
   consequence-list-label: {width: 112px}
   reason-field-textarea: {height: 72px}
+  side-panel-member: {width: 400px}
   side-panel: {width: 440px, typography: "600 1.375rem/1.25 var(--font-fraunces)"}
   side-panel-pinned: {width: 540px}
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}
-  confirm-dialog-sheet: {rounded: 18px, padding: 22px}
+  confirm-dialog-sheet: {rounded: 18px, padding: 20px}
   confirm-dialog-sheet-action: {height: 48px}
   confirm-dialog-sheet-input: {size: 1rem}
   confirm-dialog-handle: {width: 36px, height: 5px}

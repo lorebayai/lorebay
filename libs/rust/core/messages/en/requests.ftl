@@ -81,6 +81,7 @@ core-validation-failed-people-kind-space = A kind that changes people is approve
 core-validation-failed-pick-held = This Question already has a held pick.
 core-validation-failed-pick-option = A held pick requires an option.
 core-validation-failed-preview-only = A { $kind ->
+    [goal-offer] goal offer
     [goal] goal confirmation
     [offer] task offer
    *[verdict] verdict
@@ -114,6 +115,7 @@ person-request-not-found = Request not found
 request-already-decided = Request is already decided
     .title = Already decided
 request-already-decided-at = Nothing new was recorded. { $request } was already { $decision ->
+    [answer_goal] answered
     [answer_request] answered
     [approve_request] approved
     [accept_task] accepted
@@ -140,7 +142,10 @@ request-approval-rule-step-up = { $request } changes a Rule, so it steps up. App
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
     [accept_task] acceptance
+    [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
     [approve_request] approval
@@ -167,6 +172,7 @@ request-decision-outcome = { $decision ->
 }
 request-invalid-body-empty-batch = Provide at least one proposal.
 request-invalid-query-request-filter = Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes.
+request-relayed-ambiguous-agent = More than one agent has this name. Use the agent ID.
 request-not-decider =
     .title = Request waits on someone else
 request-not-decider-waits = This request waits on { $decider }; { $decider } decides it from the request in Lorebay.
@@ -200,6 +206,11 @@ request-leave-agent-preview = Agent { $name } leaves: { $goals } goals released,
 request-leave-label-requests = Open requests
 request-leave-requests-pass = { $count } pass to { $name } (@{ $username }).
 request-leave-requests-named = Pass to { $name } (@{ $username }).
+request-leave-label-withdrawn = Requests withdrawn
+request-leave-requests-withdrawn = { $count ->
+    [one] { $count } request withdrawn.
+   *[other] { $count } requests withdrawn.
+}
 request-leave-preview-changed = What leaving { $space } does changed, so nothing was recorded. Decline this request and ask your agent for a fresh one to review.
 request-relay-not-allowed =
     .title = Relay not allowed
@@ -290,6 +301,8 @@ core-request-already-stale-reason = Nothing was recorded. { $request } went stal
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
 
+core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a blocked goal. Use lorebay request answer.
+
 request-stale-goal-ended = { $goal } was { $state }
 request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
@@ -299,3 +312,11 @@ request-relayed-answer-quote = Relayed words “{ $quote }”
 task-take-back-leaves-returned = Takes { $task } out of Returned
 request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
+
+request-agent-departure-label = Effects
+request-agent-departure-effects = { $spaces } spaces, { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+request-agent-departure-tasks = Tasks canceled
+request-agent-departure-planned = Planned tasks returned
+request-agent-departure-requests = Requests withdrawn
+request-agent-departure-goals = Goals released
+request-agent-departure-key = { $key } in { $space }

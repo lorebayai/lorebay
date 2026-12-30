@@ -1,0 +1,221 @@
+.group {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  overflow: clip;
+}
+
+.group[data-phone] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.row {
+  position: relative;
+  container: space-member-row / inline-size;
+  min-inline-size: 0;
+}
+
+.row[data-accessory] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-inline-end: var(--space-xs);
+}
+
+.row + .row::before {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 0;
+  inset-inline: 0;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  pointer-events: none;
+  content: "";
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--space-member-row-height);
+  border: 0;
+  padding: var(--space-2xs) var(--space-md);
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+span.button {
+  cursor: default;
+}
+
+.column {
+  flex: 0.9 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--color-on-surface-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row[data-phone] .button {
+  gap: var(--space-xs);
+  min-block-size: var(--space-member-row-phone-height);
+  padding-inline: 0;
+}
+
+.row[data-selected] .button {
+  background: var(--color-surface-hover);
+}
+
+.row[data-former] .button {
+  color: var(--color-on-surface-muted);
+}
+
+.row[data-former] .mark {
+  --avatar-background-color: var(--color-surface-sunken);
+  --avatar-text-color: var(--color-on-surface-muted);
+}
+
+.button:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.button[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(a, button).button:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.identity {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: min(35%, 5rem);
+}
+
+.name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.you {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  white-space: nowrap;
+}
+
+.work {
+  flex: 0.9 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.end {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  max-inline-size: 65%;
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  white-space: nowrap;
+}
+
+.endValue {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.endValue > span {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.endValue > span > i {
+  flex: none;
+}
+
+.endValue > span > span:first-of-type {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.since {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  white-space: nowrap;
+}
+
+.chevron {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  color: var(--color-on-surface-subtle);
+  transform: scaleX(var(--inline-direction-sign));
+}
+
+@media (pointer: coarse) {
+  .button {
+    min-block-size: var(--space-member-row-phone-height);
+  }
+}
+
+/* At 200% text or narrow widths, wrap the end below the name before the name vanishes. */
+@container space-member-row (width < 18rem) {
+  .button {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .identity {
+    flex-basis: calc(100% - var(--space-xl) - var(--space-sm));
+    min-inline-size: 0;
+  }
+
+  .work {
+    flex-basis: 100%;
+    padding-inline-start: calc(var(--space-lg) + var(--space-sm));
+  }
+
+  .end {
+    max-inline-size: calc(100% - var(--space-lg) - var(--space-sm));
+    margin-inline-start: calc(var(--space-lg) + var(--space-sm));
+    white-space: normal;
+  }
+}

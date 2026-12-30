@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in, valid_username};
+use crate::agent_shell::read_names;
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
     GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
@@ -19,7 +20,7 @@ use crate::constants::{
 };
 use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
@@ -41,6 +42,10 @@ pub(super) async fn run(
             agent,
             words,
         } => ask_sponsor(store, &target, (&agent, &words)).await,
+        command @ (GoalCommand::Block { .. }
+        | GoalCommand::Answer { .. }
+        | GoalCommand::Offer { .. }
+        | GoalCommand::Accept { .. }) => block_command(command, store).await,
         GoalCommand::Propose(options) => {
             propose(store, *options, goal_matches(matches, "propose")?).await
         }
@@ -62,15 +67,7 @@ pub(super) async fn run(
             version,
             reason,
             quote,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            decide_proposal(
-                (&space, &goal),
-                None,
-                ("decline", version, Some(reason.as_str()), quote.as_deref()),
-            )
-            .await
-        }
+        } => decline_named(store, &target, (version, reason, quote)).await,
         GoalCommand::History {
             target,
             chapter,
@@ -101,6 +98,180 @@ async fn ask_sponsor(
         .await
 }
 
+pub(super) fn gate_lines(body: &Value) -> Vec<String> {
+    body["terms"]["gates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, gate)| {
+            format!(
+                "{}. {} · asks {}",
+                index + 1,
+                attributed_text(&gate["wording"]),
+                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
+            )
+        })
+        .collect()
+}
+
+pub(super) fn health_line(health: &Value) -> String {
+    match health["health"].as_str() {
+        Some(name) => format!(
+            "{}: {}",
+            state_words(name),
+            display_value(&health["reason"])
+        ),
+        None => display_value(&health["reason"]),
+    }
+}
+
+pub(super) fn check_lines(terms: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for check in terms["checks"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "{} · {} · {} · wording version {}",
+            display_value(&check["key"]),
+            attributed_text(&check["wording"]),
+            display_value(&check["state_line"]),
+            display_value(&check["wording_version"])
+        );
+        if check["reset"].is_string()
+            && let Some(decider) = check["decider"]["name"].as_str()
+        {
+            let role = check["decider"]["in_place"]["by"]["name"]
+                .as_str()
+                .map_or_else(
+                    || format!("{decider} decides"),
+                    |by| format!("{by} decides in {decider}'s place"),
+                );
+            line.push_str(&format!(
+                " · {} · {role}",
+                display_value(&check["state"]).replace('_', " ")
+            ));
+        }
+        lines.push(line);
+        if check["evidence_needed"].is_object() {
+            let evidence = attributed_text(&check["evidence_needed"]);
+            if !evidence.is_empty() {
+                lines.push(format!("  Evidence: {evidence}"));
+            }
+        }
+        if check["target"].is_object() {
+            let target = &check["target"];
+            let direction = if target["direction"] == "at_most" {
+                "at most"
+            } else {
+                "at least"
+            };
+            lines.push(format!(
+                "  Target: {}: {} → {} {} ({direction})",
+                display_value(&target["name"]),
+                display_value(&target["baseline"]),
+                display_value(&target["target"]),
+                display_value(&target["unit"])
+            ));
+        }
+        for finding in check["findings"].as_array().into_iter().flatten() {
+            let file = &finding["evidence"]["file"];
+            if file.is_object() {
+                let shown = file["removed"]
+                    .as_str()
+                    .or_else(|| file["name"].as_str())
+                    .unwrap_or_default();
+                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
+            }
+        }
+    }
+    lines
+}
+
+async fn decline_named(
+    store: &Store,
+    target: &GoalReference,
+    (version, reason, quote): (Option<i64>, String, Option<String>),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let read = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[GOALS, &goal])?,
+            None,
+        )
+        .await?;
+    let person = match &space.session.sign_in.credential {
+        Credential::Person(person) if person.person_id.is_some() => person.person_id.clone(),
+        Credential::Person(_) => {
+            super::status::run(&space.session.store).await?.body["sign_in"]["person"]["id"]
+                .as_str()
+                .map(str::to_owned)
+        }
+        Credential::Agent(agent) => Some(read_names(&space.session.store, agent).await?.sponsor_id),
+    };
+    if read["waiting"].as_array().is_some_and(|rows| {
+        rows.iter().any(|r| {
+            r["kind"] == "ownership"
+                && person
+                    .as_deref()
+                    .is_some_and(|person| r["waits_on"]["id"] == person)
+        })
+    }) {
+        let mut input = json!({"reason":reason,"quote":quote});
+        if let Some(version) = version {
+            input["version"] = json!(version);
+        }
+        return block_action((&space, &goal), "decline", input).await;
+    }
+    decide_proposal(
+        (&space, &goal),
+        None,
+        ("decline", version, Some(reason.as_str()), quote.as_deref()),
+    )
+    .await
+}
+
+async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        GoalCommand::Offer { target, to, quote } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action((&space, &goal), "offer", json!({"to":to,"quote":quote})).await
+        }
+        GoalCommand::Accept {
+            target,
+            request,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action(
+                (&space, &goal),
+                "accept",
+                json!({"request":request,"quote":quote}),
+            )
+            .await
+        }
+        GoalCommand::Block { target, on, needs } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action((&space, &goal), "block", json!({"on":on,"needs":needs})).await
+        }
+        GoalCommand::Answer {
+            target,
+            request,
+            answer,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action(
+                (&space, &goal),
+                "answer",
+                json!({"request":request,"answer":answer,"quote":quote}),
+            )
+            .await
+        }
+        _ => Err(usage("Choose a supported goal command.")),
+    }
+}
+
 async fn run_existing(
     command: GoalCommand,
     store: &Store,
@@ -108,8 +279,12 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::Propose(_)
+        GoalCommand::Block { .. }
+        | GoalCommand::Offer { .. }
+        | GoalCommand::Accept { .. }
+        | GoalCommand::Answer { .. }
         | GoalCommand::AskSponsor { .. }
+        | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
         | GoalCommand::History { .. }
@@ -136,10 +311,7 @@ async fn run_existing(
             target,
             reason,
             yes,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            drop_goal(&space, &goal, &reason, yes, mode).await
-        }
+        } => drop_named(store, &target, &reason, yes, mode).await,
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
@@ -165,6 +337,17 @@ async fn run_existing(
             version,
         } => show(store, space.as_deref(), &goal, version).await,
     }
+}
+
+async fn drop_named(
+    store: &Store,
+    target: &GoalReference,
+    reason: &str,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    drop_goal(&space, &goal, reason, yes, mode).await
 }
 
 async fn not_yet_named(
@@ -595,7 +778,10 @@ async fn drop_goal(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let http = Http::new()?;
-    let path = space.path(&[GOALS, goal, "drop"])?;
+    let (space, id) =
+        super::pin_target(&http, space, Some((&space.path(&[GOALS, goal])?, "id"))).await?;
+    let id = id.ok_or_else(invalid_response)?;
+    let path = space.path(&[GOALS, &id, "drop"])?;
     let result = http
         .authorized_without_key(
             &space.session,
@@ -689,33 +875,16 @@ async fn confirm_bound(
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::new()?;
+    let mut space = space.clone();
     let target = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => target,
         None => {
-            let current = http
-                .authorized(
-                    &space.session,
-                    Method::GET,
-                    &space.path(&[GOALS, goal])?,
-                    None,
-                )
-                .await?;
-            let id = current["id"]
-                .as_str()
-                .and_then(|id| Uuid::parse_str(id).ok())
-                .ok_or_else(invalid_response)?;
-            let preview = match previewed(&http, space, (&id.to_string(), request, quote)).await? {
-                Previewed::Ready(preview) => preview,
-                Previewed::Waiting(body) => return Ok(goal_outcome(body, Vec::new())),
-            };
-            print_confirm_preview(&preview, mode, yes)?;
-            let revision = preview[0]["revision"]
-                .as_i64()
-                .ok_or_else(invalid_response)?;
-            let key = current["key"].as_str().unwrap_or(goal);
-            confirm_or_preview("Confirm", key, preview, yes, mode)?;
-            let observed = WriteTarget::builder().id(id).version(Some(revision));
-            observed.build()
+            match observe_confirm_target(&http, (&mut space, goal), request, (yes, quote, mode))
+                .await?
+            {
+                PreviewedTarget::Ready(target) => target,
+                PreviewedTarget::Waiting(waiting) => return Ok(waiting),
+            }
         }
     };
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -740,6 +909,52 @@ async fn confirm_bound(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     result
+}
+
+enum PreviewedTarget {
+    Ready(WriteTarget),
+    Waiting(Outcome),
+}
+
+async fn observe_confirm_target(
+    http: &Http,
+    (space, goal): (&mut Space, &str),
+    request: Option<&str>,
+    (yes, quote, mode): (bool, Option<&str>, OutputMode),
+) -> Result<PreviewedTarget> {
+    let current = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[GOALS, goal])?,
+            None,
+        )
+        .await?;
+    let id = current["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    *space =
+        super::knowledge_health::space_by_ids(http, space, required_text(&current["space"], "id")?)
+            .await?;
+    let preview = match previewed(http, space, (&id.to_string(), request, quote)).await? {
+        Previewed::Ready(preview) => preview,
+        Previewed::Waiting(body) => {
+            return Ok(PreviewedTarget::Waiting(goal_outcome(body, Vec::new())));
+        }
+    };
+    print_confirm_preview(&preview, mode, yes)?;
+    let revision = preview[0]["revision"]
+        .as_i64()
+        .ok_or_else(invalid_response)?;
+    let key = current["key"].as_str().unwrap_or(goal);
+    confirm_or_preview("Confirm", key, preview, yes, mode)?;
+    Ok(PreviewedTarget::Ready(
+        WriteTarget::builder()
+            .id(id)
+            .version(Some(revision))
+            .build(),
+    ))
 }
 
 fn confirm_body(
@@ -1162,23 +1377,6 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
     line
 }
 
-fn gate_lines(body: &Value) -> Vec<String> {
-    body["terms"]["gates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .map(|(index, gate)| {
-            format!(
-                "{}. {} · asks {}",
-                index + 1,
-                attributed_text(&gate["wording"]),
-                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
-            )
-        })
-        .collect()
-}
-
 async fn member_pages(space: &Space) -> Result<Vec<Value>> {
     let listing = Listing::builder()
         .path(space.path(&[MEMBERS])?)
@@ -1330,6 +1528,9 @@ async fn set_goal_input(
     let mut request = json!({"title": title, "outcome": options.outcome, "due": options.due,
         "constraints": options.constraints, "cadence": options.cadence, "budget": budget,
         "checks": checks, "gates": gates});
+    if let Some(to) = options.offer_to {
+        request["offer_to"] = json!(people.resolve(&space, &to).await?);
+    }
     if let GoalCreation::Proposed(inferred) = &creation {
         prepare_proposal(&mut request, inferred, generated_title)?;
     }
@@ -1533,17 +1734,6 @@ fn goal_field(item: &Value, field: &str) -> String {
     }
 }
 
-fn health_line(health: &Value) -> String {
-    match health["health"].as_str() {
-        Some(name) => format!(
-            "{}: {}",
-            state_words(name),
-            display_value(&health["reason"])
-        ),
-        None => display_value(&health["reason"]),
-    }
-}
-
 fn state_words(state: &str) -> String {
     let text = state.replace('_', " ");
     let mut chars = text.chars();
@@ -1574,37 +1764,13 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .flatten()
         .map(
             |part| match (part["quoted"].as_str(), part["inferred"].as_str()) {
-                (Some(quoted), _) => quoted.to_owned(),
-                (_, Some(inferred)) => format!("[inferred: {inferred}]"),
+                (Some(quoted), _) => escape_markers(quoted),
+                (_, Some(inferred)) => format!("[inferred: {}]", escape_markers(inferred)),
                 _ => String::new(),
             },
         )
         .collect::<Vec<_>>()
         .join("")
-}
-
-fn check_lines(terms: &Value) -> Vec<String> {
-    let mut lines = Vec::new();
-    for check in terms["checks"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "{} · {} · {} · wording version {}",
-            display_value(&check["key"]),
-            attributed_text(&check["wording"]),
-            display_value(&check["state_line"]),
-            display_value(&check["wording_version"])
-        ));
-        for finding in check["findings"].as_array().into_iter().flatten() {
-            let file = &finding["evidence"]["file"];
-            if file.is_object() {
-                let shown = file["removed"]
-                    .as_str()
-                    .or_else(|| file["name"].as_str())
-                    .unwrap_or_default();
-                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
-            }
-        }
-    }
-    lines
 }
 
 pub(super) fn goal_lines(body: &Value) -> Vec<String> {
@@ -1786,6 +1952,12 @@ pub(super) async fn decide_proposal(
     result
 }
 
+fn escape_markers(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+}
+
 async fn proposal_target(
     (space, goal): (&Space, &str),
     version: Option<i64>,
@@ -1941,6 +2113,7 @@ async fn propose(store: &Store, options: GoalPropose, matches: &ArgMatches) -> R
         return propose_change(store, options, matches).await;
     }
     let input = GoalSet {
+        offer_to: None,
         space: options.space,
         outcome: options
             .outcome
@@ -2126,6 +2299,26 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+pub(super) async fn block_action(
+    (space, goal): (&Space, &str),
+    action: &str,
+    input: Value,
+) -> Result<Outcome> {
+    let path = space.path(&[GOALS, goal, action])?;
+    let body = Http::new()?
+        .authorized(&space.session, Method::POST, &path, Some(&input))
+        .await?;
+    if body["outcome"] == OUTCOME_WAITING {
+        let line = body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(body, line));
+    }
+    let line = record_line(&body);
+    Ok(goal_outcome(body, vec![line]))
 }
 
 async fn history(

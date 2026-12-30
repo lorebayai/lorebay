@@ -183,6 +183,7 @@ pub(crate) struct RenderCandidate<'a> {
     pub(crate) fields: &'a Fields,
     pub(crate) goal: Option<Box<GoalNoticeFacts>>,
     pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
+    pub(crate) operator_reason: Option<String>,
     pub(crate) proposal: Option<ProposalFacts>,
     pub(crate) update: &'a StoredUpdate,
 }
@@ -253,11 +254,13 @@ pub(crate) fn render_text(
     );
     let ctx = RenderContext {
         names,
+        recipient_person_id: row.person_id,
         comment: candidate.comment,
         decision: candidate.decision,
         goal: candidate.goal,
         proposal: candidate.proposal,
         agent_person: candidate.agent_person,
+        operator_reason: candidate.operator_reason,
         ..base.clone()
     };
     let rendered = state
@@ -392,7 +395,13 @@ fn worded(message: &Message, locale: &Locale) -> String {
 }
 
 pub(crate) fn record_key(fields: &Fields) -> Option<String> {
-    let keys = ["entry_key", "task_key", "request_key", "record_key"];
+    let keys = [
+        "entry_key",
+        "file_key",
+        "task_key",
+        "request_key",
+        "record_key",
+    ];
     keys.into_iter()
         .chain(["proposal_key", "goal_key"])
         .find_map(|k| fields.text(k))

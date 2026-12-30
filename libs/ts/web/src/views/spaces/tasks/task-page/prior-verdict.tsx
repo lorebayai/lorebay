@@ -12,11 +12,13 @@ export function PriorVerdict({
   record,
   buttonSize,
   onNotMe,
+  notMePending,
   children,
 }: {
   record: EarlierVerdict & { mark?: string };
   buttonSize?: TaskView["buttonSize"];
   onNotMe?: () => void;
+  notMePending?: boolean;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -98,7 +100,12 @@ export function PriorVerdict({
         )}
         {record.mark && <small>{record.mark}</small>}
         {allowNotMe && (
-          <Button variant="ghost" size={buttonSize} onClick={allowNotMe}>
+          <Button
+            variant="ghost"
+            size={buttonSize}
+            onClick={allowNotMe}
+            loading={notMePending}
+          >
             {t("web.tasks.taskReview.notMe")}
           </Button>
         )}

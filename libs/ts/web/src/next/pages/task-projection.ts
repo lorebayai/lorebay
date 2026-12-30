@@ -29,11 +29,17 @@ import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-
 import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { ifNoAnswerBy } from "./inbox-projection";
 import {
-  mergeEarlierVerdicts,
+  projectEarlierVerdicts,
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
+import { takenBackWords } from "./request-projection";
+import {
+  resolveTaskVerdicts,
+  type ResolvedTaskVerdicts,
+} from "./task-verdicts";
 import {
   isQuietTask,
   quietWords,
@@ -252,6 +258,7 @@ function taskFacts(
 ): Fact[] {
   const { name, harness, sponsor } = taskPageAgent(task);
   const agent = name && agentName(t, name, sponsor, reader);
+  const primary = selectedWaitingRequest(task, primaryRequestId);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...goalFacts(t, task),
@@ -267,6 +274,11 @@ function taskFacts(
         ]
       : []),
     ...(offerFact ? [offerFact] : []),
+    ...(primary &&
+    requestHref?.(primary.key) &&
+    (!offerFact || primary.id !== task.offer?.request_id)
+      ? [waitFact(t, primary, reader, clock, requestHref(primary.key))]
+      : []),
     ...extraWaits
       .filter(({ id }) => !offerFact || id !== task.offer?.request_id)
       .map((request) =>
@@ -277,7 +289,7 @@ function taskFacts(
 
 type Status = Pick<
   Scene,
-  "kind" | "tone" | "word" | "why" | "face" | "statusBy"
+  "kind" | "tone" | "word" | "why" | "settledAge" | "face" | "statusBy"
 >;
 
 /** A state with the person who set it when applicable, and the day. */
@@ -304,6 +316,7 @@ function settledStatus(
           date: on,
         })
       : t("web.tasks.taskPage.settledOn", { state: task.state, date: on }),
+    settledAge: age(task.ended_at ?? task.state_changed_at, clock),
     statusBy: person,
   };
 }
@@ -334,7 +347,6 @@ function waitingStatus(
   ).length;
   const why = formats(clock.locale).list(
     [
-      hold.key,
       hold.kind,
       !hold.who && hold.recipient,
       t("web.tasks.taskPage.askedAgo", { age: hold.age }),
@@ -409,6 +421,8 @@ export interface TaskFileOptions {
     version?: number;
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
+  hiddenRuns?: ReadonlyMap<string, number>;
+  unavailableHidden?: ReadonlySet<string>;
   t?: Translate;
   clock?: TaskClock;
 }
@@ -878,6 +892,7 @@ function taskContent(
     hrefs,
     reader,
     files,
+    fileOptions,
     followUpPrompt,
   }: {
     result?: string;
@@ -885,6 +900,7 @@ function taskContent(
     hrefs?: TaskLinkHrefs;
     reader?: string;
     files: readonly TaskFile[];
+    fileOptions?: TaskFileOptions;
     followUpPrompt?: string;
   },
 ): TaskPageViewProps["content"] {
@@ -903,10 +919,22 @@ function taskContent(
           drafts: files
             .filter((file) => !isPersonFile(file))
             .map((file) => {
-              const record = taskFile(file, task);
-              const { id, title, kind, size, host, url } = record;
+              const record = taskFile(file, task, fileOptions);
+              const { id, title, kind, size, host, url, href } = record;
               const unscanned = Boolean(fileWarning(t, record));
-              return { id, label: title, kind, size, unscanned, host, url };
+              return {
+                id,
+                label: title,
+                kind,
+                size,
+                unscanned,
+                host,
+                ...(url !== undefined
+                  ? { url }
+                  : href !== undefined
+                    ? { href }
+                    : {}),
+              };
             }),
         },
       };
@@ -1050,6 +1078,12 @@ function waitingAsk(
       answerer,
       meanwhile: words.meanwhile,
       fallback: words.if_no_answer?.text,
+      fallbackBy: ifNoAnswerBy(
+        words.if_no_answer?.by,
+        clock.locale,
+        clock.now,
+        clock.timeZone,
+      ),
     };
   }
   if ("action" in words) {
@@ -1126,11 +1160,13 @@ function failedRetryAsk(
     short: agent
       ? t("web.tasks.taskPage.retryShortWithAgent", { agent })
       : t("web.tasks.taskPage.retryShort"),
-    act: t("web.tasks.retry"),
+    act: t("web.tasks.taskReview.copyPromptShort"),
     prompt: {
       button: t("web.tasks.taskPage.retryButton"),
       text: prompt,
-      hint: t("web.tasks.taskPage.pasteInAgentChat"),
+      hint: agent
+        ? t("web.tasks.taskPage.pasteInNamedAgentChat", { agent })
+        : t("web.tasks.taskPage.pasteInAgentChat"),
     },
   };
 }
@@ -1188,7 +1224,7 @@ export function waitingHoldAnswer(
 
 /** A task as its page draws it, from the server's answers alone. */
 export function projectTask(
-  task: TaskDetail,
+  record: TaskDetail,
   {
     t,
     reader,
@@ -1198,10 +1234,11 @@ export function projectTask(
     checkpoints,
     result,
     selectedRow,
-    historyRows = [],
+    verdicts = resolveTaskVerdicts(record),
     fileHref,
     fileThumbnail,
     waitingRequest,
+    reviewRequest,
     offerFact,
     taskHref,
     requestHref,
@@ -1209,7 +1246,9 @@ export function projectTask(
     downloadUrl,
     placedNotes,
     documents = [],
-    files = task.files,
+    files = record.files,
+    hiddenRuns,
+    unavailableHidden,
   }: {
     t: Translate;
     /** The reader's person ID, when the server gives it. */
@@ -1222,8 +1261,10 @@ export function projectTask(
     result: TaskResult | null;
     /** Saved version selected from history or during rework, when not current. */
     selectedRow?: TaskResultVersion;
-    historyRows?: readonly TaskResultVersion[];
+    verdicts?: ResolvedTaskVerdicts;
     waitingRequest?: TaskRequestDetail;
+    /** The open review of the current result, with what was taken back on it. */
+    reviewRequest?: TaskRequestDetail;
     offerFact?: Fact;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
@@ -1232,19 +1273,28 @@ export function projectTask(
     /** The files the reader opens in tabs of their own. */
     documents?: readonly { id: string }[];
     files?: readonly TaskFile[];
+    hiddenRuns?: ReadonlyMap<string, number>;
+    unavailableHidden?: ReadonlySet<string>;
   } & TaskFileOptions,
 ) {
+  const task = verdicts.task;
+  const earlierVerdicts = projectEarlierVerdicts(t, verdicts.earlier, clock);
   const isSponsor = isTaskSponsor(task, reader);
   const completed = selectedRow !== undefined || task.state === "done";
   const fileOptions: TaskFileOptions = {
     fileHref,
     fileThumbnail,
     downloadUrl,
+    hiddenRuns,
+    unavailableHidden,
   };
 
   if (completed) {
     const review = projectCompletedReview(t, task, {
       selected: selectedRow,
+      verdict: verdicts.versions.get(
+        selectedRow?.version ?? task.result_version,
+      ),
       reader,
       space,
       writable,
@@ -1253,14 +1303,6 @@ export function projectTask(
       taskHref,
     });
     const completedResult = result;
-    const earlierVerdicts = mergeEarlierVerdicts(
-      t,
-      task,
-      selectedRow,
-      historyRows,
-      review.standing?.id,
-      clock,
-    );
     const actors = agentMarks(
       t,
       reader,
@@ -1279,7 +1321,15 @@ export function projectTask(
         harness: review.makerHarness,
       },
       ...(!selectedRow && task.review_request
-        ? [waitFact(t, task.review_request, reader, clock)]
+        ? [
+            waitFact(
+              t,
+              task.review_request,
+              reader,
+              clock,
+              requestHref?.(task.review_request.key),
+            ),
+          ]
         : []),
       ...task.waiting_requests
         .filter((req) => req.id !== task.review_request?.id)
@@ -1301,6 +1351,7 @@ export function projectTask(
       key: task.key,
       title: task.title,
       space: task.space.slug,
+      spaceName: task.space.name,
       viewer: isSponsor ? task.person : "",
       sponsor: task.person,
       sponsorFormer: task.person_former,
@@ -1350,6 +1401,10 @@ export function projectTask(
       actors,
       verdictReason: review.verdictReason,
       earlierVerdicts,
+      takenBackDecisions:
+        !selectedRow && reviewRequest?.id === task.review_request?.id
+          ? takenBackWords(t, reviewRequest?.taken_back_decisions)
+          : undefined,
       returnReason: undefined,
       returnTag: undefined,
       content: {
@@ -1413,6 +1468,7 @@ export function projectTask(
     key: task.key,
     title: task.title,
     space: task.space.slug,
+    spaceName: task.space.name,
     // Keep viewer strictly for the sponsor so namesakes do not resolve as "you".
     viewer: isSponsor ? task.person : "",
     sponsor: task.person,
@@ -1467,14 +1523,7 @@ export function projectTask(
     nameVerdictVersion: undefined,
     actors,
     verdictReason: undefined,
-    earlierVerdicts: mergeEarlierVerdicts(
-      t,
-      task,
-      undefined,
-      historyRows,
-      undefined,
-      clock,
-    ),
+    earlierVerdicts,
     returnReason: activeRework ? (task.return_reason ?? undefined) : undefined,
     returnTag:
       activeRework && task.return_tag
@@ -1487,6 +1536,7 @@ export function projectTask(
         hrefs: linkHrefs,
         reader,
         files,
+        fileOptions,
         followUpPrompt,
       }),
       subtasks: subtaskContent(t, task, linkHrefs, reader),
@@ -1643,6 +1693,14 @@ export function deliverableFiles(
       version: item.version,
       summary: item.summary ?? "",
       extracted: item.scanned,
+      hiddenRuns:
+        item.version !== undefined
+          ? options.hiddenRuns?.get(`${item.id}:${String(item.version)}`)
+          : undefined,
+      hiddenRunsUnavailable:
+        item.version !== undefined
+          ? options.unavailableHidden?.has(`${item.id}:${String(item.version)}`)
+          : undefined,
       download:
         item.version === undefined
           ? undefined

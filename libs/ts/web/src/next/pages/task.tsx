@@ -42,7 +42,6 @@ import {
   SpacePageFailure,
 } from "./space-page";
 import { TaskClient } from "./task-client";
-import { TaskPanelFailure } from "./task-panel-error";
 import { canActInSpace, canFileTask } from "./task-projection";
 import { readTaskWaitingRequests } from "./task-request";
 import { readOfferPeople, readOfferTaker } from "./task-offer-data";
@@ -125,6 +124,7 @@ async function readTaskPage(
     task.offer.to.id === reader;
   const [
     { waitingRequest, waitingRequests },
+    reviewRequest,
     focusedRaw,
     filingGoals,
     offerPeople,
@@ -140,6 +140,13 @@ async function readTaskPage(
       },
       (input) => call(getTaskRequest, input).catch(() => undefined),
     ),
+    task.review_request
+      ? call(getTaskRequest, {
+          namespace: page.namespace.slug,
+          space: task.space.slug,
+          request: task.review_request.id,
+        }).catch(() => undefined)
+      : undefined,
     focusedKey
       ? call(getPersonRequest, {
           namespace: page.namespace.slug,
@@ -279,6 +286,7 @@ async function readTaskPage(
     task,
     waitingRequest,
     waitingRequests,
+    reviewRequest,
     focusedRequest,
     verdictNotMe,
     filingGoals,
@@ -296,19 +304,15 @@ function TaskPage({
   params: Promise<TaskParams>;
   searchParams?: Promise<Search>;
 }) {
-  return (
-    <TaskRoute params={params} searchParams={searchParams} layout="page" />
-  );
+  return <TaskRoute params={params} searchParams={searchParams} />;
 }
 
 export async function TaskRoute({
   params,
   searchParams,
-  layout,
 }: {
   params: Promise<TaskParams>;
   searchParams?: Promise<Search>;
-  layout: "page" | "panel";
 }) {
   const address = await requestAddress();
   const result = await guardedRead(address, async () => {
@@ -325,11 +329,7 @@ export async function TaskRoute({
     );
   });
   if (result.kind === "failed")
-    return layout === "panel" ? (
-      <TaskPanelFailure detail={result.detail} />
-    ) : (
-      <SpacePageFailure address={address} detail={result.detail} />
-    );
+    return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
   if (result.value.kind === "other") {
     // Another task's request: the Inbox shows any request by its ID.
@@ -345,6 +345,7 @@ export async function TaskRoute({
     task,
     waitingRequest,
     waitingRequests,
+    reviewRequest,
     focusedRequest,
     verdictNotMe,
     filingGoals,
@@ -356,12 +357,9 @@ export async function TaskRoute({
   redirectToCurrentSpace(address, "task", await params, space);
   return (
     <>
-      {layout === "page" && (
-        <DrawnNamespace id={namespace.id} address={address} />
-      )}
+      <DrawnNamespace id={namespace.id} address={address} />
       <TaskClient
         key={viewStateKey(namespace.id, space.id, task.task_id, accountId)}
-        layout={layout}
         namespaceId={namespace.id}
         accountId={accountId}
         scene={{
@@ -384,6 +382,7 @@ export async function TaskRoute({
         }}
         waitingRequest={waitingRequest}
         waitingRequests={waitingRequests}
+        reviewRequest={reviewRequest}
         focusedRequest={focusedRequest}
         verdictNotMe={verdictNotMe}
         filingGoals={filingGoals}

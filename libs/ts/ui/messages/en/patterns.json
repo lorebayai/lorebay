@@ -77,7 +77,10 @@
     "actions": "Selection actions"
   },
   "confirmDialog": {
-    "close": "Close"
+    "close": "Close",
+    "seeChanges": "See what changes",
+    "whatChanges": "What changes",
+    "back": "Back"
   },
   "copyField": {
     "copyFailed": "Select and copy",
@@ -95,6 +98,20 @@
   "detailPage": {
     "loading": "Loading the entry",
     "moreActions": "More actions"
+  },
+  "displayMenu": {
+    "trigger": "Display",
+    "triggerChanged": "Display (filters or options on)",
+    "view": "View",
+    "group": "Group",
+    "sort": "Sort",
+    "show": "Show",
+    "alsoShow": "Also show",
+    "reset": "Reset",
+    "done": "Done",
+    "unreadOnly": "Unread only",
+    "markAllRead": "Mark all as read",
+    "all": "All"
   },
   "filterBar": {
     "filters": "Filters",

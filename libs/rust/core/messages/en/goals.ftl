@@ -129,6 +129,7 @@ goal-not-pursuer =
     .title = Not the pursuer
 goal-not-pursuer-nobody = No agent is working on { $goal }.
 goal-not-pursuer-only = { $action ->
+    [blocks] { $agent } is working on { $goal }; only { $agent } blocks it.
     [updates] { $agent } is working on { $goal }; only { $agent } posts { $goal }'s updates.
     [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
    *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
@@ -189,6 +190,7 @@ request-already-decided-goal = Nothing new was recorded. { $request } was alread
     [dismissed] dismissed
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by { $decider }.
 request-already-decided-goal-former = Nothing new was recorded. { $request } was already { $answer ->
@@ -196,6 +198,7 @@ request-already-decided-goal-former = Nothing new was recorded. { $request } was
     [dismissed] dismissed
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by a former member.
 request-already-decided-goal-unnamed = Nothing new was recorded. { $request } was already { $answer ->
@@ -203,6 +206,7 @@ request-already-decided-goal-unnamed = Nothing new was recorded. { $request } wa
     [dismissed] dismissed
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by a person.
 
@@ -320,6 +324,9 @@ goal-change-field-kind = kind
 goal-change-field-decider = decider
 goal-change-field-target = target
 goal-change-field-gate = gate
+goal-change-part-inferred = [inferred: { $text }]
+goal-change-part-quoted = { $text } [quoted]
+goal-change-part-quoted-by = { $text } [quoted by { $by }]
 
 goal-changes-waiting = { $count } { $count ->
     [one] change waiting
@@ -379,6 +386,14 @@ goal-health-question-waiter = { " " }on { $person }
 goal-health-question-waiting = { $request } waiting { $days } d{ $waiter }
 goal-spend-partly-reported = { $total } · spend partly reported
 goal-spend-reports-stopped = reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
+goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
+request-withdrawn-goal-ended = { $goal } is { $state ->
+    [achieved] achieved
+    [proposed] returned to proposed
+   *[dropped] dropped
+}.
+
+goal-block-waiting = Waiting on { $person }: '{ $needs }' · { $days } d
 
 goal-history-invalid-chapter = Give a chapter this goal holds, without a cursor.
 goal-history-missing = Update missing
@@ -386,6 +401,15 @@ goal-history-no-round = No round yet
 goal-history-round = Round { $number } · { $headline }
 goal-history-plan = Plan rev { $number } · { $reason } · { $diff }
 goal-history-plan-change = Plan changed: { $diff }
+goal-history-blocked = Blocked{ $named ->
+    [yes] { " on " }{ $person }
+   *[no] { "" }
+}: { $needs }
+goal-history-unblocked = Block answered by { $actor }: { $answer }
+goal-history-block-withdrawn = Block withdrawn{ $present ->
+    [yes] : { $reason }
+   *[no] { "" }
+}
 goal-history-check = C-{ $number } { $before ->
     [claimed_pass] claimed pass
     [failed] failed
@@ -428,3 +452,27 @@ goal-history-finished = { $state ->
    *[dropped] Dropped by { $actor }: { $reason }
     }
 core-validation-failed-goal-sponsor-agent = Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
+
+goal-offer-owner-only = Only the goal's owner or a space Owner or Admin may offer it.
+goal-offer-already-owner = That person already owns the goal.
+goal-offer-already-open = This goal already has an open ownership offer.
+goal-offer-viewer = A Viewer cannot accept ownership of a goal.
+goal-offer-no-version = An ownership offer takes no version.
+goal-proposal-needs-version = Give the version of the goal proposal to decline.
+goal-offer-restore-preview = Return the goal to { $person }.
+goal-offer-withdraw-preview = Withdraw the open ownership offer.
+request-withdrawn-goal-offer = The person who made this offer took it back.
+request-withdrawn-goal-offer-superseded = Another offer or a later ownership change supersedes this offer.
+request-withdrawn-goal-offer-owner = The person offered { $goal } already owns it.
+request-withdrawn-already-owns-goal = { $name } already owns the goal.
+goal-offer-cannot-withdraw = An ownership offer cannot be withdrawn as a request.
+goal-offer-words = { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-withdrawn-words = { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-decide-as-goal = Use the goal ownership decision to accept or decline this offer.
+goal-history-offered = { $offerer } offered ownership of the goal.
+goal-history-owner-changed = { $person } took over from { $previous }.
+goal-history-offer-declined = { $person } declined ownership of the goal.
+
+goal-offer-person-only = Only a person can own a goal.
+goal-offer-member-only = Only people in { $space } can own a goal.
+goal-offer-non-viewer = Viewers in { $space } cannot own a goal.

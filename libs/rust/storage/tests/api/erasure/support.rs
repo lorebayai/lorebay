@@ -446,7 +446,7 @@ impl BlobStore for ObservedStore {
                 });
             }
             let mut page = self.inner.list(prefix, cursor).await?;
-            if page.cursor.is_none() {
+            if page.cursor.is_none() && !prefix.ends_with("/marks/") {
                 page.cursor = Some("fixture-sweep-end".to_owned());
             }
             Ok(page)

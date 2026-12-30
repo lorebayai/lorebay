@@ -11,13 +11,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         approve_goal(texts),
         decline_goal(texts),
         get_goal(),
-        tool(
-            ToolName::GetGoalHistory,
-            "Read a goal's history chapter by chapter, newest first, with dated events oldest first inside each chapter. Send a small limit; pass the returned cursor for older chapters, or chapter for one chapter without cursor.",
-            paged(json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer", "minimum":1}})),
-            &["goal_id"],
-            true,
-        ),
+        get_goal_history(),
         goal_context(
             ToolName::GetGoalBearings,
             "Read the goal's bearings: current checks, recent decisions, dead ends and requests, under 4,000 characters.",
@@ -44,6 +38,8 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
             &["goal_id", "goal_mode"],
             false,
         ),
+        offer_goal(texts),
+        accept_goal(texts),
         add_finding(),
         add_round(texts),
         add_spend_report(texts),
@@ -51,7 +47,31 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         revise_plan(limits, texts),
         confirm_goal(texts),
         not_yet_goal(texts),
+        tool(
+            ToolName::BlockGoal,
+            "Block a goal you pursue on a non-Viewer person of its space, with exactly what you need. Returns the goal and its waiting requests.",
+            json!({"goal_id":{"type":"string"},"on":{"type":"string"},"needs":{"type":"string","minLength":1,"maxLength":texts.note}}),
+            &["goal_id", "on", "needs"],
+            false,
+        ),
+        tool(
+            ToolName::AnswerGoal,
+            "Relay your person's answer to a blocked goal with quote. Only the person named by the request may answer. Give request when several wait on your person. Returns the goal; the current pursuer hears the answer at its next call.",
+            json!({"goal_id":{"type":"string"},"request":{"type":"string"},"answer":{"type":"string","minLength":1,"maxLength":texts.note},"quote":{"type":"string","maxLength":texts.note}}),
+            &["goal_id", "answer"],
+            false,
+        ),
     ]
+}
+
+fn get_goal_history() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetGoalHistory,
+        "Read a goal's history chapter by chapter, newest first, with dated events oldest first inside each chapter. Send a small limit; pass the returned cursor for older chapters, or chapter for one chapter without cursor.",
+        paged(json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer", "minimum":1}})),
+        &["goal_id"],
+        true,
+    )
 }
 
 pub(super) fn list_goals() -> (ToolName, Tool) {
@@ -253,9 +273,9 @@ fn approve_goal(texts: &TextSettings) -> (ToolName, Tool) {
 fn decline_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::DeclineGoal,
-        "Relay your person's decline of the exact goal proposal version by goal_id, version, one-line reason and their exact words in quote. Never decide on your own.",
+        "Relay your person's decline of a goal proposal or ownership offer by goal_id, reason and quote. A proposal needs version; an ownership offer takes no version. Never decide on your own.",
         json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason},"quote":{"type":"string","maxLength":texts.note}}),
-        &["goal_id", "version", "reason"],
+        &["goal_id", "reason"],
         false,
     )
 }
@@ -327,6 +347,26 @@ fn add_goal_update(texts: &TextSettings) -> (ToolName, Tool) {
             "results":{"type":"array","items":{"type":"object","properties":{"task":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task","version"],"additionalProperties":false}},
             "spend":spend_schema(texts)}),
         &["goal_id", "headline", "health"],
+        false,
+    )
+}
+
+fn offer_goal(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::OfferGoal,
+        "Offer a goal to a non-Viewer person by to, relaying your person's own words in quote. Only its owner or a space Owner or Admin may offer it. Ownership stays until accepted.",
+        json!({"goal_id":{"type":"string"},"to":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
+        &["goal_id", "to"],
+        false,
+    )
+}
+
+fn accept_goal(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::AcceptGoal,
+        "Relay your person's acceptance of an ownership offer with quote. Only the person the offer waits on may accept. Returns the goal with its new owner.",
+        json!({"goal_id":{"type":"string"},"request":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
+        &["goal_id"],
         false,
     )
 }

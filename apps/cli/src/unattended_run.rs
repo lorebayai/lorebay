@@ -46,6 +46,7 @@ impl Grant {
         ];
         match http.tokens(&self.token_endpoint, &form).await {
             Ok(tokens) => Ok(tokens.access_token),
+            Err(error) if error.is_ended() => Err(error.require_login()),
             Err(error) if error.body()[CODE] == INVALID_GRANT => Err(ended()),
             Err(error) => Err(error),
         }

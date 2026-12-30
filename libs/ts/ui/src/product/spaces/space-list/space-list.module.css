@@ -378,6 +378,13 @@
   background: var(--color-surface-raised);
   border-radius: 50%;
 }
+
+.agentTile[data-tile-size="sm"] .tileHarness {
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  transform: scale(0.75);
+  transform-origin: center;
+}
 .stack,
 .field,
 .panel {
@@ -690,6 +697,11 @@
     .chevron {
     grid-column: 2;
   }
+}
+
+.row[data-wrap-title] .rowTitle {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 @container rows (width < 11rem) {

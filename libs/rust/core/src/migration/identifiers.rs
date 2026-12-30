@@ -14,6 +14,7 @@ pub(super) enum Export {
     RevokedByTombstoneId,
     RunningScope,
     Size,
+    SpaceDeleted,
     SpaceId,
     StartedAt,
     StartedBy,
@@ -88,6 +89,17 @@ pub(super) enum SpaceAgentFile {
     Summary,
     Table,
     TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceAgentFileReport {
+    CreatedAt,
+    FileId,
+    Id,
+    PersonId,
+    SpaceId,
+    Table,
     TenantId,
 }
 
@@ -479,6 +491,8 @@ pub(super) enum SpaceKnowledgeProposal {
     DeclineDuplicateOf,
     DeclineReason,
     Edited,
+    ErasedAt,
+    ErasedBy,
     HeldEdit,
     HeldEditBy,
     Id,
@@ -570,6 +584,7 @@ pub(super) enum Space {
     NextGoalNumber,
     NextKnowledgeNumber,
     NextPersonRequestNumber,
+    NextSuggestionNumber,
     NextTaskNumber,
     State,
     Table,
@@ -1416,4 +1431,36 @@ pub(super) enum SpaceGoalUpdateResult {
     TaskId,
     UpdateId,
     Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceMemberSuggestion {
+    AuthorPersonId,
+    CreatedAt,
+    Id,
+    LinkToken,
+    Number,
+    PickedUpAt,
+    RecipientAgentId,
+    RelayedByAgentId,
+    SentAt,
+    SpaceId,
+    Table,
+    TaskId,
+    TenantId,
+    UpdatedAt,
+    Words,
+}
+#[derive(DeriveIden)]
+pub(super) enum SpaceMemberSuggestionAnchor {
+    CreatedAt,
+    KeyKind,
+    Position,
+    RecordId,
+    RecordNumber,
+    Revision,
+    SpaceId,
+    SuggestionId,
+    Table,
+    TenantId,
 }

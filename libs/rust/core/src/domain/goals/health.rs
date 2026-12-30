@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
 use lorebay_messages::message;
-use sea_orm::{DbErr, Set};
+use sea_orm::{ActiveValue, DbErr, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -49,6 +49,7 @@ pub(super) struct Derived {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum HealthRule {
+    Blocked,
     CheckFailed { number: i64, at: DateTime<Utc> },
     FailedInRow { number: i64 },
     NoCheckPassed,
@@ -75,6 +76,7 @@ impl HealthRule {
 
     pub(super) const fn health(self) -> GoalHealthValue {
         match self {
+            Self::Blocked => GoalHealthValue::BlockedGoal,
             Self::FailedInRow { .. }
             | Self::NoCheckPassed
             | Self::QuestionWaiting { .. }
@@ -95,6 +97,7 @@ impl HealthRule {
                 format_key(KeyKind::Check, number),
                 format_month_day(at.fixed_offset())
             ),
+            Self::Blocked => String::new(),
             Self::NoPursuer => format!("No agent is working on {key}"),
             Self::FailedInRow { .. }
             | Self::NoCheckPassed
@@ -229,7 +232,11 @@ pub(super) fn apply(
         let operation = write
             .current_operation()
             .context("Missing goal operation")?;
-        record_change(write, operation, before, &derived);
+        let after_state = match &row.state {
+            ActiveValue::Set(state) | ActiveValue::Unchanged(state) => state,
+            ActiveValue::NotSet => &before.state,
+        };
+        record_change(write, operation, before, after_state, &derived);
     }
     Ok(changed)
 }
@@ -239,6 +246,7 @@ pub(super) fn record_change(
     write: &mut Write<'_>,
     operation: WriteOperation,
     before: &space_goal::Model,
+    after_state: &str,
     derived: &Derived,
 ) {
     let refs = Refs::builder()
@@ -266,12 +274,7 @@ pub(super) fn record_change(
     if !failed.is_empty() {
         metadata.insert("failed_checks".into(), json!(failed));
     }
-    // Only active goals notify health changes; ending, returning to proposed, or activating/reactivating one does not.
-    if before.state == "active"
-        && !matches!(
-            operation,
-            WriteOperation::ConfirmGoal | WriteOperation::DropGoal | WriteOperation::NotMeRequest
-        )
+    if before.state == "active" && after_state == "active" && operation != WriteOperation::BlockGoal
     {
         metadata.insert("recipients".into(), json!([before.owner_person_id]));
     }
@@ -298,6 +301,8 @@ pub(super) struct LoadedFacts {
     waiting: BTreeSet<Uuid>,
     totals: HashMap<Uuid, HashMap<String, f64>>,
     periods: HashMap<Uuid, Vec<space_goal_period::Model>>,
+    rests: HashMap<Uuid, DateTime<Utc>>,
+    blocked: BTreeSet<Uuid>,
     updates: HashMap<Uuid, space_goal_update::Model>,
 }
 
@@ -351,9 +356,12 @@ impl LoadedFacts {
             ),
             row,
             latest,
-            at.0,
+            (at.0, self.rests.get(&row.id).copied()),
             &mut derived,
         );
+        if row.state == "active" && self.blocked.contains(&row.id) {
+            derived.rules.push(HealthRule::Blocked);
+        }
         Ok(derived)
     }
 }
@@ -365,7 +373,7 @@ pub(super) fn apply_periods(
     ),
     row: &space_goal::Model,
     latest: Option<&space_goal_pursuit::Model>,
-    now: DateTime<Utc>,
+    (now, rest_until): (DateTime<Utc>, Option<DateTime<Utc>>),
     derived: &mut Derived,
 ) {
     if row.state == "active" {
@@ -381,7 +389,8 @@ pub(super) fn apply_periods(
             .and_then(|u| super::words::enum_value(&u.health).ok())
             .or(ready.then_some(GoalHealthValue::OnTrack));
         let missed = active.iter().rev().find(|p| p.outcome.is_some());
-        if let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
+        if rest_until.is_none_or(|until| now >= until)
+            && let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
             && latest.is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
             && update.is_none_or(|u| Some(u.created_at) < period.ended_at)
         {
@@ -393,6 +402,7 @@ pub(super) fn apply_periods(
             .chain(super::periods::next_boundary(
                 periods,
                 row.active_since.with_timezone(&Utc),
+                rest_until,
             ))
             .min();
     }
@@ -449,9 +459,14 @@ pub(super) async fn load_facts(
         .map(|u| (u.goal_id, u))
         .collect();
     let reset_times = check_reset_times(tx, &pairs).await?;
+    let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
+    let rests = super::requests::rest_until(tx, &ids, now).await?;
+    let blocked = rests.keys().copied().collect();
     Ok(LoadedFacts {
         inputs: super::health_inputs::RuleInputs::load((tx, write.state()), goals).await?,
         settings: write.task_settings().clone(),
+        rests,
+        blocked,
         periods,
         updates,
         terms,

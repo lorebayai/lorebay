@@ -37,15 +37,15 @@ cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results # or: task not-me T-1 --space acme/team --decision <id>
 cargo run -p lorebay-cli -- task ask-sponsor T-1 --space acme/team --words 'Is the review still running?'
-cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
+cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # or: task start --title 'Refund letter' --space acme/team, task create --parent T-1 --title 'Check amount', task claim T-2
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
-cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
+cargo run -p lorebay-cli -- task change T-1 --title 'Refund letter v2' --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file delete F-1 --version 1 --reason 'No longer needed' --space acme/team --yes # or: file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team when released
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
 cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1 # or: pin remove F-1 --space acme/team
-cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team # or: knowledge show K-1 --space acme/team --version 1
+cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team # or: knowledge list --keyword review --space acme/team, or knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true # or: knowledge rules --space acme/team --json
 cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
@@ -80,6 +80,7 @@ Both approval commands can edit a single Knowledge creation or change with `--pa
 Approving a join opens the browser (`--no-wait` exits 5). Approvals return a browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`; agents use session keys.
 `request list`, `agent ok`, `goal list` and `feed list` cover the namespace. Request IDs need no space; `open` checks requests first.
+`request list --relayed` lists decisions agents recorded in your name, optionally narrowed by `--space` or `--agent`.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.

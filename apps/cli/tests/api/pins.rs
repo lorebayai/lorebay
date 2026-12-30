@@ -164,6 +164,18 @@ async fn assert_pin_uuid_addresses(server: &Server, space: &str, file_id: &str) 
     let entry = create_entry(server, space, "by-id", "By ID", "Guide").await;
     let base = format!("{}/team/{space}", server.url);
     let entry_address = format!("{base}/knowledge/{}", field(&entry, "id"));
+    assert_json_error(
+        &server
+            .run(&[
+                "pin",
+                "add",
+                &format!("{entry_address}?compare=1..2"),
+                "--json",
+            ])
+            .await,
+        7,
+        "server.feature_unsupported",
+    );
     for (verb, args) in [
         ("add", vec![]),
         ("move", vec!["--to", "1"]),

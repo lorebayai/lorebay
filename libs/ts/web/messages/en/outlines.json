@@ -2,8 +2,6 @@
   "menu": {
     "actionsFor": "Actions for {title}",
     "openChapter": "All records",
-    "showRecords": "Show records",
-    "hideRecords": "Hide records",
     "previousChapter": "Previous chapter",
     "nextChapter": "Next chapter",
     "copyLink": "Copy link",
@@ -11,14 +9,11 @@
     "notes": "{count, plural, one {# note} other {# notes}}",
     "suggestTo": "Suggest to {agent}",
     "latestFiles": "Latest files",
-    "openRecord": "Open record",
     "openDetails": "Open details",
     "openLiveView": "Open live view",
-    "openFileLink": "Open file link",
     "openNamed": "Open {title}",
     "viewResult": "View result",
     "download": "Download",
-    "reviewProposal": "Review proposal",
     "openRequest": "Open request",
     "chapterLinkManual": "Task Live chapter link to copy by hand"
   },
@@ -101,6 +96,7 @@
     "why": "Why",
     "meanwhile": "Meanwhile",
     "ifNoAnswer": "If no answer",
+    "ifNoAnswerBy": "If no answer by {when}",
     "where": "Where"
   },
   "record": {
@@ -122,7 +118,7 @@
     "evidence": "Evidence",
     "acceptCloses": "Accepting version {version} closes this review and tells <v>{agent}</v>.",
     "reviewVersion": "Review version {version}",
-    "acceptVersion": "Accept version {version}",
+    "acceptVersion": "Looks good",
     "declineRefused": "Choose a reason and enter another task in this space for a duplicate."
   },
   "suggest": {
@@ -153,7 +149,7 @@
     "childTasksWaiting": "{count, plural, one {# child task waiting} other {# child tasks waiting}}",
     "childTasksWaitingOn": "{count, plural, one {# child task waiting on <person></person>} other {# child tasks waiting on <person></person>}}",
     "childTasksFailed": "{count, plural, one {# child task failed} other {# child tasks failed}}",
-    "requestedChanges": "Requested changes"
+    "requestedChanges": "Asked for changes"
   },
   "bar": {
     "viewQuestion": "View question",
@@ -203,6 +199,23 @@
     "agentForSponsor": "<agent></agent> for <sponsor></sponsor>",
     "startedAt": "Started {when}",
     "newWhilePaused": "{count, plural, one {# new while paused} other {# new while paused}}",
-    "exitFullScreen": "Exit full screen"
+    "exitFullScreen": "Exit full screen",
+    "agentWrote": "<strong>{agent}</strong> wrote {age}",
+    "nextStep": "Next: {step}",
+    "openAction": "Open",
+    "filesLabel": "Files",
+    "proposalLabel": "Proposal",
+    "seeSteps": "See the steps",
+    "agentLastWrote": "{agent} last wrote “{headline}”.",
+    "copyPromptFor": "Copy a prompt for {agent}",
+    "copyPromptFallback": "Prompt to copy by hand",
+    "quietFallback": "Quiet",
+    "mapLabel": "Map",
+    "ageAgo": "{age} ago",
+    "loadingChapters": "Loading chapters…",
+    "moreChaptersButton": "More chapters",
+    "newestFirst": "Newest first",
+    "oldestFirst": "Oldest first",
+    "taskOutlineLabel": "Task outline"
   }
 }

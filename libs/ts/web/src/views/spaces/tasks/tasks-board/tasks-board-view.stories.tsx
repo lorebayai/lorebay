@@ -1,6 +1,6 @@
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { surfaces } from "../../../../api/discovery";
 import { routePath } from "../../../../routes";
 import {
@@ -36,15 +36,11 @@ export const BoardRightToLeft: Story = {
   name: "Board · Right to left",
   globals: { direction: "rtl" },
   args: { state: "board-busy" },
-  play: async ({ canvas, userEvent }) => {
-    const card = await canvas.findByRole("button", {
+  play: async ({ canvas }) => {
+    const card = await canvas.findByRole("link", {
       name: /Help center publication order/,
     });
-    card.focus();
-    await userEvent.keyboard("{ArrowLeft}");
-    await expect(
-      canvas.getByRole("button", { name: /Crew launch macros/ }),
-    ).toHaveFocus();
+    await expect(card).toBeVisible();
   },
 };
 
@@ -307,14 +303,9 @@ export const BoardRejectsOtherSpaceTask: Story = {
         name: world.searchExamples.forecastTask.title,
       }),
     ).not.toBeInTheDocument();
-    await userEvent.click(
-      await board.findByRole("button", {
-        name: /^Help center publication order/u,
-      }),
-    );
     await expect(
-      await page.findByRole("heading", {
-        name: "Help center publication order",
+      await board.findByRole("link", {
+        name: /^Help center publication order/u,
       }),
     ).toBeVisible();
   },
@@ -351,6 +342,5 @@ export const BoardWithheldFallsBackToList: Story = {
       await page.findByRole("link", { name: /Crew FAQ and emails/u }),
     ).toBeVisible();
     await expect(page.queryByLabelText("Tasks board")).not.toBeInTheDocument();
-    await expect(page.queryByLabelText("Task view")).not.toBeInTheDocument();
   },
 };

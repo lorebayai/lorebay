@@ -35,8 +35,29 @@ request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request
 work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
 
+core-validation-failed-kind-blocked-goal = [qaa] { $request } asks for an answer on a blocked goal. Use lorebay request answer.
+
 request-stale-goal-ended = { $goal } was { $state }
 request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.
+
+request-decision-noun = [qaa] { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
+    [accept_task] acceptance
+    [answer_goal] answer
+    [answer_request] answer
+    [approve_goal] approval
+    [approve_request] approval
+    [approve_knowledge] approval
+    [confirm_goal] confirmation
+    [not_yet_goal] Not yet
+    [return_task] request for changes
+    [dismiss_goal] dismissal
+    [dismiss_question] dismissal
+    [up_to_date_knowledge] mark
+   *[decline] decline
+}
+# What a decision that carries no words of its own came to, quoted inside another sentence.

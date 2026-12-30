@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use anyhow::Context;
 use lorebay_messages::message;
-use lorebay_types::{Reference, Secret, is_id_shaped};
+use lorebay_types::{LINK_CEILING, Reference, Secret, is_id_shaped};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::agent_file_links::LinkAddress;
 use super::agent_names::{agent_name, agent_names_for_caller, agent_names_for_reader};
+use super::export_build::load_export_people;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key, parse_key};
 use super::people::people_names;
@@ -200,6 +201,17 @@ pub async fn verify_task(
         .begin_operation(caller, WriteOperation::VerifyTask, target.into())
         .await??;
     let task = check_task(write.access(), caller, target.check(TaskAction::Verify)).await?;
+    if let Some(evidence) = &validated.evidence {
+        crate::check_bytes(
+            evidence.as_str(),
+            write.state().settings().core.texts.link_address,
+        )
+        .map_err(|over| TaskError::Validation {
+            field: "evidence",
+            code: "too_long",
+            detail: AgentFileTextError::TooManyBytes(over).message(),
+        })?;
+    }
     let mut result = record_verified_outcome(write, caller, &task, item_key, validated).await?;
     let slots = verified_slots([&mut result.item]).collect();
     let (state, tx) = (write.state(), write.transaction());
@@ -222,7 +234,7 @@ pub async fn resolve_verified_item_id(
             target.into(),
             async |handle| {
                 let task = check_task(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     target.check(TaskAction::Verify),
                 )
@@ -460,7 +472,8 @@ pub(super) async fn load_verified_for_results<C: ConnectionTrait>(
             &owned_agents
         }
     };
-    let people = load_outcome_people(connection, tenant_id, &outcome_rows).await?;
+    let people =
+        load_outcome_people(connection, tenant_id, &outcome_rows, reader.is_none()).await?;
     build_verified_map(results, item_rows, outcome_rows, agents, &people)
 }
 
@@ -745,6 +758,7 @@ fn resolve_outcome_evidence(
             .evidence
             .as_ref()
             .and_then(|raw| LinkAddress::try_from(raw.clone()).ok())
+            .filter(|link| link.as_str().len() <= LINK_CEILING as usize)
             .map(String::from);
     }
     None
@@ -813,12 +827,17 @@ async fn load_outcome_people<C: ConnectionTrait>(
     connection: &C,
     tenant_id: &str,
     outcomes: &[outcome::Model],
+    export: bool,
 ) -> Result<HashMap<String, String>, DbErr> {
-    let mut ids: Vec<String> = outcomes
+    let raw_ids: Vec<Uuid> = outcomes
         .iter()
         .filter(|row| row.agent_id.is_none())
-        .map(|row| row.person_id.to_string())
+        .map(|row| row.person_id)
         .collect();
+    if export {
+        return load_export_people(connection, tenant_id, raw_ids).await;
+    }
+    let mut ids: Vec<String> = raw_ids.into_iter().map(|id| id.to_string()).collect();
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {

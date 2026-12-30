@@ -1,13 +1,7 @@
-.lead {
-  margin: 0;
-  text-align: center;
-}
-
 .digits {
   display: grid;
   min-inline-size: 0;
-  margin-inline: auto;
-  inline-size: min(100%, 23rem);
+  inline-size: 100%;
 }
 
 .loading {

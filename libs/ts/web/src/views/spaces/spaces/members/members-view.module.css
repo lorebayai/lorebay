@@ -8,6 +8,49 @@
     calc(var(--space-gutter-phone) + env(safe-area-inset-right))
   );
 }
+
+.page {
+  container: space-members / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.page:not([data-space-phone]) {
+  padding-block: var(--space-lg);
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  inline-size: 100%;
+  max-inline-size: var(--settings-layout-list-width);
+  margin-inline: auto;
+  min-inline-size: 0;
+}
+
+@container space-members (width >= 1240px) {
+  .column {
+    max-inline-size: var(--settings-layout-list-wide-width);
+  }
+}
+
+.tabsRow {
+  display: flex;
+  align-items: center;
+}
+
+.toolbarDisplay {
+  margin-inline-start: auto;
+}
+
+.roster {
+  min-inline-size: 0;
+}
+
 .rosterFoot {
   display: flex;
   flex-wrap: wrap;
@@ -15,9 +58,61 @@
   align-items: end;
   margin-block: var(--space-md);
 }
+
 .rosterFoot > :last-child {
   margin-inline-start: auto;
 }
+
+.waitingSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.waitingHeading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+  font: var(--type-headline-sm);
+  color: var(--color-on-surface);
+}
+
+.waitingCount {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.waitingNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+/* The desktop panel overlays the roster so selecting a member keeps the list in place. */
+.overlayLayout {
+  --record-split: minmax(0, 1fr);
+}
+
+.page:not([data-space-phone]) .overlayLayout aside {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 40;
+  inline-size: min(400px, 100vw);
+  max-block-size: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 0;
+  border-block: 0;
+  border-inline-end: 0;
+  box-shadow: var(--shadow-float);
+}
+
 .identity {
   display: flex;
   align-items: center;
@@ -25,112 +120,74 @@
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.roster {
-  --row-separator-width: 0px;
-  --row-status-width: 0px;
-  --row-figure-width: 0px;
-}
-.formSelect {
-  --select-width: 100%;
-}
+
 .roleControl {
   display: inline-flex;
   inline-size: max-content;
   max-inline-size: 100%;
 }
+
 .roleNote {
   margin: var(--space-xs) var(--space-sm) var(--space-sm);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   overflow-wrap: anywhere;
 }
-.staticStatus {
-  display: block;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-  font: var(--type-label-sm);
-}
-.agentStatus {
-  display: flex;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  flex-flow: row wrap;
-  align-items: baseline;
-  column-gap: var(--space-2xs);
-  row-gap: 2px;
-  overflow-wrap: anywhere;
-  font: var(--type-label-sm);
-}
-.agentSeparator {
-  margin-inline-end: var(--space-2xs);
-}
-@container rows (width < 16em) {
-  .agentStatus {
-    flex-direction: column;
-    gap: var(--space-2xs);
-    white-space: normal;
-  }
-  .agentSeparator {
-    display: none;
-  }
-}
-@container rows (width < 14rem) {
-  .staticStatus > .roleDetail {
-    display: block;
-    overflow-wrap: normal;
-  }
-}
-.headerFacts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2xs) var(--space-sm);
-  overflow-wrap: normal;
-}
+
 .recordContent,
 .factEntries,
 .goalEntries {
   display: grid;
   gap: var(--space-md);
 }
+
 .factEntries {
   gap: var(--space-xs);
 }
+
 .factEntries,
 .goalEntries {
   margin: 0;
   padding-inline: 0;
   list-style: none;
 }
+
 .goalEntries {
   gap: var(--space-xs);
   padding-block: var(--space-sm);
   font: var(--type-body-md);
 }
+
 .recordContent[data-phone] {
   --fact-list-label-width: calc(88px + var(--space-xs));
 }
+
 .waitingActions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
 }
+
 .waitingActions > button {
   inline-size: auto;
 }
+
 .waitingActions[data-phone] {
   flex-direction: column;
 }
+
 .waitingActions[data-phone] > button {
   inline-size: 100%;
   min-block-size: var(--space-2xl);
 }
+
 .more {
   flex: none;
   inline-size: var(--space-control-lg);
   min-inline-size: var(--space-control-lg);
   block-size: var(--space-control-lg);
 }
+
 .heldAnswer {
   display: flex;
   flex-wrap: wrap;
@@ -138,9 +195,11 @@
   align-items: center;
   gap: var(--space-xs);
 }
+
 .heldAnswer p {
   margin: 0;
 }
+
 .roleTable {
   border-collapse: collapse;
   text-align: start;
@@ -148,6 +207,7 @@
   table-layout: fixed;
   inline-size: 100%;
 }
+
 .roleTable th,
 .roleTable td {
   padding: var(--space-xs) var(--space-sm) var(--space-xs) 0;
@@ -155,20 +215,19 @@
   text-align: start;
   vertical-align: top;
 }
+
 .roleTable th {
   font: var(--type-label-sm);
 }
+
 .roleTable thead th:first-child {
   inline-size: 42%;
 }
+
 .roleTable tbody tr:last-child > * {
   border-block-end: 0;
 }
-@container rows (width < 425px) {
-  :global([data-space-phone]) :is(.staticStatus, .agentStatus) {
-    margin-block-start: 2px;
-  }
-}
+
 @media (width <= 640px), (width <= 1024px) and (height <= 640px) {
   .more {
     inline-size: var(--space-target-touch);
@@ -176,60 +235,14 @@
     min-block-size: var(--space-target-touch);
   }
 }
-.agentPager {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  align-items: center;
-  margin-inline-start: var(--space-lg);
-  min-block-size: var(--space-target-touch);
-  font: var(--type-body-sm);
-}
-@media (width <= 640px), (width <= 1024px) and (height <= 640px) {
-  .agentPager button {
-    min-block-size: var(--space-target-touch);
-  }
-}
 
-.actionSlot {
-  display: contents;
-}
-
-.form {
-  display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-}
-
-/* The live region stays mounted without taking a grid gap when empty. */
-.pickNote:empty {
-  position: absolute;
-}
-
-.page {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-.page:not([data-space-phone]) {
-  padding-block: var(--space-lg);
-}
-.page[data-space-phone]:has(> [data-space-dock]) .roster {
-  margin-block-end: var(--space-md);
-}
 .readOnlyLine {
   margin: 0;
   font: var(--type-body-md);
 }
-.notice {
-  margin-block-end: var(--space-md);
-}
 
-.agentRows {
-  margin-inline-start: var(--space-md);
-  border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+.notice {
+  margin: 0;
 }
 
 .workLinks {
@@ -254,6 +267,7 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
+
 :global([data-space-dock]) .personalLine {
   justify-content: center;
   border: 0;

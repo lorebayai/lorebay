@@ -2,11 +2,13 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
+use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -583,9 +585,6 @@ pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 pub const ACHIEVEMENT_REQUESTS_SURFACE: Surface = Surface("achievement_requests");
 
-// Searches that may run at once: SQLite serves every read and write on one connection.
-const SEARCH_SLOTS: usize = 2;
-
 /// The pages this server shows on which a person approves an Approval.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -712,6 +711,7 @@ enum ReadFailure<E> {
 pub struct AgentWriteReservation {
     store: Arc<dyn RateLimitStore>,
     reservation: Option<RateLimitReservation>,
+    additional: Vec<RateLimitReservation>,
 }
 
 impl AgentWriteReservation {
@@ -719,11 +719,13 @@ impl AgentWriteReservation {
         Self {
             store,
             reservation: Some(reservation),
+            additional: Vec::new(),
         }
     }
 
     fn commit(mut self) {
         self.reservation = None;
+        self.additional.clear();
     }
 }
 
@@ -738,13 +740,21 @@ impl fmt::Debug for AgentWriteReservation {
 
 impl Drop for AgentWriteReservation {
     fn drop(&mut self) {
-        let Some(reservation) = self.reservation.take() else {
+        let reservations: Vec<_> = self
+            .reservation
+            .take()
+            .into_iter()
+            .chain(self.additional.drain(..))
+            .collect();
+        if reservations.is_empty() {
             return;
-        };
+        }
         let store = self.store.clone();
         let mut release = Box::pin(async move {
-            if let Err(cause) = store.release_reservation(reservation).await {
-                tracing::error!(%cause, "could not release agent write reservation");
+            for reservation in reservations {
+                if let Err(cause) = store.release_reservation(reservation).await {
+                    tracing::error!(%cause, "could not release write reservation");
+                }
             }
         });
         // Memory stores release immediately; an asynchronous store must outlive the request.
@@ -776,7 +786,7 @@ impl LibraryState {
             person_time_zones: interfaces.person_time_zones,
             rate_limits,
             hash_key,
-            search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
+            search_slots: Arc::new(Semaphore::new(settings.core.searches_at_once.get())),
             departures: Departures::Deliver,
             settings: Arc::new(settings),
             caller: interfaces.caller,
@@ -812,6 +822,16 @@ impl LibraryState {
             .remove(&person))
     }
 
+    pub(crate) async fn zone_of(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        person: Uuid,
+    ) -> InterfaceResult<TimeZone> {
+        let name = self.person_time_zone(tx, tenant, person).await?;
+        Ok(TimeZone::get(name.as_deref().unwrap_or("UTC")).unwrap_or(TimeZone::UTC))
+    }
+
     pub(crate) async fn reader_zone(
         &self,
         tx: &DatabaseTransaction,
@@ -819,8 +839,7 @@ impl LibraryState {
     ) -> InterfaceResult<TimeZone> {
         let tenant = require_stored_id(&caller.tenant_id)?;
         let person = require_stored_id(caller.person_id())?;
-        let name = self.person_time_zone(tx, tenant, person).await?;
-        Ok(TimeZone::get(name.as_deref().unwrap_or("UTC")).unwrap_or(TimeZone::UTC))
+        self.zone_of(tx, tenant, person).await
     }
 
     pub(crate) async fn reader_time(
@@ -954,6 +973,15 @@ impl LibraryState {
 
     pub(crate) fn read_time(&self) -> DateTime<Utc> {
         self.clock.now().into()
+    }
+
+    pub(crate) async fn restore_window(&self) -> InterfaceResult<lorebay_storage::RestoreWindow> {
+        let tx = self.database.begin_read().await?;
+        let window = lorebay_storage::restore_window(&tx).await;
+        let ended = self.database.end_read(tx).await;
+        let window = window?;
+        ended?;
+        Ok(window)
     }
 
     pub(crate) fn display_accounts(&self) -> &dyn CallerResolver {
@@ -1736,14 +1764,23 @@ pub struct LibraryInterfaces {
 #[derive(Clone, Copy)]
 pub(crate) enum OperationAccess<'a> {
     Read(OperationHandle<'a>),
+    TaskRead(&'a LibraryState, OperationHandle<'a>),
     Write(&'a Write<'a>),
 }
 
 impl<'a> OperationAccess<'a> {
     pub(crate) fn handle(self) -> OperationHandle<'a> {
         match self {
-            Self::Read(handle) => handle,
+            Self::Read(handle) | Self::TaskRead(_, handle) => handle,
             Self::Write(write) => write.handle(),
+        }
+    }
+
+    pub(crate) fn state(self) -> Option<&'a LibraryState> {
+        match self {
+            Self::Read(_) => None,
+            Self::TaskRead(state, _) => Some(state),
+            Self::Write(write) => Some(write.state()),
         }
     }
 
@@ -1817,7 +1854,7 @@ pub struct Write<'a> {
     pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
     rate_limit_savepoint: Option<DatabaseTransaction>,
-    deferred_agent_write_limit: Option<CallerError>,
+    deferred_agent_write_limit: Option<AgentWriteLimit>,
     write_limit_charged: bool,
     state: &'a LibraryState,
     transaction: &'a DatabaseTransaction,
@@ -1870,7 +1907,7 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
         return ArrivalRoute::Session(*sign_in, session.clone());
     }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
-    if item.kind == "upstream_canceled" {
+    if matches!(item.kind, "upstream_canceled" | "link_reported") {
         return ArrivalRoute::Agent;
     }
     let Some(task) = task else {
@@ -2337,37 +2374,70 @@ impl<'a> Write<'a> {
         else {
             return Ok(Ok(()));
         };
+        let owner = (
+            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(caller.person_id())?,
+        );
         if operation != WriteOperation::SetPersonalContext {
-            return self.charge_agent_write(&agent.id, &agent.name).await;
+            return self.charge_agent_write(owner, &agent.id, &agent.name).await;
         }
-        if let Err(refused) = self
-            .charge_agent_write_in_savepoint(&agent.id, &agent.name)
+        if let Err(limited) = self
+            .charge_agent_write_in_savepoint(owner, &agent.id, &agent.name)
             .await?
         {
-            // Defer quota refusal until the locked document is known to change.
-            self.deferred_agent_write_limit = Some(refused);
+            // Defer quota refusal and zone lookup until the locked document is known to change.
+            self.deferred_agent_write_limit = Some(limited);
         }
         Ok(Ok(()))
     }
 
     /// Charges one named-agent write, after authorization and before domain mutations.
+    /// `owner` is `(tenant_id, sponsor_person_id)` for the verified tenant and charged agent's sponsor.
     pub async fn charge_agent_write(
         &mut self,
+        owner: (Uuid, Uuid),
         agent_id: &str,
         agent_name: &str,
     ) -> InterfaceResult<Result<(), CallerError>> {
         if self.write_limit_charged {
             return Ok(Ok(()));
         }
-        self.charge_agent_write_on(self.transaction, agent_id, agent_name)
-            .await
+        match self
+            .charge_agent_write_on(self.transaction, owner, agent_id, agent_name)
+            .await?
+        {
+            Ok(()) => Ok(Ok(())),
+            Err(limited) => Ok(Err(self
+                .resolve_agent_write_limit(self.transaction, limited)
+                .await?)),
+        }
+    }
+
+    async fn resolve_agent_write_limit(
+        &self,
+        transaction: &DatabaseTransaction,
+        limited: AgentWriteLimit,
+    ) -> InterfaceResult<CallerError> {
+        let zone = Box::pin(
+            self.state
+                .zone_of(transaction, limited.owner.0, limited.owner.1),
+        )
+        .await?;
+        Ok(CallerError::AgentTooManyWrites {
+            agent: limited.agent,
+            limit: limited.limit,
+            retry_after: limited.retry_after,
+            retry_at: limited.retry_at,
+            zone,
+        })
     }
 
     async fn charge_agent_write_in_savepoint(
         &mut self,
+        owner: (Uuid, Uuid),
         agent_id: &str,
         agent_name: &str,
-    ) -> InterfaceResult<Result<(), CallerError>> {
+    ) -> InterfaceResult<Result<(), AgentWriteLimit>> {
         if self.write_limit_charged || self.deferred_agent_write_limit.is_some() {
             return Ok(Ok(()));
         }
@@ -2377,16 +2447,16 @@ impl<'a> Write<'a> {
             .await
             .map_err(anyhow::Error::from)?;
         match self
-            .charge_agent_write_on(&savepoint, agent_id, agent_name)
+            .charge_agent_write_on(&savepoint, owner, agent_id, agent_name)
             .await
         {
             Ok(Ok(())) => {
                 self.rate_limit_savepoint = Some(savepoint);
                 Ok(Ok(()))
             }
-            Ok(Err(refused)) => {
+            Ok(Err(limited)) => {
                 rollback_rate_limit_savepoint(savepoint).await;
-                Ok(Err(refused))
+                Ok(Err(limited))
             }
             Err(error) => {
                 rollback_rate_limit_savepoint(savepoint).await;
@@ -2398,9 +2468,10 @@ impl<'a> Write<'a> {
     async fn charge_agent_write_on(
         &mut self,
         transaction: &DatabaseTransaction,
+        owner: (Uuid, Uuid),
         agent_id: &str,
         agent_name: &str,
-    ) -> InterfaceResult<Result<(), CallerError>> {
+    ) -> InterfaceResult<Result<(), AgentWriteLimit>> {
         let key = self
             .state
             .hash_key
@@ -2430,26 +2501,85 @@ impl<'a> Write<'a> {
                     .release_reservation(reservation)
                     .await?;
             }
-            return Ok(Err(CallerError::AgentTooManyWrites {
-                agent: agent_name.to_owned(),
-                limit: writes.get(),
-                retry_after,
-                retry_at: ApiTime(DateTime::<Utc>::from(self.state.clock.now() + retry_after)),
-            }));
+            return Ok(Err(AgentWriteLimit::builder()
+                .owner(owner)
+                .agent(agent_name)
+                .limit(writes.get())
+                .retry_after(retry_after)
+                .retry_at(ApiTime(DateTime::<Utc>::from(
+                    self.state.clock.now() + retry_after,
+                )))
+                .build()));
         }
         self.write_limit_charged = true;
         self.rate_limit_reservation = hit.reservation.map(|reservation| AgentWriteReservation {
             store: self.state.rate_limits.clone(),
             reservation: Some(reservation),
+            additional: Vec::new(),
         });
         Ok(Ok(()))
+    }
+
+    pub(crate) async fn charge_suggestion(
+        &mut self,
+        caller: &Caller,
+        space: Uuid,
+    ) -> Result<(), crate::SuggestionError> {
+        let author = format!("{}:{space}:{}", caller.tenant_id, caller.person_id());
+        let key = self.state.hash_key.limiter_key("suggestion", &author);
+        let count = self.state.settings.core.tasks.suggestions_per_hour;
+        let attempts = NonZeroU32::new(count)
+            .ok_or_else(|| anyhow::anyhow!("Suggestion limit must be positive"))?;
+        let limit = AttemptLimit::builder().attempts(attempts).build();
+        let window = Duration::from_secs(3600);
+        let hit = match self.state.rate_limits.hit_in_transaction(
+            self.transaction,
+            key.as_str(),
+            window,
+            &limit,
+        ) {
+            Some(hit) => hit.await?,
+            None => TransactionHit::builder()
+                .decision(
+                    self.state
+                        .rate_limits
+                        .hit(key.as_str(), window, &limit)
+                        .await?,
+                )
+                .build(),
+        };
+        if let Decision::Limited { retry_after } = hit.decision {
+            if let Some(reservation) = hit.reservation {
+                self.state
+                    .rate_limits
+                    .release_reservation(reservation)
+                    .await?;
+            }
+            return Err(crate::SuggestionError::TooMany {
+                limit: count,
+                retry_at: ApiTime(DateTime::<Utc>::from(self.state.clock.now() + retry_after)),
+            });
+        }
+        if let Some(reservation) = hit.reservation {
+            if let Some(existing) = &mut self.rate_limit_reservation {
+                existing.additional.push(reservation);
+            } else {
+                self.rate_limit_reservation = Some(AgentWriteReservation::new(
+                    self.state.rate_limits.clone(),
+                    reservation,
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn commit_agent_write_charge(
         &mut self,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        if let Some(refused) = self.deferred_agent_write_limit.take() {
-            return Ok(Err(refused));
+        if let Some(limited) = self.deferred_agent_write_limit.take() {
+            return Ok(Err(self
+                .resolve_agent_write_limit(self.transaction, limited)
+                .await?));
         }
         if let Some(savepoint) = self.rate_limit_savepoint.take() {
             savepoint.commit().await.map_err(anyhow::Error::from)?;
@@ -3627,6 +3757,7 @@ impl<'a> Write<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteOperation {
+    AcceptGoal,
     AcceptTask,
     AddAccountEvent,
     AddCheckpoint,
@@ -3644,6 +3775,7 @@ pub enum WriteOperation {
     AddRound,
     AddRun,
     AddSpendReport,
+    AnswerGoal,
     AnswerRequest,
     ApproveGoal,
     ApprovePersonRequest,
@@ -3655,6 +3787,7 @@ pub enum WriteOperation {
     AskSponsor,
     BindAgentSession,
     BindGoal,
+    BlockGoal,
     CancelTask,
     ChangeAccountStop,
     ChangeAppearance,
@@ -3748,6 +3881,7 @@ pub enum WriteOperation {
     NotMeRequest,
     NotMeTask,
     NotYetGoal,
+    OfferGoal,
     OkAgent,
     PassPersonRequest,
     ProposeGoal,
@@ -3758,6 +3892,7 @@ pub enum WriteOperation {
     RecordRequestPickup,
     RecordSpaceContextDelivery,
     RecordStepUpOpener,
+    RecordSuggestionPickup,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
@@ -3769,6 +3904,7 @@ pub enum WriteOperation {
     RemovePerson,
     RemovePin,
     ReopenGoal,
+    ReportFile,
     RestoreFile,
     RestoreHomeLayout,
     RestoreSpace,
@@ -3786,9 +3922,11 @@ pub enum WriteOperation {
     SetPersonalContext,
     StartTask,
     SubmitPersonRequest,
+    SuggestTask,
     UpToDateKnowledge,
     VerifyTask,
     WithdrawPersonRequest,
+    WithdrawReport,
     WithdrawRequest,
 }
 
@@ -3869,6 +4007,16 @@ impl LibraryState {
             .require_fresh_sign_in_in_transaction(transaction, caller, ask)
             .await
     }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AgentWriteLimit {
+    owner: (Uuid, Uuid),
+    agent: String,
+    limit: u32,
+    retry_after: Duration,
+    retry_at: ApiTime,
 }
 
 #[derive(Eq, PartialEq)]

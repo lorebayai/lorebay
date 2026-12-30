@@ -1,8 +1,9 @@
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use lorebay_core::{
     Caller, KNOWLEDGE_SEARCH_SURFACE, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
-    LibraryState, PageOptions, search_knowledge,
+    LibraryState, PageOptions, Settings, search_knowledge,
 };
 
 use super::super::declined_duplicates::RefuseReadTarget;
@@ -23,13 +24,43 @@ async fn search_knowledge_leaves_out_entries_the_caller_may_not_read() {
 }
 
 #[tokio::test]
+async fn search_knowledge_finds_entry_from_whole_question() {
+    with_postgres(assert_whole_question).await;
+    with_sqlite(async |fixture, _| assert_whole_question(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_finds_only_forms_of_a_typed_word() {
+    with_postgres(assert_only_forms).await;
+    with_sqlite(async |fixture, _| assert_only_forms(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_quotes_the_line_holding_the_most_of_the_typed_words() {
+    with_postgres(assert_best_passage).await;
+    with_sqlite(async |fixture, _| assert_best_passage(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_finds_nothing_by_a_word_most_entries_hold() {
+    with_postgres(assert_common_words_skipped).await;
+    with_sqlite(async |fixture, _| assert_common_words_skipped(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_counts_only_readable_entries_for_common_words() {
+    with_postgres(assert_common_words_skip_hidden).await;
+    with_sqlite(async |fixture, _| assert_common_words_skip_hidden(fixture).await).await;
+}
+
+#[tokio::test]
 async fn search_knowledge_finds_nothing_for_another_organization() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         let entry = seed(fixture, "a/refunds", "Refund steps", "Steps").await;
         let space = entry.space.unwrap().id;
         let stranger = other_tenant(fixture).await;
-        let state = released(fixture, None);
+        let state = released(fixture, None, None);
         let filters = KnowledgeFilters::search("refund".to_owned(), None).unwrap();
         let found = search_knowledge(&state, &stranger, &space, page(), filters).await;
         assert!(matches!(found, Err(KnowledgeError::Access(_))), "{found:?}");
@@ -48,12 +79,13 @@ async fn assert_ranked_pages(fixture: &Fixture) {
     ] {
         seed(fixture, name, summary, content).await;
     }
-    let state = released(fixture, None);
+    let state = released(fixture, None, None);
     let found = pages(&state, &fixture.person, "Invoice  REFUND", None).await;
     let expected = [
         ("b/summary", None),
         ("c/split", Some("Attach the invoice.")),
         ("a/body", Some("Ask before a refund of the invoice.")),
+        ("d/refund", None),
     ];
     let expected = expected.map(|(path, text)| (path.to_owned(), text.map(str::to_owned)));
     assert_eq!(found, expected);
@@ -61,11 +93,122 @@ async fn assert_ranked_pages(fixture: &Fixture) {
     assert_eq!(in_folder, expected[1..2]);
 }
 
+async fn assert_whole_question(fixture: &Fixture) {
+    fixture.space().await;
+    for (name, summary, content) in [
+        ("a/filler-1", "When is the review", "Body"),
+        ("b/filler-2", "When is the sync", "Body"),
+        ("c/filler-3", "When is the call", "Body"),
+        (
+            "d/fridge",
+            "Kitchen notes",
+            "The fridge is cleared every Friday.",
+        ),
+    ] {
+        seed(fixture, name, summary, content).await;
+    }
+    let state = released(fixture, None, None);
+    let found = pages(&state, &fixture.person, "When is the fridge cleared?", None).await;
+    assert_eq!(found.len(), 4);
+    assert_eq!(found[0].0, "d/fridge");
+    assert_eq!(
+        found[0].1.as_deref(),
+        Some("The fridge is cleared every Friday.")
+    );
+    let mut paths: Vec<_> = found.iter().map(|(path, _)| path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        ["a/filler-1", "b/filler-2", "c/filler-3", "d/fridge"]
+    );
+}
+
+async fn assert_only_forms(fixture: &Fixture) {
+    fixture.space().await;
+    seed(
+        fixture,
+        "a/cards",
+        "Cards overview",
+        "Keep each limit current.",
+    )
+    .await;
+    seed(fixture, "b/middle", "Preliminary", "Unclear notes").await;
+    seed(fixture, "c/friday", "Schedule", "Every Friday.").await;
+    let state = released(fixture, None, None);
+    let found = pages(&state, &fixture.person, "company card limits fridge", None).await;
+    assert_eq!(
+        found,
+        [(
+            "a/cards".to_owned(),
+            Some("Keep each limit current.".to_owned())
+        )]
+    );
+}
+
+async fn assert_best_passage(fixture: &Fixture) {
+    fixture.space().await;
+    let content = "We are paid on the monthly pay day, before the weekend.\n\
+                   Payslips appear in the HR tool two days earlier.";
+    seed(fixture, "a/payslips", "When payslips appear", content).await;
+    seed(fixture, "b/noon", "Notes", "We are out before noon.").await;
+    seed(fixture, "c/nine", "Notes", "We are full before nine.").await;
+    let state = released(fixture, None, Some(1));
+    let found = pages(
+        &state,
+        &fixture.person,
+        "When do payslips appear before we are paid?",
+        None,
+    )
+    .await;
+    assert_eq!(
+        found,
+        [(
+            "a/payslips".to_owned(),
+            Some("Payslips appear in the HR tool two days earlier.".to_owned())
+        )]
+    );
+}
+
+async fn assert_common_words_skipped(fixture: &Fixture) {
+    fixture.space().await;
+    for (name, summary, content) in [
+        ("a/kettle", "The kettle", "Body"),
+        ("b/door", "The door", "Body"),
+        ("c/lights", "The lights", "Body"),
+        ("d/boiler", "The boiler", "Check the valve."),
+    ] {
+        seed(fixture, name, summary, content).await;
+    }
+    let state = released(fixture, None, Some(4));
+    assert_eq!(
+        pages(&state, &fixture.person, "the boiler", None).await,
+        [("d/boiler".to_owned(), None)]
+    );
+    assert!(
+        pages(&state, &fixture.person, "the sauna", None)
+            .await
+            .is_empty()
+    );
+    assert_eq!(pages(&state, &fixture.person, "the", None).await.len(), 4);
+}
+
+async fn assert_common_words_skip_hidden(fixture: &Fixture) {
+    fixture.space().await;
+    seed(fixture, "a/boiler", "The boiler", "Body").await;
+    seed(fixture, "b/sink", "The sink", "Body").await;
+    let hidden = seed(fixture, "c/hidden", "Boiler room", "Body").await;
+    let state = released(fixture, Some(hidden.id), Some(2));
+    assert_eq!(
+        pages(&state, &fixture.person, "the boiler", None).await,
+        [("a/boiler".to_owned(), None)]
+    );
+}
+
 async fn assert_unreadable_left_out(fixture: &Fixture) {
     fixture.space().await;
     let hidden = seed(fixture, "a/hidden", "Refund secrets", "Refund").await;
     seed(fixture, "b/open", "Notes", "Refund").await;
-    let state = released(fixture, Some(hidden.id));
+    let state = released(fixture, Some(hidden.id), None);
     let found = pages(&state, &fixture.person, "refund", None).await;
     assert_eq!(found, [("b/open".to_owned(), Some("Refund".to_owned()))]);
 }
@@ -77,11 +220,16 @@ async fn seed(fixture: &Fixture, name: &str, summary: &str, content: &str) -> Kn
 }
 
 /// A state with Knowledge search released, whose Host refuses to show `hidden`.
-fn released(fixture: &Fixture, hidden: Option<String>) -> LibraryState {
+fn released(fixture: &Fixture, hidden: Option<String>, min_entries: Option<usize>) -> LibraryState {
     let mut gates = Gates {
         surfaces: vec![KNOWLEDGE_SEARCH_SURFACE],
         ..Gates::default()
     };
+    if let Some(entries) = min_entries {
+        let mut core = Settings::default();
+        core.knowledge_common_word_entries = NonZeroUsize::new(entries).unwrap();
+        gates.core = Some(core);
+    }
     if let Some(target) = hidden {
         gates.caller_policy = Some(Arc::new(RefuseReadTarget {
             operation: "get_knowledge",

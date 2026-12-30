@@ -196,6 +196,27 @@ async fn achievement_opened_by_owner_says_waiting_on_owner() {
 }
 
 #[tokio::test]
+async fn confirmation_and_not_me_name_no_health_recipient() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
+        r.clock.advance(15 * DAY);
+        super::health::tick(&r.state).await;
+        assert_eq!(
+            read(&r.state, &r.sam, "G-1").await.health.health,
+            Some(GoalHealthValue::OffTrack)
+        );
+        let (confirmed, key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
+        assert_eq!(confirmed.state, GoalState::Achieved);
+        assert!(confirmed.health.health.is_none());
+        super::health::assert_recipients(f, "ConfirmGoal", &[]).await;
+        confirm_not_me(&r, &key, decision).await;
+        assert_eq!(read(&r.state, &r.sam, "G-1").await.state, GoalState::Active);
+        super::health::assert_recipients(f, "NotMeRequest", &[]).await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn confirm_goal_achieves_goal_and_ends_its_work() {
     databases(async |f| {
         let t = waiting(f).await;
@@ -404,7 +425,7 @@ async fn claimed_pass_waits_until_owner_checks_it() {
 pub(super) struct RelayTeam {
     pub(super) state: LibraryState,
     pub(super) clock: Arc<StepClock>,
-    resolver: Arc<TestCallerResolver>,
+    pub(super) resolver: Arc<TestCallerResolver>,
     pub(super) sam: Caller,
     pub(super) quill: Caller,
     pub(super) juno: Caller,

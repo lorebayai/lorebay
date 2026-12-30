@@ -378,7 +378,7 @@ async fn disconnect(
         id,
         "disconnect",
     ])?;
-    control(&session, Method::POST, &path, sponsor, yes).await
+    control(&session, (Method::POST, &path), None, sponsor, yes).await
 }
 
 async fn remove(
@@ -388,11 +388,12 @@ async fn remove(
     sponsor: Option<String>,
     yes: bool,
 ) -> Result<Outcome> {
+    api_path(&[agent])?;
     let space = Space::required(store, space, AGENT_GROUP).await?;
     control(
         &space.session,
-        Method::DELETE,
-        &space.path(&["agents", agent])?,
+        (Method::DELETE, &space.path(&["agents", agent])?),
+        Some(&space),
         sponsor,
         yes,
     )
@@ -401,8 +402,8 @@ async fn remove(
 
 async fn control(
     session: &Session,
-    method: Method,
-    path: &str,
+    (method, path): (Method, &str),
+    confirm_space: Option<&Space>,
     sponsor: Option<String>,
     yes: bool,
 ) -> Result<Outcome> {
@@ -420,11 +421,15 @@ async fn control(
             "Agent change complete.",
         ));
     }
+    let mut confirm_path = path.to_owned();
     request["confirm"] = json!(false);
     if !yes {
         let preview = http
             .authorized(session, method.clone(), path, Some(&request))
             .await?;
+        if let Some(space) = confirm_space {
+            confirm_path = pinned_agent_path(space, &preview)?;
+        }
         let names = space_names(session, &preview).await;
         if io::stdin().is_terminal() {
             output::hint_multiline(&control_description(&preview, &names))?;
@@ -433,9 +438,19 @@ async fn control(
     }
     request["confirm"] = json!(true);
     let body = http
-        .authorized(session, method, path, Some(&request))
+        .authorized(session, method, &confirm_path, Some(&request))
         .await?;
     Ok(changed_output(session, body).await)
+}
+
+fn pinned_agent_path(space: &Space, preview: &Value) -> Result<String> {
+    let mut pinned = space.clone();
+    pinned.id = Some(required_text(&preview["space"], "id")?.to_owned());
+    if let Some(ns_id) = pinned.session.sign_in.namespace_id() {
+        pinned.session.sign_in.namespace = ns_id.to_owned();
+    }
+    let agent = required_text(&preview["agent"], "id")?;
+    pinned.path(&["agents", agent])
 }
 
 async fn changed_output(session: &Session, body: Value) -> Outcome {

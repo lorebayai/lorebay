@@ -84,6 +84,7 @@ export type FocusedRequestModel = {
   staleDecisionText?: string;
   readOnlyHint?: string;
   waitsOnReader: boolean;
+  erasedKnowledge?: true;
   knowledge: Readonly<Record<string, { approve?: string; decline?: string }>>;
   writeTarget: RequestWriteTarget;
 };
@@ -103,6 +104,7 @@ function requestKind(kind: string): Request["kind"] {
     case "result":
       return "Review";
     case "blocked_goal":
+    case "ownership":
     case "proposal":
       return "Goal decision";
     default:
@@ -190,12 +192,12 @@ function buildTarget(
         });
       } else if (
         (req.target.kind === "entry" || req.target.kind === "knowledge") &&
-        req.target.path
+        (req.target.path || req.kind === "approval")
       ) {
         href = basedRouteHref(ctx.webBase, "knowledge", {
           namespace: ctx.namespace,
           space: spaceSlug,
-          path: req.target.path,
+          path: req.kind === "approval" ? req.target.id : req.target.path,
         });
       }
     }
@@ -203,7 +205,12 @@ function buildTarget(
       spaceId,
       section,
       objectKey: req.target.key ?? undefined,
-      title: req.target.title,
+      title:
+        req.kind === "approval" &&
+        (req.target.kind === "entry" || req.target.kind === "knowledge") &&
+        req.target.path
+          ? req.target.path
+          : req.target.title,
       href,
     };
   }
@@ -504,6 +511,21 @@ export function opensOnOverview(
   );
 }
 
+export function takenBackWords(
+  t: Translate,
+  decisions: PersonRequestDetail["taken_back_decisions"],
+) {
+  return decisions?.map((decision) => ({
+    id: decision.id,
+    words: t("web.requests.notMe.earlierDecision", {
+      outcome: isolate(decision.outcome),
+      takenBack: t("web.requests.notMe.takenBackBy", {
+        name: isolate(decision.voided_by.name),
+      }),
+    }),
+  }));
+}
+
 export function projectFocusedRequest(
   t: Translate,
   req: PersonRequestDetail,
@@ -761,15 +783,7 @@ export function projectFocusedRequest(
     minutes,
     blocking: req.blocking,
     taskFinished: req.task?.state === "done" || undefined,
-    takenBackDecisions: req.taken_back_decisions?.map((decision) => ({
-      id: decision.id,
-      words: t("web.requestProjection.notice.earlierDecision", {
-        outcome: isolate(decision.outcome),
-        takenBack: t("web.requests.notMe.takenBackBy", {
-          name: isolate(decision.voided_by.name),
-        }),
-      }),
-    })),
+    takenBackDecisions: takenBackWords(t, req.taken_back_decisions),
     target,
     question: questionText,
     composed: composed || undefined,
@@ -828,6 +842,13 @@ export function projectFocusedRequest(
     notice,
     staleDecisionText,
     readOnlyHint,
+    ...(knowledgeProposal &&
+    req.proposals.length === 0 &&
+    words &&
+    "erased_at" in words &&
+    typeof words.erased_at === "string"
+      ? { erasedKnowledge: true as const }
+      : {}),
     knowledge,
     writeTarget: {
       namespace: ctx.namespaceId,

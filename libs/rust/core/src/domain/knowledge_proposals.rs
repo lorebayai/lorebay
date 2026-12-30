@@ -16,14 +16,12 @@ use super::agent_names::agent_names_for_caller;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{display_name_or_derived, readable_entries, resolved_display_name};
 use super::knowledge_diff::{
-    KnowledgeProposalBefore, find_content_version, proposal_before,
-    proposal_difference_within_budget,
+    KnowledgeProposalBefore, find_content_version, proposal_before, proposal_difference,
 };
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit::{self as held_edit, HeldEdits};
 use super::knowledge_input::{
-    KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, derive_knowledge_title,
-    validate_knowledge_path,
+    derive_knowledge_display_name, derive_knowledge_title, validate_knowledge_path,
 };
 use super::knowledge_rules::{rules_effect, usage};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -232,31 +230,6 @@ pub enum KnowledgeProposalProposer {
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct KnowledgeProposalTooLarge {
-    pub size: usize,
-    pub budget: usize,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(untagged)]
-pub enum KnowledgeProposalBody {
-    Text(String),
-    TooLarge {
-        too_large: KnowledgeProposalTooLarge,
-    },
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(untagged)]
-pub enum KnowledgeProposalDifference {
-    Lines(Vec<String>),
-    TooLarge {
-        too_large: KnowledgeProposalTooLarge,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 pub struct KnowledgeProposalEntryFile {
     pub id: String,
     pub key: String,
@@ -270,7 +243,7 @@ pub struct KnowledgeProposalEntryAfter {
     pub path: String,
     pub name: String,
     pub summary: String,
-    pub body: KnowledgeProposalBody,
+    pub body: String,
     pub rule: bool,
     pub files: Vec<KnowledgeProposalEntryFile>,
 }
@@ -280,7 +253,7 @@ pub struct KnowledgeProposalEntryAfter {
 pub struct KnowledgeProposalChange {
     pub hash: String,
     pub entry: Option<KnowledgeProposalEntryAfter>,
-    pub difference: KnowledgeProposalDifference,
+    pub difference: Vec<String>,
     pub folder: Vec<String>,
     /// The difference's last row compares the text.
     pub text_changed: bool,
@@ -1280,6 +1253,7 @@ fn build_review(
         (
             lookups.current_rule_chars,
             !served && !unfit_reversal(row, child, entry),
+            settings.core.texts.rules as u64,
         ),
     );
     let change_extra = (
@@ -1288,7 +1262,7 @@ fn build_review(
         hash.clone(),
         folder,
     );
-    let (change, delivered_whole) = build_change(
+    let change = build_change(
         (child, entry, resolved.dest_path, resolved.after_name),
         change_extra,
         (&lookups.versions, settings.core.spaces),
@@ -1302,7 +1276,7 @@ fn build_review(
         placement,
         effects,
         change,
-        viewed: matches!(rights, ApprovalRights::Approvable { .. }) && delivered_whole,
+        viewed: matches!(rights, ApprovalRights::Approvable { .. }),
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
@@ -1553,7 +1527,7 @@ fn proposal_effects(
     (child, entry): (&proposal::Model, &entry::Model),
     latest_version: Option<&version::Model>,
     after_body: &str,
-    (current_rule_chars, show_unapprovable_rule_note): (u64, bool),
+    (current_rule_chars, show_unapprovable_rule_note, rules_limit): (u64, bool, u64),
 ) -> Vec<String> {
     let old_is_rule = entry.rule && entry.deleted_at.is_none() && entry.latest_version.is_some();
     let old_chars = if old_is_rule {
@@ -1574,8 +1548,8 @@ fn proposal_effects(
         let after_chars = current_rule_chars
             .saturating_sub(old_chars)
             .saturating_add(new_chars);
-        let before_share = usage(0, current_rule_chars).share;
-        let after_share = usage(0, after_chars).share;
+        let before_share = usage(0, current_rule_chars, rules_limit).share;
+        let after_share = usage(0, after_chars, rules_limit).share;
         effects.push(rules_effect(before_share, after_share, new_is_rule));
     }
     // The page offers no way to approve a Rule change, so it says why; an unfit reversal only dismisses.
@@ -1589,48 +1563,27 @@ fn build_change(
     (child, entry, dest_path, after_name): (&proposal::Model, &entry::Model, &str, String),
     (after_summary, after_body, hash, folder): (&str, &str, String, Vec<String>),
     (versions, limits): (&[version::Model], SpaceLimits),
-) -> (KnowledgeProposalChange, bool) {
-    let mut body_too_large = false;
+) -> KnowledgeProposalChange {
     let entry_after = if child.action == "delete" {
         None
     } else {
-        let size = after_body.chars().count();
-        let body = if size > KNOWLEDGE_CONTENT_MAX_CHARACTERS {
-            body_too_large = true;
-            KnowledgeProposalBody::TooLarge {
-                too_large: KnowledgeProposalTooLarge {
-                    size,
-                    budget: KNOWLEDGE_CONTENT_MAX_CHARACTERS,
-                },
-            }
-        } else {
-            KnowledgeProposalBody::Text(after_body.to_owned())
-        };
         Some(KnowledgeProposalEntryAfter {
             path: dest_path.to_owned(),
             name: after_name,
             summary: after_summary.to_owned(),
-            body,
+            body: after_body.to_owned(),
             rule: child.new_rule.unwrap_or(entry.rule),
             files: Vec::new(),
         })
     };
-    let (diff, text_changed) = proposal_difference_within_budget(child, entry, (versions, limits));
-    let diff_too_large = diff.is_err();
-    let difference = match diff {
-        Ok(lines) => KnowledgeProposalDifference::Lines(lines),
-        Err((size, budget)) => KnowledgeProposalDifference::TooLarge {
-            too_large: KnowledgeProposalTooLarge { size, budget },
-        },
-    };
-    let change = KnowledgeProposalChange {
+    let diff = proposal_difference(child, entry, (versions, limits));
+    KnowledgeProposalChange {
         hash,
         entry: entry_after,
-        difference,
+        difference: diff.rows,
         folder,
-        text_changed,
-    };
-    (change, !body_too_large && !diff_too_large)
+        text_changed: diff.text_changed,
+    }
 }
 
 enum ApprovalRights {

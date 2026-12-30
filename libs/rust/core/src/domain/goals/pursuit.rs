@@ -22,7 +22,8 @@ use super::{GoalAgent, GoalError, GoalMode, GoalPursuer, GoalReleased, GoalWrite
 use crate::StoredReason;
 use crate::domain::agent_members::AgentMembershipError;
 use crate::domain::agent_names::{
-    agent_name, agent_names, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
+    agent_name, agent_names, agent_names_for_reader, former_person_name, qualified_agent_name,
+    qualifies_for_caller,
 };
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
@@ -81,6 +82,7 @@ pub(super) struct Pursuit {
     pub(super) addressed_name: String,
     sponsor: String,
     sponsor_former: bool,
+    other_sponsor: bool,
 }
 
 impl GoalAgent {
@@ -149,6 +151,14 @@ impl Pursuit {
         let reason = StoredReason::pursuit(&self.row)?
             .message(catalogs)
             .english();
+        let name = if self.sponsor_former && self.other_sponsor {
+            qualified_agent_name(
+                &self.bare_name,
+                Some(&former_person_name(&self.sponsor, true)),
+            )
+        } else {
+            self.addressed_name.clone()
+        };
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             agent: PersonRef {
                 id: self.agent.id,
@@ -156,11 +166,7 @@ impl Pursuit {
                 former: false,
             },
             sponsor: self.sponsor_ref(),
-            words: format!(
-                "{} stopped working on {}: '{reason}'",
-                self.addressed_name,
-                goal_key(goal)
-            ),
+            words: format!("{name} stopped working on {}: '{reason}'", goal_key(goal)),
             reason: reason.clone(),
             reason_code: self.row.end_reason_code.clone(),
             reason_values: self.row.end_reason_values.clone(),
@@ -201,6 +207,30 @@ async fn latest_pursuits(
         .collect())
 }
 
+fn build_pursuit(
+    row: space_goal_pursuit::Model,
+    agent: &GoalAgent,
+    bare_name: String,
+    (sponsor, sponsor_former): (String, bool),
+    (qualified, reader_person): (bool, Option<Uuid>),
+) -> Pursuit {
+    let other_sponsor = Some(row.sponsor_person_id) != reader_person;
+    let addressed_name = if qualified {
+        agent.name.clone()
+    } else {
+        qualified_agent_name(&agent.name, other_sponsor.then_some(sponsor.as_str()))
+    };
+    Pursuit {
+        agent: agent.clone(),
+        bare_name,
+        addressed_name,
+        sponsor,
+        sponsor_former,
+        other_sponsor,
+        row,
+    }
+}
+
 /// Names each row's agent and sponsor, keeping the rows' order.
 async fn with_names(
     (tx, state): (&DatabaseTransaction, &LibraryState),
@@ -211,21 +241,25 @@ async fn with_names(
         return Ok(Vec::new());
     }
     let tenant = &caller.tenant_id;
-    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
-    let unique_spaces = unique_uuids(&spaces);
+    let unique_spaces = unique_uuids(&rows.iter().map(|row| row.space_id).collect::<Vec<_>>());
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
-    let reader = qualifies_for_caller(caller).then_some(caller);
+    let qualified = qualifies_for_caller(caller);
+    let reader = qualified.then_some(caller);
     let agents = named_agents((tx, state), tenant, &unique_spaces, &ids, reader).await?;
-    let bare_names = if reader.is_some() {
+    let bare_names = if qualified {
         Some(agent_names(tx, &unique_spaces).await?)
     } else {
         None
     };
-    let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
-    let sponsors: Vec<_> = unique_uuids(&sponsors)
-        .iter()
-        .map(Uuid::to_string)
-        .collect();
+    let sponsors: Vec<_> = unique_uuids(
+        &rows
+            .iter()
+            .map(|row| row.sponsor_person_id)
+            .collect::<Vec<_>>(),
+    )
+    .iter()
+    .map(Uuid::to_string)
+    .collect();
     let sponsors = people_with_former(tx, tenant, &sponsors).await?;
     let reader_person = stored_id(caller.person_id());
     rows.into_iter()
@@ -237,26 +271,17 @@ async fn with_names(
                 Some(names) => agent_name(names, row.agent_id)?,
                 None => agent.name.clone(),
             };
-            let (sponsor, sponsor_former) = sponsors
+            let sponsor = sponsors
                 .get(&row.sponsor_person_id.to_string())
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
-            let addressed_name = if qualifies_for_caller(caller) {
-                agent.name.clone()
-            } else {
-                let person =
-                    (Some(row.sponsor_person_id) != reader_person).then_some(sponsor.as_str());
-                qualified_agent_name(&agent.name, person)
-            };
-            let pursuit = Pursuit {
-                agent: agent.clone(),
-                bare_name,
-                addressed_name,
-                sponsor,
-                sponsor_former,
+            Ok(build_pursuit(
                 row,
-            };
-            Ok(pursuit)
+                agent,
+                bare_name,
+                sponsor,
+                (qualified, reader_person),
+            ))
         })
         .collect()
 }
@@ -554,6 +579,9 @@ pub(super) async fn enter(
     target: PursuitTarget<'_>,
     operation: WriteOperation,
 ) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+    if operation == WriteOperation::BlockGoal {
+        return super::confirm::lock_decided_goal(write, caller, target, operation).await;
+    }
     begin_goal_operation(write, caller, target, operation).await?;
     lock_and_authorize_goal(write, caller, target, operation).await
 }
@@ -945,7 +973,7 @@ async fn refresh_goals_health(
     for goal in &goals {
         let derived = loaded.derive(goal, pursuits.get(&goal.id), at)?;
         if goal.health != derived.health() {
-            health::record_change(write, operation, goal, &derived);
+            health::record_change(write, operation, goal, &goal.state, &derived);
         }
         if goal.health != derived.health()
             || goal.health_rules != derived.rules_json()

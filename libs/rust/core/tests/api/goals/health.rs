@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use chrono::DateTime;
 use lorebay_core::{LibraryState, SpaceHoldScope, change_goal_health, change_space_hold};
+use uuid::Uuid;
 
 use super::changes::title_change;
 use super::*;
@@ -35,6 +36,16 @@ pub(super) async fn current(state: &LibraryState, caller: &Caller, key: &str) ->
         .await
         .unwrap()
         .goal
+}
+
+pub(super) async fn assert_recipients(f: &Fixture, operation: &str, expected: &[Uuid]) {
+    let matches = |event: &lorebay_core::Event| {
+        event.kind == "goal.health_changed" && event.operation == operation
+    };
+    let events = wait_for_events(&f.database, 1, matches).await.unwrap();
+    for event in events.iter().filter(|event| matches(event)) {
+        assert_eq!(event.recipients, expected, "{event:?}");
+    }
 }
 
 #[tokio::test]
@@ -73,6 +84,7 @@ async fn change_goal_health_turns_goals_at_risk_then_off_track() {
             assert_eq!(goal.health.reason, format!("No agent is working on {key}"));
         }
         assert_past_deadline(f, &state, &clock).await;
+        assert_recipients(f, "ChangeGoalHealth", &[uid(f.person.person_id())]).await;
     })
     .await;
 }
@@ -321,6 +333,170 @@ async fn goal_health_silent_pursuer_fires_at_threshold() {
     .await;
 }
 
+async fn activity_goal(f: &Fixture) -> (LibraryState, Arc<StepClock>, lorebay_core::CreatedTask) {
+    f.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now() - Duration::from_secs(DAY)));
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskSettings {
+            claim_lease: Duration::from_secs(2 * DAY),
+            ..Default::default()
+        }),
+        ..Gates::default()
+    });
+    set_rules_goal(f, &state, "2099-12-31", "daily").await;
+    let task = super::tasks::start(&state, &f.agent, SPACE, "Release work", Some("G-1")).await;
+    (state, clock, task)
+}
+
+#[derive(Clone, Copy, Debug)]
+enum TaskActivity {
+    Ask,
+    Checkpoint,
+    Child,
+    File,
+}
+
+#[tokio::test]
+async fn goal_health_keeps_task_activity_after_task_takeover() {
+    for activity in [
+        TaskActivity::Checkpoint,
+        TaskActivity::Ask,
+        TaskActivity::File,
+        TaskActivity::Child,
+    ] {
+        databases(async |f| {
+            let (state, clock, task) = activity_goal(f).await;
+            clock.advance(DAY);
+            let child = record_task_activity(f, &state, &task, activity, &clock).await;
+            let other = f.agent_named(&f.agent, "Replacement").await;
+            clock.advance(2 * DAY + 1);
+            if let Some(child) = child {
+                state
+                    .run_write(async |w| lorebay_core::claim_task(w, &other, target(&child)).await)
+                    .await
+                    .unwrap();
+            }
+            state
+                .run_write(async |w| lorebay_core::take_over_task(w, &other, target(&task)).await)
+                .await
+                .unwrap();
+            let goal = current(&state, &f.person, "G-1").await;
+            assert!(
+                !has_reason(&goal, "written nothing"),
+                "{activity:?}: {:?}",
+                goal.health
+            );
+            clock.advance(DAY - 1);
+            tick(&state).await;
+            assert_rule(&state, &f.person, ("G-1", "written nothing"), true).await;
+        })
+        .await;
+    }
+}
+
+async fn record_task_activity(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &lorebay_core::CreatedTask,
+    activity: TaskActivity,
+    clock: &StepClock,
+) -> Option<lorebay_core::CreatedTask> {
+    use lorebay_types::{Clock, unix_millis};
+    match activity {
+        TaskActivity::Checkpoint => {
+            let input = lorebay_core::NewCheckpoint {
+                headline: "Release prepared".to_owned().try_into().unwrap(),
+                body: None,
+                steps: None,
+                result: None,
+                spend: None,
+            };
+            state
+                .run_write(async |w| {
+                    lorebay_core::add_checkpoint(w, &f.agent, target(task), input).await
+                })
+                .await
+                .unwrap();
+        }
+        TaskActivity::Ask => {
+            super::tasks::ask(
+                state,
+                (&f.agent, &f.person),
+                task,
+                ("Which route?", None, false),
+            )
+            .await;
+        }
+        TaskActivity::File => {
+            let file = register(state, &f.streams, &f.agent, task).await;
+            let done = complete_registered_file(state, &f.streams, &f.agent, &file).await;
+            // File publication uses wall time, so align the test clock with its API answer.
+            let elapsed = done.agent_file.completed_at - unix_millis(clock.now()).unwrap();
+            clock.advance(u64::try_from(elapsed).unwrap().div_ceil(1000));
+        }
+        TaskActivity::Child => {
+            return Some(
+                super::tasks::try_plan(
+                    state,
+                    (&f.agent, SPACE),
+                    task.task_id.expose(),
+                    "Release child",
+                    None,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn goal_health_keeps_finished_activity_after_result_is_returned_and_reclaimed() {
+    databases(async |f| {
+        let (state, clock, task) = activity_goal(f).await;
+        clock.advance(2 * DAY);
+        let finish = lorebay_core::TaskFinishInput::builder()
+            .ending(lorebay_core::TaskEnding::Done)
+            .result(Some(
+                lorebay_core::TaskResultInput::try_new(
+                    lorebay_core::TaskResultDraft::builder()
+                        .headline(Some("Release prepared".into()))
+                        .build(),
+                )
+                .unwrap(),
+            ))
+            .build();
+        state
+            .run_write(async |w| {
+                lorebay_core::finish_task(w, &f.agent, target(&task), finish).await
+            })
+            .await
+            .unwrap();
+        let returned = lorebay_core::ReturnTaskInput::builder()
+            .version(1)
+            .reason(lorebay_core::TaskReason::try_from("Check the release".to_owned()).unwrap())
+            .build();
+        state
+            .run_write(async |w| {
+                lorebay_core::return_task(w, &f.person, target(&task), returned).await
+            })
+            .await
+            .unwrap();
+        let other = f.agent_named(&f.agent, "Replacement").await;
+        clock.advance(DAY);
+        state
+            .run_write(async |w| lorebay_core::claim_task(w, &other, target(&task)).await)
+            .await
+            .unwrap();
+        assert_rule(&state, &f.person, ("G-1", "written nothing"), false).await;
+        clock.advance(2 * DAY);
+        tick(&state).await;
+        assert_rule(&state, &f.person, ("G-1", "written nothing"), true).await;
+    })
+    .await;
+}
 async fn question_on_goal(
     f: &Fixture,
     state: &LibraryState,

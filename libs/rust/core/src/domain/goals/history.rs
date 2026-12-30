@@ -65,6 +65,7 @@ pub struct GoalChapterHeading {
     pub plan_change: String,
     /// The latest reports known at this chapter's close, totaled by unit.
     pub spend: Vec<GoalAmount>,
+    pub has_failure: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -121,13 +122,15 @@ pub async fn get_goal_history(
                 .then(|| rows.last())
                 .flatten()
                 .map(|c| encode_keyset(&binding, SortKey::Text(c.number.to_string()), goal.id));
-            let records = Records::load(tx, (&goal, terms), &rows).await?;
+            let records = Records::load(tx, (&goal, terms), &rows, state.read_time()).await?;
             let names = Names::load(tx, &goal, (&records, &rows)).await?;
+            let words = super::read::request_words((state, tx), caller).await?;
+            let catalogs = &state.settings().catalogs;
             let items = rows
                 .iter()
                 .map(|chapter| {
                     let heading = heading(chapter, &records)?;
-                    let events = records.events(chapter, &goal, &names);
+                    let events = records.events(chapter, &goal, &names, (catalogs, words.as_ref()));
                     Ok(GoalHistoryChapter { heading, events })
                 })
                 .collect::<Result<_, GoalError>>()?;
@@ -266,6 +269,7 @@ fn heading(chapter: &Chapter, records: &Records) -> Result<GoalChapterHeading, G
         ended_at: chapter.end.map(api_time),
         plan_change: records.plan_change(chapter),
         spend: records.spend(chapter),
+        has_failure: records.has_failure(chapter),
     })
 }
 
