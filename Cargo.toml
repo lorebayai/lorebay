@@ -47,6 +47,7 @@ ipnet = { version = "2.12.2", features = ["serde"] }
 jiff = { version = "1.1.0", default-features = false, features = ["tzdb-bundle-always"] }
 jiff-icu = { version = "1.0.1", default-features = false, features = ["zoned"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+lettre = { version = "0.11.27", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 lopdf = { version = "0.48.0", default-features = false }
 lorebay-audit = { path = "libs/rust/audit" }
 lorebay-auth = { path = "libs/rust/auth" }

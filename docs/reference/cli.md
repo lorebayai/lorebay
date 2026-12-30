@@ -2351,6 +2351,20 @@ Usage: `lorebayd allowlist remove [OPTIONS] <ADDRESS>`
 | --- | --- | --- |
 | `<ADDRESS>` | Yes |  |
 
+### `lorebayd email`
+
+Check this server's outgoing email settings
+
+#### `lorebayd email test`
+
+Send one test email through the configured SMTP account
+
+Usage: `lorebayd email test [OPTIONS] --to <TO>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--to <TO>` | Yes | Address that receives the test message |
+
 ### `lorebayd message`
 
 Send a plain-text message to this server's verified accounts

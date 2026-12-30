@@ -27,6 +27,12 @@ pub struct NotifierConfig {
     /// Defaults to `https://api.mailgun.net`.
     #[builder(default = None)]
     pub mailgun_api_url: Option<Url>,
+    #[builder(default = None)]
+    pub smtp_server: Option<String>,
+    #[builder(default = None)]
+    pub smtp_username: Option<Secret<String>>,
+    #[builder(default = None)]
+    pub smtp_password: Option<Secret<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -35,6 +41,7 @@ pub enum NotifierAdapter {
     Mailgun,
     #[default]
     None,
+    Smtp,
 }
 
 impl Debug for NotifierConfig {

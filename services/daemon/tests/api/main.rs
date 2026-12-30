@@ -4,6 +4,7 @@ mod accounts;
 mod agents;
 mod claim_renewals;
 mod comments;
+mod email;
 mod exports;
 mod goals;
 mod health;
