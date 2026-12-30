@@ -17,8 +17,9 @@ use lorebay_core::{
     TaskResultInput, TaskState, TaskTitle, VersionedKnowledgeTarget, accept_goal, answer_goal,
     answer_request, ask_question, block_goal, cancel_task, change_goal, change_knowledge_entry,
     change_task, claim_task, decline_goal, finish_task, get_goal_outline as outline,
-    not_me_request, offer_goal, plan_task, put_agent_file_part, read_person_request, reopen_goal,
-    report_agent_file, start_agent_file_store, submit_person_request,
+    not_me_request, offer_goal, plan_task, put_agent_file_part, read_person_request,
+    renew_task_claim, reopen_goal, report_agent_file, start_agent_file_store,
+    submit_person_request,
 };
 use serde_json::json;
 
@@ -430,12 +431,13 @@ async fn outline_changes_include_round_finding_used_result_and_answer() {
         let task = finish_planned_task(&t.state, &t.quill, &parent, "Draft email").await;
         let question: AskQuestion = serde_json::from_value(json!({"to": t.sam.person_id(), "question":"Which region?", "task_id":parent.task_id.expose()})).unwrap();
         let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
+        t.clock.advance(1);
         let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         let block = GoalBlock { on: t.sam.person_id().into(), needs: "Vendor login".into() };
         t.state.run_write(async |w| block_goal(w, &t.quill, at("G-1"), block).await).await.unwrap();
         let blocked = wait_for_outline("blocked request in outline", async || {
             let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
-            (!page.objects.is_empty()).then_some(page)
+            page.objects.iter().any(|o| matches!(o.content, Content::Request(_))).then_some(page)
         }).await;
         assert!(blocked.objects.iter().all(|o| matches!(o.content, Content::Request(_))));
         let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
@@ -1093,6 +1095,62 @@ async fn outline_changes_refresh_task_requests_when_task_is_renamed() {
                         && r.details.target.as_ref().is_some_and(|t| t.title == "Renamed task")
             )
         }));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_changes_refresh_claim_after_lease_only_renewal() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let empty = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let task = goal_parent(&t.state, &t.quill, "Working task").await;
+        let claim = |page: &lorebay_core::GoalOutline| {
+            page.objects.iter().find_map(|o| match &o.content {
+                Content::Task(s) if s.task_id.expose() == task.task_id.expose() => s.claim.clone(),
+                _ => None,
+            })
+        };
+        let before = wait_for_outline("working task indexed in goal outline", async || {
+            let page = outline(
+                &t.state,
+                &t.sam,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(empty.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            claim(&page).is_some().then_some(page)
+        })
+        .await;
+        t.clock.advance(60);
+        let renewed = t
+            .state
+            .run_write(async |w| renew_task_claim(w, &t.quill, target(&task)).await)
+            .await
+            .unwrap();
+        assert!(renewed.renewed);
+        let delta = outline(
+            &t.state,
+            &t.sam,
+            at("G-1"),
+            Input::builder()
+                .since(Some(Text(before.revision.clone())))
+                .build(),
+        )
+        .await
+        .unwrap();
+        let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let fresh = claim(&full).unwrap().lapses_at;
+        assert!(fresh > claim(&before).unwrap().lapses_at);
+        assert_eq!(claim(&delta).unwrap().lapses_at, fresh);
     })
     .await;
 }

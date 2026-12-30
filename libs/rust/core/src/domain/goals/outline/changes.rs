@@ -216,6 +216,7 @@ impl Changes {
         read: &Read<'_>,
         sources: &Sources,
         tasks: &[space_task::Model],
+        since: i64,
     ) -> Result<BTreeSet<Uuid>, GoalError> {
         if !self.renamed_tasks.is_empty() {
             let task_ids = self.renamed_tasks.iter().copied().collect::<Vec<_>>();
@@ -236,6 +237,14 @@ impl Changes {
                 self.tasks.insert(*task);
                 self.ids.insert(*random_id);
             }
+        }
+        // A lease-only renewal has no event and can share the revision's millisecond.
+        for task in tasks.iter().filter(|t| {
+            t.claim_lease_started_at
+                .is_some_and(|at| at.timestamp_millis() >= since)
+        }) {
+            self.tasks.insert(task.id);
+            self.ids.insert(task.random_id);
         }
         let mut summary_tasks = self.tasks.clone();
         for row in tasks.iter().filter(|row| self.planned.contains(&row.id)) {
@@ -321,7 +330,9 @@ pub(super) async fn select(
             })
             .map(|r| r.id),
     );
-    let summary_tasks = changes.refresh_related(read, &sources, tasks).await?;
+    let summary_tasks = changes
+        .refresh_related(read, &sources, tasks, base.issued_at)
+        .await?;
     super::work::tasks(read, chapters, objects, tasks, Some(&summary_tasks)).await?;
     changes.filter(chapters, objects, headings);
     Ok(())
