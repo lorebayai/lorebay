@@ -6,6 +6,11 @@
   --radio-card-width: 100%;
 }
 
+.changesDialog {
+  inline-size: min(var(--sheet-read-width), calc(100vw - 2 * var(--space-md)));
+  padding: var(--space-lg);
+}
+
 .sheet[data-variant="question"] {
   grid-template-rows: auto auto minmax(0, 1fr);
 }
@@ -207,6 +212,10 @@
   display: flex;
   justify-content: end;
   gap: var(--space-xs);
+}
+
+.footerActions[data-changes] > button {
+  flex: 1 1 0;
 }
 
 .blockedReason {

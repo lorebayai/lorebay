@@ -101,40 +101,7 @@ async fn claim_returned_task_succeeds_after_sponsor_deletes_account() {
     let owner = server.tokens().await;
     let server = restart_on_database_accounts(server.stop().await, &[TEST_USERNAME]).await;
     let (ren, _) = join_ren(&server).await;
-    create_space(&server, &owner, "Team").await;
-    let members = format!("{}/members", crate::helpers::namespace_space_path(SPACE));
-    let added = request(
-        &server,
-        &owner,
-        Method::POST,
-        &members,
-        json!({"person":"ren","role":"contributor"}),
-    )
-    .await;
-    assert_eq!(added.status(), StatusCode::CREATED);
-    let agent = authorize_for(&server, &ren, "Research agent").await;
-    join_agent_in_space(&server, &ren, &agent, server.space_id(), "Research agent").await;
-    let task = create(&server, &agent, SPACE, "Check the report").await;
-    let key = task["key"].as_str().unwrap();
-    let path = format!("{}/{key}", tasks_path());
-    let finished = request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{path}/finish"),
-        json!({"state":"done","result":{"headline":"Report checked"}}),
-    )
-    .await;
-    assert_eq!(finished.status(), StatusCode::OK);
-    let returned = request(
-        &server,
-        &owner,
-        Method::POST,
-        &format!("{path}/return"),
-        json!({"version":1,"review_revision":0,"reason":"Add the source"}),
-    )
-    .await;
-    assert_eq!(returned.status(), StatusCode::OK);
+    let (key, path) = returned_report(&server, &owner, &ren).await;
 
     let token = ren["access_token"].as_str().unwrap();
     let deletion_key = Uuid::now_v7().to_string();
@@ -150,7 +117,7 @@ async fn claim_returned_task_succeeds_after_sponsor_deletes_account() {
         StatusCode::OK
     );
 
-    let task = read(&server, &owner, key).await;
+    let task = read(&server, &owner, &key).await;
     assert_eq!(task["agent_active"], false);
     assert_eq!(task["sponsor_can_rework"], false);
     let replacement = authorize_for(&server, &owner, "Replacement").await;
@@ -165,6 +132,44 @@ async fn claim_returned_task_succeeds_after_sponsor_deletes_account() {
     assert_eq!(claimed.status(), StatusCode::OK);
     assert_eq!(claimed.json::<Value>().await.unwrap()["attempt"], 2);
     server.stop().await;
+}
+
+async fn returned_report(server: &Server, owner: &Value, ren: &Value) -> (String, String) {
+    create_space(server, owner, "Team").await;
+    let members = format!("{}/members", crate::helpers::namespace_space_path(SPACE));
+    let added = request(
+        server,
+        owner,
+        Method::POST,
+        &members,
+        json!({"person":"ren","role":"contributor"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let agent = authorize_for(server, ren, "Research agent").await;
+    join_agent_in_space(server, ren, &agent, server.space_id(), "Research agent").await;
+    let task = create(server, &agent, SPACE, "Check the report").await;
+    let key = task["key"].as_str().unwrap().to_owned();
+    let path = format!("{}/{key}", tasks_path());
+    let finished = request(
+        server,
+        &agent,
+        Method::POST,
+        &format!("{path}/finish"),
+        json!({"state":"done","result":{"headline":"Report checked"}}),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    let returned = request(
+        server,
+        owner,
+        Method::POST,
+        &format!("{path}/return"),
+        json!({"version":1,"review_revision":0,"reason":"Add the source"}),
+    )
+    .await;
+    assert_eq!(returned.status(), StatusCode::OK);
+    (key, path)
 }
 
 #[tokio::test]

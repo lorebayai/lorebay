@@ -24,6 +24,7 @@ import {
   stepUpQuestion,
   stepUpReceipt,
   stepUpRecords,
+  stepUpResultAgentGone,
   stepUpRelay,
 } from "../../../../sample/people-step-up";
 import {
@@ -63,6 +64,8 @@ function start(variant: string): StoryState {
     case "decline-result":
     case "change-result":
       return pending("result");
+    case "change-result-gone":
+      return { state: "pending", request: stepUpResultAgentGone };
     case "rule":
     case "decline-rule":
       return pending("rule");
@@ -126,6 +129,7 @@ const firstForm: Readonly<Record<string, StepUpForm>> = {
   "decline-result": "decline",
   "decline-rule": "decline",
   "change-result": "changes",
+  "change-result-gone": "changes",
 };
 
 const outcomes = {
@@ -407,6 +411,14 @@ export const RequestResultChanges: Story = {
 export const RequestResultChangesPhone: Story = {
   ...story("change-result", true),
   name: "Request result changes on a phone",
+};
+export const RequestResultChangesGone: Story = {
+  ...story("change-result-gone"),
+  name: "Request result changes, agent gone",
+};
+export const RequestResultChangesGonePhone: Story = {
+  ...story("change-result-gone", true),
+  name: "Request result changes, agent gone on a phone",
 };
 export const DeclineAResult: Story = {
   ...story("decline-result"),

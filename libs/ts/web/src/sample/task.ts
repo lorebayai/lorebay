@@ -232,6 +232,16 @@ const baseVariants = {
   "files-person-added": scenes.delivered,
   "files-returned": returning,
   "returned-other": { ...returning, viewer: "Elena Ortiz", ask: undefined },
+  "returned-agent-gone": {
+    ...returning,
+    viewer: "Elena Ortiz",
+    agentGone: true,
+    nextAttemptPrompt: returning.ask.prompt.text,
+    ask: undefined,
+  },
+  "changes-agent-gone": { ...scenes.review, agentGone: true },
+  "compact-verdict": scenes.delivered,
+  "compact-verdict-gone": { ...scenes.delivered, agentGone: true },
   "ask-for-review": scenes.delivered,
   "panel-working": scenes.working,
   "working-steps": {
@@ -1266,7 +1276,9 @@ function baseTaskSample(
     verdict:
       state === "accepted" || fileState === "accepted" ? "accepted" : undefined,
     dialog:
-      state === "changes" || state === "accepted-actions"
+      state === "changes" ||
+      state === "changes-agent-gone" ||
+      state === "accepted-actions"
         ? "changes"
         : state === "decline"
           ? "declined"

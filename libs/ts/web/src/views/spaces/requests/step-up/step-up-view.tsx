@@ -459,6 +459,8 @@ function DecisionScreen({
       ? claimedChecks(subject.preview).length - passes.length
       : 0;
   const [refusal, setRefusal] = useState(false);
+  const agentGone =
+    subject.kind === "result" && subject.result.task.agent_active === false;
   const title = receipt
     ? submitted
       ? subject.title
@@ -466,20 +468,26 @@ function DecisionScreen({
     : form === "decline" && "declineTitle" in subject
       ? subject.declineTitle
       : form === "changes" && subject.kind === "result"
-        ? subject.changesTitle
+        ? agentGone
+          ? t("web.stepUpView.stepUpView.goneChangesTitle")
+          : subject.changesTitle
         : subject.title;
   const consequence =
     form === "changes"
-      ? t.rich("web.stepUpView.stepUpView.changesConsequence", {
-          name: request.asker.name,
-          bdi: (chunks) => <bdi>{chunks}</bdi>,
-        })
+      ? agentGone
+        ? undefined
+        : t.rich("web.stepUpView.stepUpView.changesConsequence", {
+            name: request.asker.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })
       : form === "decline" && subject.kind === "result"
         ? t("web.stepUpView.stepUpView.declineResultConsequence")
         : form ||
             (subject.kind === "goal" && subject.preview.effects.length > 0)
           ? undefined
-          : isolateValues(subject.consequence);
+          : agentGone
+            ? t("web.stepUpView.stepUpView.closesResult")
+            : isolateValues(subject.consequence);
 
   const focusOnOpen = !!onBackToTask;
   useLayoutEffect(() => {
@@ -665,7 +673,8 @@ function DecisionScreen({
           <TextEnd textKey={readKey} />
           {subject.kind === "result" ? (
             <ResultVerdictActions
-              asker={request.asker.name}
+              asker={subject.result.task.agent.name}
+              agentGone={agentGone}
               phone={phone}
               actionSize="page-action"
               footer={SheetActions}

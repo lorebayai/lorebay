@@ -455,9 +455,24 @@ export function InboxStory({
   const [closed, setClosed] = useState<{ row: string; message: string }>();
   const [order, setOrder] = useState<InboxOrder>("default");
   const [storySource, setSource] = useState<readonly InboxSampleRequest[]>(() =>
-    stateRequests(baseState, state === "worst-case", true).map((request) =>
-      request.id === preset.target ? { ...request, ...replacement } : request,
-    ),
+    stateRequests(baseState, state === "worst-case", true).map((request) => {
+      if (request.id !== preset.target) return request;
+      const selected = { ...request, ...replacement };
+      const review = selected.review;
+      if (demo?.agentGone && review?.kind === "result")
+        return {
+          ...selected,
+          review: {
+            ...review,
+            task: {
+              ...review.task,
+              agent_active: false,
+              sponsor_can_rework: false,
+            },
+          },
+        };
+      return selected;
+    }),
   );
   const [confirming, setConfirming] = useState(!!confirmation);
   useImperativeHandle(

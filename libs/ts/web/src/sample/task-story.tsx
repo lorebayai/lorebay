@@ -744,7 +744,12 @@ function TaskState({
     record && displayedTask
       ? addressedSample(base, displayedTask, record.reader, record.space)
       : base;
-  const embedded = record && !record.fullPage ? record.compact : undefined;
+  const embedded =
+    record && !record.fullPage
+      ? record.compact
+      : state.startsWith("compact-verdict")
+        ? "list"
+        : undefined;
   const returned = Boolean(embedded && record?.task.status === "returned");
   const [tab, setTab] = useState<TabId>(
     embedded &&

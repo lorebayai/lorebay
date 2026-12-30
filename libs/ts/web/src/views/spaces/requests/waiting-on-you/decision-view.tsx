@@ -860,7 +860,8 @@ export function DecisionActions({
         }
         canRequestChanges={isDecisionAllowed(verbs.changes)}
         canDecline={isDecisionAllowed(verbs.declined)}
-        asker={request.askerLabel ?? request.asker}
+        asker={review?.agent.name ?? request.askerLabel ?? request.asker}
+        agentGone={review?.agent_active === false}
         currentTaskKey={
           request.target.section === "tasks"
             ? request.target.objectKey

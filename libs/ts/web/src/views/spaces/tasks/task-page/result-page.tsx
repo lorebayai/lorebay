@@ -76,6 +76,34 @@ import { DeliveredWork } from "./views";
 import { showsReviewBar } from "./review-bar";
 import css from "./result-page.module.css";
 
+export function ReturnedAgentGuidance({
+  view,
+  showAction = true,
+}: {
+  view: TaskView;
+  showAction?: boolean;
+}) {
+  const t = useTranslations();
+  const { scene } = view;
+  if (!scene.agentGone || scene.status !== "returned" || view.historyRequest)
+    return null;
+  return (
+    <div className={css.returnedGuidance} data-phone={view.phone || undefined}>
+      <h2>{t("web.tasks.display.groupNeedsALook")}</h2>
+      <p>{t("web.tasks.reviewSheet.agentGone", { agent: scene.agent })}</p>
+      {showAction && view.canAct && scene.nextAttemptPrompt && (
+        <PromptCopyAction
+          variant="secondary"
+          size={view.buttonSize}
+          text={scene.nextAttemptPrompt}
+          label={t("web.tasks.taskReview.copyPromptShort")}
+          fallbackLabel={t("web.tasks.taskPage.nextAttemptPromptCopyFallback")}
+        />
+      )}
+    </div>
+  );
+}
+
 export { isResultSummaryPart, resultReadPartIds };
 
 interface ResultItem {
@@ -132,8 +160,11 @@ export function ReturnedPhoneView({
 }) {
   const t = useTranslations();
   const { scene } = view;
-  const prompt =
-    view.decisionAsk?.kind === "prompt" ? view.decisionAsk.prompt : undefined;
+  const promptText =
+    (view.canAct ? scene.nextAttemptPrompt : undefined) ??
+    (view.decisionAsk?.kind === "prompt"
+      ? view.decisionAsk.prompt?.text
+      : undefined);
   const reason = view.verdictReason || scene.why;
   const ageText = scene.settledAge
     ? t("web.tasks.taskPage.returnedAgo", { age: scene.settledAge })
@@ -154,15 +185,16 @@ export function ReturnedPhoneView({
           {meta !== (reason || scene.word) && (
             <p className={css.returnedPhoneMeta}>{meta}</p>
           )}
+          <ReturnedAgentGuidance view={view} showAction={false} />
         </>
       }
       foot={
         <>
-          {prompt && (
+          {promptText && (
             <PromptCopyAction
               variant="primary"
               size="touch"
-              text={prompt.text}
+              text={promptText}
               label={t("web.tasks.taskReview.copyPromptShort")}
               fallbackLabel={t(
                 "web.tasks.taskPage.nextAttemptPromptCopyFallback",

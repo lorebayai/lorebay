@@ -3227,6 +3227,7 @@ async fn read_response(
     let mut hears_next_chat = None;
     if caller.person().is_ok()
         && caller.person_id() == read.task.person_id
+        && read.rework.is_none_or(|facts| facts.agent_active)
         && let Some(agent_id) = read.task.agent_id.as_deref()
         && state.agent_hears_next_chat(caller, agent_id).await?
     {

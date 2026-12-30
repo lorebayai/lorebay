@@ -265,3 +265,10 @@ Stories in Storybook
 - Waiting on you on a phone, every kind
 - Question · no target · phone
 - Approval · nothing left to change · phone
+## Request result changes form, agent gone
+
+The changes form gives the disconnected-agent sentence with the reason field. The action is `Ask for changes`.
+
+## Request result changes form, agent gone on a phone
+
+The same sentence stays with the reason field on the phone form. `Ask for changes` is the main action.

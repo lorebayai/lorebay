@@ -34,6 +34,10 @@ async fn claim_returned_task_preserves_result_after_sponsor_removal() {
     with_postgres(claim_after_sponsor_removal).await;
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "claim outcome and attribution assertions"
+)]
 async fn claim_after_sponsor_removal(fixture: &Fixture) {
     let (task, sponsor) = returned_by_other_sponsor(fixture).await;
     let state = &fixture.state;
@@ -84,6 +88,7 @@ async fn claim_returned_task_considers_sponsors_current_write_access() {
     with_postgres(claim_after_role_change).await;
 }
 
+#[expect(clippy::unwrap_used, reason = "role-cap and claim outcome assertions")]
 async fn claim_after_role_change(fixture: &Fixture) {
     let (task, sponsor) = returned_by_other_sponsor(fixture).await;
     let state = &fixture.state;
@@ -124,6 +129,7 @@ async fn claim_after_role_change(fixture: &Fixture) {
     assert_eq!(claimed.task.person_id, owner.person_id);
 }
 
+#[expect(clippy::unwrap_used, reason = "returned-task scenario fixture")]
 async fn returned_by_other_sponsor(fixture: &Fixture) -> (CreatedTask, Caller) {
     fixture.space().await;
     let person_id = add_space_admin(fixture, "sam", "Sam").await;

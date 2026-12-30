@@ -363,3 +363,10 @@ controls. Withdrawn and the sign-in notices use the Rule step-up states.
 Stories in Storybook, under Goal step-up
 
 - Stale
+## Request result changes, agent gone
+
+The decision page shows the disconnected-agent sentence with the written reason. `Ask for changes` submits the review.
+
+## Request result changes, agent gone on a phone
+
+The same sentence stays with the written reason above `Ask for changes`.

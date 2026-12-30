@@ -82,7 +82,7 @@ import { ReviewSheet } from "./review-sheet";
 import { ReadOnlyCheckDrafts } from "./tested-popover";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
-import { isWaitingResultReview } from "./result-page";
+import { isWaitingResultReview, ReturnedAgentGuidance } from "./result-page";
 import { SeeDetailsLine } from "./task-sheet";
 import { isResultPage, showsReviewDock } from "./review-bar";
 import {
@@ -776,7 +776,7 @@ function TaskPage({
           <div className={css.returnedSummary}>
             <div className={css.returnedActions}>
               <p className={css.embeddedHint}>{recordedReason ?? scene.why}</p>
-              {props.returnedPrompt && (
+              {!scene.agentGone && props.returnedPrompt && (
                 <>
                   <CopyButton
                     {...props.returnedPrompt}
@@ -805,9 +805,12 @@ function TaskPage({
                 </>
               )}
             </div>
+            <ReturnedAgentGuidance view={view} />
             <div>
               <ReviewEvidence view={view} inline />
-              {view.canDecideResult && <CompactVerdictEffect scene={scene} />}
+              {view.canDecideResult && !scene.agentGone && (
+                <CompactVerdictEffect scene={scene} />
+              )}
             </div>
           </div>
         )}

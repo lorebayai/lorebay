@@ -133,6 +133,7 @@ function FocusedReasonFields({
   countId: string;
 }) {
   const t = useTranslations();
+  const hintId = useId();
   const optionalChoice = form.written || form.variant === "optional";
   const choice =
     choiceLabel ??
@@ -149,7 +150,7 @@ function FocusedReasonFields({
           : form.label}
       </FieldLabel>
       <Textarea
-        aria-describedby={countId}
+        aria-describedby={form.hint ? `${hintId} ${countId}` : countId}
         rows={3}
         required={form.variant === "required"}
         disabled={disabled}
@@ -162,6 +163,11 @@ function FocusedReasonFields({
   );
   return (
     <>
+      {form.hint && (
+        <p className={css.taskChangeHint} id={hintId}>
+          {form.hint}
+        </p>
+      )}
       {(form.written || form.options.length === 0) && field}
       {form.options.length > 0 && (
         <div className={css.focusedField}>

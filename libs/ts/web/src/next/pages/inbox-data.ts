@@ -714,6 +714,8 @@ function servedResultReview(
   return {
     kind: "result",
     task: {
+      agent_active: task.agent_active,
+      sponsor_can_rework: task.sponsor_can_rework,
       agent: {
         id: agentId,
         name: agentName(t, bareName, task.state_changed_agent_sponsor, reader),

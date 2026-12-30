@@ -15,6 +15,7 @@ import { VerdictName } from "./request-details";
 import { showsReviewDock } from "./review-bar";
 import { TaskLink } from "./frame";
 import { TitleTools } from "./title-tools";
+import { ReturnedAgentGuidance } from "./result-page";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -297,6 +298,7 @@ function HeaderStatus({ view }: { view: TaskView }) {
         }
         phone={phone}
       />
+      <ReturnedAgentGuidance view={view} />
       {showHeadline && scene.headline && (
         <p className={css.headline}>
           {!phone && <Mark name={scene.agent} />}

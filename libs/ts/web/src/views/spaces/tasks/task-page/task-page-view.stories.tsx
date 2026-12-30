@@ -279,6 +279,30 @@ export const RequestChangesPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const RequestChangesGone: Story = {
+  name: "Request changes, agent gone",
+  args: { state: "changes-agent-gone" },
+};
+
+export const RequestChangesGonePhone: Story = {
+  ...RequestChangesGone,
+  name: "Request changes, agent gone on a phone",
+  args: { state: "changes-agent-gone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CompactVerdictGone: Story = {
+  name: "Compact verdict, agent gone",
+  args: { state: "compact-verdict-gone" },
+};
+
+export const CompactVerdictGonePhone: Story = {
+  ...CompactVerdictGone,
+  name: "Compact verdict, agent gone on a phone",
+  args: { state: "compact-verdict-gone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Decline: Story = { name: "Decline", args: { state: "decline" } };
 
 export const DeclinePhone: Story = {
@@ -835,6 +859,18 @@ export const ReturnedOther: Story = {
 export const ReturnedOtherPhone: Story = {
   name: "Returned · other member on a phone",
   args: { state: "returned-other", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReturnedAgentGone: Story = {
+  name: "Task page, returned, agent gone",
+  args: { state: "returned-agent-gone" },
+};
+
+export const ReturnedAgentGonePhone: Story = {
+  ...ReturnedAgentGone,
+  name: "Task page, returned, agent gone on a phone",
+  args: { state: "returned-agent-gone", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -3887,7 +3923,7 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       <ReviewFormsLoseAccessStory phone={phone} loseAccess={loseAccess} />,
     );
     const page = within(canvasElement.ownerDocument.body);
-    const submit = await page.findByRole("button", { name: /^Send to /u });
+    const submit = await page.findByRole("button", { name: "Ask for changes" });
     const sheet = within(submit.closest("[role='dialog']") ?? canvasElement);
     const changeBox = await sheet.findByRole("textbox", {
       name: "What should change?",
@@ -3909,7 +3945,7 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
     loseAccess.current?.();
     await waitFor(async () => {
       await expect(
-        sheet.getByRole("button", { name: /^Send to /u }),
+        sheet.getByRole("button", { name: "Ask for changes" }),
       ).toBeDisabled();
       await expect(
         sheet.getByRole("button", { name: "Record failure" }),

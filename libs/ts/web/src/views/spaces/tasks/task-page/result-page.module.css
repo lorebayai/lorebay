@@ -621,3 +621,23 @@
     justify-content: flex-start;
   }
 }
+.returnedGuidance {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+}
+
+.returnedGuidance > h2,
+.returnedGuidance > p {
+  margin: 0;
+  font: inherit;
+}
+
+.returnedGuidance > h2 {
+  font-weight: var(--font-weight-semibold);
+}
+
+.returnedGuidance[data-phone] {
+  justify-items: center;
+}

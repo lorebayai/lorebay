@@ -10,3 +10,5 @@ Its states, in [the wireframes](wireframes.md):
 - [Resolved, with Not me](wireframes.md#resolved-with-not-me)
 - [Not me with effects](wireframes.md#not-me-with-effects)
 - [Waiting on you on a phone](wireframes.md#waiting-on-you-on-a-phone)
+- [Request result changes form, agent gone](wireframes.md#request-result-changes-form-agent-gone)
+- [Request result changes form, agent gone on a phone](wireframes.md#request-result-changes-form-agent-gone-on-a-phone)

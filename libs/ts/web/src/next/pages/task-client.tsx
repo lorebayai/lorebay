@@ -509,6 +509,7 @@ export function TaskClient({
     reviewRequest: readReviewRequest,
     offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
+    taskShortLink: shortLink,
     requestHref,
     linkHrefs: {
       task: (key) => sceneRouteHref(webBase, scene, "task", key),
