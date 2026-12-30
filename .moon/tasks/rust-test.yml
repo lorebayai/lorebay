@@ -7,5 +7,6 @@ tasks:
     command: "cargo test --lib --bins --locked"
     inputs:
       - "@group(rust)"
+      - "/docs/configuration.md"
       - project: "^"
         filter: ["src/**/*", "messages/**/*", "Cargo.toml"]

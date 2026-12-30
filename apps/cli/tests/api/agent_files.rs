@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use chrono::{DateTime, Local};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -1148,6 +1149,169 @@ async fn file_delete_returns_not_found_when_previewed_space_is_replaced() {
     assert_success(&shown);
     assert_eq!(body(&shown)["version"], 1);
     assert!(body(&shown)["tombstone"].is_null());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The test helper reads the created task ID from the daemon."
+)]
+async fn setup_link_report_scenario() -> (Server, String, Value, Value, Value) {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = create_task(&server, &space, &agent, "Launch materials").await;
+    let link_path = format!(
+        "{}/tasks/{}/link",
+        space_path(&space),
+        task["task_id"].as_str().unwrap()
+    );
+    let link = server
+        .json(
+            Method::POST,
+            &link_path,
+            json!({"address": "https://example.com/pr/99", "title": "Release checklist"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    (server, space, agent, task, link)
+}
+
+#[tokio::test]
+async fn file_report_shows_reporters_and_withdraw_leaves_other() {
+    let (server, space, _agent, task, link) = setup_link_report_scenario().await;
+    let key = link["key"].as_str().unwrap();
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "viewer",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    let first = server
+        .run(&["file", "report", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&first);
+    let second = server
+        .run_as(
+            SECOND_USERNAME,
+            &["file", "report", key, "--space", &space, "--json"],
+        )
+        .await;
+    assert_success(&second);
+    let reports = body(&second)["link"]["reports"].as_array().unwrap().clone();
+    assert_eq!(reports.len(), 2);
+    let owner = reports[0]["name"].as_str().unwrap();
+    let viewer = reports[1]["name"].as_str().unwrap();
+    let days = local_report_days(&reports);
+    let expected = format!(
+        "{owner} and {viewer} can't open this · reported {}",
+        days.join(", ")
+    );
+    let task_key = task["key"].as_str().unwrap();
+    assert_report_views(&server, &space, (key, task_key), &expected).await;
+    let withdrawn = server
+        .run_as(
+            SECOND_USERNAME,
+            &["file", "withdraw-report", key, "--space", &space],
+        )
+        .await;
+    assert_success(&withdrawn);
+    let text = String::from_utf8_lossy(&withdrawn.stdout);
+    let line = text.lines().find(|l| l.starts_with("Reports: ")).unwrap();
+    assert_eq!(
+        line,
+        format!("Reports: {owner} can't open this · {}", days[0])
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The test helper formats reported_at timestamps from the daemon."
+)]
+fn local_report_days(reports: &[Value]) -> Vec<String> {
+    let mut days = Vec::new();
+    for report in reports {
+        let day = DateTime::parse_from_rfc3339(report["reported_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&Local)
+            .format("%b %-d")
+            .to_string();
+        if !days.contains(&day) {
+            days.push(day);
+        }
+    }
+    days
+}
+
+async fn assert_report_views(
+    server: &Server,
+    space: &str,
+    (file_key, task_key): (&str, &str),
+    expected: &str,
+) {
+    let show = server
+        .run(&["file", "show", file_key, "--space", space])
+        .await;
+    assert_success(&show);
+    let show_text = String::from_utf8_lossy(&show.stdout);
+    let line = format!("Reports: {expected}");
+    assert!(
+        show_text.lines().any(|row| row == line),
+        "missing {line} in:\n{show_text}"
+    );
+    let cell = format!("({expected})");
+    for args in [
+        vec!["file", "list", "--space", space],
+        vec!["task", "show", task_key, "--space", space],
+    ] {
+        let out = server.run(&args).await;
+        assert_success(&out);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(&cell), "missing {cell} in:\n{text}");
+    }
+}
+
+#[tokio::test]
+async fn file_report_refuses_agent_and_outsider() {
+    let (server, space, agent, _task, link) = setup_link_report_scenario().await;
+    let key = link["key"].as_str().unwrap();
+    let id = find_agent_id(&server, "File agent").await;
+    let env = agent_shell(
+        &server,
+        Some(&agent),
+        (Some(&id), Some(&space)),
+        "file-report",
+    )
+    .await;
+    let refused = run_shell(
+        &server,
+        &env,
+        &["file", "report", key, "--space", &space, "--json"],
+    )
+    .await;
+    assert_json_error(&refused, 1, "caller.person_only");
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    let outsider = server
+        .run_as(
+            SECOND_USERNAME,
+            &["file", "report", key, "--space", &space, "--json"],
+        )
+        .await;
+    assert_json_error(&outsider, 4, "not_found.generic");
+    let short = format!("{}?v=9", link["short_link"].as_str().unwrap());
+    let versioned = server.run(&["file", "report", &short, "--json"]).await;
+    let error = assert_json_error(&versioned, 2, "cli.usage");
+    assert!(
+        error["detail"].as_str().unwrap().contains("whole link"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

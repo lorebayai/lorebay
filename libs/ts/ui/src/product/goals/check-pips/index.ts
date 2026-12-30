@@ -1,4 +1,5 @@
 export {
+  CheckPipsBar,
   CheckPipsTrack,
   CheckPip,
   CheckPips,
@@ -6,6 +7,7 @@ export {
   checkPipWords,
 } from "./check-pips";
 export type {
+  CheckPipsBarProps,
   CheckPipsTrackProps,
   CheckPipItem,
   CheckPipProps,
