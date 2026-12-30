@@ -149,11 +149,12 @@ async fn run_rest(
             person_request,
             reason,
             quote,
+            revision,
         } => {
             answer_not_yet(
                 store,
                 (space.as_deref(), &person_request),
-                (&reason, quote.as_deref()),
+                (&reason, quote.as_deref(), revision),
             )
             .await
         }
@@ -358,11 +359,11 @@ async fn confirm_asked(
 async fn answer_not_yet(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    (reason, quote): (&str, Option<&str>),
+    (reason, quote, revision): (&str, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal, id) =
         asked_goal(store, space, person_request, ("achievement", "confirm")).await?;
-    goals::not_yet((&space, &goal), Some(&id), (reason, quote)).await
+    goals::not_yet((&space, &goal), Some(&id), (reason, quote, revision)).await
 }
 
 async fn asked_goal(

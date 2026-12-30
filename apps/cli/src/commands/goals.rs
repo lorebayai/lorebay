@@ -24,6 +24,7 @@ use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
+use super::knowledge_health::space_by_ids;
 use super::pages::{parse_date, person_name};
 use super::records::{self, RecordKind};
 use super::space_members;
@@ -230,12 +231,14 @@ async fn run_existing(
             target,
             reason,
             quote,
-        } => not_yet_named(store, &target, (&reason, quote.as_deref())).await,
+            revision,
+        } => not_yet_named(store, &target, (&reason, quote.as_deref(), revision)).await,
         GoalCommand::Drop {
             target,
             reason,
             yes,
-        } => drop_named(store, &target, &reason, yes, mode).await,
+            revision,
+        } => drop_named(store, &target, (&reason, yes, mode, revision)).await,
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
@@ -266,18 +269,16 @@ async fn run_existing(
 async fn drop_named(
     store: &Store,
     target: &GoalReference,
-    reason: &str,
-    yes: bool,
-    mode: OutputMode,
+    choice: (&str, bool, OutputMode, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
-    drop_goal(&space, &goal, reason, yes, mode).await
+    drop_goal((&space, &goal), choice).await
 }
 
 async fn not_yet_named(
     store: &Store,
     target: &GoalReference,
-    choice: (&str, Option<&str>),
+    choice: (&str, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
     not_yet((&space, &goal), None, choice).await
@@ -694,25 +695,90 @@ async fn reopen(store: &Store, target: &GoalReference) -> Result<Outcome> {
     Ok(terms_outcome(body, None))
 }
 
-async fn drop_goal(
+async fn observe_goal_revision(
+    http: &Http,
     space: &Space,
     goal: &str,
-    reason: &str,
-    yes: bool,
-    mode: OutputMode,
-) -> Result<Outcome> {
-    let http = Http::new()?;
-    let (space, id) =
-        super::pin_target(&http, space, Some((&space.path(&[GOALS, goal])?, "id"))).await?;
-    let id = id.ok_or_else(invalid_response)?;
-    let path = space.path(&[GOALS, &id, "drop"])?;
-    let result = http
-        .authorized_without_key(
+    revision: Option<i64>,
+) -> Result<(Space, WriteTarget)> {
+    let current = http
+        .authorized(
             &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"reason": reason, "confirm": false})),
+            Method::GET,
+            &space.path(&[GOALS, goal])?,
+            None,
         )
+        .await?;
+    let id = current["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    let revision = match revision {
+        Some(revision) => revision,
+        None => current["revision"]
+            .as_i64()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(invalid_response)?,
+    };
+    let space = space_by_ids(http, space, required_text(&current["space"], "id")?).await?;
+    let target = WriteTarget::builder()
+        .id(id)
+        .version(Some(revision))
+        .build();
+    Ok((space, target))
+}
+
+fn revision_input(mut input: Value, revision: Option<i64>) -> Value {
+    if let Some(revision) = revision {
+        input["revision"] = json!(revision);
+    }
+    input
+}
+
+async fn drop_goal(
+    (space, goal): (&Space, &str),
+    (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let http = Http::new()?;
+    let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
+        Some(target) => (space.clone(), target),
+        None => observe_drop_target(&http, (space, goal), (reason, yes, mode, revision)).await?,
+    };
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.version != target.version {
+        return Err(bound_elsewhere());
+    }
+    let result = async {
+        let path = space.path(&[GOALS, &target.id.to_string(), "drop"])?;
+        let input = revision_input(json!({"reason": reason, "confirm": true}), target.version);
+        let body = http
+            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .await?;
+        let lines = vec![record_line(&body)];
+        Ok(Outcome::new(
+            body,
+            GoalLines::builder().lines(lines).build(),
+        ))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+async fn observe_drop_target(
+    http: &Http,
+    (space, goal): (&Space, &str),
+    (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
+) -> Result<(Space, WriteTarget)> {
+    let (space, target) = observe_goal_revision(http, space, goal, revision).await?;
+    let path = space.path(&[GOALS, &target.id.to_string(), "drop"])?;
+    let input = revision_input(json!({"reason": reason, "confirm": false}), target.version);
+    let result = http
+        .authorized_without_key(&space.session, Method::POST, &path, Some(&input))
         .await;
     let preview = match result {
         Err(Failure::Server { body, .. })
@@ -745,19 +811,7 @@ async fn drop_goal(
             })?;
         }
     }
-    let body = http
-        .authorized(
-            &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"reason": reason, "confirm": true})),
-        )
-        .await?;
-    let lines = vec![record_line(&body)];
-    Ok(Outcome::new(
-        body,
-        GoalLines::builder().lines(lines).build(),
-    ))
+    Ok((space, target))
 }
 
 /// What the call without confirmation answers: the preview, or what the confirmation waits for.
@@ -971,26 +1025,47 @@ fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result
 pub(super) async fn not_yet(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (reason, quote): (&str, Option<&str>),
+    (reason, quote, revision): (&str, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
-    let path = space.path(&[GOALS, goal, "not-yet"])?;
-    let mut input = json!({"request": request, "reason": reason});
-    if let Some(quote) = quote {
-        input["quote"] = json!(quote);
+    let store = &space.session.store;
+    let http = Http::new()?;
+    let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
+        Some(target) => (space.clone(), target),
+        None => observe_goal_revision(&http, space, goal, revision).await?,
+    };
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.version != target.version {
+        return Err(bound_elsewhere());
     }
-    let body = Http::new()?
-        .authorized(&space.session, Method::POST, &path, Some(&input))
+    let result = async {
+        let path = space.path(&[GOALS, &target.id.to_string(), "not-yet"])?;
+        let mut input = revision_input(
+            json!({"request": request, "reason": reason}),
+            target.version,
+        );
+        if let Some(quote) = quote {
+            input["quote"] = json!(quote);
+        }
+        let body = http
+            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .await?;
+        if body["outcome"] == OUTCOME_WAITING {
+            let line = body["detail"]
+                .as_str()
+                .ok_or_else(invalid_response)?
+                .to_owned();
+            return Ok(Outcome::sentence(body, line));
+        }
+        let mut lines = vec![record_line(&body)];
+        lines.extend(not_yet_line(&body));
+        Ok(goal_outcome(body, lines))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    if body["outcome"] == OUTCOME_WAITING {
-        let line = body["detail"]
-            .as_str()
-            .ok_or_else(invalid_response)?
-            .to_owned();
-        return Ok(Outcome::sentence(body, line));
-    }
-    let mut lines = vec![record_line(&body)];
-    lines.extend(not_yet_line(&body));
-    Ok(goal_outcome(body, lines))
+    result
 }
 
 fn not_yet_line(body: &Value) -> Option<String> {

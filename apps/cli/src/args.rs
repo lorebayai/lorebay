@@ -366,6 +366,8 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, help = "Confirm dropping without a prompt")]
         yes: bool,
+        #[arg(long, help = "Goal revision you read")]
+        revision: Option<i64>,
     },
     /// Add, edit or remove ask-first gates.
     Gate(GoalGate),
@@ -399,6 +401,8 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+        #[arg(long, help = "Goal revision you read")]
+        revision: Option<i64>,
     },
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
@@ -1527,6 +1531,8 @@ pub(crate) enum PersonRequestCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+        #[arg(long, help = "Goal revision you read")]
+        revision: Option<i64>,
     },
     /// Revise your own pending request, keeping its key.
     Revise {
