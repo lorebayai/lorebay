@@ -56,13 +56,34 @@ function story(host: CommentHost, state: CommentScenario): Story {
         const comments = { name: /^Comments/u };
         if (host === "entry" && state !== "phone") {
           await userEvent.click(await scope.findByRole("button", comments));
-        } else if (host !== "result") {
+        } else if (host !== "entry") {
+          const launcher = scope.queryByRole("button", comments);
+          if (launcher) await userEvent.click(launcher);
+          else {
+            await userEvent.click(
+              await scope.findByRole("button", {
+                name:
+                  host === "result"
+                    ? "More for \u2068Crew FAQ and emails\u2069"
+                    : "More file actions",
+              }),
+            );
+            await userEvent.click(
+              await waitFor(() => {
+                const sheet = scope.queryByRole("dialog", { name: /^More\b/u });
+                return sheet
+                  ? within(sheet).getByRole("button", comments)
+                  : within(scope.getByRole("menu")).getByRole(
+                      "menuitem",
+                      comments,
+                    );
+              }),
+            );
+          }
+        } else {
           await userEvent.click(
             await scope.findByRole("button", {
-              name:
-                host === "entry"
-                  ? "More for \u2068Annual billing\u2069"
-                  : "More file actions",
+              name: "More for \u2068Annual billing\u2069",
             }),
           );
           await userEvent.click(
@@ -76,17 +97,6 @@ function story(host: CommentHost, state: CommentScenario): Story {
                   );
             }),
           );
-        } else {
-          const launcher = scope.queryByRole("button", comments);
-          if (launcher) await userEvent.click(launcher);
-          else {
-            await userEvent.click(
-              scope.getByRole("button", {
-                name: "More for \u2068Crew FAQ and emails\u2069",
-              }),
-            );
-            await userEvent.click(await scope.findByRole("menuitem", comments));
-          }
         }
         await waitFor(() => {
           if (!canvasElement.querySelector("[data-comments-panel]"))

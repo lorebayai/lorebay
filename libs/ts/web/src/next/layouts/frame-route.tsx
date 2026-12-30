@@ -1326,6 +1326,7 @@ export default function FrameRoute({
     hideDesktopHeader: true,
     phonePage:
       match?.id === "task" ||
+      match?.id === "file" ||
       match?.id === "task_live" ||
       match?.id === "goal_live" ||
       match?.id === "goal_history" ||

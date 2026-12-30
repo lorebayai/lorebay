@@ -162,7 +162,7 @@ export function useAppFrameCompact(): boolean {
 }
 
 type PhoneHeaderEndSlot = {
-  host: HTMLSpanElement | null;
+  host: HTMLDivElement | null;
 };
 const FramePhoneHeaderEnd = createContext<PhoneHeaderEndSlot | null>(null);
 
@@ -177,6 +177,7 @@ type PhoneFooterSlot = {
   mount: () => () => void;
   hidden?: boolean;
 };
+
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
 /** Whether a mounted `PhoneWorkspaceFooter` already has its footer slot in the layout. */
@@ -636,7 +637,7 @@ export function AppFrame({
   const [headerActionsHost, setHeaderActionsHost] =
     useState<HTMLSpanElement | null>(null);
   const [headerActionsCount, setHeaderActionsCount] = useState(0);
-  const [headerEndHost, setHeaderEndHost] = useState<HTMLSpanElement | null>(
+  const [headerEndHost, setHeaderEndHost] = useState<HTMLDivElement | null>(
     null,
   );
   const phoneHeaderEndSlot = useMemo<PhoneHeaderEndSlot>(
@@ -1782,7 +1783,7 @@ export function AppFrame({
                 />
               )}
               {phoneHeaderEnd}
-              <span ref={setHeaderEndHost} />
+              <div ref={setHeaderEndHost} className={css.accountMenu} />
               {compactAccount && accountMenu(true)}
               <div ref={setPhoneActionsHost} className={css.phoneActionsHost} />
             </>

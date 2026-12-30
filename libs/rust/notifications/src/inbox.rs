@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::pipeline::BusPublish;
 use crate::repository::notification::{NotificationRows, StoredUpdate};
 use crate::repository::notification_read::NotificationReadRows;
-use crate::types::{ANSWER_NOT_SENT_KEY, SPACES_REMOVED};
+use crate::types::{ANSWER_NOT_SENT_KEY, SPACES_REMOVED, UpdateKind};
 use crate::{Fields, INBOX_KIND};
 
 pub(crate) use read::{
@@ -170,11 +170,12 @@ pub async fn unread_count(
         .unread_count(account_id, tenant_id)
         .await?
         .into_iter()
-        .filter(|(space, key, _)| {
+        .filter(|(space, key, kind, _)| {
             space.is_none_or(|id| visible.contains(&id))
-                || matches!(key.as_str(), SPACES_REMOVED | ANSWER_NOT_SENT_KEY)
+                || key == ANSWER_NOT_SENT_KEY
+                || (key == SPACES_REMOVED && kind.as_deref() != Some(UpdateKind::Org.key()))
         })
-        .try_fold(0_u64, |total, (_, _, count)| {
+        .try_fold(0_u64, |total, (_, _, _, count)| {
             u64::try_from(count)
                 .map(|count| total + count)
                 .map_err(|error| DbErr::Type(error.to_string()))
