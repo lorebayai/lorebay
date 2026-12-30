@@ -43,6 +43,10 @@ pub struct EraseKnowledgePreview {
     pub target: TargetKind,
     pub version: Option<i64>,
     pub erases_entry: bool,
+    #[builder(default = false)]
+    pub withdraws_reopened: bool,
+    #[builder(default = false)]
+    pub closes_reopened: bool,
     pub versions: u64,
     pub proposals: u64,
     pub comments: u64,
@@ -98,6 +102,12 @@ impl EraseKnowledgePreview {
             );
             if self.version.is_some() && self.erases_entry {
                 words.push(message!(messages, "knowledge-erase-only-version"));
+            } else if self.version.is_some() && self.withdraws_reopened {
+                words.push(if self.closes_reopened {
+                    message!(messages, "knowledge-erase-reopened-closes")
+                } else {
+                    message!(messages, "knowledge-erase-reopened")
+                });
             }
         }
         words
@@ -269,6 +279,8 @@ pub(super) async fn entry_preview(
         target: TargetKind::KnowledgeEntry,
         version: None,
         erases_entry: true,
+        withdraws_reopened: false,
+        closes_reopened: false,
         versions: version::Entity::find()
             .filter(version::Column::TenantId.eq(entry.tenant_id))
             .filter(version::Column::KnowledgeId.eq(entry.id))
@@ -335,6 +347,7 @@ pub(super) async fn erase_entry(
             ProposalEnd::Withdrawn {
                 cause: "knowledge_erased",
                 version: None,
+                matched: &[],
             },
         ),
         None,

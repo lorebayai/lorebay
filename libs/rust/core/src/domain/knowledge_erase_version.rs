@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Message, Value, message};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
-    EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, EntityTrait, IntoActiveModel,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -75,10 +75,16 @@ pub(super) async fn remaining_content(
         .await?)
 }
 
-pub(super) async fn matched_approved_proposals(
+struct MatchedProposal {
+    id: Uuid,
+    request_id: Uuid,
+    pending: bool,
+}
+
+async fn matched_proposals(
     tx: &DatabaseTransaction,
     selected: &version::Model,
-) -> Result<Vec<Uuid>, KnowledgeError> {
+) -> Result<Vec<MatchedProposal>, KnowledgeError> {
     let Some(request_id) = selected.person_request_id else {
         return Ok(Vec::new());
     };
@@ -93,15 +99,47 @@ pub(super) async fn matched_approved_proposals(
         .by_knowledge_pairs(&[(selected.knowledge_id, selected.version)])
         .await?;
     let source = ProvenanceSource::from(selected);
-    let ids: BTreeSet<Uuid> = applied_proposals(&proposals, &relays, request_id, &source)
-        .into_iter()
-        .filter(|row| row.erased_at.is_none())
-        .map(|row| row.id)
-        .collect();
-    Ok(ids.into_iter().collect())
+    let unique: BTreeMap<Uuid, MatchedProposal> =
+        applied_proposals(&proposals, &relays, request_id, &source)
+            .into_iter()
+            .filter(|row| row.erased_at.is_none())
+            .map(|row| {
+                (
+                    row.id,
+                    MatchedProposal {
+                        id: row.id,
+                        request_id: row.request_id,
+                        pending: row.status == "pending",
+                    },
+                )
+            })
+            .collect();
+    Ok(unique.into_values().collect())
 }
 
-async fn lock_approved_proposals(
+async fn has_other_pending_proposals(
+    tx: &DatabaseTransaction,
+    entry_id: Uuid,
+    number: i64,
+    requests: &[Uuid],
+    matched_ids: &[Uuid],
+) -> Result<bool, KnowledgeError> {
+    let mut query = proposal::Entity::find()
+        .filter(proposal::Column::RequestId.is_in(requests.iter().copied()))
+        .filter(proposal::Column::Status.eq("pending"))
+        .filter(
+            Condition::any()
+                .add(proposal::Column::KnowledgeId.ne(entry_id))
+                .add(proposal::Column::BaseVersion.ne(number))
+                .add(proposal::Column::BaseVersion.is_null()),
+        );
+    if !matched_ids.is_empty() {
+        query = query.filter(proposal::Column::Id.is_not_in(matched_ids.iter().copied()));
+    }
+    Ok(query.count(tx).await? > 0)
+}
+
+async fn lock_matched_proposals(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     ids: &[Uuid],
@@ -109,14 +147,11 @@ async fn lock_approved_proposals(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut query = proposal::Entity::find()
+    Ok(proposal::Entity::find()
         .filter(proposal::Column::TenantId.eq(tenant_id))
         .filter(proposal::Column::Id.is_in(ids.iter().copied()))
-        .order_by_asc(proposal::Column::Id);
-    if tx.get_database_backend() == DbBackend::Postgres {
-        query = query.lock_exclusive();
-    }
-    Ok(query
+        .order_by_asc(proposal::Column::Id)
+        .lock_exclusive()
         .all(tx)
         .await?
         .into_iter()
@@ -141,54 +176,95 @@ pub(super) async fn preview_version(
         preview.version = Some(number);
         return Ok(preview);
     }
-    let approved = matched_approved_proposals(tx, &selected).await?;
-    let open = proposal::Entity::find()
-        .filter(proposal::Column::KnowledgeId.eq(entry.id))
-        .filter(proposal::Column::BaseVersion.eq(number))
-        .filter(proposal::Column::Status.eq("pending"))
-        .count(tx)
-        .await?;
-    let comment_filter = if approved.is_empty() {
-        Condition::all().add(comment::Column::VersionId.eq(selected.id))
-    } else {
-        Condition::any()
-            .add(comment::Column::VersionId.eq(selected.id))
-            .add(comment::Column::RecordId.is_in(approved.iter().copied()))
-    };
-    let comments = comment::Entity::find()
-        .filter(comment::Column::TenantId.eq(entry.tenant_id))
-        .filter(comment_filter)
-        .count(tx)
-        .await?;
-    let pins = if approved.is_empty() {
-        0
-    } else {
-        pin::Entity::find()
-            .filter(pin::Column::TenantId.eq(entry.tenant_id))
-            .filter(pin::Column::OuterId.is_in(approved.iter().copied()))
-            .count(tx)
-            .await?
-    };
+    let matched = matched_proposals(tx, &selected).await?;
+    let matched_ids: Vec<Uuid> = matched.iter().map(|row| row.id).collect();
+    let (withdraws_reopened, closes_reopened, open) =
+        preview_open_proposals(tx, entry.id, number, &matched, &matched_ids).await?;
+    let (comments, pins) =
+        preview_comments_and_pins(tx, entry.tenant_id, selected.id, &matched_ids).await?;
     Ok(EraseKnowledgePreview {
         target: TargetKind::KnowledgeEntry,
         version: Some(number),
         erases_entry: false,
+        withdraws_reopened,
+        closes_reopened,
         versions: 1,
-        proposals: open + u64::try_from(approved.len()).map_err(anyhow::Error::from)?,
+        proposals: open + u64::try_from(matched_ids.len()).map_err(anyhow::Error::from)?,
         comments,
         pins,
     })
 }
 
+async fn preview_open_proposals(
+    tx: &DatabaseTransaction,
+    entry_id: Uuid,
+    number: i64,
+    matched: &[MatchedProposal],
+    matched_ids: &[Uuid],
+) -> Result<(bool, bool, u64), KnowledgeError> {
+    let reopened_requests: Vec<Uuid> = matched
+        .iter()
+        .filter(|row| row.pending)
+        .map(|row| row.request_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let withdraws_reopened = !reopened_requests.is_empty();
+    let closes_reopened = withdraws_reopened
+        && !has_other_pending_proposals(tx, entry_id, number, &reopened_requests, matched_ids)
+            .await?;
+    let mut open_query = proposal::Entity::find()
+        .filter(proposal::Column::KnowledgeId.eq(entry_id))
+        .filter(proposal::Column::BaseVersion.eq(number))
+        .filter(proposal::Column::Status.eq("pending"));
+    if !matched_ids.is_empty() {
+        open_query = open_query.filter(proposal::Column::Id.is_not_in(matched_ids.iter().copied()));
+    }
+    Ok((
+        withdraws_reopened,
+        closes_reopened,
+        open_query.count(tx).await?,
+    ))
+}
+
+async fn preview_comments_and_pins(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    selected_id: Uuid,
+    matched_ids: &[Uuid],
+) -> Result<(u64, u64), KnowledgeError> {
+    let comment_filter = if matched_ids.is_empty() {
+        Condition::all().add(comment::Column::VersionId.eq(selected_id))
+    } else {
+        Condition::any()
+            .add(comment::Column::VersionId.eq(selected_id))
+            .add(comment::Column::RecordId.is_in(matched_ids.iter().copied()))
+    };
+    let comments = comment::Entity::find()
+        .filter(comment::Column::TenantId.eq(tenant_id))
+        .filter(comment_filter)
+        .count(tx)
+        .await?;
+    let pins = if matched_ids.is_empty() {
+        0
+    } else {
+        pin::Entity::find()
+            .filter(pin::Column::TenantId.eq(tenant_id))
+            .filter(pin::Column::OuterId.is_in(matched_ids.iter().copied()))
+            .count(tx)
+            .await?
+    };
+    Ok((comments, pins))
+}
+
 async fn erase_matched_proposals(
     write: &mut Write<'_>,
-    selected: &version::Model,
+    candidates: &[Uuid],
     entry: &entry::Model,
     (by, at): (Uuid, DateTime<Utc>),
 ) -> Result<Vec<Uuid>, KnowledgeError> {
-    let candidates = matched_approved_proposals(write.transaction(), selected).await?;
     let proposals =
-        lock_approved_proposals(write.transaction(), entry.tenant_id, &candidates).await?;
+        lock_matched_proposals(write.transaction(), entry.tenant_id, candidates).await?;
     for &proposal in &proposals {
         ProposalTextErasure::new(
             entry.tenant_id,
@@ -234,6 +310,13 @@ pub(super) async fn erase_version(
             notice: None,
         });
     }
+    let matched = matched_proposals(write.transaction(), &selected).await?;
+    let matched_ids: Vec<Uuid> = matched.iter().map(|row| row.id).collect();
+    let reopened_ids: Vec<Uuid> = matched
+        .iter()
+        .filter(|row| row.pending)
+        .map(|row| row.id)
+        .collect();
     stale_open_proposals(
         write,
         caller,
@@ -243,6 +326,7 @@ pub(super) async fn erase_version(
             ProposalEnd::Withdrawn {
                 cause: "knowledge_erased",
                 version: Some(number),
+                matched: &reopened_ids,
             },
         ),
         None,
@@ -250,7 +334,7 @@ pub(super) async fn erase_version(
     .await?;
     let by = require_stored_id(caller.person_id())?;
     let at = Utc::now();
-    let approved_proposals = erase_matched_proposals(write, &selected, &entry, (by, at)).await?;
+    let approved_proposals = erase_matched_proposals(write, &matched_ids, &entry, (by, at)).await?;
     let mut replay = KnowledgeVersionErasure::new(&selected, &entry, by, approved_proposals);
     replay.at = at;
     let notice = erase_version_rows(
@@ -262,6 +346,17 @@ pub(super) async fn erase_version(
     )
     .await?;
     let entry_id = replay.record(write, &entry).await?;
+    record_version_erased_event(write, caller, &entry, number, selected.id);
+    Ok(EraseKnowledgeResult { entry_id, notice })
+}
+
+fn record_version_erased_event(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: &entry::Model,
+    number: i64,
+    version_id: Uuid,
+) {
     write.record_kind_metadata(
         WriteOperation::EraseKnowledge,
         KNOWLEDGE_VERSION_ERASED,
@@ -270,12 +365,11 @@ pub(super) async fn erase_version(
             vec![object_refs("knowledge", entry.id, Some(entry.space_id))],
             [
                 ("version".into(), serde_json::json!(number)),
-                ("version_id".into(), serde_json::json!(selected.id)),
+                ("version_id".into(), serde_json::json!(version_id)),
             ]
             .into(),
         ),
     );
-    Ok(EraseKnowledgeResult { entry_id, notice })
 }
 
 pub(super) async fn erase_version_rows(

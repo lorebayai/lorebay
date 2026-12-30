@@ -194,19 +194,27 @@ async fn record_out_of_date(
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum ProposalEnd {
+pub(super) enum ProposalEnd<'a> {
     Stale,
     Withdrawn {
         cause: &'static str,
         version: Option<i64>,
+        matched: &'a [Uuid],
     },
 }
 
-impl ProposalEnd {
+impl ProposalEnd<'_> {
     fn version(self) -> Option<i64> {
         match self {
             Self::Stale => None,
             Self::Withdrawn { version, .. } => version,
+        }
+    }
+
+    fn includes_proposal(self, id: Uuid) -> bool {
+        match self {
+            Self::Stale => false,
+            Self::Withdrawn { matched, .. } => matched.contains(&id),
         }
     }
 
@@ -252,7 +260,7 @@ pub(super) async fn stale_open_proposals(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    (entry, end): (&entry::Model, ProposalEnd),
+    (entry, end): (&entry::Model, ProposalEnd<'_>),
     exclude: Option<(Uuid, Uuid)>,
 ) -> Result<(), KnowledgeError> {
     let parents = lock_entry_parents(write, entry.id, end.version()).await?;
@@ -264,8 +272,9 @@ pub(super) async fn stale_open_proposals(
         .await?
         .into_iter()
         .filter(|child| {
-            end.version()
-                .is_none_or(|number| child.base_version == Some(number))
+            end.version().is_none_or(|number| {
+                child.base_version == Some(number) || end.includes_proposal(child.id)
+            })
         })
         .filter(|child| !exclude.is_some_and(|(id, _)| child.id == id))
         .collect::<Vec<_>>();
@@ -421,7 +430,7 @@ fn settle_stale_parent<'a>(
     write: &'a mut Write<'_>,
     caller: &'a Caller,
     (operation, entry): (WriteOperation, &'a entry::Model),
-    (parent, end): (request::Model, ProposalEnd),
+    (parent, end): (request::Model, ProposalEnd<'a>),
     history: &'a [(proposal::Model, Option<entry::Model>)],
 ) -> BoxFuture<'a, Result<(), KnowledgeError>> {
     async move {

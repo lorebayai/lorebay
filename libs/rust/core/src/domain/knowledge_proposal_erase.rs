@@ -222,6 +222,8 @@ pub(super) async fn proposal_preview(
         target: TargetKind::KnowledgeProposal,
         version: None,
         erases_entry: false,
+        withdraws_reopened: false,
+        closes_reopened: false,
         versions: 0,
         proposals: 1,
         comments: comment::Entity::find()

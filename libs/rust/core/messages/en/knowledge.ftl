@@ -146,7 +146,9 @@ knowledge-erase-copies = The entry, History, search, map, Rules and outlines los
 
 core-feed-approval-relay = { $approval }, relayed by { $agent }
 
-knowledge-erase-version-copies = This version and any approved change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.
+knowledge-erase-version-copies = This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.
+knowledge-erase-reopened = The reopened change that wrote this version is withdrawn.
+knowledge-erase-reopened-closes = The reopened change that wrote this version is withdrawn, and its open request closes.
 knowledge-erase-only-version = This is the entry's only remaining version, so the entry is erased.
 knowledge-erase-removal-version = v{ $version } is the entry's removal and holds no text. Erase the entry or one of its versions.
 knowledge-erase-rules-fallback = v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.

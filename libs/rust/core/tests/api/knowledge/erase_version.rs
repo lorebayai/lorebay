@@ -1,18 +1,22 @@
 use lorebay_core::{
     ApproveRequestOutcome, AskControlOperation, Caller, CommentRecordRef, CommentTarget,
     DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges, KnowledgeError,
-    KnowledgeInputError, KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent,
-    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, ProposalRevisionsTarget,
-    RequestApproval, RequestWords, VersionedKnowledgeTarget, approve_person_request,
-    approve_request_in_namespace, ask_control_operation, delete_knowledge_entry, erase_knowledge,
-    knowledge_version_kept, list_comments, list_knowledge_rules, list_knowledge_versions,
-    list_request_revisions, read_knowledge_entry, read_knowledge_version, read_person_request,
-    revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
-    submit_person_requests,
+    KnowledgeInputError, KnowledgeTarget, LibraryState, NewKnowledgeEntry, NotMeKnowledgeInput,
+    PersonRequestContent, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
+    ProposalRevisionsTarget, REQUEST_WITHDRAWN, RequestApproval, RequestWords,
+    VersionedKnowledgeTarget, approve_person_request, approve_request_in_namespace,
+    ask_control_operation, delete_knowledge_entry, deliver_ordinary_arrivals, erase_knowledge,
+    knowledge_version_kept, list_arrivals, list_comments, list_knowledge_rules,
+    list_knowledge_versions, list_request_revisions, not_me_knowledge, read_knowledge_entry,
+    read_knowledge_version, read_person_request, revise_person_request, roll_back_knowledge_entry,
+    rule_knowledge, submit_person_request, submit_person_requests,
 };
 
 use super::{change, create, target};
-use crate::helpers::{Fixture, SPACE, add_test_comment, browser, page, with_postgres, with_sqlite};
+use crate::helpers::{
+    Fixture, SPACE, add_test_comment, browser, page, wait_for_events, with_postgres, with_sqlite,
+};
+use crate::person_requests::relays::relay_state;
 
 #[tokio::test]
 async fn erase_version_keeps_history_and_opens_current_text() {
@@ -858,5 +862,178 @@ async fn assert_proposal_erased_after_version(f: &Fixture, request_id: &str, pro
         )
         .await
         .is_err()
+    );
+}
+
+#[tokio::test]
+async fn erase_taken_back_version_withdraws_reopened_request_and_tells_agent() {
+    with_sqlite(async |f, _| erases_taken_back_version(f).await).await;
+    with_postgres(erases_taken_back_version).await;
+}
+
+async fn erases_taken_back_version(f: &Fixture) {
+    f.space().await;
+    let (state, relay_agent) = relay_state(f, Default::default());
+    let proposer = f.agent_named(&f.person, "Proposer").await;
+    let request_id = submit_approve_and_take_back(&state, f, (&proposer, &relay_agent)).await;
+    assert_reopened_erase_preview(&state, f).await;
+    list_arrivals(&state, &proposer, None).await.unwrap();
+    state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: Some(target().unwrap()),
+                    proposal: None,
+                    version: Some(2),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_reopened_erased(&state, f, &proposer, &request_id).await;
+}
+
+async fn submit_approve_and_take_back(
+    state: &LibraryState,
+    f: &Fixture,
+    (proposer, relay_agent): (&Caller, &Caller),
+) -> String {
+    create(state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    let pending = state
+        .run_write(async |w| {
+            submit_person_request(
+                w,
+                proposer,
+                PersonRequestSource::Space(SPACE),
+                change_guide_proposal("Secret summary", "Secret body", 1),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let request_id = pending.person_request.details.id.clone();
+    let proposal_id = pending.proposal_ids[0].clone();
+    let hash = pending.person_request.details.proposals[0].hash.clone();
+    state
+        .run_write(async |w| {
+            approve_person_request(
+                w,
+                relay_agent,
+                SPACE,
+                &proposal_id,
+                (hash, Some("Please approve this change.".into())),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| {
+            not_me_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                target().unwrap(),
+                NotMeKnowledgeInput {
+                    version: Some(2),
+                    mark: None,
+                    confirm: true,
+                    quote: None,
+                    preview: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    request_id
+}
+
+async fn assert_reopened_erase_preview(state: &LibraryState, f: &Fixture) {
+    let Err(KnowledgeError::EraseConfirm(preview)) = state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: Some(target().unwrap()),
+                    proposal: None,
+                    version: Some(2),
+                    confirm: false,
+                    name: None,
+                },
+            )
+            .await
+        })
+        .await
+    else {
+        panic!("expected preview");
+    };
+    assert_eq!(preview.proposals, 1);
+    assert!(
+        preview
+            .words()
+            .iter()
+            .any(|line| line.english().contains("open request closes")),
+        "{:?}",
+        preview
+            .words()
+            .iter()
+            .map(|line| line.english())
+            .collect::<Vec<_>>()
+    );
+}
+
+async fn assert_reopened_erased(
+    state: &LibraryState,
+    f: &Fixture,
+    proposer: &Caller,
+    request_id: &str,
+) {
+    let request = read_person_request(state, &f.person, SPACE, request_id)
+        .await
+        .unwrap();
+    assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(request.details.cause.as_deref(), Some("knowledge_erased"));
+    let child = &request.details.proposals[0];
+    assert_eq!(child.status, PersonRequestStatus::Withdrawn);
+    assert!(child.erased.is_some());
+    assert!(
+        child.new_content.is_none() && child.new_summary.is_none() && child.rationale.is_none()
+    );
+    let events = wait_for_events(&f.database, 1, |event| {
+        event.kind == REQUEST_WITHDRAWN.name
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id.to_string() == request_id)
+    })
+    .await
+    .unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event.kind == REQUEST_WITHDRAWN.name
+                && event.metadata["cause"] == "knowledge_erased"),
+        "{events:?}"
+    );
+    let arrivals = deliver_ordinary_arrivals(state, proposer).await.unwrap();
+    assert!(
+        arrivals
+            .items
+            .iter()
+            .any(|item| item.kind == "withdrawal"
+                && item.request_id.as_deref() == Some(request_id)),
+        "{arrivals:?}"
     );
 }
