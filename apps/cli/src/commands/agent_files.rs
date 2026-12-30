@@ -55,13 +55,8 @@ pub(super) async fn run(
                 return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
             }
             let file = file.ok_or_else(invalid_response)?;
-            delete(
-                store,
-                (space.as_deref(), &file),
-                (version, reason),
-                (mode, yes),
-            )
-            .await
+            let target = (space.as_deref(), file.as_str());
+            delete(store, target, (version, reason), (mode, yes)).await
         }
         AgentFileCommand::Download {
             space,
