@@ -1212,11 +1212,15 @@ here.
   A quoted selection uses a sunken block with up to three visible lines.
   Chips fade and shrink on removal. Quoted blocks and reduced-motion chips
   leave immediately.
-- **Agent rows.** Mark (with tool logo), name and one state when something
-  waits, failed or is blocked. Rows stay quiet by default; Work (and Working
-  or Idle) and Former members sit in Display. What waits on you stands above
-  the list. Clicking an agent opens the 400px panel, whose name links to the
-  agent's page when the reader may open it.
+- **Agent rows.** 50px desktop / 56px phone quiet single-line rows: 32px
+  mark with a 16px corner tool logo, medium name, muted inline current work on
+  desktop (omitted on phone), optional Display fact columns (`Space`, `Tool`,
+  `Last seen`), single 7px dot with state word (green working, orange waiting
+  on you, red failed, gray everything else including waiting on another
+  person), and chevron. Waiting questions and failed tasks stand above the
+  list as raised cards (at most two; overflow collapses to a quiet row).
+  Disconnected agents sit behind Display (`Disconnected`). Clicking an agent
+  opens the 400px panel or its page when the reader may open it.
 - **People rows.** Face, name and role on one line, sorted by name or role.
   Desktop organization rows are 50px; space rows are 52px with inset
   dividers. The phone row is 56px.
@@ -1766,9 +1770,10 @@ here.
   48px on the phone sheet. I saved them is available as soon as the codes
   appear, so the person can acknowledge a manual save. The settings row
   marks the new codes after acknowledgement.
-- **AccessRecordRow.** Use the same selectable row for a personal token
-  or a command-line sign-in. Keep the name and scope beside its key or
-  terminal mark, with the status and chevron together on the trailing edge.
+- **AccessRecordRow.** Use the same selectable row for a personal token,
+  a command-line sign-in, or an agent's space or tool sign-in row. Keep the
+  name and one fact beside its mark, with the status/summary and chevron on
+  the trailing edge; extra details sit inside the opened row.
 - **Steps.** A numbered rail puts each action in place with done, current,
   and pending markers.
 - **Filters and search.** Filters apply at once (no Apply button); search
@@ -2878,6 +2883,12 @@ components:
   agent-row-small-icon: {size: 14px}
   agent-row-activity-bar: {width: 4px, height: 18px}
   agent-row-undo-timer: {width: "{spacing.target-touch}", height: 3px}
+  agent-face-quiet: {size: 32px}
+  agent-face-quiet-badge: {size: 16px}
+  agent-face-large: {size: 56px, typography: "600 1.375rem/1 var(--font-instrument-sans)"}
+  agent-face-large-badge: {size: 22px}
+  agent-row-quiet: {height: 50px}
+  agent-row-quiet-phone: {height: 56px}
   harness-logo-claude: {textColor: "#d97757"}
   harness-logo-gemini: {textColor: "#8e75b2"}
   harness-logo-antigravity: {textColor: "#121317"}

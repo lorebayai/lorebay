@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use crate::accounts::device_sign_in::{codes, decide, exchange};
 
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space, list_page, namespace_space_path, request, two_people,
+    DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space,
+    list_page, namespace_space_path, request, two_people,
 };
 
 pub const SPACE: &str = "team";

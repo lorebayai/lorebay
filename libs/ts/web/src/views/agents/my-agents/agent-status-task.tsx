@@ -29,15 +29,17 @@ function useTaskHref(
 function StatusTaskLink({
   href,
   navigation,
+  variant = "prose",
   children,
 }: {
   href: string;
   navigation: RouteNavigation;
+  variant?: "prose" | "inline";
   children: ReactNode;
 }) {
   return (
     <Link
-      variant="prose"
+      variant={variant}
       href={href}
       onClick={(event) => {
         followRouteLink(event, href, navigation.onNavigate);
@@ -72,14 +74,16 @@ export function useBlockedTaskLabel(
 export function FailedTaskLink({
   task,
   navigation,
+  variant = "prose",
 }: {
   task: AgentStatusTask & { title?: string };
   navigation: RouteNavigation;
+  variant?: "prose" | "inline";
 }) {
   const href = useTaskHref(task, navigation);
   const label = <bdi>{task.title ?? task.key}</bdi>;
   return href ? (
-    <StatusTaskLink href={href} navigation={navigation}>
+    <StatusTaskLink href={href} navigation={navigation} variant={variant}>
       {label}
     </StatusTaskLink>
   ) : (

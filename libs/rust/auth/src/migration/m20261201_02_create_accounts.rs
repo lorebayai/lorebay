@@ -1,4 +1,6 @@
 use lorebay_types::INDEXED_LINE_CEILING;
+
+use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, boolean, json_binary, text, text_null, text_uniq, timestamp_with_time_zone,
@@ -92,9 +94,9 @@ async fn create_session_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
     manager
         .create_index(
             index(
-                "session_fresh_challenge_key",
+                "session_fresh_challenge_hash_key",
                 Session::Table,
-                [Session::FreshChallenge],
+                [Session::FreshChallengeHash],
             )
             .unique()
             .to_owned(),
@@ -231,7 +233,7 @@ fn person_sign_in() -> TableCreateStatement {
         ))
         .check((
             "person_sign_in_fresh_challenge_check",
-            length(PersonSignIn::FreshChallenge).between(1, 2048),
+            length(PersonSignIn::FreshChallenge).between(1, MAX_CHALLENGE_BYTES as u64),
         ))
         .check((
             "person_sign_in_ended_at_end_reason_check",
@@ -293,7 +295,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         ))
         .check((
             "device_sign_in_request_fresh_challenge_check",
-            length(DeviceSignInRequest::FreshChallenge).between(1, 2048),
+            length(DeviceSignInRequest::FreshChallenge).between(1, MAX_CHALLENGE_BYTES as u64),
         ))
         .check(
             Expr::col(DeviceSignInRequest::Status)
@@ -536,6 +538,7 @@ fn session() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Session::QualifyingSignedInAt))
         .col(text_null(Session::QualifyingMethod))
         .col(text_null(Session::FreshChallenge))
+        .col(text_null(Session::FreshChallengeHash))
         .col(text_null(Session::RefreshTokenHash))
         .col(text_null(Session::RecoveryHash))
         .col(timestamp_with_time_zone_null(Session::RecoveryExpiresAt))
@@ -605,10 +608,6 @@ fn add_session_checks(table: &mut TableCreateStatement) {
             length(Session::QualifyingMethod).between(1, 64),
         ))
         .check((
-            "session_fresh_challenge_check",
-            length(Session::FreshChallenge).between(1, 2048),
-        ))
-        .check((
             "session_request_link_check",
             Expr::col(Session::RequestLink)
                 .is_null()
@@ -645,6 +644,25 @@ fn add_session_checks(table: &mut TableCreateStatement) {
                     "second_step",
                     "account_stopped",
                 ])),
+        ));
+    add_session_challenge_checks(table);
+}
+
+fn add_session_challenge_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "session_fresh_challenge_check",
+            length(Session::FreshChallenge).between(1, MAX_CHALLENGE_BYTES as u64),
+        ))
+        .check((
+            "session_fresh_challenge_hash_check",
+            length(Session::FreshChallengeHash).eq(64),
+        ))
+        .check((
+            "session_fresh_challenge_pair_check",
+            Expr::col(Session::FreshChallenge)
+                .is_null()
+                .eq(Expr::col(Session::FreshChallengeHash).is_null()),
         ));
 }
 

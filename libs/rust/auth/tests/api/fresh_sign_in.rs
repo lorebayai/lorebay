@@ -521,3 +521,28 @@ async fn assert_recorded(
     assert_eq!(&outcome, expected);
     Ok(())
 }
+
+#[tokio::test]
+async fn fresh_sign_in_accepts_long_unicode_target_at_configured_label_limit() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "team").await?;
+        let (auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
+        let mut core = auth.library.settings().core.clone();
+        core.texts.cut_label = 1_000;
+        let auth = harness.with_core_settings(&auth, core)?;
+        let session = create_browser_session(&auth, "alice").await?;
+        let caller = browser(&auth, token(&session)?).await?;
+        let target: String = (0x1_0000..0x1_03e8).filter_map(char::from_u32).collect();
+        let mut write = fresh_write()?;
+        write.action.target = &target;
+        let challenge = refused(&auth, &caller, &write).await?;
+        assert!(challenge.len() > 2_048 && challenge.len() <= 8_192);
+        let signed_in = password_session(&auth, json!(challenge), StatusCode::CREATED).await?;
+        let caller = browser(&auth, token(&signed_in)?).await?;
+        run(&auth, &caller, &write).await?;
+        Ok(())
+    })
+    .await
+}
