@@ -171,6 +171,7 @@ fn checked_person_operation(operation: &str) -> bool {
             | "ApproveGoal"
             | "DeclineGoal"
             | "SetGoal"
+            | "MakeGoalStanding"
             | "ChangeGoal"
             | "ChangeGoalGates"
             | "DropGoal"
