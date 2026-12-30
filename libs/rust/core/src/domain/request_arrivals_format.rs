@@ -662,7 +662,7 @@ pub(super) fn format_acceptance(
         let verdict = super::task_verdicts::format_verdict_words(
             super::TaskReviewState::Accepted,
             row.version?,
-            &actor,
+            (&actor, &actor),
             false,
             (None, None),
         );
@@ -1106,16 +1106,36 @@ pub(super) fn format_unreadable_request(row: &agent_arrival::Model, count: u64) 
         .build()
 }
 
-pub(super) fn cause_sentence(cause: &str) -> &str {
-    match cause {
-        "role_changed" => "their space role changed",
-        "goal_accepted" => "they no longer own the goal",
-        "member_removed" => "they were removed from the space",
-        "member_left" => "they left the space",
-        "person_removed" => "they were removed from the org",
-        "person_left" => "they left the org",
-        _ => cause,
-    }
+pub(super) fn passed_reason_message(
+    cause: &str,
+) -> Option<(&'static str, lorebay_messages::Message)> {
+    Some(match cause {
+        "role_changed" => (
+            "request_passed.role_changed",
+            message!(messages, "request-passed-role-changed"),
+        ),
+        "goal_accepted" => (
+            "request_passed.goal_accepted",
+            message!(messages, "request-passed-goal-accepted"),
+        ),
+        "member_removed" => (
+            "request_passed.member_removed",
+            message!(messages, "request-passed-member-removed"),
+        ),
+        "member_left" => (
+            "request_passed.member_left",
+            message!(messages, "request-passed-member-left"),
+        ),
+        "person_removed" => (
+            "request_passed.person_removed",
+            message!(messages, "request-passed-person-removed"),
+        ),
+        "person_left" => (
+            "request_passed.person_left",
+            message!(messages, "request-passed-person-left"),
+        ),
+        _ => return None,
+    })
 }
 
 pub(super) fn passing_words(
@@ -1135,7 +1155,8 @@ pub(super) fn passing_words(
         return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
     }
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
-    let reason = cause_sentence(cause);
+    let reason =
+        passed_reason_message(cause).map_or_else(|| cause.to_owned(), |(_, msg)| msg.english());
     if let Some(person) = to {
         format!(
             "{key} passed to {} from {previous}: {reason}. It now waits on {}.",

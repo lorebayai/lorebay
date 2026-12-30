@@ -14,6 +14,7 @@ use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 
 use crate::digest_sections::ServerDigestSections;
 use crate::preview_grants::{GrantTimes, PreviewGrantRetentionJob};
+use crate::trim_job::TrimJob;
 
 pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<dyn Job>>> {
     let identity = parts
@@ -29,6 +30,7 @@ pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<d
     Ok([
         lorebay_core::jobs(),
         vec![
+            Arc::new(TrimJob) as Arc<dyn Job>,
             Arc::new(
                 RetentionJob::new(oss_retention_rules(&identity, audit), clock.clone())
                     .with_precise_rules(lorebay_core::retention_rules(&core)),

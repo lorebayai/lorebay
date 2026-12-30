@@ -90,7 +90,9 @@ lints deny warnings, `unwrap_used`, `expect_used`, `panic`, `todo`,
 `too_many_arguments`, `excessive_nesting`, `fn_params_excessive_bools` and
 `struct_excessive_bools`.
 
-Run `moon run root:lint` for formatting, root ESLint, Markdown links and the
-npm key-management SDK ban. Run `moon run services/daemon:deny apps/cli:deny`
-for Rust dependency policy checks. See [README.md](../README.md#getting-started)
-for the full list of CI jobs.
+Run `moon run root:lint` for formatting, root ESLint, Markdown links,
+case-only path collisions and the npm key-management SDK ban. Run
+`moon run services/daemon:deny apps/cli:deny` for Rust dependency policy
+checks. See
+[.github/workflows/pull-request.yml](../.github/workflows/pull-request.yml) for
+the full list of CI jobs.

@@ -193,6 +193,7 @@ use crate::{
     files::storage,
     files::tasks,
     files::delete::delete,
+    files::trim::trim,
     files::link,
     files::start,
     files::upload,

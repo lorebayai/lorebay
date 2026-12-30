@@ -4,15 +4,18 @@ use uuid::Uuid;
 
 use lorebay_core::{
     ActorChannel, Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState,
-    NotMeRequestInput, PersonRequestTarget, SpaceRole, WaitingRequestFilters, accept_goal,
-    decline_goal, list_relayed_decisions, not_me_request, offer_goal, read_person_request,
+    NotMeRequestInput, PersonRequestFilters, PersonRequestTarget, RequestNotificationRead,
+    RequestWords, SpaceRole, WaitingRequestFilters, accept_goal, decline_goal,
+    list_person_requests, list_relayed_decisions, not_me_request, offer_goal, read_person_request,
 };
 
 use super::confirming::{confirm_not_me, relay_setup, sign_in, void_input};
 use super::findings::{pass, pass_fail, record, start, team};
 use super::pursuit::at;
 use super::*;
-use crate::helpers::{Gates, Pause, Records, RefuseRead, change_space_member_role, next_pid};
+use crate::helpers::{
+    Gates, Pause, Records, RefuseRead, change_space_member_role, next_pid, notification_reads,
+};
 use crate::person_requests::{backdate, settlement_job_with};
 use crate::request_reads::RequestReadExt;
 
@@ -735,6 +738,144 @@ async fn relayed_offer_and_acceptance_require_goal_read_access() {
             shown.items[0].expect_full().relay.attribution.as_deref(),
             Some("relayed by Quill, working on G-1")
         );
+    })
+    .await;
+}
+
+fn ownership_ask(words: &Option<RequestWords>) -> Option<&str> {
+    match words {
+        Some(RequestWords::Ownership { ask, .. }) => Some(ask),
+        _ => None,
+    }
+}
+
+fn assert_hidden_ownership_ask(ask: &str, key: &str, title: &str) {
+    assert!(ask.contains(key) && !ask.contains(title), "{ask}");
+    assert!(!ask.contains("stays the owner"), "{ask}");
+}
+
+#[tokio::test]
+async fn hidden_goal_ownership_offer_uses_key_only_for_open_and_withdrawn() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        set(f, &sam, SPACE, input()).await.unwrap();
+        let title = get_goal(&f.state, &sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal
+            .title;
+        offer(&f.state, &sam, &dana, None).await.unwrap();
+        let refused = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let open = read_person_request(&refused, &f.person, SPACE, "R-1")
+            .await
+            .unwrap();
+        let open_ask = ownership_ask(&open.details.words).unwrap();
+        assert_hidden_ownership_ask(open_ask, "G-1", &title);
+        let list = list_person_requests(
+            &refused,
+            &f.person,
+            SPACE,
+            page(),
+            PersonRequestFilters::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        let list_open = list
+            .items
+            .iter()
+            .find(|r| r.key.as_deref() == Some("R-1"))
+            .unwrap();
+        assert_eq!(ownership_ask(&list_open.words), Some(open_ask));
+        let mut terms = input();
+        terms.offer_to = Some(sam.person_id().into());
+        set(f, &f.person, SPACE, terms).await.unwrap();
+        change_space_member_role(&f.state, &f.person, SPACE, "sam", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let withdrawn = read_person_request(&refused, &f.person, SPACE, "R-2")
+            .await
+            .unwrap();
+        assert_hidden_ownership_ask(
+            ownership_ask(&withdrawn.details.words).unwrap(),
+            "G-2",
+            &title,
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn hidden_goal_ownership_reminder_uses_key_only() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        set(f, &sam, SPACE, input()).await.unwrap();
+        let title = get_goal(&f.state, &sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal
+            .title;
+        offer(&f.state, &sam, &dana, None).await.unwrap();
+        let open = read_person_request(&f.state, &dana, SPACE, "R-1")
+            .await
+            .unwrap();
+        let request_id: Uuid = open.details.id.parse().unwrap();
+        let refused = RefuseRead {
+            operation: "get_goal",
+            space_id: None,
+        };
+        let mut reads = notification_reads(f, (&refused, &dana), &[request_id])
+            .await
+            .unwrap();
+        let Some(RequestNotificationRead::Open(facts)) = reads.remove(&request_id) else {
+            panic!("expected open reminder facts");
+        };
+        assert_eq!(facts.target_key.as_deref(), Some("G-1"));
+        assert_eq!(facts.target_title, None);
+        assert_hidden_ownership_ask(&facts.words, "G-1", &title);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn hidden_goal_ownership_offer_not_matched_by_title() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        set(f, &sam, SPACE, input()).await.unwrap();
+        let title = get_goal(&f.state, &sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal
+            .title;
+        offer(&f.state, &sam, &dana, None).await.unwrap();
+        let refused = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let found = list_person_requests(
+            &refused,
+            &dana,
+            SPACE,
+            page(),
+            PersonRequestFilters::new(None, Some(title)).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(found.items.is_empty(), "{:?}", found.items);
     })
     .await;
 }

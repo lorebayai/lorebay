@@ -384,6 +384,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
     ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/versions",
+    ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
         "GET",
@@ -993,6 +997,9 @@ async fn check_route<'a>(
     if template.ends_with("/search") {
         path.push_str("?q=Private");
     }
+    if template.ends_with("/files/versions") {
+        path.push_str("?superseded=true");
+    }
     if template.ends_with("/files/{file}/compare") {
         path.push_str("?from=1&to=1");
     }
@@ -1112,7 +1119,9 @@ fn namespace_payload(
     template: &str,
     target: &Target,
 ) -> reqwest::RequestBuilder {
-    if template.ends_with("/files/{file}/versions/{version}") {
+    if template.ends_with("/files/versions") {
+        request.json(&json!({"reason":"foreign trim", "confirm":true, "plan":"019b0200-0000-7000-8000-000000000099"}))
+    } else if template.ends_with("/files/{file}/versions/{version}") {
         request.json(&json!({"reason":"foreign delete", "confirm":true}))
     } else if template.ends_with("/files/{file}/upload") {
         request

@@ -9,7 +9,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::comments::mentions::decode_mentions;
-use super::export_build::{ExportPerson, build_export_people, format_export_person};
+use super::export_build::{ExportPerson, build_export_people};
 use super::id::encode_task_id;
 use super::people::people_with_former;
 use crate::entity::{space_comment, space_knowledge_version as knowledge_version};
@@ -225,16 +225,13 @@ fn group_comments(
         .filter_map(|target| {
             let record = target.record();
             let record_rows = by_record.remove(&target.db_id)?;
-            let listed = record_rows
-                .iter()
-                .flat_map(|row| {
-                    [Some(row.author_id), row.removed_by]
-                        .into_iter()
-                        .flatten()
-                        .chain(mention_ids.get(&row.id).into_iter().flatten().copied())
-                })
-                .map(|id| (id, format_export_person(people.get(&id.to_string()))));
-            let people_list = build_export_people(listed);
+            let listed = record_rows.iter().flat_map(|row| {
+                [Some(row.author_id), row.removed_by]
+                    .into_iter()
+                    .flatten()
+                    .chain(mention_ids.get(&row.id).into_iter().flatten().copied())
+            });
+            let people_list = build_export_people(listed, people);
             let mut comments: Vec<_> = record_rows
                 .into_iter()
                 .map(|row| {

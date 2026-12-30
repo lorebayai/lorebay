@@ -23,6 +23,10 @@ work-end-control-target-gone = [qaa] The target no longer exists.
 request-withdrawn-task-claimed = [qaa] { $task } was claimed by { $agent }
 request-withdrawn-task-deleted = [qaa] the task was deleted
 request-withdrawn-not-me = [qaa] taken back by { $name } (Not me)
+export-request-withdrawn-by = [qaa] Withdrawn by { $name } at { $at }.
+export-request-withdrawn-at = [qaa] Withdrawn at { $at }.
+export-request-closed-at = [qaa] Closed at { $at }.
+export-request-reason = [qaa] Reason: { $reason }
 request-withdrawn-offered-again = [qaa] { $task } was offered again
 request-withdrawn-offerer-is-next-owner = [qaa] it would have passed back to { $name }, who offered it
 
@@ -42,6 +46,12 @@ request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.
+request-passed-role-changed = [qaa] their space role changed
+request-passed-goal-accepted = [qaa] the goal changed owners
+request-passed-member-removed = [qaa] they were removed from the space
+request-passed-member-left = [qaa] they left the space
+request-passed-person-removed = [qaa] they were removed from the org
+request-passed-person-left = [qaa] they left the org
 
 core-validation-failed-hand-off-no-deciders = [qaa] Nobody else may decide this request.
 core-validation-failed-hand-off-deciders = [qaa] Choose someone who may decide this request: { $people }.
