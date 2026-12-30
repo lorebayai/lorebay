@@ -5,6 +5,11 @@ import type { Translate } from "@lorebay/ui/messages";
 import { isOtherTaskKey } from "../../tasks/task-page/task-verdict-reason";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { DialogFooter } from "@lorebay/ui/dialog";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -47,6 +52,7 @@ export type DecisionReason = {
   duplicatePlaceholder?: string;
   duplicateKind?: "task";
   hint?: string;
+  tagDisclosure?: string;
   submit: string;
   // Request changes requires written words even when the reader chooses a tag.
   written?: boolean;
@@ -161,6 +167,58 @@ function FocusedReasonFields({
       />
     </Field>
   );
+  const options = (
+    <div className={css.focusedField}>
+      <Select
+        value={value.selectedId ?? "none"}
+        presentation={phone ? "sheet" : "popover"}
+        disabled={disabled}
+        onValueChange={(id) => {
+          if (typeof id !== "string") return;
+          setValue({
+            selectedId: id === "none" ? null : id,
+            text:
+              id === "duplicate" || value.selectedId === "duplicate"
+                ? ""
+                : value.text,
+          });
+        }}
+      >
+        <SelectLabel>
+          {optionalChoice
+            ? t("web.requests.reasonForm.optionalLabel", { label: choice })
+            : choice}
+        </SelectLabel>
+        <SelectTrigger className={css.fullChoice}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent sheetTitle={choice}>
+          <SelectList>
+            <SelectItem value="none">
+              {t(
+                form.written
+                  ? "web.requests.reasonForm.noTag"
+                  : optionalChoice
+                    ? "web.requests.reasonForm.noReason"
+                    : "web.requests.reasonForm.chooseReason",
+              )}
+            </SelectItem>
+            {form.options.map(({ id, label }) => (
+              <SelectItem key={id} value={id}>
+                {id === "duplicate"
+                  ? t(
+                      form.duplicateKind === "task"
+                        ? "web.requests.reasonForm.duplicateOfTaskOption"
+                        : "web.requests.reasonForm.duplicateOfEntryOption",
+                    )
+                  : label}
+              </SelectItem>
+            ))}
+          </SelectList>
+        </SelectContent>
+      </Select>
+    </div>
+  );
   return (
     <>
       {form.hint && (
@@ -169,58 +227,20 @@ function FocusedReasonFields({
         </p>
       )}
       {(form.written || form.options.length === 0) && field}
-      {form.options.length > 0 && (
-        <div className={css.focusedField}>
-          <Select
-            value={value.selectedId ?? "none"}
-            presentation={phone ? "sheet" : "popover"}
-            disabled={disabled}
-            onValueChange={(id) => {
-              if (typeof id !== "string") return;
-              setValue({
-                selectedId: id === "none" ? null : id,
-                text:
-                  id === "duplicate" || value.selectedId === "duplicate"
-                    ? ""
-                    : value.text,
-              });
-            }}
+      {form.options.length > 0 &&
+        (form.tagDisclosure ? (
+          <Disclosure
+            className={css.tagDisclosure}
+            defaultOpen={value.selectedId !== null}
           >
-            <SelectLabel>
-              {optionalChoice
-                ? t("web.requests.reasonForm.optionalLabel", { label: choice })
-                : choice}
-            </SelectLabel>
-            <SelectTrigger className={css.fullChoice}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent sheetTitle={choice}>
-              <SelectList>
-                <SelectItem value="none">
-                  {t(
-                    form.written
-                      ? "web.requests.reasonForm.noTag"
-                      : optionalChoice
-                        ? "web.requests.reasonForm.noReason"
-                        : "web.requests.reasonForm.chooseReason",
-                  )}
-                </SelectItem>
-                {form.options.map(({ id, label }) => (
-                  <SelectItem key={id} value={id}>
-                    {id === "duplicate"
-                      ? t(
-                          form.duplicateKind === "task"
-                            ? "web.requests.reasonForm.duplicateOfTaskOption"
-                            : "web.requests.reasonForm.duplicateOfEntryOption",
-                        )
-                      : label}
-                  </SelectItem>
-                ))}
-              </SelectList>
-            </SelectContent>
-          </Select>
-        </div>
-      )}
+            <DisclosureTrigger variant="line">
+              {form.tagDisclosure}
+            </DisclosureTrigger>
+            <DisclosurePanel>{options}</DisclosurePanel>
+          </Disclosure>
+        ) : (
+          options
+        ))}
       {duplicate ? (
         <Field
           className={css.focusedField}
@@ -380,7 +400,7 @@ export function ReasonForm({
   }, [focusOnOpen]);
   const buttonSize = actionSize ?? (stacked ? (phone ? "touch" : "lg") : "md");
   const usesFocusedFields = Boolean(
-    focused || compactTaskKey || form.choiceRequired,
+    focused || compactTaskKey || form.choiceRequired || form.tagDisclosure,
   );
   const showsInlineDuplicate = usesFocusedFields && duplicate;
   const submitLabel =

@@ -365,7 +365,7 @@ Stories in Storybook, under Goal step-up
 - Stale
 ## Request result changes, agent gone
 
-The decision page shows the disconnected-agent sentence with the written reason. `Ask for changes` submits the review.
+The decision page shows the disconnected-agent sentence above the written reason. The optional tag is under `Disclosure`. `Ask for changes` submits the review.
 
 ## Request result changes, agent gone on a phone
 

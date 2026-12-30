@@ -192,6 +192,9 @@ export function ResultVerdictActions({
           ),
           variant: "required",
           options: changeTags(t),
+          tagDisclosure: agentGone
+            ? t("web.requests.reasonForm.tagDisclosure")
+            : undefined,
           placeholder: t("web.requests.resultVerdict.ownWordsPlaceholder"),
           hint:
             agentGone || !focused || compactTaskKey

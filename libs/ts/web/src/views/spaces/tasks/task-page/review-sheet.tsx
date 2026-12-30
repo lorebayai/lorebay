@@ -1106,22 +1106,24 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     );
   if (view.verdictDialog === "changes")
     return (
-      <Dialog
-        open={anchor !== null}
-        presentation="dialog"
-        onOpenChange={(next) => {
-          if (!next) view.closeVerdictDialog();
-        }}
-      >
-        <DialogBackdrop />
-        <DialogContent
-          className={css.changesDialog}
-          finalFocus={anchor ?? undefined}
+      <div className={css.changesOverlay}>
+        <Dialog
+          open={anchor !== null}
+          presentation="dialog"
+          onOpenChange={(next) => {
+            if (!next) view.closeVerdictDialog();
+          }}
         >
-          <DialogTitle className={css.title}>{sheetTitle}</DialogTitle>
-          {body}
-        </DialogContent>
-      </Dialog>
+          <DialogBackdrop />
+          <DialogContent
+            className={css.changesDialog}
+            finalFocus={anchor ?? undefined}
+          >
+            <DialogTitle className={css.title}>{sheetTitle}</DialogTitle>
+            {body}
+          </DialogContent>
+        </Dialog>
+      </div>
     );
   return (
     <Popover

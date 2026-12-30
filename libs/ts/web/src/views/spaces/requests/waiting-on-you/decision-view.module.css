@@ -262,6 +262,10 @@
   margin: 0;
 }
 
+.editor[data-phone] .tagDisclosure {
+  --disclosure-height: var(--space-target-touch);
+}
+
 .fullChoice {
   --select-width: 100%;
 

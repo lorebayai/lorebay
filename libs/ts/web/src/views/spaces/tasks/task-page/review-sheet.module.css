@@ -6,6 +6,10 @@
   --radio-card-width: 100%;
 }
 
+.changesOverlay {
+  display: contents;
+}
+
 .changesDialog {
   --dialog-width: var(--sheet-read-width);
   --dialog-padding: var(--space-lg);
