@@ -81,6 +81,7 @@ core-validation-failed-people-kind-space = A kind that changes people is approve
 core-validation-failed-pick-held = This Question already has a held pick.
 core-validation-failed-pick-option = A held pick requires an option.
 core-validation-failed-preview-only = A { $kind ->
+    [goal-offer] goal offer
     [goal] goal confirmation
     [offer] task offer
    *[verdict] verdict
@@ -141,6 +142,8 @@ request-approval-rule-step-up = { $request } changes a Rule, so it steps up. App
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
     [accept_task] acceptance
     [answer_goal] answer
     [answer_request] answer
@@ -304,6 +307,7 @@ request-stale-goal-ended = { $goal } was { $state }
 request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
 request-passed-role-changed = their space role changed
+request-passed-goal-accepted = they no longer own the goal
 request-passed-member-removed = they were removed from the space
 request-passed-member-left = they left the space
 request-passed-person-removed = they were removed from the org

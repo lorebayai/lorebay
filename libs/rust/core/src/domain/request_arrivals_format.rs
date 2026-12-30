@@ -1071,6 +1071,10 @@ pub(super) fn passed_reason_message(
             "request_passed.role_changed",
             message!(messages, "request-passed-role-changed"),
         ),
+        "goal_accepted" => (
+            "request_passed.goal_accepted",
+            message!(messages, "request-passed-goal-accepted"),
+        ),
         "member_removed" => (
             "request_passed.member_removed",
             message!(messages, "request-passed-member-removed"),

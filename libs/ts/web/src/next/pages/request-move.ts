@@ -25,6 +25,11 @@ const passedCodeKeys = {
     toOther: "web.requests.moved.roleChangedToOther",
     unassigned: "web.requests.moved.unassignedRoleChanged",
   },
+  "request_passed.goal_accepted": {
+    toYou: "web.requests.moved.goalAcceptedToYou",
+    toOther: "web.requests.moved.goalAcceptedToOther",
+    unassigned: "web.requests.moved.unassignedGoalAccepted",
+  },
   "request_passed.member_removed": {
     toYou: "web.requests.moved.memberRemovedToYou",
     toOther: "web.requests.moved.memberRemovedToOther",

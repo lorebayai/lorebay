@@ -43,7 +43,27 @@ task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.
 request-passed-role-changed = [qaa] their space role changed
+request-passed-goal-accepted = [qaa] they no longer own the goal
 request-passed-member-removed = [qaa] they were removed from the space
 request-passed-member-left = [qaa] they left the space
 request-passed-person-removed = [qaa] they were removed from the org
 request-passed-person-left = [qaa] they left the org
+
+request-decision-noun = [qaa] { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
+    [accept_task] acceptance
+    [answer_goal] answer
+    [answer_request] answer
+    [approve_goal] approval
+    [approve_request] approval
+    [approve_knowledge] approval
+    [confirm_goal] confirmation
+    [not_yet_goal] Not yet
+    [return_task] request for changes
+    [dismiss_goal] dismissal
+    [dismiss_question] dismissal
+    [up_to_date_knowledge] mark
+   *[decline] decline
+}
+# What a decision that carries no words of its own came to, quoted inside another sentence.

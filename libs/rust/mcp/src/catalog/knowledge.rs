@@ -116,7 +116,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
             "space_id":space_id(), "keyword":keyword(),
             "view":{"type":"string", "enum":["all", "relayed"]},
             "agent":{"type":"string", "format":"uuid", "description":"Relaying agent filter for view relayed."},
-            "kind":{"type":"string", "enum":["achievement", "blocked_goal", "proposal", "question", "approval", "result"]},
+            "kind":{"type":"string", "enum":["achievement", "blocked_goal", "ownership", "proposal", "question", "approval", "result"]},
             "status":{"type":"string", "enum":[PersonRequestStatus::Pending.as_str(),
                 PersonRequestStatus::Resolved.as_str()]}
         })),

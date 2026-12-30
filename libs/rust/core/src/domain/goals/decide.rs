@@ -61,7 +61,7 @@ pub struct GoalDecline {
     #[builder(default = false)]
     pub from_step_up_page: bool,
     pub request: Option<String>,
-    pub version: i64,
+    pub version: Option<i64>,
     #[serde(default)]
     pub reason: String,
     pub quote: Option<String>,
@@ -95,16 +95,40 @@ pub async fn decline_goal(
             )
         })?;
     }
+    let (space, row) =
+        lock_decided_goal(write, caller, target, WriteOperation::DeclineGoal).await?;
+    let decision = (input.request.as_deref(), input.version);
+    if let Some(request) = super::offer::declining_request(write, caller, &row, decision).await? {
+        if input.version.is_some() {
+            return Err(super::input::invalid(
+                "version",
+                lorebay_messages::message!(messages, "goal-offer-no-version"),
+            ));
+        }
+        return super::offer::decide_offer(
+            write,
+            caller,
+            (&space, &row, request),
+            (false, reason, input.quote),
+        )
+        .await;
+    }
+    let version = input.version.ok_or_else(|| {
+        super::input::invalid(
+            "version",
+            lorebay_messages::message!(messages, "goal-proposal-needs-version"),
+        )
+    })?;
     let approval = GoalApproval {
         from_step_up_page: input.from_step_up_page,
         request: input.request,
-        version: input.version,
+        version,
         quote: input.quote,
     };
-    decide(
+    decide_locked(
         write,
         caller,
-        target,
+        (space, row),
         (approval, GoalDecision::Decline(reason)),
     )
     .await
@@ -177,9 +201,20 @@ async fn decide(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
-    (mut input, decision): (GoalApproval, GoalDecision),
+    (input, decision): (GoalApproval, GoalDecision),
 ) -> Result<super::ConfirmGoalOutcome, GoalError> {
     let (space, row) = lock_decided_goal(write, caller, target, decision.operation()).await?;
+    decide_locked(write, caller, (space, row), (input, decision)).await
+}
+
+async fn decide_locked(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, row): (AuthorizedSpace, space_goal::Model),
+    (mut input, decision): (GoalApproval, GoalDecision),
+) -> Result<super::ConfirmGoalOutcome, GoalError> {
+    super::confirm::require_decider(write.handle(), caller, decision.operation(), &space, &row)
+        .await?;
     reject_person_quote(caller, input.quote.as_deref())?;
     let request =
         lock_proposal_decision(write, caller, (&space, &row), (&input, &decision)).await?;

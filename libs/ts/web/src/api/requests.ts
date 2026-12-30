@@ -185,7 +185,7 @@ const operations = {
   confirm_goal: goalRevision,
   not_yet_goal: goal,
   accept_goal: goal,
-  decline_goal: goalVersion,
+  decline_goal: z.union([goalVersion, goal]),
   answer_goal: goal,
   ack_goal: goal,
   hand_off_request: empty,
