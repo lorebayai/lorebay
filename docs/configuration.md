@@ -12,7 +12,8 @@ Durations are whole numbers with `ms`, `s`, `m`, `h` or `d` (`1s` is `1000ms`,
 `KB` (`1000`), `KiB` (`1024`), `MB` (`1000^2`), `MiB` (`1024^2`), `GB`
 (`1000^3`) or `GiB` (`1024^3`). Counts are whole integers. Unknown keys and
 invalid values refuse startup together, reporting every problem at once without
-revealing secret values (`release.<surface>` warns on unknown names and starts).
+revealing secret values (`release.<surface>` warns on unknown names and starts;
+invalid `bot_check` settings log an error and disable bot checks).
 Startup logs the numbers explicitly set.
 
 ```json
@@ -541,7 +542,7 @@ measured; lowering a limit leaves already stored text whole.
 | `identity.issuers[].claims.fresh_without_auth_time` | `false` | `true` or `false` | Uses timed `amr` entries alone without `auth_time` (requires `fresh_methods`, forbids `fresh_auth_time`). |
 | `identity.issuers[].claims.name` | `["name"]` | Nonempty JSON path segments | Claim path used to suggest a new account's display name. |
 | `identity.issuers[].claims.username` | `["preferred_username"]` | Nonempty JSON path segments | Claim path used to suggest a new account's username. |
-| `bot_check.provider` | `none` | `none`, `turnstile`, `hcaptcha` | Challenge provider enforced on signed-out password and recovery flows. |
+| `bot_check.provider` | `none` | `none`, `turnstile`, `hcaptcha` | Challenge provider enforced on password sign-in, sign-up and recovery-link requests (invalid settings log an error and disable bot checks). |
 | `bot_check.site_key` | unset | Nonempty site key | Public challenge widget site key (required for `turnstile` and `hcaptcha`). |
 | `bot_check.secret_key` | unset | Nonempty secret key | Server verification secret for the configured bot-check provider. |
 
