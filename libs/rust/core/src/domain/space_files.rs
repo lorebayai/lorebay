@@ -1993,11 +1993,12 @@ impl FileVisibility {
         tx: &impl ConnectionTrait,
         scope: (Uuid, Uuid),
         files: &[space_agent_file::Model],
+        filter_files: Option<&[Uuid]>,
     ) -> Result<Self, DbErr> {
         let versions = AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .latest_for_search(scope, files)
+            .latest_for_search(scope, files, filter_files)
             .await?;
         Self::with_versions(tx, files, versions).await
     }

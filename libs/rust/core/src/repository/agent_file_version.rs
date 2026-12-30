@@ -423,12 +423,56 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         &self,
         (tenant, space): (Uuid, Uuid),
         files: &[file::Model],
+        filter_files: Option<&[Uuid]>,
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
         if files.is_empty() {
             return Ok(HashMap::new());
         }
-        let wanted: HashSet<Uuid> = files.iter().map(|file| file.id).collect();
-        let rows = without_renditions_select()
+        let mut current = HashMap::new();
+        match filter_files {
+            None => {
+                let wanted: HashSet<Uuid> = files.iter().map(|file| file.id).collect();
+                let rows = self.latest_for_search_query(tenant, space, None).await?;
+                current.extend(
+                    rows.into_iter()
+                        .filter(|row| wanted.contains(&row.file_id))
+                        .map(|row| (row.file_id, row)),
+                );
+            }
+            Some([]) => {}
+            Some(ids) => {
+                for chunk in unique_uuids(ids).chunks(RESULT_BATCH) {
+                    let rows = self
+                        .latest_for_search_query(tenant, space, Some(chunk))
+                        .await?;
+                    current.extend(rows.into_iter().map(|row| (row.file_id, row)));
+                }
+            }
+        }
+        let missing: Vec<Uuid> = files
+            .iter()
+            .filter(|file| file.link_address.is_none() && !current.contains_key(&file.id))
+            .map(|file| file.id)
+            .collect();
+        if !missing.is_empty() {
+            self.extend_latest_fallback(
+                tenant,
+                &missing,
+                without_renditions_select().filter(Column::TenantId.eq(tenant)),
+                &mut current,
+            )
+            .await?;
+        }
+        Ok(current)
+    }
+
+    async fn latest_for_search_query(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        ids: Option<&[Uuid]>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = without_renditions_select()
             .join(JoinType::InnerJoin, Relation::SpaceAgentFile1.def())
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.eq(space))
@@ -440,29 +484,11 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 Expr::col((Entity, Column::VersionNumber))
                     .equals((file::Entity, file::Column::LatestVersion)),
             )
-            .filter(live_version_condition())
-            .all(self.connection)
-            .await?;
-        let mut current: HashMap<Uuid, Model> = rows
-            .into_iter()
-            .filter(|row| wanted.contains(&row.file_id))
-            .map(|row| (row.file_id, row))
-            .collect();
-        let missing: Vec<Uuid> = files
-            .iter()
-            .filter(|file| file.link_address.is_none() && !current.contains_key(&file.id))
-            .map(|file| file.id)
-            .collect();
-        if !missing.is_empty() {
-            self.extend_latest_fallback(
-                tenant,
-                &missing,
-                without_renditions_select(),
-                &mut current,
-            )
-            .await?;
+            .filter(live_version_condition());
+        if let Some(ids) = ids {
+            query = query.filter(Column::FileId.is_in(ids.iter().copied()));
         }
-        Ok(current)
+        query.all(self.connection).await
     }
 
     async fn latest_matching(

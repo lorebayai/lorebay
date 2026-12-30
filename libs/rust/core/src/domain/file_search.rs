@@ -351,7 +351,9 @@ async fn candidate_details(
     mut files: Vec<space_agent_file::Model>,
 ) -> Result<LoadedSearch, AgentFileError> {
     let tx = handle.transaction();
-    let visibility = FileVisibility::load_for_space_search(tx, scope, &files).await?;
+    let candidate_ids = (!unfiltered).then(|| files.iter().map(|file| file.id).collect::<Vec<_>>());
+    let visibility =
+        FileVisibility::load_for_space_search(tx, scope, &files, candidate_ids.as_deref()).await?;
     files.retain(|file| visibility.visible(file));
     let tasks = files
         .iter()
@@ -398,13 +400,15 @@ async fn candidate_details(
     })
 }
 
+type MarkNames = HashMap<Uuid, (String, String)>;
+
 async fn load_mark_names(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     tenant: &str,
     files: &[space_agent_file::Model],
     visibility: &FileVisibility,
-) -> Result<HashMap<Uuid, (String, String)>, AgentFileError> {
+) -> Result<MarkNames, AgentFileError> {
     let distinct: Vec<Uuid> = files
         .iter()
         .filter_map(|file| effective_agent_id(file, visibility.version(file.id)))
@@ -452,7 +456,7 @@ fn build_candidate(
         Option<&(String, String)>,
         Option<String>,
     ),
-    (names, mark_names): (&HashMap<Uuid, String>, &HashMap<Uuid, (String, String)>),
+    (names, mark_names): (&HashMap<Uuid, String>, &MarkNames),
     text: Option<ContentMatch>,
 ) -> Result<Candidate, AgentFileError> {
     let key = format_key(KeyKind::File, file.number);
@@ -889,7 +893,7 @@ fn rank_groups(
     let mut groups = groups
         .into_iter()
         .map(|(id, (task, mut hits))| {
-            hits.sort_by(|left, right| file_order(left, sort).cmp(&file_order(right, sort)));
+            hits.sort_by_key(|left| file_order(left, sort));
             let rank = group_rank(id, &hits, sort);
             (rank, task, hits)
         })
@@ -1044,9 +1048,14 @@ fn build_hit_groups(
             summary.space = Some(identity.clone());
             turned_down.mark(id, &mut summary.file);
             reports.mark(id, &mut summary.file);
+            let mut found = hit.found;
+            if hit.text.matched == hit.text.latest {
+                found.scanned = summary.file.scanned;
+                found.state = summary.file.state;
+            }
             hydrated.push(FileHit {
                 file: summary,
-                found: hit.found,
+                found,
             });
         }
         items.push(FileHitGroup {
