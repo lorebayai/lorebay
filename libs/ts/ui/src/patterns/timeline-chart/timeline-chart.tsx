@@ -35,6 +35,7 @@ import {
   type TimelineChartLabels,
   type TimelineChartWindow,
 } from "./timeline-chart-data";
+import { TimelineDates, TimelineRows } from "./timeline-chart-rows";
 import styles from "./timeline-chart.module.css";
 
 export type TimelineChartProps = Omit<
@@ -48,7 +49,7 @@ export type TimelineChartProps = Omit<
   today: string;
   from?: string;
   to?: string;
-  variant?: "lanes" | "agenda";
+  variant?: "lanes" | "agenda" | "rows" | "dates";
   markers?: "owners" | "health" | "leading";
   /** Number of rows shown in the Agenda, in order of deadline. */
   agendaLimit?: number;
@@ -852,10 +853,21 @@ export function TimelineChart({
           <div role="img" aria-label={text.empty(name)}>
             <TimelineChartDraft />
           </div>
+        ) : variant === "dates" ? (
+          <TimelineDates items={entries} name={name} />
+        ) : variant === "rows" ? (
+          <TimelineRows
+            name={name}
+            items={entries}
+            today={day}
+            from={from === undefined ? day - 4 : calendarDay(from)}
+            to={to === undefined ? day + 28 : calendarDay(to)}
+            text={text}
+          />
         ) : variant === "agenda" ? (
           <TimelineAgenda
             name={name}
-            items={entries}
+            items={entries.filter(({ item }) => item.kind !== "undated")}
             today={day}
             limit={agendaLimit}
             markers={markers}
@@ -865,7 +877,7 @@ export function TimelineChart({
         ) : (
           <TimelineLanes
             name={name}
-            items={entries}
+            items={entries.filter(({ item }) => item.kind !== "undated")}
             today={day}
             from={from === undefined ? day - 4 : calendarDay(from)}
             to={to === undefined ? day + 28 : calendarDay(to)}

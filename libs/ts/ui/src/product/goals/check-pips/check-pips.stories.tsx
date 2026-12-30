@@ -8,6 +8,7 @@ import { space, world } from "../../story-data/world";
 import {
   CheckPip,
   CheckPips,
+  CheckPipsBar,
   CheckPipsLegend,
   CheckPipsTrack,
   checkPipWords,
@@ -248,6 +249,58 @@ export const ResultTested: Story = {
             .map((state, index) =>
               index >= 13 && state === "passed" ? "failed" : state,
             )}
+        />
+      </div>
+    </Card>
+  ),
+};
+
+const fortyOneChecks: CheckPipItem["state"][] = Array.from(
+  { length: 41 },
+  (_, index) =>
+    index < 15
+      ? "passed"
+      : index < 21
+        ? "says"
+        : index < 24
+          ? "failed"
+          : "unchecked",
+);
+
+export const Bar: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <Card className={styles.specimen}>
+      <div className={styles.row}>
+        <p className={styles.name}>Mixed checks</p>
+        <CheckPipsBar states={["passed", "says", "failed", "unchecked"]} />
+      </div>
+      <div className={styles.row}>
+        <p className={styles.name}>No checks</p>
+        <CheckPipsBar states={[]} />
+      </div>
+      <div className={styles.row}>
+        <p className={styles.name}>One check</p>
+        <CheckPipsBar states={["passed"]} />
+      </div>
+      <div className={styles.row}>
+        <p className={styles.name}>41 checks (merged by state)</p>
+        <CheckPipsBar states={fortyOneChecks} />
+      </div>
+      <div className={styles.row}>
+        <p className={styles.name}>8 repeating periods</p>
+        <CheckPipsBar
+          unit="periods"
+          states={[
+            "passed",
+            "passed",
+            "passed",
+            "failed",
+            "passed",
+            "passed",
+            "passed",
+            "unchecked",
+          ]}
         />
       </div>
     </Card>

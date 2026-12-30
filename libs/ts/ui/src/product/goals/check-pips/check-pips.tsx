@@ -349,6 +349,91 @@ export function CheckPipsTrack(props: CheckPipsTrackProps) {
   return renderElement("span", mergeProps(own, rest), render);
 }
 
+export type CheckPipsBarProps = Omit<PartProps<"span">, "children"> & {
+  /** Check states in check order, or up to the last 8 period states oldest first. */
+  states: readonly CheckPipState[];
+  unit?: "checks" | "periods";
+};
+
+function mergeBarParts(states: readonly CheckPipState[]) {
+  return states.length > tallyLimit
+    ? [...new Set(states)].map((state) => ({
+        state,
+        count: states.filter((each) => each === state).length,
+      }))
+    : states.map((state) => ({ state, count: 1 }));
+}
+
+function barLabel(
+  t: Translate,
+  formats: ReturnType<typeof useFormats>,
+  states: readonly CheckPipState[],
+  unit: "checks" | "periods",
+) {
+  const passed = states.filter((state) => state === "passed").length;
+  const failed = states.filter((state) => state === "failed").length;
+  const says = states.filter((state) => state === "says").length;
+  if (unit === "periods") {
+    return t("ui.goals.checkPipsBar.periods", {
+      totalNumber: states.length,
+      passed: formats.number(passed),
+      total: formats.number(states.length),
+      hasFailed: failed > 0 ? "yes" : "no",
+      failed: formats.number(failed),
+    });
+  }
+  return t("ui.goals.checkPipsBar.checks", {
+    totalNumber: states.length,
+    passed: formats.number(passed),
+    total: formats.number(states.length),
+    hasFailed: failed > 0 ? "yes" : "no",
+    failed: formats.number(failed),
+    hasSays: says > 0 ? "yes" : "no",
+    saysNumber: says,
+    says: formats.number(says),
+  });
+}
+
+/** Segmented still bar for goal rows and timelines, with its own screen-reader counts. */
+export function CheckPipsBar({
+  states,
+  unit = "checks",
+  className,
+  render,
+  ...props
+}: CheckPipsBarProps) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const visible = unit === "periods" ? states.slice(-8) : states;
+  const empty = visible.length === 0;
+  const parts = mergeBarParts(visible);
+  const label = empty ? undefined : barLabel(t, formats, visible, unit);
+  return renderElement(
+    "span",
+    mergeProps(
+      {
+        className: partClassName(styles.segments, className),
+        "data-still": "",
+        "data-size": "bar",
+        "data-empty": empty || undefined,
+        role: empty ? undefined : "img",
+        "aria-label": label,
+        "aria-hidden": empty || undefined,
+        children: parts.map(({ state, count }, index) => (
+          <span
+            key={`${String(index)}-${state}`}
+            className={styles.segment}
+            data-state={state}
+            style={count > 1 ? { flexGrow: count } : undefined}
+          />
+        )),
+      },
+      props,
+    ),
+    render,
+  );
+}
+
 export type CheckPipsLegendProps = Omit<PartProps<"ul">, "children">;
 
 export function CheckPipsLegend({

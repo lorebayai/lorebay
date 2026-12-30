@@ -323,3 +323,59 @@
     inline-size: min(var(--check-pips-compact-width), 100%);
   }
 }
+
+.segments[data-size="bar"] {
+  display: flex;
+  flex: 1 1 auto;
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: var(--check-pips-segment-height);
+  gap: var(--space-3xs);
+}
+
+.segments[data-size="bar"][data-empty] {
+  display: block;
+}
+
+.segments[data-size="bar"] .segment {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: var(--check-pips-segment-height);
+  border-radius: var(--radius-full);
+  background: var(--color-outline-subtle);
+  box-shadow: none;
+}
+
+.segments[data-size="bar"] .segment[data-state="passed"] {
+  background: var(--color-dot-success);
+  box-shadow: none;
+}
+
+.segments[data-size="bar"] .segment[data-state="says"] {
+  background: linear-gradient(
+    calc(90deg * var(--inline-direction-sign)),
+    var(--color-dot-success) 50%,
+    var(--color-outline-subtle) 50%
+  );
+  box-shadow: none;
+}
+
+.segments[data-size="bar"] .segment[data-state="failed"] {
+  background: var(--color-dot-danger);
+  box-shadow: none;
+}
+
+.segments[data-size="bar"] .segment[data-state="cleared"] {
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 var(--check-pips-hatch-width) var(--color-dot-success);
+}
+
+.segments[data-size="bar"] .segment[data-state="proposed"] {
+  background: none;
+  box-shadow: none;
+}
+
+.segments[data-size="bar"] .segment[data-state="frozen"] {
+  background: var(--check-pips-frozen-background-color);
+  box-shadow: none;
+}

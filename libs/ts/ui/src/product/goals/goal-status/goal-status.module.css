@@ -50,9 +50,18 @@
   white-space: nowrap;
 }
 
-.rowState {
-  grid-area: 1 / 2;
+.rowStatus {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-self: end;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.rowState {
+  flex: none;
+  white-space: nowrap;
 }
 
 .newState {
@@ -77,10 +86,9 @@
 
 .progress {
   display: flex;
-  grid-column: 1 / -1;
   align-items: center;
   gap: 10px;
-  min-inline-size: 0;
+  min-inline-size: var(--check-pips-compact-width);
 }
 
 .fraction {
@@ -359,13 +367,13 @@
   }
 }
 
-@container goal-row (inline-size < 17rem) {
+@container goal-row (inline-size < 34rem) {
   .rowLayout {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .rowState {
-    grid-area: auto;
+  .rowStatus {
+    flex-wrap: wrap;
     justify-self: start;
   }
 }

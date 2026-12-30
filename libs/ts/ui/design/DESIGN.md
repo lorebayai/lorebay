@@ -396,7 +396,9 @@ page's question, never a row of numbers.
   bottom, as wide as the screen (20px edge); question has title, one sentence naming losses, main
   button on top (48px), Cancel below, quiet line to second sheet (~20 words, no rows); lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
-  end), waiting first, main action full width above bar, rest in ⋯; white cards only for settings
+  end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
+  action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
+  only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
   approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
   "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
@@ -970,7 +972,8 @@ here.
   sheet requires the full visible target, use `touch` for 44px or
   `page-action` for the responsive 40px and 48px size. Use the page-action
   size for More beside the named settings row action.
-- **Segmented control.** Page views are in the Display menu. Use a segmented
+- **Segmented control.** Page views are in the Display menu (on phones, the Goals
+  timeline keeps a full-width "List / Timeline" switch at the top). Use a segmented
   control for the Members "People N / Agents N" switch and for Reading and
   motion choices in Settings (intrinsic widths, `touch` size on phones).
 - **Outside the app (AuthPanel and FocusedPage).** Pages outside the app
@@ -1445,9 +1448,12 @@ here.
   reference labels. A compact card can use Meter with the same table and a
   pace or limit tick.
 - **TimelineChart.** Show spans on aligned lanes with a labeled Today line
-  and weekly dates. Timeline bars show only time (no check state inside);
-  overdue spans extend to Today with a dashed outline and elapsed time in
-  words; repeating items show their period marks in an Ongoing group.
+  and weekly dates (`lanes`, `agenda`), or flat rows with a month header,
+  Today line, plain time bars (red when off track or late, dashed extension to
+  Today when late, period squares for repeating items, empty track for undated
+  items) and a stacked date-first phone list (`rows`, `dates`). Time tracks
+  keep `dir="ltr"` oldest left to newest right in every direction. Timeline
+  bars show only time (no check state inside).
 - **MapGraph.** Optional live-view representation inside Display. Connect the
   root, checks and tasks in three levels of cards, with a table twin.
 - **AgeHistogram.** Show elapsed waits in four buckets: today, 1–3 d, 4–7 d
@@ -1498,7 +1504,10 @@ here.
   facts.
 - **CheckPips.** One part per check (green passed, half green agent says it
   passes, red failed, gray open), with screen-reader text naming the counts.
-  Repeating goals show their last eight periods instead.
+  Repeating goals show their last eight periods instead. `CheckPipsBar` draws a
+  still full-width segmented bar (200px wide in desktop goal rows via
+  `check-pips-row-width`, full width on phone rows, 72px wide in desktop
+  timeline rows) with its own `role="img"` count label and no label when empty.
 - **CheckRow.** Show the check wording and dated provenance on the
   disclosure (the check key lives in Details). A target check's wording carries
   its target and baseline, and its provenance opens with a Target tag. A
@@ -2932,6 +2941,7 @@ components:
   span-strip-failure: {size: "{rounded.md}"}
   span-strip-mark: {height: 14px, rounded: 3px}
   check-pips-compact: {width: 64px, height: 6px}
+  check-pips-row: {width: 200px}
   check-pips-short: {width: 20px, height: "{spacing.xs}"}
   check-pips-segment: {height: "{spacing.xs}", width: 3px, rounded: 3px}
   proposal-card-insertion: {rounded: 3px}
@@ -3003,6 +3013,9 @@ components:
   timeline-chart-dot: {size: 10px}
   timeline-chart-date: {typography: "{typography.mono-md}", size: 14px}
   timeline-chart-date-gap: {size: 3px}
+  timeline-chart-bar: {height: 18px}
+  timeline-chart-mini-bar: {width: 72px}
+  timeline-chart-rows-label: {width: 348px}
   dot-strip-word: {size: 15px}
   dot-strip-pitch: {width: 26px}
   dot-strip-compact: {width: 19px}

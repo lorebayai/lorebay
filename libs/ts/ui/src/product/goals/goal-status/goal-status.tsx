@@ -268,11 +268,13 @@ export function GoalStatus({
                 )}
                 {goal.note && <small>{goal.note}</small>}
               </InlineOverflow>
-              <GoalState state={goal.state} className={styles.rowState} />
-              <GoalStatusProgress
-                checks={goal.checks}
-                frozen={goal.state === "dropped"}
-              />
+              <div className={styles.rowStatus}>
+                <GoalState state={goal.state} className={styles.rowState} />
+                <GoalStatusProgress
+                  checks={goal.checks}
+                  frozen={goal.state === "dropped"}
+                />
+              </div>
             </div>
           </>
         ),
