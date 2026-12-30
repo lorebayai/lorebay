@@ -50,9 +50,9 @@ use lorebay_notifications::{
 use lorebay_problem::{ErrorCode, ExitCodes};
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
-    BlobStore, DeletionLate, ErasureRegistry, KeyProvider, PurgeFunction, Root, ScopeKeys,
-    Settings as StorageSettings, StorageError, check_restore, default_blob_store,
-    default_key_provider, purge_functions, reapply_journal,
+    BlobStore, DeletionLate, ErasureRegistry, KeyProvider, LocalKeyFile, PurgeFunction, Root,
+    ScopeKeys, Settings as StorageSettings, StorageError, check_restore, default_blob_store,
+    purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, SystemClock};
@@ -109,6 +109,7 @@ pub struct ServerBuilder {
     config: ServerConfig,
     command: Option<ServerCommand>,
     parts: Parts,
+    local_key_file: Option<Arc<LocalKeyFile>>,
     host_catalogs: Option<HostCatalogs>,
     custom_account_store: bool,
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
@@ -163,6 +164,7 @@ impl Server {
             config,
             command: None,
             parts,
+            local_key_file: None,
             host_catalogs: None,
             custom_account_store: false,
             users_file_accounts: None,
@@ -809,8 +811,11 @@ impl ServerBuilder {
                 .get::<lorebay_storage::Settings>()
                 .unwrap_or_default()
                 .key_file_limit;
-            self.parts
-                .insert(default_key_provider(&self.config.storage, limit));
+            let keys = Arc::new(
+                LocalKeyFile::new(self.config.storage.key_file.clone()).with_file_limit(limit),
+            );
+            self.local_key_file = Some(keys.clone());
+            self.parts.insert(keys as Arc<dyn KeyProvider>);
         }
         Ok(())
     }
@@ -1237,6 +1242,11 @@ impl ServerBuilder {
         let (bus, live) = self.prepare_live(database).await?;
         if let Some(blocked) = self.open_storage(database, blobs, root.clone()).await? {
             return Ok(Err(blocked));
+        }
+        if let Some(keys) = &self.local_key_file {
+            keys.open()
+                .await
+                .context("could not open the local key file")?;
         }
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
         let revisions = Arc::new(database.clone());
