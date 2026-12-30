@@ -567,6 +567,8 @@ notifications-relayed-agent = { $agent } ({ $vendor })
 notifications-relayed-target = { $place } · { $target }
 notifications-relayed-decision =
     { $agent } recorded your { $operation ->
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
@@ -594,6 +596,8 @@ notifications-relayed-place = { $place }
 
 notifications-relay-entry-decision =
     Your { $operation ->
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
@@ -641,3 +645,5 @@ notifications-relay-entry-answer =
     }.
 
 notifications-relay-entry-space = This decision was recorded in { $space }.
+
+notifications-request-passed-goal-owner = It was waiting on { $from }, who no longer owns the goal.

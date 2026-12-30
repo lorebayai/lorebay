@@ -423,6 +423,7 @@ fn open_achievement() -> SelectStatement {
             "achievement",
             "goal_proposal",
             "blocked_goal",
+            "ownership",
             "goal_change",
         ]))
         .and_where(Expr::col((request::Entity, request::Column::Status)).eq("pending"))

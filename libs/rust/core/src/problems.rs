@@ -805,6 +805,7 @@ impl crate::GoalError {
             Self::RequestDecided(_) => ("request.already_decided", 409, "Already decided"),
             Self::RequestStale(_) => ("request.already_stale", 409, "Already stale"),
             Self::RequestWithdrawn(_) => ("request.already_withdrawn", 409, "Already withdrawn"),
+            Self::OfferNotAllowed(_) => ("goal.offer_not_allowed", 409, "Offer not allowed"),
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::PlanChanged { .. } => ("goal.plan_changed", 409, "Plan changed"),
