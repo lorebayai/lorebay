@@ -1,5 +1,7 @@
 # The refusals lorebay-core words for goals.
 
+goal-token-source = { $token } ({ $person }'s token)
+
 core-access-role-not-allowed-goal-answer = Only { $owner } can answer it.
 core-access-role-not-allowed-goal-confirm = { $goal } isn't confirmed. Only { $owner } can confirm it.
 core-access-role-not-allowed-goal-edit-owner = { $goal } is not changed. Only { $owner } can edit { $goal }.
