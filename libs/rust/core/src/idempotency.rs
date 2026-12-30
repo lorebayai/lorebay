@@ -75,6 +75,24 @@ pub async fn record_write_refusal(
         .await
 }
 
+/// Records an already-decided outcome under an unclaimed write key, leaving any existing row alone.
+pub async fn record_write_outcome(
+    state: &LibraryState,
+    keyed: &KeyedWrite,
+    outcome: &RecordedOutcome,
+) -> Result<(), WriteKeyError> {
+    state
+        .run_write(async |context| {
+            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
+            if let Claim::Fresh(run) = claim_write(context.transaction(), keyed).await? {
+                run.record(context.transaction(), outcome).await?;
+            }
+            context.finish_without_record();
+            Ok(())
+        })
+        .await
+}
+
 /// Returns the first candidate whose digest matches an already-recorded run for its key.
 /// Stops at the first absent key; refuses expired or in-progress matching runs as `find_outcome` does.
 pub async fn find_matching_repeat<E>(

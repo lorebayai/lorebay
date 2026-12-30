@@ -10,8 +10,8 @@ use axum::{
 };
 use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, Caller, SpaceAccessError, TaskAccessError,
-    TaskError, WriteCall, WriteOperation, Written, mark_general_role_refusal, record_write_refusal,
-    write_once,
+    TaskError, WriteCall, WriteKeyError, WriteOperation, Written, mark_general_role_refusal,
+    record_write_outcome, record_write_refusal, write_once,
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
@@ -23,9 +23,7 @@ use lorebay_http::{
     ApiQuery, ApiTime, HttpLimits, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
     malformed, payload_too_large, present, server_internal,
 };
-use lorebay_http::{
-    Claim, IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, claim_write, find_outcome,
-};
+use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
@@ -2311,17 +2309,14 @@ async fn record_active_join_ok(
         .status(200_u16)
         .result_ids(vec![agent_id, space_id])
         .build();
-    state
-        .library
-        .run_write(async |context| {
-            context.begin_server_operation_as(WriteOperation::RecordKeyOutcome)?;
-            if let Claim::Fresh(run) = claim_write(context.transaction(), keyed).await? {
-                run.record(context.transaction(), &outcome).await?;
+    record_write_outcome(&state.library, keyed, &outcome)
+        .await
+        .map_err(|error| match error {
+            WriteKeyError::Idempotency(error) => idempotency_problem(error),
+            WriteKeyError::Internal(error) => {
+                internal_problem(error.as_ref(), "join replay").into()
             }
-            context.finish_without_record();
-            Ok::<_, AuthProblem>(())
-        })
-        .await?;
+        })?;
     Ok(())
 }
 
