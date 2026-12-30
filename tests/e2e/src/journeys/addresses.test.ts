@@ -5,11 +5,13 @@ import { expect, test } from "../fixtures";
 import {
   browserSignInNeeds,
   cliRecord,
+  createEntry,
   inboxAddress,
   needsWithRefusals,
   openInbox,
   personAt,
 } from "../flows";
+import { KnowledgePage } from "../pages/knowledge";
 import { expectGenericPage } from "../pages/notices";
 import { loginOf } from "../target";
 
@@ -53,8 +55,8 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
     await expectGenericPage(signedIn);
   });
 
-  await test.step("an outsider sees the exact same generic page for a missing address and a private space with no leaks", async () => {
-    const privateSpace = cliRecord<{ slug: string }>(
+  await test.step("an outsider sees the exact same generic page for a missing address and a private removed record with no leaks", async () => {
+    const privateSpace = cliRecord<{ id: string; slug: string; name: string }>(
       await owner.cli.run(
         "space",
         "create",
@@ -64,8 +66,38 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
       ),
     );
     const spaceUrl = at(web, `${org.slug}/${privateSpace.slug}`);
-    await owner.page.goto(spaceUrl.href);
-    if (test.needs("surface.space_pages")) {
+    let protectedUrl = spaceUrl;
+
+    if (test.needs("surface.space_pages") && test.needs("surface.web_api")) {
+      await createEntry(
+        owner,
+        privateSpace,
+        "policies/secret-policy",
+        "Secret Policy",
+        "Confidential merger policy.",
+      );
+      const knowledge = new KnowledgePage(owner.page, web);
+      protectedUrl = knowledge.address(
+        org.slug,
+        privateSpace.slug,
+        "policies",
+        "secret-policy",
+      );
+      await owner.page.goto(protectedUrl.href);
+      await knowledge.removeEntry("Secret Policy");
+      await expect(owner.page.getByText("Secret Policy").first()).toBeVisible();
+      await expect(owner.page.getByText(/removed this on/u)).toBeVisible();
+      await expect(
+        owner.page.getByRole("link", { name: "Open Knowledge" }),
+      ).toBeVisible();
+      await expect(
+        owner.page.getByRole("button", { name: "See details" }),
+      ).toBeVisible();
+      await expect(
+        owner.page.getByRole("button", { name: "Copy link" }),
+      ).toBeVisible();
+    } else if (test.needs("surface.space_pages")) {
+      await owner.page.goto(spaceUrl.href);
       await expect(owner.page.getByText("Secret Merger").first()).toBeVisible();
     }
 
@@ -76,7 +108,7 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
       await outsider.page.locator("main").innerText()
     ).trim();
 
-    const privateResponse = await outsider.page.goto(spaceUrl.href);
+    const privateResponse = await outsider.page.goto(protectedUrl.href);
     await expectGenericPage(outsider.page);
     const privateText = (
       await outsider.page.locator("main").innerText()
@@ -86,6 +118,9 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
     expect(privateText).toBe(missingText);
     for (const secret of [
       "Secret Merger",
+      "Secret Policy",
+      "Confidential merger policy",
+      "removed this on",
       personAt(org, 0).username,
       loginOf(personAt(org, 0)),
       loginOf(personAt(org, 1)),
@@ -107,14 +142,11 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
     await expect(
       outsider.page.getByText("This is for another account"),
     ).toHaveCount(0);
-    await expect(outsider.page.getByText(outsiderEmail)).toHaveCount(0);
+    await expect(
+      outsider.page.locator("main").getByText(outsiderEmail),
+    ).toHaveCount(0);
 
-    if (
-      test.needs("surface.step_up") &&
-      test.needs("surface.short_links") &&
-      test.needs("surface.profile") &&
-      outsiderEmail.includes("@")
-    ) {
+    if (test.needs("surface.step_up") && test.needs("surface.short_links")) {
       const heldToken = `r-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
       const resumeKey = randomUUID();
       await outsider.page.evaluate(
@@ -147,13 +179,24 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
       await outsider.page.goto(
         at(web, `r/${heldToken}?resume=${resumeKey}`).href,
       );
-      await expect(
-        outsider.page.getByText("We can't open this page"),
-      ).toBeVisible();
-      await expect(outsider.page.getByText(outsiderEmail)).toBeVisible();
-      await expect(
-        outsider.page.getByRole("button", { name: "Change account" }),
-      ).toBeVisible();
+      if (test.needs("surface.profile") && outsiderEmail.includes("@")) {
+        await expect(
+          outsider.page.getByRole("heading", {
+            name: "This is for another account",
+          }),
+        ).toBeVisible();
+        await expect(outsider.page.getByText(outsiderEmail)).toBeVisible();
+        await expect(
+          outsider.page.getByRole("button", { name: "Change account" }),
+        ).toBeVisible();
+      } else {
+        await expectGenericPage(outsider.page);
+        await expect(
+          outsider.page.getByText(
+            "You signed in as someone else, so nothing was recorded.",
+          ),
+        ).toBeVisible();
+      }
     }
   });
 });
