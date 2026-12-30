@@ -313,6 +313,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ApprovePersonalContextProposal
             | WriteOperation::ChangeAppearance
             | WriteOperation::ChangeKnowledgeEntry
+            | WriteOperation::AttachKnowledge
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
             | WriteOperation::ChangePersonGrants
@@ -343,6 +344,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ProposeGoal
             | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
+            | WriteOperation::AckGoal
             | WriteOperation::AnswerGoal
             | WriteOperation::AcceptGoal
             | WriteOperation::OfferGoal

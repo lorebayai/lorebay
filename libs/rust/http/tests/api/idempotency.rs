@@ -485,22 +485,25 @@ async fn close_key_returns_accepted_for_committed_200() -> Result<()> {
         .digest(RequestDigest::route_only(&call)?)
         .received_at(now)
         .build();
+    let erasures = vec![Uuid::now_v7(), Uuid::now_v7()];
     let outcome = RecordedOutcome::builder()
         .status(200_u16)
         .result_ids(Vec::<Uuid>::new())
+        .erasure_entry_id(erasures[0])
         .build();
     database
         .write(async |tx| {
             let Claim::Fresh(run) = claim_write(tx, &write).await? else {
                 panic!("expected fresh claim");
             };
-            run.record(tx, &outcome).await
+            run.record_with_erasures(tx, &outcome, erasures.clone())
+                .await
         })
         .await?;
     let holder = RunKey::builder().caller(write.caller).key(key).build();
     let fate = database
         .write(async |tx| close_key(tx, holder, tenant, now).await)
         .await?;
-    assert_eq!(fate, KeyFate::Accepted(None));
+    assert_eq!(fate, KeyFate::Accepted(erasures));
     Ok(())
 }

@@ -444,7 +444,12 @@ async fn lock_restore_target(
         .into());
     }
     open_space(write, source.space_id, SpaceEntry::Target(role)).await?;
-    let parent = file_parent(tx, source.file_id, true).await?;
+    let parent = file_parent(
+        tx,
+        (source.tenant_id, source.file_id),
+        Some(LockType::Update),
+    )
+    .await?;
     let number = source.version_number.ok_or(StorageError::Corrupt)?;
     let current = restore_source(tx, &parent, number).await?;
     if current.id != source.id {

@@ -95,7 +95,7 @@ links, see [Rules](../rules.md).
 | [`return_task`](#return_task) | Write | `task_id`, `version`, `reason` | Relay your person's request for changes on a Done task's result version in their name, with a required reason, optional tag, and their exact words in quote. |
 | [`review_task`](#review_task) | Write | `task_id` | Ask for review on a Done task using task_id and an optional reviewer person UUID. |
 | [`revise_plan`](#revise_plan) | Write | `goal_id`, `base`, `reason` | Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key `M<n>` or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or `#<n>`, serves/verifies check IDs, follows_up task ID, for person ID, milestone `M<n>` or `#<n>`). |
-| [`revise_request`](#revise_request) | Write | `request_id`, `proposal_id` | Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. |
+| [`revise_request`](#revise_request) | Write | `request_id` | Revise your own pending goal proposal, goal change, or Knowledge proposal. |
 | [`set_personal_context`](#set_personal_context) | Write | `text`, `revision` | Directly save your sponsoring person's private Personal context in a space (leave out space_id if you have only one space, active or waiting), full replacement text, and current revision from get_personal_context. |
 | [`start_task`](#start_task) | Write | `title` | Record a job before you do it: one with a result someone may want later, not a quick question. |
 | [`suggest_task`](#suggest_task) | Write | `task_id`, `words` | Relay your person's suggestion to the agent holding a Working or Waiting task. |
@@ -191,7 +191,7 @@ Record what you found on a check of a goal you pursue or verify, by goal_id and 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `check_id` | `string` | Yes |  |
-| `evidence` | `string` | No |  |
+| `evidence` | `string` | No | max len 2048. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `reading` | `object` | No |  |
@@ -247,14 +247,14 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 | `decisions[].reason` | `string` | No | max len 20000. |
 | `findings` | `array` | No |  |
 | `findings[].check_id` | `string` | Yes |  |
-| `findings[].evidence` | `string` | No |  |
+| `findings[].evidence` | `string` | No | max len 2048. |
 | `findings[].reading` | `object` | No |  |
 | `findings[].reading.unit` | `string` | Yes |  |
 | `findings[].reading.value` | `number` | Yes |  |
 | `findings[].verdict` | `string` | No | Values: `pass`, `fail`. |
 | `findings[].wording_version` | `integer` | No | min 1. |
 | `found` | `array` | No |  |
-| `found[].evidence_link` | `string` | No |  |
+| `found[].evidence_link` | `string` | No | max len 2048. |
 | `found[].words` | `string` | Yes | max len 20000. |
 | `goal_id` | `string` | Yes |  |
 | `headline` | `string` | Yes | min len 1, max len 200. |
@@ -368,7 +368,7 @@ Ask a person for approval before an action, with the exact values it acts on. Le
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `action` | `string` | No | max len 200. |
-| `arguments` | `object` | No | change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). delete_file takes file (file ID), version and reason. remove_person takes person; change_person takes person and name, role (admin or member), or both. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID. |
+| `arguments` | `object` | No | change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). delete_file takes file (file ID), version and reason, or superseded: true and reason to trim a space's older versions. remove_person takes person; change_person takes person and name, role (admin or member), or both. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID. |
 | `arguments.about` | `string \| null` | No | max len 120. |
 | `arguments.adders` | `string` | No | Values: `leads`, `contributors`. |
 | `arguments.agent` | `string` | No |  |
@@ -389,6 +389,7 @@ Ask a person for approval before an action, with the exact values it acts on. Le
 | `arguments.sign_in` | `string` | No |  |
 | `arguments.slug` | `string` | No |  |
 | `arguments.sponsor` | `string` | No |  |
+| `arguments.superseded` | `boolean` | No |  |
 | `arguments.username` | `string` | No |  |
 | `arguments.version` | `integer` | No | min 1. |
 | `arguments.visibility` | `string` | No | Values: `open`, `private`. |
@@ -540,9 +541,9 @@ Create a new space for your person and start working in it. Setting up Lorebay i
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `agent_name` | `string` | No | Optional. Your own name, not the space's. Leave it out unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here. |
+| `agent_name` | `string` | No | Optional. Your own name, not the space's (at most 100 characters for a new agent). Leave it out unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here. |
 | `idempotency_key` | `string (uuid)` | No | A new UUID for each new space. Send the same one when you repeat a call. |
-| `name` | `string` | Yes | The space's name, such as Spring campaign, in your person's own words and script. |
+| `name` | `string` | Yes | The space's name, such as Spring campaign, in your person's own words and script. max len 100. |
 | `namespace` | `string` | No | The ID of the organization the space must be made in, if you were given one. The address name works too. |
 | `slug` | `string` | No | Optional last part of the space's address: lowercase English letters, digits and hyphens. Leave it out to let Lorebay make one from the name, or `space` if the name has no English letters or digits. |
 | `visibility` | `string` | No | open or private. Only in an organization. Values: `open`, `private`. |
@@ -695,7 +696,7 @@ End a held Working or Waiting task as done or failed using task_id (titles are c
 
 **Annotations:** Read
 
-Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. A file attached to a check has task null and attached_to filled with its goal, check, attacher and time. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.
+Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An attached file has task null and attached_to giving its goal and check or its published Knowledge entry, with its attacher and time. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -772,7 +773,7 @@ Read a goal's history chapter by chapter, newest first, with dated events oldest
 
 **Annotations:** Read
 
-Read the latest version of one Knowledge entry. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Entries you can read that were removed have state removed and say who removed them and when. Their content and summary are omitted. Entries you cannot read are not found. A path an entry left opens the entry; moved_notice names its current path.
+Read the latest version of one Knowledge entry. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). files gives each attached file by ID, name and short link. state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Entries you can read that were removed have state removed and say who removed them and when. Their content and summary are omitted. Entries you cannot read are not found. A path an entry left opens the entry; moved_notice names its current path.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -891,7 +892,7 @@ Join a space with its join code. Leave out name to join as the one agent this to
 | --- | --- | --- | --- |
 | `code` | `string` | No |  |
 | `idempotency_key` | `string (uuid)` | No |  |
-| `name` | `string` | No |  |
+| `name` | `string` | No | Agent name; at most 100 characters for a new agent or a rename. |
 | `new_agent` | `boolean` | No |  |
 | `rename_of` | `string (uuid)` | No |  |
 
@@ -1406,19 +1407,71 @@ Submit a full revised plan for a goal you pursue by goal_id against its base rev
 
 **Annotations:** Write
 
-Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A revision that changes a proposed value drops the earlier rationale unless you give a new one. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Revise your own pending goal proposal, goal change, or Knowledge proposal. Goal fields keep their marked words and omitted values; a stale goal change must be proposed again. Knowledge requires proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A Knowledge revision that changes a proposed value drops the earlier rationale unless you give a new one. A goal revision keeps its rationale unless you replace it. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `budget` | `object \| null` | No |  |
+| `budget.amount` | `number` | Yes |  |
+| `budget.unit` | `string` | Yes | max len 32. |
+| `budget.words` | `object` | No | Parts join without separators; at most 2000 characters in total. |
+| `budget.words.parts` | `array` | Yes | min items 1. |
+| `budget.words.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
+| `budget.words.parts[].inferred` | `string` | No | max len 2000. |
+| `budget.words.parts[].quoted` | `string` | No | max len 2000. |
+| `cadence` | `string` | No |  |
+| `checks` | `array` | No | min items 1. |
+| `checks[].check` | `string` | No |  |
+| `checks[].decider` | `string` | No |  |
+| `checks[].evidence_needed` | `object \| null` | No | Parts join without separators; at most 2000 characters in total. |
+| `checks[].evidence_needed.parts` | `array` | Yes | min items 1. |
+| `checks[].evidence_needed.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
+| `checks[].evidence_needed.parts[].inferred` | `string` | No | max len 2000. |
+| `checks[].evidence_needed.parts[].quoted` | `string` | No | max len 2000. |
+| `checks[].kind` | `string` | No | Values: `pass_fail`, `judgment`, `target`. |
+| `checks[].target` | `object` | No |  |
+| `checks[].target.baseline` | `number` | Yes |  |
+| `checks[].target.baseline_unit` | `string` | No |  |
+| `checks[].target.direction` | `string` | Yes | Values: `at_least`, `at_most`. |
+| `checks[].target.name` | `string` | Yes | max len 200. |
+| `checks[].target.target` | `number` | Yes |  |
+| `checks[].target.unit` | `string` | Yes | max len 32. |
+| `checks[].wording` | `object` | No | Parts join without separators; at most 2000 characters in total. |
+| `checks[].wording.parts` | `array` | Yes | min items 1. |
+| `checks[].wording.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
+| `checks[].wording.parts[].inferred` | `string` | No | max len 2000. |
+| `checks[].wording.parts[].quoted` | `string` | No | max len 2000. |
+| `constraints` | `object \| null` | No | Parts join without separators; at most 2000 characters in total. |
+| `constraints.parts` | `array` | Yes | min items 1. |
+| `constraints.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
+| `constraints.parts[].inferred` | `string` | No | max len 2000. |
+| `constraints.parts[].quoted` | `string` | No | max len 2000. |
 | `content` | `string` | No | min len 1, max len 50000. |
+| `drop` | `string` | No | min len 1, max len 2000. |
+| `due` | `string` | No |  |
+| `gate` | `object` | No |  |
+| `gate.person` | `string` | Yes |  |
+| `gate.wording` | `object` | Yes | Parts join without separators; at most 2000 characters in total. |
+| `gate.wording.parts` | `array` | Yes | min items 1. |
+| `gate.wording.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
+| `gate.wording.parts[].inferred` | `string` | No | max len 2000. |
+| `gate.wording.parts[].quoted` | `string` | No | max len 2000. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `name` | `string \| null` | No | Display name override. Null clears the override. min len 1, max len 200. |
+| `outcome` | `object` | No | Parts join without separators; at most 2000 characters in total. |
+| `outcome.parts` | `array` | Yes | min items 1. |
+| `outcome.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
+| `outcome.parts[].inferred` | `string` | No | max len 2000. |
+| `outcome.parts[].quoted` | `string` | No | max len 2000. |
 | `path` | `string` | No | Entry name with nonempty slash-separated levels; no dot levels, control characters or surrounding whitespace. min len 1, max len 200. |
-| `proposal_id` | `string (uuid)` | Yes | The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash. |
-| `rationale` | `string` | No | One-line reason for the revised proposal. min len 1, max len 200. |
+| `proposal_id` | `string (uuid)` | No | The Knowledge child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash. |
+| `rationale` | `string` | No | Reason for the revised proposal; use one line for Knowledge. min len 1, max len 2000. |
+| `remove` | `array` | No |  |
+| `remove[]` | `string` | — |  |
 | `request_id` | `string` | Yes | Request ID from list_requests. |
-| `rule` | `boolean` | No | Whether the entry is a Rule; accepted only when revising a change proposal. |
+| `rule` | `boolean` | No | Whether the entry is a Rule; accepted only when revising a Knowledge change proposal. |
 | `summary` | `string` | No | min len 1, max len 120. |
+| `title` | `string` | No | max len 200. |
 
 ## `set_personal_context`
 

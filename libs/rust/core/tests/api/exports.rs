@@ -2,6 +2,7 @@ use std::future::Future;
 use std::io::{Cursor, Read};
 use std::iter::repeat_with;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -12,12 +13,12 @@ use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
     CallerResolver, ConfirmGoalOutcome, CreatedTask, DecisionInput, DeclineReason,
     DeclineTaskInput, DisplayNameChange, Export, ExportError, ExportRead, ExportScope,
-    ExportScopeKind, ExportState, FreshAsk, Goal, GoalDecline, GoalDrop, GoalHealthValue,
-    GoalNotYetAnswer, GoalUpdateVerification, GoalVerdict, KnowledgeChanges, KnowledgeProposal,
-    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText, NewAgentFileLink,
-    NewFinding, NewGoalBudget, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
-    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewTask, OrgRole,
-    PersonDetails, PersonRequest, PersonRequestContent, PersonRequestFilters,
+    ExportScopeKind, ExportState, FileStreams, FreshAsk, Goal, GoalDecline, GoalDrop,
+    GoalHealthValue, GoalNotYetAnswer, GoalUpdateVerification, GoalVerdict, KnowledgeChanges,
+    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText,
+    NewAgentFileLink, NewFinding, NewGoalBudget, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem,
+    NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
+    NewTask, OrgRole, PersonDetails, PersonRequest, PersonRequestContent, PersonRequestFilters,
     PersonRequestRejection, PersonRequestSource, PersonRequestTarget, ProposedGoalChange,
     PursuitTarget, RequestAnswer, RequestRead, RequestWords, SpaceRole, SpendInput,
     TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason,
@@ -61,9 +62,11 @@ use super::helpers::RefuseRead;
 use crate::agent_file_stores::uploaded_as;
 use crate::goals::input as goal_input;
 use crate::helpers::delete;
+use crate::knowledge::{create as create_space_knowledge, files::attach_using_streams};
+use crate::person_requests::writes::{member, person};
 
-use super::agent_file_stores::run_jobs;
-use super::agent_file_stores::support::{StoreFixture, bytes, listing};
+use super::agent_file_stores::support::{LostPart, StoreFixture, bytes, listing};
+use super::agent_file_stores::{job_parts, run_jobs, run_jobs_with};
 use super::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, change_space_member_role,
     new_task, org_member, page, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
@@ -91,6 +94,78 @@ impl CallerResolver for FreshResolver {
         _ask: FreshAsk<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn namespace_export_progress_excludes_waiting_knowledge_files() {
+    with_local_blob_stores(assert_waiting_file_stays_out_of_export_progress).await;
+}
+
+async fn assert_waiting_file_stays_out_of_export_progress(store: &StoreFixture) {
+    let admin = seed_waiting_file_export(store).await;
+    let state = fresh_state(store, Gates::default());
+    let pause = Pause::default();
+    let streams = FileStreams {
+        blobs: Arc::new(LostPart {
+            inner: store.blobs.clone(),
+            fail: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+            aborts: AtomicUsize::new(0),
+            erase_on_create: None,
+            before_read: Some(pause.gate()),
+        }),
+        ..store.streams.clone()
+    };
+    let mut parts = job_parts(store, &state);
+    parts.insert(streams);
+    let jobs = run_jobs_with(store, parts, vec![core_job("core.build_exports")]).await;
+    let export = start_export(&state, &admin, ExportScope::Namespace).await;
+    let id = export.id.to_string();
+    let read = ExportRead::Id(&id);
+    if timeout(TIMEOUT, pause.reached()).await.is_err() {
+        let status = get_export(&state, &admin, read).await.unwrap();
+        panic!("export did not reach the task file: {status:?}");
+    }
+    let running = get_export(&state, &admin, read).await.unwrap();
+    assert_eq!(running.progress.unwrap().total, 4);
+    pause.release();
+    wait_ready(&state, &admin, export.id).await;
+    jobs.stop().await;
+}
+
+async fn seed_waiting_file_export(store: &StoreFixture) -> Caller {
+    let fixture = &store.fixture;
+    fixture.space().await;
+    let task = fixture.task("Exported task").await;
+    uploaded_as(
+        store,
+        (&fixture.agent, SPACE),
+        &task,
+        "exported.txt",
+        b"Exported file",
+    )
+    .await;
+    let entry = create_space_knowledge(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Summary",
+        "Details",
+    )
+    .await
+    .unwrap();
+    let contributor = person(fixture, "editor").await.unwrap();
+    member(fixture, "editor", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let upload = attach_using_streams(fixture, &store.streams, contributor, (&entry.id, 1)).await;
+    assert!(matches!(upload.outcome, KnowledgeWriteOutcome::Proposed(_)));
+    let viewer = person(fixture, "viewer").await.unwrap();
+    member(fixture, "viewer", SpaceRole::Viewer).await.unwrap();
+    Caller {
+        org_role: Some(OrgRole::Admin),
+        ..browser(&viewer)
     }
 }
 

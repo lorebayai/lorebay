@@ -313,7 +313,7 @@ pub(crate) async fn authorize_decision_repeat(
     let authorized = check_space(access, caller, &space, READ_ROLES).await?;
     if matches!(
         operation,
-        WriteOperation::AnswerGoal | WriteOperation::AcceptGoal
+        WriteOperation::AckGoal | WriteOperation::AnswerGoal | WriteOperation::AcceptGoal
     ) {
         return authorize_request_repeat(state, handle, caller, (&row, operation)).await;
     }
@@ -419,6 +419,7 @@ async fn authorize_request_repeat(
     (row, operation): (&space_goal::Model, WriteOperation),
 ) -> Result<(), SpaceError> {
     let (kinds, act): (&[&str], _) = match operation {
+        WriteOperation::AckGoal => (&["blocked_goal"], RelayAct::AckGoal),
         WriteOperation::AcceptGoal => (&["ownership"], RelayAct::AcceptGoal),
         WriteOperation::DeclineGoal => (&["ownership"], RelayAct::DeclineGoal),
         _ => (&["blocked_goal"], RelayAct::AnswerGoal),
@@ -882,7 +883,8 @@ async fn lock_decision_goals(
 fn owner_decision(operation: WriteOperation) -> bool {
     !matches!(
         operation,
-        WriteOperation::AnswerGoal
+        WriteOperation::AckGoal
+            | WriteOperation::AnswerGoal
             | WriteOperation::BlockGoal
             | WriteOperation::ProposeGoalChange
             | WriteOperation::RevisePersonRequest

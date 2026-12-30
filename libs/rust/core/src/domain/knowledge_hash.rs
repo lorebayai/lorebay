@@ -83,6 +83,20 @@ pub(super) fn proposal_hash(
     {
         object.insert("revision".to_owned(), json!(proposal.revision));
     }
+    if let Some(object) = value.as_object_mut() {
+        for (field, ids) in [
+            (
+                "base_files",
+                base.and_then(|version| version.file_ids.as_ref()),
+            ),
+            ("attached_files", proposal.attached_file_ids.as_ref()),
+            ("removed_files", proposal.removed_file_ids.as_ref()),
+        ] {
+            if let Some(ids) = ids.filter(|ids| ids.as_array().is_some_and(|ids| !ids.is_empty())) {
+                object.insert(field.to_owned(), ids.clone());
+            }
+        }
+    }
     Ok(sha256_hex(
         &canonical_json(&value).map_err(anyhow::Error::from)?,
     ))

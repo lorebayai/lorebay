@@ -83,6 +83,8 @@ mod knowledge_diff;
 pub use knowledge_erase::*;
 pub use knowledge_erasure::knowledge_erasure_purge_functions;
 pub use knowledge_error::*;
+mod knowledge_files;
+pub use knowledge_files::*;
 pub use knowledge_flags::*;
 pub use knowledge_health::*;
 pub use knowledge_history::*;
