@@ -18,7 +18,7 @@ use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_files::file_display_name;
-use super::agent_waiting::{generic_request_notice, worded_request};
+use super::agent_waiting::{generic_request_notice, generic_suggestion_notice, worded_request};
 use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -42,6 +42,7 @@ pub(super) struct FlippedCheck {
 }
 
 pub(super) struct ArrivalLookups<'a> {
+    pub suggestions: &'a HashMap<Uuid, super::Suggestion>,
     pub settings: &'a LibrarySettings,
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
@@ -66,6 +67,62 @@ pub(super) struct ArrivalLookups<'a> {
     pub audience: RequestAudience,
     pub concealed: bool,
     pub zone: TimeZone,
+}
+
+pub(super) fn format_suggestion(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    if lookups.audience == RequestAudience::SharedChannel {
+        let task = lookups.tasks.get(&row.task_id?)?;
+        let key = format_key(KeyKind::Task, task.number);
+        let address = task_web_address(lookups, task.space_id, &key);
+        let waiting = matches!(task.state.as_str(), "working" | "waiting");
+        return Some(
+            ArrivalItem::builder()
+                .id(row.id.to_string())
+                .kind("suggestion")
+                .task_id(Some(encode_task_id(task.random_id)))
+                .words(Some(generic_suggestion_notice(&address, waiting)))
+                .address(Some(address))
+                .at(ApiTime(row.created_at.to_utc()))
+                .build(),
+        );
+    }
+    let suggestion = lookups.suggestions.get(&row.source_id?)?;
+    let relay = suggestion
+        .relayed_by
+        .as_ref()
+        .map_or_else(String::new, |agent| {
+            format!(" (relayed by {} ({}))", agent.name, suggestion.author.name)
+        });
+    let anchors = suggestion
+        .on
+        .iter()
+        .map(|anchor| anchor.words.as_str())
+        .collect::<Vec<_>>()
+        .join("; ");
+    let words = format!(
+        "Suggestion from {}{relay}: {}{}",
+        suggestion.author.name,
+        suggestion.words,
+        if anchors.is_empty() {
+            String::new()
+        } else {
+            format!("\nOn: {anchors}")
+        }
+    );
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("suggestion")
+            .task_id(Some(suggestion.task_id.clone()))
+            .key(Some(suggestion.key.clone()))
+            .short_link(suggestion.short_link.clone())
+            .words(Some(words))
+            .at(ApiTime(row.created_at.to_utc()))
+            .build(),
+    )
 }
 
 pub(super) fn format_handoff(
@@ -1591,6 +1648,7 @@ mod tests {
             Default::default();
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
+            suggestions: &HashMap::new(),
             settings: &settings,
             names: &names,
             space_slugs: &space_slugs,

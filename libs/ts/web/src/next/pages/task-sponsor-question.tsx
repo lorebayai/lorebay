@@ -92,16 +92,25 @@ export function useTaskSponsorQuestion(
         ? t("web.tasks.taskPage.quietPrompt", { task: task.key, link })
         : undefined,
     receipt: sentTask && eligible(sentTask) ? undefined : sent,
+    receiptFor: (id: string) => (receipt?.id === id ? sent : undefined),
     action: (
       task: SponsorQuestionTask,
-      variant: "ghost" | "primary" = "ghost",
+      options?: {
+        label?: string;
+        variant?: "primary" | "secondary" | "ghost";
+        size?: "md" | "lg" | "touch";
+        ellipsis?: boolean;
+        className?: string;
+      },
     ) => {
       const agentId = task.agent_id;
       return eligible(task) && agentId ? (
         <SponsorQuestionAction
-          size={phone ? "touch" : "md"}
-          variant={variant}
-          label={label(task)}
+          size={options?.size ?? (phone ? "touch" : "md")}
+          variant={options?.variant}
+          ellipsis={options?.ellipsis}
+          className={options?.className}
+          label={options?.label ?? label(task)}
           receipt={receipt?.id === task.task_id ? sent : undefined}
           onClick={(event) => {
             setReceipt(undefined);
@@ -110,6 +119,16 @@ export function useTaskSponsorQuestion(
         />
       ) : undefined;
     },
+    askLabel: (task: SponsorQuestionTask) =>
+      t("web.tasks.taskPage.askSponsor", { sponsor: task.person }),
+    openAsk: (task: SponsorQuestionTask, trigger: HTMLElement) => {
+      if (eligible(task) && task.agent_id) {
+        setReceipt(undefined);
+        setDraft({ task, agentId: task.agent_id, trigger });
+      }
+    },
+    canAsk: (task: SponsorQuestionTask) =>
+      Boolean(eligible(task) && task.agent_id),
     dialog: draft && (
       <AskSponsorDialog
         phone={phone}

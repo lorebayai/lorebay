@@ -223,6 +223,7 @@ export const listTasks = {
     group: z.enum(taskGroupNames).optional(),
     agent: z.string().optional(),
     person: z.string().optional(),
+    goal: z.string().optional(),
     state: z.enum(taskStates).optional(),
     own: z.boolean().optional(),
     keyword: z.string().optional(),
@@ -231,6 +232,14 @@ export const listTasks = {
     cursor: z.string().optional(),
   }),
   answer: z.object({
+    space: z
+      .object({
+        id: z.string(),
+        slug: z.string(),
+        name: z.string(),
+      })
+      .nullable()
+      .optional(),
     items: z.array(webTaskSummary),
     next_cursor: z.string().nullable(),
     groups: z.array(taskGroup).optional(),

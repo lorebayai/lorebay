@@ -1,1 +1,1 @@
-export { VendorMark, type VendorMarkProps } from "./vendor-mark";
+export { ToolBadge, VendorMark, type VendorMarkProps } from "./vendor-mark";

@@ -131,6 +131,7 @@ pub(super) enum TaskAction {
     Return,
     Review,
     SubmitPersonRequest,
+    Suggest,
     Verify,
 }
 
@@ -675,6 +676,7 @@ fn space_writer_can_act(action: TaskAction) -> bool {
             | TaskAction::CompletePersonFile
             | TaskAction::Decline
             | TaskAction::Return
+            | TaskAction::Suggest
             | TaskAction::Verify
     )
 }
@@ -729,7 +731,7 @@ fn check_task_state(
         return Err(TaskAccessError::NotHolder(Message::default()));
     }
     let valid = match action {
-        TaskAction::AppendCheckpoint | TaskAction::RegisterAgentFile => held,
+        TaskAction::AppendCheckpoint | TaskAction::RegisterAgentFile | TaskAction::Suggest => held,
         TaskAction::Claim => held || matches!(task.state.as_str(), "planned" | "done"),
         _ => true,
     };

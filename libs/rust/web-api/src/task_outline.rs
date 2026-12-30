@@ -149,6 +149,7 @@ struct OutlineChapter {
     closed_at: Option<ApiTime>,
     state: OutlineChapterState,
     count: usize,
+    has_failure: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -257,6 +258,7 @@ impl TryFrom<TaskOutlineChapter> for OutlineChapter {
             closed_at: optional_time(chapter.closed_at)?,
             state: chapter.state.into(),
             count: chapter.count,
+            has_failure: chapter.has_failure,
         })
     }
 }

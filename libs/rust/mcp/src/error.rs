@@ -38,6 +38,7 @@ pub(super) struct ToolError {
 #[builder(field_defaults(setter(into)))]
 struct ToolErrorContext {
     preview: Option<Vec<PreviewItem>>,
+    retry_at: Option<lorebay_http::ApiTime>,
 }
 
 impl ToolError {
@@ -81,7 +82,10 @@ impl ToolError {
                 suggestion: error.suggestion.clone().map(String::into_boxed_str),
                 notice: error.notice.clone().map(String::into_boxed_str),
                 reason: error.reason.clone().map(String::into_boxed_str),
-                context: Box::new(ToolErrorContext { preview: None }),
+                context: Box::new(ToolErrorContext {
+                    preview: None,
+                    retry_at: None,
+                }),
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
@@ -185,7 +189,10 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            context: Box::new(ToolErrorContext { preview: None }),
+            context: Box::new(ToolErrorContext {
+                preview: None,
+                retry_at: None,
+            }),
         }
     }
 
@@ -225,6 +232,9 @@ impl ToolError {
         if let Some(reason) = self.reason {
             value["reason"] = json!(reason);
         }
+        if let Some(retry_at) = self.context.retry_at {
+            value["retry_at"] = json!(retry_at);
+        }
         if let Some(preview) = self.context.preview {
             let preview: Vec<_> = preview.iter().map(PreviewItem::english).collect();
             value["preview"] = json!(preview);
@@ -241,7 +251,10 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            context: Box::new(ToolErrorContext { preview: None }),
+            context: Box::new(ToolErrorContext {
+                preview: None,
+                retry_at: None,
+            }),
         }
     }
 
@@ -261,6 +274,7 @@ impl ToolError {
             notice: None,
             reason: problem.reason,
             context: Box::new(ToolErrorContext {
+                retry_at: None,
                 preview: problem.preview,
             }),
         }
@@ -733,5 +747,21 @@ impl From<lorebay_core::GoalError> for ToolError {
         error
             .problem()
             .map_or_else(|| Self::unexpected(&error), Self::from_problem)
+    }
+}
+
+impl From<lorebay_core::SuggestionError> for ToolError {
+    fn from(error: lorebay_core::SuggestionError) -> Self {
+        use lorebay_core::SuggestionError;
+        match error {
+            SuggestionError::Task(error) => error.into(),
+            SuggestionError::Caller(error) => Self::from_caller(&error),
+            error @ SuggestionError::TooMany { retry_at, .. } => {
+                let mut failure = Self::from_operation(error.code(), &error);
+                failure.context.retry_at = Some(retry_at);
+                failure
+            }
+            error => Self::from_operation(error.code(), &error),
+        }
     }
 }

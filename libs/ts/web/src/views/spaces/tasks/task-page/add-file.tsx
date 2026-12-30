@@ -8,6 +8,7 @@ import { Upload } from "lucide-react";
 import type { ReactNode } from "react";
 import { UPLOAD_PART_BYTES } from "../../../../api/files";
 import { refusalText } from "../../../../shell/action-result";
+import { fileNameKind } from "./files-model";
 import css from "./add-file.module.css";
 
 export interface TaskUploadRowData {
@@ -24,6 +25,7 @@ export interface TaskUploadRowData {
     fileId: string;
     storeId: string;
   };
+  status?: number;
   code?: string;
   detail?: string;
   messageKey?: Parameters<Translate>[0];
@@ -115,34 +117,40 @@ export function UploadRows({
         });
         const message =
           row.phase === "failed"
-            ? (refusalText(t, row) ??
-              t("web.taskFiles.connectionFailed", { name: isolated }))
+            ? row.code === "network"
+              ? t("web.taskFiles.noConnection")
+              : (refusalText(t, row) ?? t("web.taskFiles.sendFailed"))
             : row.phase === "refused"
-              ? (refusalText(t, row) ??
-                t("web.taskFiles.refusedFallback", { brand }))
+              ? row.status === 413 ||
+                row.code === "file.too_large" ||
+                row.code === "validation.payload_too_large" ||
+                row.code === "http_413"
+                ? t("web.taskFiles.tooBig")
+                : row.status === 403
+                  ? t("web.taskFiles.notAllowed")
+                  : (refusalText(t, row) ??
+                    t("web.taskFiles.refusedFallback", { brand }))
               : undefined;
         const statusLabel =
-          row.phase === "queued"
-            ? t("web.taskFiles.queued")
-            : row.phase !== "sent"
-              ? undefined
-              : renamed
-                ? t("web.taskFiles.renamed", {
-                    original: isolate(row.name),
-                    name: isolated,
-                  })
-                : t("web.taskFiles.sent", { name: isolated });
+          row.phase === "sent" && renamed
+            ? t("web.taskFiles.renamed", {
+                original: isolate(row.name),
+                name: isolated,
+              })
+            : undefined;
         return (
           <FileUploadRow
             key={row.key}
             name={displayName}
             size={row.size}
+            kind={fileNameKind(displayName)}
             phase={row.phase}
             received={row.received}
             indeterminate={row.size <= UPLOAD_PART_BYTES}
             progressLabel={progressLabel}
             statusLabel={statusLabel}
             message={message}
+            retryLabel={t("web.taskFiles.sendAgain")}
             dismissLabel={dismissLabel}
             refreshLabel={refreshLabel}
             phone={phone}

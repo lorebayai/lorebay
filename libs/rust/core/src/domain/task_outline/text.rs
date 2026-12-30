@@ -32,6 +32,7 @@ use crate::{
 
 mod fit;
 mod marked;
+pub(in crate::domain) use self::render::ordinal;
 mod render;
 mod revision;
 

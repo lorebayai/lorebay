@@ -1,5 +1,7 @@
 .block {
   display: grid;
+  inline-size: min(560px, 100%);
+  margin-inline: auto;
   min-inline-size: 0;
   gap: var(--space-lg);
 }
