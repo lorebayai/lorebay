@@ -15,12 +15,10 @@ import { DotValues } from "@lorebay/ui/ltr-value";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { ChoiceChip } from "@lorebay/ui/toggle-chips";
 import type { Receipt, Request } from "../../../spaces/requests/request";
-import {
-  AskerLine,
-  RequestByline,
-} from "../../../spaces/requests/request-byline";
+import { AskerLine } from "../../../spaces/requests/request-byline";
 import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
+import { defaultInboxDisplay, type InboxDisplayChoice } from "./inbox-controls";
 import {
   countLabel,
   isTakenBack,
@@ -32,20 +30,42 @@ import {
 import { ReceiptGapMotion } from "./row-motion";
 import css from "./inbox-view.module.css";
 
+function agentTint(name: string): 1 | 2 | 3 {
+  let sum = 0;
+  for (const ch of name) sum += ch.codePointAt(0) ?? 0;
+  const pick = sum % 3;
+  return pick === 0 ? 1 : pick === 1 ? 2 : 3;
+}
+
 export function requestActor(
   request: Request,
   actors: Readonly<Record<string, KindActor>>,
-) {
+): KindActor {
+  const known = actors[request.asker];
+  if (request.person || known?.type === "person") {
+    return {
+      ...known,
+      name: request.who ?? known?.name ?? request.asker,
+      type: "person",
+    };
+  }
+  const isAgent =
+    known?.type === "agent" || Boolean(request.askerId || request.askerHarness);
   return {
-    ...actors[request.asker],
-    name: request.who ?? actors[request.asker]?.name ?? request.asker,
+    ...known,
+    name: request.who ?? known?.name ?? request.asker,
+    type: known?.type ?? (isAgent ? "agent" : undefined),
+    tint: known?.tint ?? (isAgent ? agentTint(request.asker) : undefined),
+    harness: known?.harness ?? request.askerHarness,
   };
 }
 
 export function WaitingList({
+  top,
   rows,
   resolved,
   view,
+  display = defaultInboxDisplay,
   list,
   viewed,
   cues,
@@ -63,9 +83,11 @@ export function WaitingList({
   pick,
   receipt,
 }: {
+  top?: ReactNode;
   rows: readonly Request[];
   resolved: readonly Activity[];
   view: InboxViewProps;
+  display?: InboxDisplayChoice;
   list: RefObject<HTMLDivElement | null>;
   viewed: Readonly<Record<string, readonly string[] | undefined>>;
   cues: ReadonlySet<string>;
@@ -85,8 +107,7 @@ export function WaitingList({
 }) {
   const t = useTranslations();
   const fmt = useFormats();
-  const { phone, actors, outcomes, unavailable, notes, takenBack, errors } =
-    view;
+  const { phone, actors, outcomes, unavailable, takenBack, errors } = view;
 
   const shownWords = new Map(
     [...rows, ...also].map((row) => [
@@ -107,9 +128,15 @@ export function WaitingList({
         key={row.id}
         id={row.id}
         kind={row.kind}
+        variant="compact"
         phone={phone}
         actor={requestActor(row, actors)}
         when={row.age}
+        minutes={row.minutes}
+        space={view.spaces[row.target.spaceId]?.name}
+        showSpace={display.space}
+        showKind={display.kind}
+        showAge={display.age}
         words={shownWords.get(row.id) ?? ""}
         waitingWords={
           outcome || unavailable?.[row.id] ? undefined : waitingWords
@@ -127,7 +154,10 @@ export function WaitingList({
         choose={(keyboard) => {
           pick(row.id, "queue", keyboard);
         }}
-        outcomeCue={view.recentOutcomes.has(row.id) && cues.has(row.id)}
+        outcomeCue={
+          Boolean(phone && held) ||
+          (view.recentOutcomes.has(row.id) && cues.has(row.id))
+        }
         onUndo={phone ? undefined : held}
       />
     );
@@ -176,6 +206,7 @@ export function WaitingList({
   }
   const queue = (
     <div ref={list} className={css.queueScroll}>
+      {top}
       {rows.length > 0 && (
         <div className={css.index}>
           {[true, false].map((blocking) => {
@@ -194,25 +225,15 @@ export function WaitingList({
                   {group.map((row) =>
                     queueRow(
                       row,
-                      <RequestByline
-                        request={row}
-                        wrap={phone}
-                        note={
-                          [
-                            phone &&
-                              row.changes &&
-                              t("web.catchUp.inbox.changesViewed", {
-                                count: row.changes.length,
-                                viewed: viewed[row.id]?.length ?? 0,
-                              }),
-                            row.taskFinished &&
-                              t("web.catchUp.inbox.taskFinished"),
-                            notes?.[row.id] ?? row.note,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ") || undefined
-                        }
-                      />,
+                      row.taskFinished ? (
+                        <>
+                          <bdi>{requestActor(row, actors).name}</bdi>
+                          {" · "}
+                          {t("web.catchUp.inbox.taskFinished")}
+                        </>
+                      ) : (
+                        <bdi>{requestActor(row, actors).name}</bdi>
+                      ),
                     ),
                   )}
                 </div>
@@ -221,7 +242,6 @@ export function WaitingList({
           })}
         </div>
       )}
-      {end}
       {(also.length > 0 ||
         resolved.length > 0 ||
         Boolean(view.onResolvedFilterChange)) && (
@@ -319,9 +339,21 @@ export function WaitingList({
                         key={item.id}
                         id={item.id}
                         kind={item.kind ?? "Question"}
+                        variant="compact"
                         phone={phone}
                         actor={actor}
                         when={snapshot.when}
+                        minutes={item.minutes}
+                        space={
+                          item.spaceName ??
+                          (item.space
+                            ? view.spaces[item.space]?.name
+                            : undefined)
+                        }
+                        showSpace={display.space}
+                        showKind={display.kind}
+                        showAge={display.age}
+                        outcomeCue={phone && (held || voided)}
                         words={item.title || item.text || item.object || ""}
                         detail={
                           held ? (
@@ -354,9 +386,16 @@ export function WaitingList({
                       key={item.id}
                       id={item.id}
                       kind={request.kind}
+                      variant="compact"
                       phone={phone}
                       actor={requestActor(request, actors)}
                       when={snapshot.when}
+                      minutes={item.minutes}
+                      space={view.spaces[request.target.spaceId]?.name}
+                      showSpace={display.space}
+                      showKind={display.kind}
+                      showAge={display.age}
+                      outcomeCue={phone && isTakenBack(takenBack, item.id)}
                       words={requestWords(
                         t,
                         request,
@@ -426,6 +465,7 @@ export function WaitingList({
             )}
         </Accordion>
       )}
+      {end}
     </div>
   );
   return (

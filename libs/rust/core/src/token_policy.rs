@@ -224,6 +224,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::ReleaseGoal
         | WriteOperation::RemovePin
         | WriteOperation::ReopenGoal
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
         | WriteOperation::ReturnTask
         | WriteOperation::ReviewDateKnowledge
@@ -238,6 +239,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::UpToDateKnowledge
         | WriteOperation::VerifyTask
         | WriteOperation::WithdrawPersonRequest
+        | WriteOperation::WithdrawReport
         | WriteOperation::WithdrawRequest => false,
         WriteOperation::CreateSpace | WriteOperation::JoinSpace => true,
     };

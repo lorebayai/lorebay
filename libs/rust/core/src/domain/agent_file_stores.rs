@@ -65,10 +65,10 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, DeliverableTombstone, GoalCheckRepository,
-    GoalFindingRepository, GoalRepository, MemberRepository, PersonRepository, RESULT_BATCH,
-    RenderJobRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
-    TenantRepository, active_space_holds,
+    AgentFileReportRepository, AgentFileRepository, AgentFileVersionRepository,
+    DeliverableTombstone, GoalCheckRepository, GoalFindingRepository, GoalRepository,
+    MemberRepository, PersonRepository, RESULT_BATCH, RenderJobRepository, SpaceRepository,
+    TaskRepository, TaskResultDeliverableRepository, TenantRepository, active_space_holds,
 };
 use crate::{
     ActorChannel, AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError,
@@ -2488,7 +2488,12 @@ async fn purge_file_parents(
         by_tenant.entry(key.owner.0).or_default().push(key.file);
     }
     let findings = GoalFindingRepository::builder().connection(tx).build();
+    let reports = AgentFileReportRepository::builder().connection(tx).build();
     for (tenant, file_ids) in by_tenant {
+        reports
+            .delete_for_files(tenant, &file_ids)
+            .await
+            .map_err(storage_db)?;
         findings
             .clear_evidence_files(tenant, &file_ids)
             .await

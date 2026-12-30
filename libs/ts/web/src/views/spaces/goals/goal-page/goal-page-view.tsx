@@ -315,10 +315,9 @@ function GoalPage(input: GoalPageViewProps) {
     },
     work: {
       ...input.work,
-      mapHref:
-        isReleased("goal_map", navigation.released) && tasksHref
-          ? `${tasksHref}?goal=${encodeURIComponent(goalKey)}&view=map`
-          : undefined,
+      mapHref: tasksHref
+        ? `${tasksHref}?goal=${encodeURIComponent(goalKey)}`
+        : undefined,
       lanes: input.work.lanes.map((lane) => ({
         ...lane,
         liveHref: link(lane.liveHref),

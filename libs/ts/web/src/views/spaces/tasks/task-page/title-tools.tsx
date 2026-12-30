@@ -9,7 +9,11 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Ellipsis, MessageSquare } from "lucide-react";
 import { useRef, useState } from "react";
-import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
+import {
+  AskSponsorDialog,
+  StopPromptDialog,
+  TaskPromptDialog,
+} from "./decision-dialogs";
 import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
 import { isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
@@ -27,6 +31,7 @@ export function TitleTools({
   const { scene } = view;
   const verdictOnly = view.phone && Boolean(view.onCloseFocus);
   const [action, setAction] = useState<{ taskId: string; sponsor: boolean }>();
+  const [promptOpen, setPromptOpen] = useState(false);
   const [sent, setSent] = useState(false);
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState<{ link: string; value: string }>();
@@ -49,15 +54,25 @@ export function TitleTools({
     (view.canDecideResult &&
       !view.historyRequest &&
       scene.status !== "accepted");
+  const promptAsk =
+    !verdictOnly &&
+    view.decisionAsk?.kind === "prompt" &&
+    view.decisionAsk.prompt
+      ? view.decisionAsk
+      : undefined;
   const showTools =
     !view.historyRequest &&
     Boolean(
+      view.phone ||
       (!phoneHeader && !verdictOnly && Boolean(view.resultComments)) ||
       (phoneHeader && view.resultComments) ||
       link ||
+      promptAsk ||
       canCancelTask ||
       canOffer ||
-      showReviewMenu,
+      showReviewMenu ||
+      choices.length > 1 ||
+      canCompareInMenu,
     );
   const stop =
     showTools &&
@@ -104,10 +119,14 @@ export function TitleTools({
           {commentLauncher(t, view.resultComments, " ")}
         </Button>
       )}
-      {(link ||
+      {(view.phone ||
+        link ||
+        promptAsk ||
         canOffer ||
         canCancelTask ||
         view.supplementVerdicts ||
+        choices.length > 1 ||
+        canCompareInMenu ||
         (phoneHeader && view.resultComments)) && (
         <Menu presentation={view.phone ? "sheet" : "popover"}>
           <MenuTrigger
@@ -206,6 +225,15 @@ export function TitleTools({
                 }}
               />
             )}
+            {promptAsk && (
+              <MenuItem
+                onSelect={() => {
+                  setPromptOpen(true);
+                }}
+              >
+                {t("web.tasks.taskPage.showPrompt")}
+              </MenuItem>
+            )}
             {canCancelTask && (
               <MenuItem
                 onSelect={() => {
@@ -253,6 +281,15 @@ export function TitleTools({
                 {t("web.tasks.taskPage.copyTaskLink")}
               </MenuItem>
             )}
+            {view.phone && (
+              <MenuItem
+                onSelect={() => {
+                  view.setDetailsOpen(true);
+                }}
+              >
+                {t("web.tasks.taskPage.detailsTab")}
+              </MenuItem>
+            )}
           </MenuContent>
         </Menu>
       )}
@@ -297,6 +334,39 @@ export function TitleTools({
           label={t("web.tasks.taskPage.taskLinkCopyFallback")}
         />
       )}
+      <OverlayPresence
+        selection={
+          promptOpen && promptAsk?.prompt
+            ? {
+                title: promptAsk.title,
+                hint:
+                  promptAsk.prompt.hint ||
+                  (scene.agent
+                    ? t("web.tasks.taskPage.pasteInNamedAgentChat", {
+                        agent: scene.agent,
+                      })
+                    : t("web.tasks.taskPage.pasteInAgentChat")),
+                text: promptAsk.prompt.text,
+                copyLabel: t("web.tasks.taskReview.copyPromptShort"),
+              }
+            : undefined
+        }
+      >
+        {(shown, lifecycle) => (
+          <TaskPromptDialog
+            lifecycle={lifecycle}
+            phone={view.phone}
+            title={shown.title}
+            hint={shown.hint}
+            text={shown.text}
+            copyLabel={shown.copyLabel}
+            onClose={() => {
+              setPromptOpen(false);
+            }}
+            finalFocus={() => menu.current}
+          />
+        )}
+      </OverlayPresence>
       <OverlayPresence selection={stop}>
         {(shown, lifecycle) =>
           shown.isSponsor ? (

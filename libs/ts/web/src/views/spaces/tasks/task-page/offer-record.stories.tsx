@@ -66,10 +66,6 @@ function offerStory(state: OfferStoryState, phone = false): Story {
             ),
           ).toBeVisible();
       } else if (state === "question") {
-        if (phone)
-          await userEvent.click(
-            await task.findByRole("button", { name: /^Answer$/u }),
-          );
         await expect(
           await page.findByRole("button", { name: "Take it" }),
         ).toBeVisible();
@@ -88,11 +84,21 @@ function offerStory(state: OfferStoryState, phone = false): Story {
           task.getByRole("heading", { name: /Connect your AI/u }),
         ).toBeVisible();
       } else {
-        await expect(
-          task.getByRole("link", {
+        if (phone) {
+          await userEvent.click(
+            await task.findByRole("button", { name: "See details" }),
+          );
+          const links = await page.findAllByRole("link", {
             name: new RegExp(offerStoryPerson.name, "u"),
-          }),
-        ).toBeVisible();
+          });
+          await expect(links[0]).toBeVisible();
+        } else {
+          await expect(
+            task.getByRole("link", {
+              name: new RegExp(offerStoryPerson.name, "u"),
+            }),
+          ).toBeVisible();
+        }
       }
     },
   };

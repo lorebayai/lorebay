@@ -1,10 +1,27 @@
+import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
+import type { WaitingAction } from "@lorebay/ui/waiting-card";
+import { useState, type ReactNode } from "react";
 import { CommentsPanel } from "../../comments/comments-panel";
-import type { ReactNode } from "react";
 import { History } from "./history/history";
-import { isWaitingResultReview, ResultPage } from "./result-page";
+import {
+  isWaitingResultReview,
+  ResultPage,
+  ReturnedPhoneView,
+} from "./result-page";
 import { SeeDetailsLine, TaskFolds } from "./task-sheet";
 import type { TaskView } from "./use-task";
-import { CanceledView, FailedView, NowView, PlannedView } from "./views";
+import {
+  CanceledView,
+  FailedActivityDetails,
+  failedActivityCount,
+  FailedView,
+  hasNowBody,
+  nowActivityCount,
+  NowActivityDetails,
+  NowView,
+  PlannedView,
+} from "./views";
 import css from "./page.module.css";
 
 function ResultComments({ view }: { view: TaskView }) {
@@ -24,18 +41,88 @@ export function TaskBody({
   compact,
   wide = false,
   strip,
+  phoneFull = false,
+  questionWaiting = false,
+  claimOffer,
+  offerConnect,
+  retry,
 }: {
   view: TaskView;
   compact?: boolean;
   wide?: boolean;
   strip?: ReactNode;
+  phoneFull?: boolean;
+  questionWaiting?: boolean;
+  claimOffer?: WaitingAction;
+  offerConnect?: ReactNode;
+  retry?: ReactNode;
 }): ReactNode {
+  const t = useTranslations();
+  const fileToken = view.readingFileRequest?.token ?? 0;
+  const resultPreviewFile =
+    view.previewFile && view.onResultPage(view.previewFile)
+      ? view.previewFile
+      : null;
+  const [returnedResultOpen, setReturnedResultOpen] = useState(
+    Boolean(resultPreviewFile),
+  );
+  const [seenCommentJump, setSeenCommentJump] = useState(view.commentJump);
+  const [seenFileToken, setSeenFileToken] = useState(fileToken);
+  const [seenPreviewFile, setSeenPreviewFile] = useState(resultPreviewFile);
+  if (view.commentJump !== seenCommentJump) {
+    setSeenCommentJump(view.commentJump);
+    setReturnedResultOpen(true);
+  }
+  if (fileToken !== seenFileToken) {
+    setSeenFileToken(fileToken);
+    setReturnedResultOpen(true);
+  }
+  if (resultPreviewFile !== seenPreviewFile) {
+    setSeenPreviewFile(resultPreviewFile);
+    if (resultPreviewFile) setReturnedResultOpen(true);
+  }
   const { kind } = view.scene;
+  const revealedReturned =
+    returnedResultOpen || view.version !== view.latestVersion;
   if (kind === "result" || kind === "delivered") {
+    if (
+      phoneFull &&
+      view.scene.status === "returned" &&
+      !view.historyRequest &&
+      !view.compareOpen &&
+      !revealedReturned
+    ) {
+      return (
+        <ReturnedPhoneView
+          view={view}
+          onOpenResult={() => {
+            setReturnedResultOpen(true);
+          }}
+        />
+      );
+    }
     const useWideLayout =
       wide && !view.phone && !view.historyRequest && !view.compareOpen;
     return (
       <>
+        {phoneFull &&
+          view.scene.status === "returned" &&
+          revealedReturned &&
+          view.version === view.latestVersion &&
+          !view.historyRequest &&
+          !view.compareOpen && (
+            <Button
+              variant="ghost"
+              size="touch"
+              className={css.backToSummary}
+              onClick={() => {
+                setReturnedResultOpen(false);
+                if (resultPreviewFile) view.closeFilePreview();
+              }}
+            >
+              {t("web.tasks.taskPage.backToSummary")}
+            </Button>
+          )}
         <ResultPage
           view={view}
           wide={useWideLayout}
@@ -53,22 +140,61 @@ export function TaskBody({
     );
   }
   if (view.historyRequest) return <TaskHistory view={view} />;
-  const body =
-    kind === "now" ? (
-      <NowView view={view} content={view.content.now} compact={compact} />
-    ) : kind === "failed" ? (
-      <FailedView view={view} content={view.content.failed} />
-    ) : kind === "canceled" ? (
-      <CanceledView view={view} content={view.content.canceled} />
-    ) : (
-      <PlannedView view={view} content={view.content.planned} />
-    );
+  const failedRowCount =
+    !view.phone && kind === "failed"
+      ? failedActivityCount(t, view.content.failed, compact ? 3 : 2)
+      : 0;
+  const showNowActivity = questionWaiting && hasNowBody(view, view.content.now);
+  const nowExtraCount = showNowActivity
+    ? nowActivityCount(view, view.content.now)
+    : 0;
+  const activityExtra = showNowActivity ? (
+    <NowActivityDetails view={view} content={view.content.now} />
+  ) : failedRowCount > 0 ? (
+    <FailedActivityDetails view={view} content={view.content.failed} />
+  ) : undefined;
+  const activityExtraCount = showNowActivity ? nowExtraCount : failedRowCount;
+  const body = questionWaiting ? null : kind === "now" ? (
+    <NowView
+      view={view}
+      content={view.content.now}
+      compact={compact}
+      phoneFull={phoneFull}
+    />
+  ) : kind === "failed" ? (
+    <FailedView
+      view={view}
+      content={view.content.failed}
+      phoneFull={phoneFull}
+      retry={retry}
+    />
+  ) : kind === "canceled" ? (
+    <CanceledView
+      view={view}
+      content={view.content.canceled}
+      phoneFull={phoneFull}
+    />
+  ) : (
+    <PlannedView
+      view={view}
+      content={view.content.planned}
+      phoneFull={phoneFull}
+      claimOffer={claimOffer}
+      offerConnect={offerConnect}
+    />
+  );
   return (
     <>
       {body}
-      {kind === "canceled" && <ResultComments view={view} />}
-      {!view.phone && <TaskFolds view={view} />}
-      <SeeDetailsLine view={view} />
+      {kind === "canceled" && !phoneFull && <ResultComments view={view} />}
+      {!view.phone && (
+        <TaskFolds
+          view={view}
+          activityExtra={activityExtra}
+          activityExtraCount={activityExtraCount}
+        />
+      )}
+      {!phoneFull && <SeeDetailsLine view={view} />}
     </>
   );
 }

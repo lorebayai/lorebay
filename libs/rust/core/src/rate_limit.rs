@@ -71,7 +71,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeTenant
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn

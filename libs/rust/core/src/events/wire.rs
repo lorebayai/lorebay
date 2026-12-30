@@ -6,7 +6,7 @@ use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -281,6 +281,16 @@ pub const FILE_BYTES_FREED: EventKind = EventKind {
 /// `RemoveFile`: a person removed a check file version.
 pub const FILE_REMOVED: EventKind = EventKind {
     name: "file.removed",
+    version: 1,
+};
+/// `ReportFile`: a person reported that a link record could not be opened.
+pub const FILE_REPORTED: EventKind = EventKind {
+    name: "file.reported",
+    version: 1,
+};
+/// `WithdrawReport`: a person withdrew their broken-link report.
+pub const FILE_REPORT_WITHDRAWN: EventKind = EventKind {
+    name: "file.report_withdrawn",
     version: 1,
 };
 /// A space lead copied a stored version of a Done task's file.
@@ -649,6 +659,8 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_REMOVED,
+    FILE_REPORTED,
+    FILE_REPORT_WITHDRAWN,
     FILE_RESTORED,
     FILE_STORE_ENDED,
     FILE_TEXT_ADDED,
@@ -811,7 +823,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
         WriteOperation::RemoveFile => "RemoveFile",
+        WriteOperation::ReportFile => "ReportFile",
         WriteOperation::RestoreFile => "RestoreFile",
+        WriteOperation::WithdrawReport => "WithdrawReport",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
@@ -984,7 +998,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
         WriteOperation::RemoveFile => Some(FILE_REMOVED),
+        WriteOperation::ReportFile => Some(FILE_REPORTED),
         WriteOperation::RestoreFile => Some(FILE_RESTORED),
+        WriteOperation::WithdrawReport => Some(FILE_REPORT_WITHDRAWN),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
@@ -1265,7 +1281,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
@@ -1436,6 +1454,7 @@ async fn complete(
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
+        | FILE_REPORTED
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
         | GOAL_READY_TO_CONFIRM
@@ -1448,14 +1467,8 @@ async fn complete(
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(members, record.operation, kind, event)
         }
-        MEMBER_ADDED | MEMBER_REMOVED => {
-            if kind == MEMBER_ADDED
-                && changed_person(event).and_then(|person| roles.get(&person))
-                    == Some(&SpaceRole::Owner)
-            {
-                event.metadata.insert(ROLE.into(), Value::from("owner"));
-            }
-            member_moment(event, record.operation);
+        MEMBER_ADDED | MEMBER_LEFT | MEMBER_REMOVED => {
+            member_change_moment(event, kind, record.operation, roles);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -1469,23 +1482,47 @@ async fn complete(
         }
         REQUEST_PASSED_ON => take_passed_on_request(event),
         // A role change or departure passes on goals nobody chose to hand over.
-        GOAL_OWNER_CHANGED
-            if matches!(
-                event.metadata.get("cause").and_then(Value::as_str),
-                Some("role_changed" | "member_left" | "person_left" | "person_removed")
-            ) =>
-        {
-            take_owner(event)
-        }
-        PERSON_ADDED => person_moment(transaction, event).await.map(|_| ()),
-        PERSON_REMOVED => {
-            let left = person_moment(transaction, event).await?;
-            event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
-            Ok(())
-        }
+        GOAL_OWNER_CHANGED if is_automatic_goal_transfer(event) => take_owner(event),
+        PERSON_ADDED | PERSON_REMOVED => person_change_moment(transaction, kind, event).await,
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+fn member_change_moment(
+    event: &mut Event,
+    kind: EventKind,
+    operation: WriteOperation,
+    roles: &Roles,
+) {
+    if kind == MEMBER_LEFT && operation != WriteOperation::RemovePerson {
+        return;
+    }
+    if kind == MEMBER_ADDED
+        && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
+    {
+        event.metadata.insert(ROLE.into(), Value::from("owner"));
+    }
+    member_moment(event, operation);
+}
+
+fn is_automatic_goal_transfer(event: &Event) -> bool {
+    matches!(
+        event.metadata.get("cause").and_then(Value::as_str),
+        Some("role_changed" | "member_left" | "person_left" | "person_removed")
+    )
+}
+
+async fn person_change_moment(
+    transaction: &DatabaseTransaction,
+    kind: EventKind,
+    event: &mut Event,
+) -> Result<()> {
+    let left = person_moment(transaction, event).await?;
+    if kind == PERSON_REMOVED {
+        event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
+    }
+    Ok(())
 }
 
 fn take_passed_on_request(event: &mut Event) -> Result<()> {
@@ -1633,10 +1670,10 @@ fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
     (record.kind == PERSON).then_some((event.refs.space_id?, record.id))
 }
 
-/// Makes a person member the moment's recipient; an agent member has none.
+/// Makes a person member the moment's recipient; an org departure notifies goal and request recipients.
 fn member_moment(event: &mut Event, operation: WriteOperation) {
-    // An organization departure already has its own recipient moment.
     if operation == WriteOperation::RemovePerson {
+        event.recipients = departure_recipients(&event.metadata);
         return;
     }
     event.recipients = event
@@ -1646,6 +1683,27 @@ fn member_moment(event: &mut Event, operation: WriteOperation) {
         .filter(|record| record.kind == PERSON)
         .map(|record| record.id)
         .collect();
+}
+
+fn departure_recipients(metadata: &Map<String, Value>) -> Vec<Uuid> {
+    let mut recipients = Vec::new();
+    let items = ["passed_requests", "passed_goals"]
+        .into_iter()
+        .filter_map(|key| metadata.get(key).and_then(Value::as_array))
+        .flatten();
+    for item in items {
+        let Some(id) = item
+            .get("to")
+            .and_then(Value::as_str)
+            .and_then(|text| Uuid::parse_str(text).ok())
+        else {
+            continue;
+        };
+        if !recipients.contains(&id) {
+            recipients.push(id);
+        }
+    }
+    recipients
 }
 
 /// Makes the person the moment's recipient. Answers whether the person left.

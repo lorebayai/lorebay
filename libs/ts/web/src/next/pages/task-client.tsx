@@ -4,7 +4,6 @@ import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
-import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 import {
   useEffect,
@@ -99,7 +98,6 @@ function newestTask(first: TaskDetail, answered: TaskDetail | undefined) {
 }
 
 export function TaskClient({
-  layout,
   namespaceId,
   accountId,
   scene,
@@ -118,7 +116,6 @@ export function TaskClient({
   offerConnect,
   clock,
 }: {
-  layout: "page" | "panel";
   namespaceId: string;
   accountId?: string;
   scene: SceneNavigation;
@@ -146,9 +143,7 @@ export function TaskClient({
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
-  const pagePhone = usePhone();
-  const panelPhone = useSidePanelPhone();
-  const phone = layout === "panel" ? panelPhone : pagePhone;
+  const phone = usePhone();
   const [answered, setAnswered] = useState<TaskDetail>();
   const [goalOverride, setGoalOverride] = useState<{
     base: TaskDetail;
@@ -197,12 +192,10 @@ export function TaskClient({
     [baseTask, first, goalOverride],
   );
   const finished = task.state === "done";
-  // A closed side panel keeps its task mounted.
-  const onScreen = layout === "page" || panelOpen;
   // Opening a finished task reads its results, which New for you and the Tasks list go by.
   // A result can reach the Inbox after the page opened; its hint rereads `first`.
   useEffect(() => {
-    if (!finished || !onScreen) return;
+    if (!finished) return;
     // A background tab is not on screen until it is shown.
     const mark = () => {
       if (document.visibilityState !== "visible") return;
@@ -219,7 +212,7 @@ export function TaskClient({
     return () => {
       document.removeEventListener("visibilitychange", mark);
     };
-  }, [finished, first, namespaceId, onScreen, refresh, task.task_id]);
+  }, [finished, first, namespaceId, refresh, task.task_id]);
   const target = {
     namespace: namespaceId,
     space: scene.spaceId,
@@ -273,8 +266,8 @@ export function TaskClient({
   const refreshWithdrawnVerdict = useEffectEvent(refresh);
   const { refreshFor } = verdicts;
   useEffect(() => {
-    if (refreshFor && onScreen) refreshWithdrawnVerdict();
-  }, [refreshFor, onScreen]);
+    if (refreshFor) refreshWithdrawnVerdict();
+  }, [refreshFor]);
   useReadOnReturn(
     Boolean(
       refreshFor || (lastTakeBack && !verdicts.marks.has(lastTakeBack.id)),
@@ -323,7 +316,6 @@ export function TaskClient({
       : undefined;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canAdd =
-    layout === "page" &&
     Boolean(accountId) &&
     canAct &&
     isCurrentVersion &&
@@ -493,7 +485,7 @@ export function TaskClient({
     task.offer.to.id === reader &&
     first.offer?.request_id === task.offer.request_id;
   // Hiding the page unmounts the connection card until task files load again.
-  useReadOnReturn(onScreen && taker && offerTaker === "connect", refresh);
+  useReadOnReturn(taker && offerTaker === "connect", refresh);
   const claim =
     taker && offerTaker === "copy"
       ? claimOfferAction(
@@ -751,26 +743,22 @@ export function TaskClient({
 
   return (
     <>
-      {(layout === "page" || panelOpen) && (
-        <>
-          <Opening
-            namespace={namespaceId}
-            space={scene.spaceId}
-            object={{ kind: "task", id: task.task_id }}
-            request={
-              focusedRequest?.id ??
-              (!completed && displayedRequest === activeWaitingRequest?.id
-                ? displayedRequest
-                : undefined)
-            }
-          />
-          {inlineRequest && (
-            <OpenedSignal namespace={namespaceId} request={inlineRequest} />
-          )}
-          {sponsorsFailure && (
-            <OpenedSignal namespace={namespaceId} task={task.task_id} />
-          )}
-        </>
+      <Opening
+        namespace={namespaceId}
+        space={scene.spaceId}
+        object={{ kind: "task", id: task.task_id }}
+        request={
+          focusedRequest?.id ??
+          (!completed && displayedRequest === activeWaitingRequest?.id
+            ? displayedRequest
+            : undefined)
+        }
+      />
+      {inlineRequest && (
+        <OpenedSignal namespace={namespaceId} request={inlineRequest} />
+      )}
+      {sponsorsFailure && (
+        <OpenedSignal namespace={namespaceId} task={task.task_id} />
       )}
       {canAdd && (
         <input
@@ -787,7 +775,7 @@ export function TaskClient({
           }}
         />
       )}
-      {onScreen && sponsorQuestion.dialog}
+      {sponsorQuestion.dialog}
       <TaskPageView
         resultParts={shownResult ?? undefined}
         {...scene}
@@ -798,11 +786,10 @@ export function TaskClient({
         taskId={task.task_id}
         taskKey={task.key}
         taskHref={taskHref}
-        layout={layout}
+        layout="page"
         device={phone ? "phone" : "desktop"}
         availability={ready ? "ready" : "loading"}
         spaceBanner={
-          onScreen &&
           sponsorQuestion.receipt && (
             <Notice tone="success" role="status">
               {sponsorQuestion.receipt}
@@ -835,16 +822,18 @@ export function TaskClient({
         }}
         tab={tab}
         onTabChange={setTab}
-        initialDetails={
-          detailsDecision?.earlier && detailsDecision.id === notMeTarget?.id
-        }
+        initialDetails={Boolean(
+          phone && detailsDecision && detailsDecision.id === notMeTarget?.id,
+        )}
         onDetailsOpenChange={setDetailsOpen}
         chapter={chapter}
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
         quietPrompt={sponsorQuestion.prompt(task, shortLink)}
-        quietSponsor={sponsorQuestion.action(task)}
+        quietSponsor={sponsorQuestion.action(task, {
+          variant: phone ? "primary" : "ghost",
+        })}
         readOnly={Boolean(space.closed)}
         canCancelTask={canCancel}
         offer={{
@@ -904,13 +893,10 @@ export function TaskClient({
             : undefined
         }
         navigate={(href) => {
-          if (
-            (layout === "panel" || panelOpen) &&
-            isSameSpacePanelHref(webBase, scene, href)
-          ) {
+          if (panelOpen && isSameSpacePanelHref(webBase, scene, href)) {
             router.replace(href, { scroll: false });
           } else {
-            router.push(href, { scroll: false });
+            router.push(href);
           }
         }}
         onRetry={refresh}

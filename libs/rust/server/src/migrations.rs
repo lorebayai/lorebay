@@ -94,6 +94,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_agent_approval",
     "space_agent_delivery",
     "space_agent_file",
+    "space_agent_file_report",
     "space_agent_file_version",
     "space_comment",
     "space_comment_target",

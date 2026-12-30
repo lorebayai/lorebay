@@ -45,12 +45,12 @@ import {
   type DialogProps,
 } from "../../primitives/dialog";
 import { PointerSheetSurface } from "../../primitives/dialog/form-sheet";
-import { Drawer } from "../../primitives/drawer";
 import {
   Disclosure,
   DisclosurePanel,
   DisclosureTrigger,
 } from "../../primitives/disclosure";
+import { Drawer } from "../../primitives/drawer";
 import { Field, FieldLabel } from "../../primitives/field";
 import { IconButton } from "../../primitives/icon-button";
 import { Input } from "../../primitives/input";
@@ -85,6 +85,7 @@ interface TypedConfirmation {
   inputMode?: "email";
   required?: boolean;
   confirmationDescription?: ReactNode;
+  confirmOnEnter?: boolean;
 }
 
 type ConfirmationCase =
@@ -105,6 +106,7 @@ type ConfirmationCase =
 type ConfirmDialogBodyProps = ConfirmationCase & {
   title: ReactNode;
   description?: ReactNode;
+  width?: "question" | "reading";
   facts?: readonly ConfirmDialogRow[];
   details?: readonly ConfirmDialogSection[];
   consequences?: ReactNode;
@@ -331,6 +333,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     className: cx(styles.content, className),
     "data-variant": props.variant ?? "with-consequences",
     "data-layout": props.layout,
+    "data-width": props.width === "reading" ? "reading" : undefined,
     "data-full": full ? "" : undefined,
     "data-typed":
       props.variant === "counted-effects" && !!props.confirmation
@@ -425,7 +428,7 @@ function renderDetailSections(sections: readonly ConfirmDialogSection[]) {
         className={styles.detailSection}
         data-content-style={contentStyle}
       >
-        {heading && <h4>{heading}</h4>}
+        {heading && <h3>{heading}</h3>}
         {content}
         {rows && rows.length > 0 && (
           <dl className={styles.detailRows}>
@@ -498,6 +501,7 @@ function ConfirmDialogBody(
   const resolvedDetailsTitle = t("ui.patterns.confirmDialog.whatChanges");
   const id = useId();
   const overflow = useOverflowProps();
+  const detailOverflow = useOverflowProps();
   const confirmButton = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
@@ -608,6 +612,27 @@ function ConfirmDialogBody(
     </Close>
   );
 
+  const renderSections = (sections: readonly ConfirmDialogSection[]) =>
+    sections.map(({ heading, id = heading, content, contentStyle, rows }) => (
+      <section
+        key={id}
+        className={styles.effects}
+        data-content-style={contentStyle}
+      >
+        {heading && <h3>{heading}</h3>}
+        {content}
+        {rows && rows.length > 0 && (
+          <dl className={styles.counts}>
+            {rows.map(([label, value, id]) => (
+              <div key={typeof label === "string" ? (id ?? label) : id}>
+                <InlineOverflow as="dt">{label}</InlineOverflow>
+                <InlineOverflow as="dd">{value}</InlineOverflow>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+    ));
   const showDetailsView = Boolean(props.sheet && viewingDetails && hasDetails);
   return (
     <>
@@ -636,7 +661,7 @@ function ConfirmDialogBody(
         <div
           className={styles.detailsView}
           {...nativeFocusOriginProps}
-          {...overflow}
+          {...detailOverflow}
         >
           <div className={styles.detailPanel}>
             {renderDetailSections(visibleDetails)}
@@ -662,29 +687,7 @@ function ConfirmDialogBody(
             ))}
           </dl>
         )}
-        {props.variant === "counted-effects" &&
-          props.sections.map(
-            ({ heading, id = heading, content, contentStyle, rows }) => (
-              <section
-                key={id}
-                className={styles.effects}
-                data-content-style={contentStyle}
-              >
-                {heading && <h3>{heading}</h3>}
-                {content}
-                {rows && rows.length > 0 && (
-                  <dl className={styles.counts}>
-                    {rows.map(([label, value, id]) => (
-                      <div key={typeof label === "string" ? (id ?? label) : id}>
-                        <InlineOverflow as="dt">{label}</InlineOverflow>
-                        <InlineOverflow as="dd">{value}</InlineOverflow>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-              </section>
-            ),
-          )}
+        {props.variant === "counted-effects" && renderSections(props.sections)}
         {consequences}
         {secondaryAction}
         {props.variant === "required-reason" && props.reason}
@@ -731,7 +734,8 @@ function ConfirmDialogBody(
                   }}
                   onKeyDown={(event) => {
                     if (
-                      props.variant !== "counted-effects" ||
+                      (props.variant !== "counted-effects" &&
+                        !confirmation.confirmOnEnter) ||
                       event.key !== "Enter" ||
                       event.nativeEvent.isComposing
                     )

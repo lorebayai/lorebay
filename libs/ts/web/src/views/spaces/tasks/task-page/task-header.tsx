@@ -27,23 +27,36 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
     namespace: view.namespace,
     space: view.spaceSlug,
   });
-  const back = (
-    <>
-      <Icon icon={ArrowLeft} />
-      <span>{t("web.tasks.taskPage.backToTasks")}</span>
-    </>
-  );
+  const showTitle = view.layout !== "sheet";
+  const backLabel = t("web.tasks.taskPage.backToTasks");
+  const backIcon = <Icon icon={ArrowLeft} />;
   return (
     <div className={css.phoneHeaderRow} data-phone-header="">
       {/* In a panel, Back closes it, which keeps the list's filters and focus. */}
       {closePanel ? (
-        <button type="button" className={css.phoneBack} onClick={closePanel}>
-          {back}
+        <button
+          type="button"
+          className={css.phoneBack}
+          aria-label={backLabel}
+          onClick={closePanel}
+        >
+          {backIcon}
         </button>
       ) : (
-        <TaskLink className={css.phoneBack} href={tasksHref}>
-          {back}
+        <TaskLink
+          className={css.phoneBack}
+          href={tasksHref}
+          aria-label={backLabel}
+        >
+          {backIcon}
         </TaskLink>
+      )}
+      {showTitle ? (
+        <h1 className={css.phoneHeaderTitle} data-task-heading="" tabIndex={-1}>
+          {view.scene.title}
+        </h1>
+      ) : (
+        <span className={css.phoneHeaderTitle} />
       )}
       {!view.versionPage?.unavailable && (
         <span className={css.phoneHeaderActions}>
@@ -54,83 +67,183 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
   );
 }
 
+/** Shared standing verdict copy with relay provenance and quote, used on header and phone Details. */
+export function StandingVerdictLine({
+  view,
+  includeReason = false,
+}: {
+  view: TaskView;
+  includeReason?: boolean;
+}) {
+  const t = useTranslations();
+  const { scene } = view;
+  const statusName = scene.statusBy;
+  const recordedReason = view.verdict ? undefined : view.verdictReason;
+  const showReason =
+    recordedReason !== undefined &&
+    (includeReason || recordedReason.length > 0);
+  const relayBy = scene.verdictRelayBy ?? statusName;
+  const verdictChannel = scene.verdictChannel;
+  if (!statusName || verdictChannel === undefined) return null;
+  const provenance = relayProvenance(
+    verdictChannel,
+    scene.verdictRelayAttribution,
+  );
+  return (
+    <>
+      {scene.verdictState ? (
+        <>
+          {t.rich("web.tasks.taskReview.standingVerdictLine", {
+            state: scene.verdictState,
+            version: scene.verdictVersion ?? view.version,
+            ownParty: scene.verdictOwnParty ? "yes" : "no",
+            declineCode: scene.verdictDeclineCode ?? "",
+            hasDuplicateKey: scene.verdictDeclineOfKey ? "yes" : "no",
+            duplicateKey: scene.verdictDeclineOfKey ?? "",
+            name: statusName,
+            date: scene.verdictDate ?? "",
+            who: () => (
+              <VerdictName name={statusName} channel={verdictChannel} />
+            ),
+          })}
+          {scene.verdictTag && ` · ${scene.verdictTag}`}
+          {showReason && recordedReason && (
+            <>
+              {" · "}
+              <q>{recordedReason}</q>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <VerdictName name={statusName} channel={verdictChannel} />
+          {scene.verdictWords || recordedReason !== undefined ? (
+            <>
+              {" · "}
+              {scene.why}
+              {showReason && recordedReason && (
+                <>
+                  {" · "}
+                  <q>{recordedReason}</q>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {" "}
+              <q>{scene.why}</q>
+            </>
+          )}
+        </>
+      )}
+      {provenance && (
+        <>
+          {" · "}
+          {provenance}
+        </>
+      )}
+      {scene.verdictRelayQuote && relayBy && (
+        <>
+          {" · "}
+          {t.rich("web.tasks.taskReview.relayReply", {
+            who: relayBy,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+            q: () => <q dir="auto">{scene.verdictRelayQuote}</q>,
+          })}
+        </>
+      )}
+    </>
+  );
+}
+
+/** Slim banner strip shown under PhoneHeaderRow when the desktop Header is suppressed. */
+export function PhoneTaskNotices({
+  view,
+  onRetryVersion,
+}: {
+  view: TaskView;
+  onRetryVersion?: () => void;
+}) {
+  const t = useTranslations();
+  const { scene, versionPage } = view;
+  const unavailable = versionPage?.unavailable;
+  const hasStandingVerdict =
+    Boolean(scene.statusBy) && scene.verdictChannel !== undefined;
+  const showConflict =
+    !unavailable &&
+    (view.verdictConflict?.kind === "already_decided" ||
+      (view.verdictConflict?.kind === "version_changed" &&
+        !view.verdictDialog &&
+        !view.reviewOpen &&
+        !(view.decisionAsk?.kind === "verdict" && view.showDecision)));
+  const showVersionError =
+    Boolean(versionPage?.error) &&
+    versionPage?.loading === undefined &&
+    (!view.detailsOpen || unavailable);
+  const showAvailability =
+    !unavailable &&
+    (view.availability === "offline" || view.availability === "read-only");
+  const showFrameOffline = !unavailable && view.availability !== "offline";
+  const showReturnContext =
+    !unavailable &&
+    !view.historyRequest &&
+    (scene.status === "working" || scene.status === "waiting") &&
+    Boolean(view.returnReason || view.returnTag);
+  return (
+    <div className={css.phoneNotices}>
+      {unavailable && (
+        <div className={css.phoneFactsLine}>
+          <VersionSwitcher view={view} />
+        </div>
+      )}
+      {showConflict && view.verdictConflict && (
+        <OutcomeLine
+          outcome={{
+            kind: "refused",
+            message:
+              view.verdictConflict.kind === "already_decided" &&
+              hasStandingVerdict &&
+              scene.verdictState
+                ? t("web.tasks.taskReview.nothingRecorded")
+                : view.verdictConflict.message,
+          }}
+        />
+      )}
+      {showReturnContext && (
+        <p className={css.returnContext} data-return-context="">
+          {view.returnTag && <strong>{view.returnTag}</strong>}
+          {view.returnTag && view.returnReason && " · "}
+          {view.returnReason && <q>{view.returnReason}</q>}
+        </p>
+      )}
+      {showVersionError && versionPage?.error && (
+        <OutcomeLine
+          outcome={{ kind: "failed", message: versionPage.error }}
+          onRetry={
+            unavailable ? undefined : (onRetryVersion ?? versionPage.onRetry)
+          }
+        />
+      )}
+      {showAvailability && (
+        <TaskAvailability
+          offline={view.availability === "offline"}
+          retry={view.onRetry}
+        />
+      )}
+      {showFrameOffline && <FrameOfflineNotice />}
+    </div>
+  );
+}
+
 function HeaderStatus({ view }: { view: TaskView }) {
   const t = useTranslations();
   const { scene, phone } = view;
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
-  const relayBy = scene.verdictRelayBy ?? statusName;
   const notMe = view.takeBackVerdict(scene.standingVerdictId);
-  const verdictChannel = scene.verdictChannel;
-  const provenance = relayProvenance(
-    verdictChannel,
-    scene.verdictRelayAttribution,
-  );
   const verdict =
-    statusName && verdictChannel !== undefined ? (
-      <>
-        {scene.verdictState ? (
-          <>
-            {t.rich("web.tasks.taskReview.standingVerdictLine", {
-              state: scene.verdictState,
-              version: scene.verdictVersion ?? view.version,
-              ownParty: scene.verdictOwnParty ? "yes" : "no",
-              declineCode: scene.verdictDeclineCode ?? "",
-              hasDuplicateKey: scene.verdictDeclineOfKey ? "yes" : "no",
-              duplicateKey: scene.verdictDeclineOfKey ?? "",
-              name: statusName,
-              date: scene.verdictDate ?? "",
-              who: () => (
-                <VerdictName name={statusName} channel={verdictChannel} />
-              ),
-            })}
-            {scene.verdictTag && ` · ${scene.verdictTag}`}
-            {recordedReason && (
-              <>
-                {" · "}
-                <q>{recordedReason}</q>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <VerdictName name={statusName} channel={verdictChannel} />
-            {scene.verdictWords || recordedReason !== undefined ? (
-              <>
-                {" · "}
-                {scene.why}
-                {recordedReason && (
-                  <>
-                    {" · "}
-                    <q>{recordedReason}</q>
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                {" "}
-                <q>{scene.why}</q>
-              </>
-            )}
-          </>
-        )}
-        {provenance && (
-          <>
-            {" · "}
-            {provenance}
-          </>
-        )}
-        {scene.verdictRelayQuote && relayBy && (
-          <>
-            {" · "}
-            {t.rich("web.tasks.taskReview.relayReply", {
-              who: relayBy,
-              bdi: (chunks) => <bdi>{chunks}</bdi>,
-              q: () => <q dir="auto">{scene.verdictRelayQuote}</q>,
-            })}
-          </>
-        )}
-      </>
+    statusName && scene.verdictChannel !== undefined ? (
+      <StandingVerdictLine view={view} />
     ) : undefined;
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
   const askQuotesHeadline =

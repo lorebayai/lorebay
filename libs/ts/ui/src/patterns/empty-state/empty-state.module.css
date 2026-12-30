@@ -22,6 +22,15 @@
   justify-self: start;
 }
 
+.panel[data-layout="inline"] {
+  justify-items: center;
+  text-align: center;
+}
+
+.panel[data-layout="inline"] > .action {
+  justify-self: center;
+}
+
 .panel[data-variant="seal"] {
   container: empty-state-seal / inline-size;
   justify-items: center;
@@ -43,12 +52,25 @@
   }
 }
 
+.panel[data-variant="seal"] .title {
+  font-size: 24px;
+  line-height: 1.25;
+}
+
 .panel[data-variant="seal"] .description {
   max-width: 38ch;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .panel[data-variant="seal"] .action {
   margin-top: var(--space-xs);
+  min-inline-size: min(200px, 100%);
+}
+
+.panel[data-variant="seal"] .action > button,
+.panel[data-variant="seal"] .action > a {
+  inline-size: 100%;
 }
 
 .panel[data-variant="filtered"] {
