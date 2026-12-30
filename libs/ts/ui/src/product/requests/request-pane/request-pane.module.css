@@ -21,8 +21,31 @@
   flex-direction: column;
 }
 
-.paneCard[data-unified] > .topBar {
+.paneCard[data-unified] > .topBar,
+.paneCard[data-unified] > .pinnedHeader {
   flex: none;
+}
+
+.pinnedHeader {
+  min-inline-size: 0;
+  padding: var(--space-xs) var(--sheet-pad);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pinnedHeader > * {
+  display: block;
+  inline-size: min(var(--request-pane-column-width), 100%);
+  margin-inline: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .paneCard[data-unified] > .paneBody {
@@ -303,6 +326,27 @@
   block-size: 100%;
   max-block-size: none;
   grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.phonePaneBody .paneCard[data-wide-card] {
+  display: flex;
+  flex-direction: column;
+}
+
+.phonePaneBody .paneCard[data-wide-card] > .topBar,
+.phonePaneBody .paneCard[data-wide-card] > .pinnedHeader,
+.phonePaneBody .paneCard[data-wide-card] > .decisionFoot {
+  flex: none;
+}
+
+.phonePaneBody .paneCard[data-wide-card] > .pinnedHeader {
+  background: var(--color-surface);
+}
+
+.phonePaneBody .paneCard[data-wide-card] > .paneBody {
+  flex: 1 1 0%;
+  min-block-size: 0;
+  padding-block-end: calc(var(--space-lg) + var(--space-sm));
 }
 
 @media (height < 30rem) {

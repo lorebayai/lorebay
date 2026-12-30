@@ -47,6 +47,7 @@ import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import {
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -214,7 +215,10 @@ export function RequestDetail({
 }) {
   const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
   const [desktopDetailsOpen, setDesktopDetailsOpen] = useState(false);
+  const [headScrolledOut, setHeadScrolledOut] = useState(false);
   const desktopDetailsRef = useRef<HTMLDivElement>(null);
+  const paneBodyRef = useRef<HTMLDivElement>(null);
+  const cardHeadRef = useRef<HTMLDivElement>(null);
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
   const ownAnswer = {
@@ -441,8 +445,29 @@ export function RequestDetail({
     (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
   const approvalAsker = request.askerLabel ?? request.asker;
   const isolatedApprovalAsker = `\u2068${approvalAsker}\u2069`;
-  const stickyCardHead =
-    !closed && isCard && !isQuestionCard && request.question.length <= 80;
+  const hasPinnedQuestion = !closed && isCard && !isQuestionCard;
+  useEffect(() => {
+    const body = paneBodyRef.current;
+    const head = cardHeadRef.current;
+    if (!hasPinnedQuestion || !body || !head) {
+      setHeadScrolledOut(false);
+      return;
+    }
+    const update = () => {
+      const h2 = head.querySelector<HTMLElement>("h2[data-pane-heading]");
+      if (!h2) return;
+      const bodyTop = body.getBoundingClientRect().top;
+      const h2Bottom = h2.getBoundingClientRect().bottom;
+      setHeadScrolledOut((current) =>
+        current ? h2Bottom < bodyTop + 48 : h2Bottom <= bodyTop + 4,
+      );
+    };
+    update();
+    body.addEventListener("scroll", update, { passive: true });
+    return () => {
+      body.removeEventListener("scroll", update);
+    };
+  }, [hasPinnedQuestion, request.id]);
   const normalizeTitle = (value: string) => value.trim().replace(/\.$/u, "");
   const resultMatchesQuestion =
     Boolean(request.result) &&
@@ -1008,6 +1033,14 @@ export function RequestDetail({
   return (
     <RequestPane
       topBar={closed ? undefined : topBar}
+      pinnedHeader={
+        hasPinnedQuestion && headScrolledOut ? (
+          <span dir="auto">
+            {isolateValues(request.question, "", wrapValues)}
+          </span>
+        ) : undefined
+      }
+      scrollBodyRef={paneBodyRef}
       unified={isCard && !phone}
       wideCard={isCard && !isQuestionCard}
       footer={
@@ -1037,10 +1070,10 @@ export function RequestDetail({
       isTrueAnswer &&
       outcome ? null : isCard ? (
         <div
+          ref={cardHeadRef}
           className={isQuestionCard ? css.questionCenter : css.cardHead}
           data-question-center={isQuestionCard ? "" : undefined}
-          data-card-center={stickyCardHead ? "" : undefined}
-          data-sticky-head={stickyCardHead ? "" : undefined}
+          data-card-center={hasPinnedQuestion ? "" : undefined}
           data-closed-card={closed ? "" : undefined}
           data-phone={phone || undefined}
         >

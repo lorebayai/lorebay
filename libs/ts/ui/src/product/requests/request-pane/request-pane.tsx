@@ -26,6 +26,10 @@ import styles from "./request-pane.module.css";
 export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   children?: ReactNode;
   topBar?: ReactNode;
+  /** Compact single-line identifying header kept above the scroll area once the card heading scrolls away. */
+  pinnedHeader?: ReactNode;
+  /** Ref attached to the internal scrolling body element. */
+  scrollBodyRef?: Ref<HTMLDivElement>;
   head?: ReactNode;
   words?: ReactNode;
   evidence?: ReactNode;
@@ -43,6 +47,8 @@ export function RequestPane({
   children,
   className,
   topBar,
+  pinnedHeader,
+  scrollBodyRef,
   head,
   words,
   evidence,
@@ -70,7 +76,16 @@ export function RequestPane({
         children: (
           <>
             {topBar && <div className={styles.topBar}>{topBar}</div>}
-            <div className={styles.paneBody}>
+            {pinnedHeader && (
+              <div
+                className={styles.pinnedHeader}
+                aria-hidden="true"
+                data-pinned-question=""
+              >
+                {pinnedHeader}
+              </div>
+            )}
+            <div ref={scrollBodyRef} className={styles.paneBody}>
               {head}
               {words}
               {evidence}
