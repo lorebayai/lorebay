@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_names::former_person_name;
 use super::export_build::{
     ExportPerson, build_export_people, live_tasks, load_export_people, md_code,
 };
@@ -199,10 +200,17 @@ impl GoalExportBatch {
             .build())
     }
 
-    fn person(&self, id: Uuid) -> &str {
-        self.people
-            .get(&id.to_string())
-            .map_or("a former member", |(name, _)| name.as_str())
+    fn person(&self, id: Uuid) -> String {
+        self.people.get(&id.to_string()).map_or_else(
+            || "a former member".to_owned(),
+            |(name, former)| {
+                if name == "a former member" {
+                    name.clone()
+                } else {
+                    former_person_name(name, *former)
+                }
+            },
+        )
     }
 
     fn agent(&self, id: Uuid) -> Option<&str> {
@@ -760,7 +768,7 @@ impl GoalExportBatch {
                     .map_or_else(|| msg!("export-goal-former-agent"), str::to_owned);
                 msg!("export-goal-agent-author", agent = agent, person = person)
             }
-            None => person.to_owned(),
+            None => person,
         }
     }
 

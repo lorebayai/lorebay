@@ -142,6 +142,29 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
             .unwrap();
         assert_goal_files(&mut zip, item, goal, expected_state, work);
     }
+    assert_released_not_yet_request(&mut zip, &manifest, &released, &owner);
+}
+
+fn assert_released_not_yet_request(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    released: &Goal,
+    owner: &Caller,
+) {
+    let requests = manifest["spaces"][0]["requests"].as_array().unwrap();
+    let req = requests
+        .iter()
+        .map(|item| zip_json(zip, item["path"].as_str().unwrap()))
+        .find(|data| {
+            data["kind"] == "achievement"
+                && data["title"]
+                    .as_str()
+                    .is_some_and(|title| title.contains(&released.key))
+        })
+        .unwrap();
+    assert_eq!(req["decision"], "not_yet_goal");
+    assert_eq!(req["resolution_text"], "Waiting on final sign-off");
+    assert_eq!(req["decided_by"], owner.person_id);
 }
 
 async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
@@ -3006,6 +3029,49 @@ fn assert_erased_goal_omitted(
     assert!(!req_md.contains("Erased Goal Title"), "{req_md}");
 }
 
+async fn seed_former_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
+    let mut input = goal_input();
+    input.title = "Former sponsor plan".into();
+    let goal = state
+        .run_write(async |w| set_goal(w, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &goal.key,
+    };
+    state
+        .run_write(async |w| pursue_goal(w, agent, target).await)
+        .await
+        .unwrap();
+    goal
+}
+
+fn assert_former_goal(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    goal: &Goal,
+    ana_old_id: &str,
+) {
+    let item = manifest["spaces"][0]["goals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == goal.id.to_string())
+        .unwrap();
+    let data = zip_json(zip, item["path"].as_str().unwrap());
+    let md = zip_text(zip, item["markdown_path"].as_str().unwrap());
+    assert!(md.contains("Ana Ruiz · former member"), "{md}");
+    let person = data["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"].as_str() == Some(ana_old_id))
+        .unwrap();
+    assert_eq!(person["name"], "Ana Ruiz");
+    assert_eq!(person["former"], true);
+}
+
 #[tokio::test]
 async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account() {
     with_local_blob_stores(async |store| {
@@ -3027,6 +3093,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         let task_old = new_task(&state, &ana_old_agent, "Old Ana plan").await;
         finish_old_task(&state, &ana_old_agent, &task_old).await;
         let request_id = seed_draft_request(&state, &ana_old).await;
+        let former_goal = seed_former_goal(&state, &owner, &ana_old_agent).await;
         let erased_goal_req_id = seed_erased_goal_offer(store, &state, &owner, &sam_left).await;
         state
             .run_write(async |w| remove_person_as(w, &owner, &ana_old.person_id).await)
@@ -3059,6 +3126,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         assert_manifest_and_tasks_former(&mut zip, &manifest, &refs);
         assert_request_and_comments_former(&mut zip, &manifest, &refs);
         assert_restorer_and_mention_former(&mut zip, &manifest, &entry_key, (&mia_id, &nina_id));
+        assert_former_goal(&mut zip, &manifest, &former_goal, &ana_old.person_id);
         assert_erased_goal_omitted(&mut zip, &manifest, &erased_goal_req_id);
     })
     .await;
