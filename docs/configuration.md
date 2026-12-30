@@ -13,7 +13,10 @@ Durations are whole numbers with `ms`, `s`, `m`, `h` or `d` (`1s` is `1000ms`,
 (`1000^3`) or `GiB` (`1024^3`). Counts are whole integers. Unknown keys and
 invalid values refuse startup together, reporting every problem at once without
 revealing secret values (`release.<surface>` warns on unknown names and starts;
-invalid `bot_check` settings log an error and disable bot checks).
+invalid `bot_check` settings log an error and disable bot checks; invalid
+`notifier` settings log an error and disable that email class or all email
+delivery, and invalid `notifications.unsubscribe_keys` log an error and disable
+category unsubscribes).
 Startup logs the numbers explicitly set.
 
 ```json
@@ -567,6 +570,11 @@ measured; lowering a limit leaves already stored text whole.
 
 ### Email
 
+Invalid or missing `notifier` class settings log an error and disable that email
+class, an invalid `notifier.mailgun_api_url` logs an error and turns all email
+off, and an invalid `notifications.unsubscribe_keys` entry logs an error and
+disables category unsubscribes.
+
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `notifier.adapter` | `none` | `none` or `mailgun` | Outgoing email adapter (`none` leaves notifications Inbox-only). |
@@ -576,7 +584,7 @@ measured; lowering a limit leaves already stored text whole.
 | `notifier.transactional_key` | unset | Mailgun domain API key | Secret API key used when sending `transactional_from` mail. |
 | `notifier.activity_from` | unset | Email address | Sender address for activity digests and summaries. |
 | `notifier.activity_key` | unset | Mailgun domain API key | Secret API key used when sending `activity_from` mail. |
-| `notifier.mailgun_api_url` | `https://api.mailgun.net` | HTTP(S) URL | Mailgun API base URL. |
+| `notifier.mailgun_api_url` | `https://api.mailgun.net` | HTTPS or loopback HTTP URL | Mailgun API base URL. |
 | `notifications.unsubscribe_keys` | `{}` | Map of `0..=255` to base64url keys (`>= 32` bytes) | Unsubscribe signing keys by ID; the highest ID signs new links while all verify. |
 
 ### Previews
