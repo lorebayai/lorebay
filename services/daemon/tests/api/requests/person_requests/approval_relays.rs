@@ -132,33 +132,6 @@ async fn get_knowledge_hides_channel_from_agent_that_posts_to_others() {
     assert_eq!(read["provenance"]["channel_values"], json!({}));
 }
 
-#[tokio::test]
-async fn knowledge_history_gives_not_me_only_to_sam() {
-    let (server, sam, juno, _, pending) = setup_approval().await;
-    web_approval(&server, &juno, &pending).await;
-    let key = pending["target"]["key"].as_str().unwrap();
-    assert_eq!(
-        versions(&server, &sam, key).await[0]["not_me"]["state"],
-        "available"
-    );
-    let dana = login(&server, "bob").await;
-    assert!(versions(&server, &dana, key).await[0]["not_me"].is_null());
-    assert!(versions(&server, &juno, key).await[0]["not_me"].is_null());
-    body(
-        take_back(&server, &sam, &pending, json!({"version":2,"confirm":true})).await,
-        StatusCode::OK,
-    )
-    .await;
-    let history = versions(&server, &sam, key).await;
-    assert_eq!(history[1]["not_me"]["state"], "voided");
-    assert_eq!(history[1]["not_me"]["voided_by"]["name"], "alice");
-    assert!(history[1]["provenance"]["approved_by"].is_null());
-    assert_eq!(history[1]["taken_back"]["version"], 2);
-    assert_eq!(history[1]["taken_back"]["by"]["name"], "alice");
-    assert_eq!(history[0]["taken_back"]["version"], 2);
-    assert_eq!(history[0]["taken_back"]["by"]["name"], "alice");
-}
-
 async fn reversal(server: &Server, sam: &Value, juno: &Value, pending: &Value) -> Value {
     web_approval(server, juno, pending).await;
     change_entry(

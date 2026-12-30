@@ -85,8 +85,23 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
     ] {
         changed_attributed(&mut lines, &field, (before, after), Tag::Neutral);
     }
+    schedule_lines(&mut lines, a, b);
     changed(
         &mut lines,
+        &label("budget"),
+        (&budget(a), &budget(b)),
+        budget_tag(a, b),
+    );
+    lines
+}
+
+fn schedule_lines(
+    lines: &mut Vec<String>,
+    a: &space_goal_terms::Model,
+    b: &space_goal_terms::Model,
+) {
+    changed(
+        lines,
         &label("deadline"),
         (
             a.deadline.as_deref().unwrap_or_default(),
@@ -100,7 +115,7 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
             .position(|v| *v == value)
     };
     changed(
-        &mut lines,
+        lines,
         &label("cadence"),
         (&a.cadence, &b.cadence),
         if cadence(&b.cadence) > cadence(&a.cadence) {
@@ -110,12 +125,14 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
         },
     );
     changed(
-        &mut lines,
-        &label("budget"),
-        (&budget(a), &budget(b)),
-        budget_tag(a, b),
+        lines,
+        &label("period"),
+        (
+            a.period.as_deref().unwrap_or_default(),
+            b.period.as_deref().unwrap_or_default(),
+        ),
+        Tag::Neutral,
     );
-    lines
 }
 
 fn deadline_tag(before: Option<&str>, after: Option<&str>) -> Tag {
@@ -226,6 +243,30 @@ fn check_lines(
 }
 
 fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serde_json::Value) {
+    for (index, gate) in after.as_array().into_iter().flatten().enumerate() {
+        let Some(old) = before
+            .as_array()
+            .and_then(|gates| gates.iter().find(|old| old["id"] == gate["id"]))
+        else {
+            continue;
+        };
+        let key = format!("{} {}", label("gate"), index + 1);
+        changed_attributed(
+            lines,
+            &key,
+            (old.get("wording"), gate.get("wording")),
+            Tag::Neutral,
+        );
+        changed(
+            lines,
+            &format!("{key} {}", label("decider")),
+            (
+                old["person_id"].as_str().unwrap_or_default(),
+                gate["person_id"].as_str().unwrap_or_default(),
+            ),
+            Tag::Neutral,
+        );
+    }
     for (from, to, adding) in [(before, after, true), (after, before, false)] {
         for gate in to.as_array().into_iter().flatten().filter(|g| {
             from.as_array()
@@ -236,6 +277,14 @@ fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serd
                 &attributed_words(gate.get("wording")),
                 adding,
             ));
+            if adding && let Some(person) = gate["person_id"].as_str() {
+                changed(
+                    lines,
+                    &format!("{} {}", label("gate"), label("decider")),
+                    ("", person),
+                    Tag::Neutral,
+                );
+            }
         }
     }
 }
@@ -450,6 +499,7 @@ fn label(field: &str) -> String {
         "constraints" => message!(messages, "goal-change-field-constraints"),
         "deadline" => message!(messages, "goal-change-field-deadline"),
         "cadence" => message!(messages, "goal-change-field-cadence"),
+        "period" => message!(messages, "goal-change-field-period"),
         "budget" => message!(messages, "goal-change-field-budget"),
         "budget_words" => message!(messages, "goal-change-field-budget-words"),
         "evidence" => message!(messages, "goal-change-field-evidence"),
@@ -489,6 +539,7 @@ mod tests {
             reopened_from_achieved: false,
             made_by_person_id: Uuid::nil(),
             decision_id: None,
+            edited: false,
             takes_back_decision_id: None,
             made_channel: "cli".into(),
             made_at: now,

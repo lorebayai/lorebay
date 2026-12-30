@@ -13,6 +13,9 @@ use uuid::Uuid;
 
 use super::super::chapters::Chapter;
 use super::super::check_state::NOT_CHECKED;
+use super::super::periods::StandingClock;
+use super::super::spend::period_reports;
+use super::super::standing_reads::unsplit_words;
 use super::super::{GoalAmount, GoalError, compute_diff};
 use super::{GoalChapterEvent, Names, api_time};
 use crate::domain::request_reads::waiting_notice_parts;
@@ -31,16 +34,17 @@ use crate::{PersonRequestStatus, ServerWordsInput, StoredReason, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct Records {
-    plans: Vec<space_goal_plan::Model>,
-    items: Vec<space_goal_plan_item::Model>,
-    terms: Vec<space_goal_terms::Model>,
-    findings: Vec<space_goal_finding::Model>,
-    pursuits: Vec<space_goal_pursuit::Model>,
-    updates: Vec<space_goal_update::Model>,
+pub(in crate::domain::goals) struct Records {
+    pub(in crate::domain::goals) plans: Vec<space_goal_plan::Model>,
+    pub(in crate::domain::goals) items: Vec<space_goal_plan_item::Model>,
+    pub(in crate::domain::goals) terms: Vec<space_goal_terms::Model>,
+    pub(in crate::domain::goals) findings: Vec<space_goal_finding::Model>,
+    pub(in crate::domain::goals) pursuits: Vec<space_goal_pursuit::Model>,
+    pub(in crate::domain::goals) updates: Vec<space_goal_update::Model>,
     spend: Vec<space_goal_spend_report::Model>,
-    pub(super) rounds: Vec<space_goal_round::Model>,
+    pub(in crate::domain::goals) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
+    standing: Option<StandingClock>,
     requests: Vec<space_person_request::Model>,
     task_failures: Vec<DateTime<FixedOffset>>,
     result_failures: Vec<DateTime<FixedOffset>>,
@@ -81,11 +85,7 @@ impl Records {
             .history_through((goal.tenant_id, goal.id), through)
             .await?;
         let updates = history_updates(tx, goal, chapters).await?;
-        let spend = GoalSpendReportRepository::builder()
-            .connection(tx)
-            .build()
-            .history_through(goal.tenant_id, goal.id, through)
-            .await?;
+        let (spend, standing) = load_spend(tx, goal, through).await?;
         let checks = check_numbers(tx, goal.id).await?;
         let requests = PersonRequestRepository::builder()
             .connection(tx)
@@ -94,6 +94,7 @@ impl Records {
             .await?;
         let (task_failures, result_failures) = load_failures(tx, goal).await?;
         Ok(Self {
+            standing,
             plans,
             items,
             terms,
@@ -118,6 +119,7 @@ impl Records {
             .chain(self.pursuits.iter().map(|r| r.sponsor_person_id))
             .chain(self.updates.iter().map(|r| r.sponsor_person_id))
             .chain(self.rounds.iter().map(|r| r.person_id))
+            .chain(self.spend.iter().map(|r| r.sponsor_person_id))
             .chain(self.requests.iter().flat_map(|r| {
                 [
                     Some(r.requested_by),
@@ -185,8 +187,14 @@ impl Records {
         self.terms_events(chapter, names, &mut events);
         self.pursuit_events(chapter, goal, names, &mut events);
         self.update_events(chapter, names, &mut events);
+        self.spend_events(chapter, names, &mut events);
+        period_result_events(chapter, &mut events);
         self.block_events(chapter, names, presentation.0, &mut events);
-        if let Some(period) = chapter.periods.iter().find(|p| p.finish_state.is_some()) {
+        if let Some(period) = chapter
+            .periods
+            .iter()
+            .find(|p| p.finish_state.is_some() && p.ended_at.is_some_and(|at| chapter.contains(at)))
+        {
             finish_event(period, goal, names, &mut events);
         }
         events.sort_by(|a, b| (&a.at.0, &a.id, &a.kind).cmp(&(&b.at.0, &b.id, &b.kind)));
@@ -468,6 +476,36 @@ impl Records {
     }
 
     pub fn spend(&self, chapter: &Chapter) -> Vec<GoalAmount> {
+        let mut totals: BTreeMap<String, GoalAmount> = BTreeMap::new();
+        for row in self
+            .chapter_spend(chapter)
+            .iter()
+            .filter(|r| r.unsplit_amount.is_none())
+        {
+            totals
+                .entry(row.unit_key.clone())
+                .or_insert_with(|| GoalAmount {
+                    amount: 0.0,
+                    unit: row.unit.clone(),
+                })
+                .amount += row.amount;
+        }
+        totals.into_values().collect()
+    }
+
+    fn chapter_spend(&self, chapter: &Chapter) -> Vec<space_goal_spend_report::Model> {
+        if let Some(clock) = self
+            .standing
+            .as_ref()
+            .filter(|c| chapter.periods.iter().any(|p| p.number >= c.first_number))
+        {
+            return chapter
+                .periods
+                .iter()
+                .filter(|p| p.number >= clock.first_number)
+                .flat_map(|p| period_reports(&self.spend, p.goal_id, clock.number(p)))
+                .collect();
+        }
         let mut latest = BTreeMap::new();
         for row in self
             .spend
@@ -482,17 +520,25 @@ impl Records {
                 *previous = row;
             }
         }
-        let mut totals: BTreeMap<String, GoalAmount> = BTreeMap::new();
-        for row in latest.values() {
-            totals
-                .entry(row.unit_key.clone())
-                .or_insert_with(|| GoalAmount {
-                    amount: 0.0,
-                    unit: row.unit.clone(),
-                })
-                .amount += row.amount;
+        latest.into_values().cloned().collect()
+    }
+
+    fn spend_events(&self, chapter: &Chapter, names: &Names, events: &mut Vec<GoalChapterEvent>) {
+        let Some(clock) = &self.standing else {
+            return;
+        };
+        for row in self
+            .chapter_spend(chapter)
+            .iter()
+            .filter(|r| r.unsplit_amount.is_some())
+        {
+            events.push(event(
+                "spend_unsplit",
+                (row.id, row.created_at),
+                names.actor(row.sponsor_person_id, Some(row.agent_id)),
+                unsplit_words(&self.spend, row, &clock.period),
+            ));
         }
-        totals.into_values().collect()
     }
 }
 
@@ -618,6 +664,22 @@ fn event(
         at: api_time(at),
         by,
         words,
+    }
+}
+
+fn period_result_events(chapter: &Chapter, events: &mut Vec<GoalChapterEvent>) {
+    for period in chapter.periods.iter().filter(|p| p.result.is_some()) {
+        events.push(event(
+            "period_ended",
+            (period.id, period.due_at),
+            String::new(),
+            message!(
+                messages,
+                "goal-standing-result",
+                result = text(period.result.as_deref().unwrap_or_default())
+            )
+            .english(),
+        ));
     }
 }
 
@@ -822,4 +884,28 @@ fn pursuit_stop_event(
         )
         .english(),
     )
+}
+
+async fn load_spend(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    through: Option<DateTime<FixedOffset>>,
+) -> Result<(Vec<space_goal_spend_report::Model>, Option<StandingClock>), GoalError> {
+    let spend = GoalSpendReportRepository::builder()
+        .connection(tx)
+        .build()
+        .history_through(
+            goal.tenant_id,
+            goal.id,
+            if goal.kind == "standing" {
+                None
+            } else {
+                through
+            },
+        )
+        .await?;
+    let standing = super::super::periods::standing_clocks(tx, &[goal.id], goal.updated_at.to_utc())
+        .await?
+        .remove(&goal.id);
+    Ok((spend, standing))
 }

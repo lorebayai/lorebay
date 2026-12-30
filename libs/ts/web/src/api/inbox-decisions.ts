@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { goalEdits } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { requestHold, reversalTaskId } from "./requests";
 
@@ -54,9 +55,11 @@ const request = namespace.extend({
 const requestVersion = request.extend({ version });
 const agent = namespace.extend({ agent: id, space: id });
 const answer = z.union([
-  requestVersion.extend({ text }).strict(),
+  requestVersion.extend({ text, held: id.optional() }).strict(),
   requestVersion.extend({ option: z.string(), hold: z.literal(true) }).strict(),
-  requestVersion.extend({ undo: z.literal(true) }).strict(),
+  requestVersion
+    .extend({ undo: z.literal(true), held: id.optional() })
+    .strict(),
 ]);
 const reversal = request.extend({ decision: id });
 const entry = space.extend({ entry: id });
@@ -86,10 +89,13 @@ function requestWrite<Input extends z.ZodType>(tail: string, input: Input) {
 
 export const requestWrites = {
   answer_request: requestWrite("/answer", answer),
-  approve_request: requestWrite("/approve", requestVersion.strict()),
+  approve_request: requestWrite(
+    "/approve",
+    requestVersion.extend({ preview: z.string().optional() }).strict(),
+  ),
   decline_request: requestWrite(
     "/decline",
-    requestVersion.extend({ reason }).strict(),
+    requestVersion.extend({ reason, held: id.optional() }).strict(),
   ),
   hand_off_request: requestWrite(
     "/hand-off",
@@ -105,9 +111,13 @@ export const requestWrites = {
     z.union([
       reversal.strict(),
       reversal.extend({ hold: z.literal(true) }).strict(),
-      reversal.extend({ undo: z.literal(true) }).strict(),
+      reversal.extend({ undo: z.literal(true), held: id.optional() }).strict(),
       reversal
-        .extend({ confirm: z.literal(true), preview: z.array(z.unknown()) })
+        .extend({
+          confirm: z.literal(true),
+          preview: z.array(z.unknown()),
+          held: id.optional(),
+        })
         .strict(),
     ]),
   ),
@@ -157,7 +167,10 @@ export const targetWrites = {
     proposalPath + "/dismiss",
     proposal.omit({ hash: true }).strict(),
   ),
-  approve_goal: write(goalPath + "/approve", goal.extend({ version }).strict()),
+  approve_goal: write(
+    goalPath + "/approve",
+    goal.extend({ version, ...goalEdits.shape }).strict(),
+  ),
   confirm_goal: write(
     goalPath + "/confirm",
     z.union([

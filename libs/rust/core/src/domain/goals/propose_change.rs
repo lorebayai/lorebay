@@ -5,7 +5,9 @@ use utoipa::ToSchema;
 
 use super::change::{change_checks, change_terms, draft, goal_key, require_state};
 use super::confirm::lock_decided_goal;
-use super::input::{clean, deciding_person, invalid, validate_term_fields, validate_terms};
+use super::input::{
+    PersonLookup, clean, deciding_person, invalid, validate_term_fields, validate_terms,
+};
 use super::propose::{ProposedGoalBudget, ProposedGoalGate, TextInput};
 use super::read::render;
 use super::{
@@ -24,6 +26,15 @@ use crate::{Caller, Write, WriteOperation, messages};
 #[serde(deny_unknown_fields)]
 pub struct ProposedGoalChange {
     pub version: i64,
+    pub rationale: String,
+    #[serde(flatten)]
+    pub fields: ProposedGoalFields,
+}
+
+/// Marked proposal fields; omission preserves the proposed value in a revision.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposedGoalFields {
     pub title: Option<String>,
     pub outcome: Option<TextInput>,
     #[serde(
@@ -48,7 +59,6 @@ pub struct ProposedGoalChange {
     pub edit_gate: Option<String>,
     pub remove_gate: Option<String>,
     pub drop: Option<String>,
-    pub rationale: String,
 }
 
 /// Marked check words; omitting the reference adds a check.
@@ -69,10 +79,18 @@ pub struct ProposedGoalCheckChange {
     pub decider: Option<String>,
 }
 
-impl ProposedGoalChange {
-    pub(super) fn joined(&self) -> GoalChanges {
+impl ProposedGoalFields {
+    pub fn is_empty(&self) -> bool {
+        !self.joined(0).has_changes()
+            && self.gate.is_none()
+            && self.drop.is_none()
+            && self.edit_gate.is_none()
+            && self.remove_gate.is_none()
+    }
+
+    pub(super) fn joined(&self, version: i64) -> GoalChanges {
         GoalChanges {
-            version: self.version,
+            version,
             title: self.title.clone(),
             outcome: self.outcome.as_ref().map(TextInput::joined),
             constraints: self
@@ -125,22 +143,6 @@ pub async fn propose_goal_change(
             current: row.terms_version,
         });
     }
-    if input.edit_gate.is_some() || input.remove_gate.is_some() {
-        return Err(GoalError::GatesOwnerOnly(message!(
-            messages,
-            "goal-gates-owner-only",
-            owner = lorebay_messages::Value::Text(
-                crate::people_names(
-                    write.transaction(),
-                    &caller.tenant_id,
-                    &[row.owner_person_id.to_string()]
-                )
-                .await?
-                .remove(&row.owner_person_id.to_string())
-                .ok_or(GoalError::NotFound)?
-            )
-        )));
-    }
     clean(
         &mut input.rationale,
         "rationale",
@@ -157,8 +159,12 @@ pub async fn propose_goal_change(
     .await
 }
 
-impl ProposedGoalChange {
-    fn mark(&self, caller: &Caller, draft: &mut super::change::Draft) -> Result<(), GoalError> {
+impl ProposedGoalFields {
+    pub(super) fn mark(
+        &self,
+        caller: &Caller,
+        draft: &mut super::change::Draft,
+    ) -> Result<(), GoalError> {
         if let Some(text) = &self.outcome {
             draft.terms.outcome = text.marked(caller);
         }
@@ -176,7 +182,14 @@ impl ProposedGoalChange {
             .filter(|c| c.goal_id.is_nil())
             .map(|c| c.check_id)
             .collect::<Vec<_>>();
-        let mut added = added.into_iter();
+        let count = self.checks.iter().filter(|c| c.check.is_none()).count();
+        let mut added = added
+            .into_iter()
+            .rev()
+            .take(count)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev();
         for change in &self.checks {
             let id = if let Some(reference) = &change.check {
                 Some(
@@ -235,20 +248,43 @@ async fn proposed_draft(
     (space, row): (&AuthorizedSpace, &space_goal::Model),
     input: &mut ProposedGoalChange,
 ) -> Result<super::change::Draft, GoalError> {
-    input.validate()?;
+    let result = draft(write.transaction(), row).await?;
+    revise_draft(write, caller, (space, row), result, input).await
+}
+
+pub(super) async fn revise_draft(
+    write: &Write<'_>,
+    caller: &Caller,
+    (space, row): (&AuthorizedSpace, &space_goal::Model),
+    mut result: super::change::Draft,
+    input: &mut ProposedGoalChange,
+) -> Result<super::change::Draft, GoalError> {
+    check_gate_edits(write, caller, row, input).await?;
+    input.fields.validate()?;
     let limits = &write.state().settings().core.texts;
-    let mut result = draft(write, row).await?;
-    let mut changes = input.joined();
+    let mut changes = input.fields.joined(input.version);
     let today = super::health::now(write)?.date_naive();
-    if input.gate.is_some() || input.drop.is_some() {
+    if input.fields.gate.is_some() || input.fields.drop.is_some() {
         validate_term_fields(&mut changes, today, limits, &result.terms)?;
     } else {
         validate_terms(&mut changes, today, limits, &result.terms)?;
     }
     change_terms(&mut result.terms, caller, &changes);
-    change_checks(write, (caller, space), row, &mut result, changes).await?;
-    input.mark(caller, &mut result)?;
-    if let Some(gate) = &input.gate {
+    change_checks(
+        (
+            write.transaction(),
+            &write.state().settings().core.texts,
+            super::health::now(write)?,
+            PersonLookup::ActiveDecider,
+        ),
+        (caller, space),
+        row,
+        &mut result,
+        changes,
+    )
+    .await?;
+    input.fields.mark(caller, &mut result)?;
+    if let Some(gate) = &input.fields.gate {
         let mut wording = gate.wording.joined();
         clean(&mut wording, "gate.wording", limits.reason)?;
         let person =
@@ -262,7 +298,7 @@ async fn proposed_draft(
                 "id":primary_key(), "wording":gate.wording.marked(caller), "person_id":person,
             }));
     }
-    if let Some(reason) = &mut input.drop {
+    if let Some(reason) = &mut input.fields.drop {
         clean(reason, "drop", limits.reason)?;
         if reason.is_empty() {
             return Err(invalid(
@@ -274,7 +310,7 @@ async fn proposed_draft(
     Ok(result)
 }
 
-impl ProposedGoalChange {
+impl ProposedGoalFields {
     fn validate(&self) -> Result<(), GoalError> {
         let texts = self
             .outcome
@@ -325,4 +361,29 @@ pub(crate) async fn authorize_change_proposal_repeat(
             }
             other => anyhow::Error::from(other).into(),
         })
+}
+
+async fn check_gate_edits(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    input: &ProposedGoalChange,
+) -> Result<(), GoalError> {
+    if input.fields.edit_gate.is_some() || input.fields.remove_gate.is_some() {
+        return Err(GoalError::GatesOwnerOnly(message!(
+            messages,
+            "goal-gates-owner-only",
+            owner = lorebay_messages::Value::Text(
+                crate::people_names(
+                    write.transaction(),
+                    &caller.tenant_id,
+                    &[row.owner_person_id.to_string()]
+                )
+                .await?
+                .remove(&row.owner_person_id.to_string())
+                .ok_or(GoalError::NotFound)?
+            )
+        )));
+    }
+    Ok(())
 }

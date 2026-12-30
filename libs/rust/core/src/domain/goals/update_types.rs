@@ -12,7 +12,7 @@ use crate::domain::comments::PersonRef;
 #[builder(field_defaults(setter(into)))]
 #[serde(default, deny_unknown_fields)]
 pub struct NewGoalUpdate {
-    /// A one-line summary, at most 200 characters; required by Core.
+    /// A one-line summary, at most 200 characters by default; a server may set another. Required by Core.
     #[schema(required = true)]
     pub headline: Option<String>,
     /// The agent's stated on_track, at_risk or off_track health; required by Core.

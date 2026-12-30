@@ -149,7 +149,7 @@ task-goal-not-in-force-change-dropped-unknown-reason = Nothing changed. { $goal 
 }: '{ $reason }'.
 task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.
     .title = Task not abandoned
-task-sponsor-not-quiet = This task is no longer quiet.
+task-sponsor-state-invalid = This task is no longer working or failed.
 task-sponsor-unavailable = You can no longer ask this agent’s sponsor about this task.
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.
     .title = Other sponsor
@@ -251,6 +251,28 @@ work-end-wont-do = { $agent } won't do this
 
 core-feed-former-member = { $name } · former member
 
+core-feed-task-work-named = { $state ->
+    [task_started] Started working on { $title }
+   *[task_ended] Stopped working on { $title }
+}
+core-feed-task-ended-named = { $state ->
+    [task_failed] Failed { $title }
+   *[task_canceled] Canceled { $title }
+}{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-delivered-named = { $has_headline ->
+    [yes] Delivered { $headline } on { $title }
+   *[no] Delivered a result on { $title }
+}
+core-feed-task-verdict-named = { $verb } v{ $version } of { $title }{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-review-opened-named = Asked for review of v{ $version } of { $title }{ $suffix }
+core-feed-task-review-answered-named = { $answer } v{ $version } of { $title }
+
 export-task-agent = Agent: { $agent } (for { $person })
 export-task-canceled = Canceled: { $reason }
 export-task-created = Created: { $at }
@@ -291,6 +313,17 @@ export-task-verified-not-run = Not run
 
 core-suggestion-too-many = You sent { $limit } suggestions this hour; try again at { $at }.
 core-suggestions-unsupported = Suggestions aren't available on this server.
+core-suggestion-not-found = Suggestion not found
+core-suggestion-already-picked-up = { $suggestion } was picked up at { $at }, so it can't be withdrawn.
+core-suggestion-not-recipient = { $suggestion } went to { $agent }.
+core-suggestion-not-recipient-holder = { $suggestion } is on { $task }, now with { $agent }.
+core-suggestion-state-invalid = { $suggestion } can't be answered in its current state.
+core-suggestion-state-invalid-unpicked = { $suggestion } hasn't been picked up yet.
+core-suggestion-state-invalid-withdrawn = { $suggestion } was withdrawn.
+core-suggestion-state-invalid-answered = { $suggestion } was already answered.
+core-suggestion-by-invalid = Choose a checkpoint or result decision of this task by ID.
+core-suggestion-reason-invalid = Write a reason of 1 to { $limit } characters.
+core-suggestion-next-step = { $suggestion } ({ $id }) from { $author } is picked up and unanswered. Call address_suggestion or decline_suggestion.
 core-suggestion-words-invalid = Write a suggestion of 1 to { $limit } characters.
 core-suggestion-anchor-invalid = Choose a record on this task, at its current revision or an earlier one.
 core-suggestion-default-agent = The agent
@@ -298,6 +331,8 @@ core-suggestion-ended = not picked up · { $task } ended
 core-suggestion-waiting-no-call = not picked up · { $hours } h · { $agent } hasn't called yet
 core-suggestion-waiting = not picked up · { $hours } h · { $agent }'s last call { $last } h ago
 core-suggestion-checkpoint = checkpoint { $number }
+core-suggestion-target-checkpoint = checkpoint
+core-suggestion-target-decision = decision
 core-suggestion-decision = the { $number } decision of v{ $version }
 core-suggestion-decision-draft = the { $number } decision so far
 core-suggestion-anchor-outdated = { $label } · outdated

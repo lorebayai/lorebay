@@ -12,8 +12,9 @@ use uuid::Uuid;
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::agent_shell::read_names;
 use crate::args::{
-    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
-    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
+    GoalChange, GoalCheck, GoalCommand, GoalEditOptions, GoalFilters, GoalGate, GoalPlan,
+    GoalPropose, GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions,
+    OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -39,6 +40,11 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::AskSponsor {
+            target,
+            agent,
+            words,
+        } => ask_sponsor(store, &target, (&agent, &words)).await,
         command @ (GoalCommand::Block { .. }
         | GoalCommand::Answer { .. }
         | GoalCommand::Offer { .. }
@@ -47,15 +53,18 @@ pub(super) async fn run(
             propose(store, *options, goal_matches(matches, "propose")?).await
         }
         GoalCommand::Approve {
+            edit,
             target,
             version,
+            no_wait,
             quote,
         } => {
             let (space, goal) = goal_named(store, &target).await?;
             decide_proposal(
                 (&space, &goal),
                 None,
-                ("approve", version, None, quote.as_deref()),
+                ("approve", version, None, quote.as_deref(), no_wait),
+                edit_body(&space, &edit, goal_matches(matches, "approve")?).await?,
             )
             .await
         }
@@ -79,8 +88,25 @@ pub(super) async fn run(
             context_read(store, &target, "dead-ends", part).await
         }
         GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
+        GoalCommand::Standing {
+            target,
+            period,
+            budget,
+        } => make_standing(store, &target, &period, budget.as_deref()).await,
         command => run_existing(command, store, mode, matches).await,
     }
+}
+
+async fn ask_sponsor(
+    store: &Store,
+    target: &GoalReference,
+    (agent, words): (&str, &str),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let path = space.path(&[GOALS, &goal, "ask-sponsor"])?;
+    let payload = json!({"agent": agent, "words": words});
+    super::person_requests::request(&space.session, (Method::POST, path), Some(&payload), None)
+        .await
 }
 
 pub(super) fn gate_lines(body: &Value) -> Vec<String> {
@@ -89,15 +115,62 @@ pub(super) fn gate_lines(body: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .enumerate()
-        .map(|(index, gate)| {
-            format!(
+        .flat_map(|(index, gate)| {
+            let mut lines = vec![format!(
                 "{}. {} · asks {}",
                 index + 1,
                 attributed_text(&gate["wording"]),
                 person_name(&gate["person"]["name"], gate["person"]["former"] == true)
-            )
+            )];
+            lines.extend(
+                gate["approvals"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(gate_approval_line),
+            );
+            if let Some(more) = gate["approvals_more"].as_u64().filter(|more| *more > 0) {
+                lines.push(format!("   {more} more approvals"));
+            }
+            lines
         })
         .collect()
+}
+
+fn gate_approval_line(approval: &Value) -> String {
+    if let Some(say) = approval["say"].as_str() {
+        return format!("   {say}");
+    }
+    let values = approval["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|value| {
+            format!(
+                "{}: {}",
+                display_value(&value["name"]),
+                display_value(&value["value"])
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let values = if values.is_empty() {
+        String::new()
+    } else {
+        format!(" · {values}")
+    };
+    format!(
+        "   {} · {}{} · approved by {} · {} · {}",
+        display_value(&approval["request"]["key"]),
+        display_value(&approval["action"]),
+        values,
+        person_name(
+            &approval["approver"]["name"],
+            approval["approver"]["former"] == true
+        ),
+        display_time(&approval["when"]),
+        display_value(&approval["channel"])
+    )
 }
 
 pub(super) fn health_line(health: &Value) -> String {
@@ -195,6 +268,16 @@ pub(super) fn check_lines(terms: &Value, proposed: bool) -> Vec<String> {
     lines
 }
 
+async fn make_standing(
+    store: &Store,
+    target: &GoalReference,
+    period: &str,
+    budget: Option<&str>,
+) -> Result<Outcome> {
+    let body = json!({"period": period, "budget": budget.map(parse_budget).transpose()?});
+    pursuit_write(store, target, "make-standing", Some(&body)).await
+}
+
 async fn decline_named(
     store: &Store,
     target: &GoalReference,
@@ -235,7 +318,14 @@ async fn decline_named(
     decide_proposal(
         (&space, &goal),
         None,
-        ("decline", version, Some(reason.as_str()), quote.as_deref()),
+        (
+            "decline",
+            version,
+            Some(reason.as_str()),
+            quote.as_deref(),
+            false,
+        ),
+        None,
     )
     .await
 }
@@ -292,6 +382,7 @@ async fn run_existing(
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }
         | GoalCommand::Answer { .. }
+        | GoalCommand::AskSponsor { .. }
         | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
@@ -299,7 +390,8 @@ async fn run_existing(
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
         | GoalCommand::DeadEnds { .. }
-        | GoalCommand::Bind { .. } => Err(usage("Choose a supported goal command.")),
+        | GoalCommand::Bind { .. }
+        | GoalCommand::Standing { .. } => Err(usage("Choose a supported goal command.")),
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
@@ -310,12 +402,10 @@ async fn run_existing(
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
-        GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
-        GoalCommand::Plan(options) => plan(store, options).await,
-        GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
-        GoalCommand::Release { target, reason } => {
-            pursuit_write(store, &target, "release", Some(&json!({"reason": reason}))).await
+        GoalCommand::Join(_) | GoalCommand::Pursue(_) | GoalCommand::Release { .. } => {
+            pursuit_command(command, store).await
         }
+        GoalCommand::Plan(options) => plan(store, options).await,
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::Spend(options) => spend(store, options).await,
@@ -331,6 +421,17 @@ async fn run_existing(
             space,
             version,
         } => show(store, space.as_deref(), &goal, version).await,
+    }
+}
+
+async fn pursuit_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
+        GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
+        GoalCommand::Release { target, reason } => {
+            pursuit_write(store, &target, "release", Some(&json!({"reason": reason}))).await
+        }
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
@@ -504,9 +605,15 @@ async fn goal_named(store: &Store, target: &GoalReference) -> Result<(Space, Str
 
 async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target_goal).await?;
-    let mut request = change_body(&options)?;
+    let mut request = change_body(&options.edit)?;
     let mut checks = changed_checks(matches)?;
-    bind_people(&space, &mut People::builder().build(), &mut checks).await?;
+    bind_people(
+        &space,
+        &mut People::builder().build(),
+        &mut checks,
+        "decider",
+    )
+    .await?;
     request["checks"] = json!(checks);
     let http = Http::new()?;
     let body = if let Some(version) = options.version {
@@ -567,7 +674,7 @@ fn cleared_lines(before: &Value, after: &Value) -> Vec<String> {
         .collect()
 }
 
-fn change_body(options: &GoalChange) -> Result<Value> {
+fn change_body(options: &GoalEditOptions) -> Result<Value> {
     let mut request = json!({"remove": options.remove});
     for (field, value) in [
         ("title", &options.title),
@@ -1206,7 +1313,6 @@ fn goal_outcome(body: Value, lines: Vec<String>) -> Outcome {
     Outcome::new(body, GoalLines::builder().lines(lines).build())
 }
 
-/// Starts or ends an agent's work on a goal, or joins it as verifying.
 async fn pursuit_write(
     store: &Store,
     target: &GoalReference,
@@ -1636,19 +1742,16 @@ async fn set_goal_input(
     matches: &ArgMatches,
     creation: GoalCreation,
 ) -> Result<Outcome> {
-    parse_due(&options.due)?;
+    if let Some(due) = &options.due {
+        parse_due(due)?;
+    }
     let budget = options.budget.as_deref().map(parse_budget).transpose()?;
     let space = Space::required(store, options.space.as_deref(), GOAL_GROUP).await?;
     let mut people = People::builder().build();
     let mut checks = checks(matches)?;
-    bind_people(&space, &mut people, &mut checks).await?;
+    bind_people(&space, &mut people, &mut checks, "decider").await?;
     let mut gates = gates(matches)?;
-    for gate in &mut gates {
-        let person = people
-            .resolve(&space, gate["person"].as_str().unwrap_or_default())
-            .await?;
-        gate["person"] = json!(person);
-    }
+    bind_people(&space, &mut people, &mut gates, "person").await?;
     let generated_title = options.title.is_none();
     let title = options
         .title
@@ -1656,6 +1759,9 @@ async fn set_goal_input(
     let mut request = json!({"title": title, "outcome": options.outcome, "due": options.due,
         "constraints": options.constraints, "cadence": options.cadence, "budget": budget,
         "checks": checks, "gates": gates});
+    if let Some(period) = &options.period {
+        request["period"] = json!(period);
+    }
     if let Some(to) = options.offer_to {
         request["offer_to"] = json!(people.resolve(&space, &to).await?);
     }
@@ -1696,10 +1802,15 @@ async fn set_goal_input(
     ))
 }
 
-async fn bind_people(space: &Space, people: &mut People, checks: &mut [Value]) -> Result<()> {
-    for check in checks {
-        if let Some(text) = check["decider"].as_str() {
-            check["decider"] = json!(people.resolve(space, text).await?);
+async fn bind_people(
+    space: &Space,
+    people: &mut People,
+    items: &mut [Value],
+    field: &str,
+) -> Result<()> {
+    for item in items {
+        if let Some(text) = item[field].as_str() {
+            item[field] = json!(people.resolve(space, text).await?);
         }
     }
     Ok(())
@@ -2034,7 +2145,7 @@ fn usage(text: impl Into<String>) -> Failure {
     Failure::local(CLI_USAGE, text)
 }
 
-fn mark_proposal(body: &mut Value) {
+pub(super) fn mark_proposal(body: &mut Value) {
     for key in ["outcome", "constraints"] {
         if let Some(value) = body.get_mut(key) {
             mark_field(value);
@@ -2043,14 +2154,24 @@ fn mark_proposal(body: &mut Value) {
     if body["budget"].is_object() {
         mark_field(&mut body["budget"]["words"]);
     }
-    for check in body["checks"].as_array_mut().into_iter().flatten() {
+    for check in body
+        .get_mut("checks")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         for key in ["wording", "evidence_needed"] {
             if let Some(value) = check.get_mut(key) {
                 mark_field(value);
             }
         }
     }
-    for gate in body["gates"].as_array_mut().into_iter().flatten() {
+    for gate in body
+        .get_mut("gates")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         mark_field(&mut gate["wording"]);
     }
 }
@@ -2064,13 +2185,25 @@ fn mark_field(value: &mut Value) {
 pub(super) async fn decide_proposal(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (action, version, reason, quote): (&str, Option<i64>, Option<&str>, Option<&str>),
+    (action, version, reason, quote, no_wait): (
+        &str,
+        Option<i64>,
+        Option<&str>,
+        Option<&str>,
+        bool,
+    ),
+    edit: Option<Value>,
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let target = proposal_target((space, goal), version, &write).await?;
         let mut body = json!({"version":target.version,"request":request,"quote":quote});
+        if let Some(edit) = &edit {
+            body.as_object_mut()
+                .ok_or_else(invalid_response)?
+                .extend(edit.as_object().ok_or_else(invalid_response)?.clone());
+        }
         if let Some(reason) = reason {
             body["reason"] = json!(reason);
         }
@@ -2078,13 +2211,35 @@ pub(super) async fn decide_proposal(
         let answer = Http::new()?
             .authorized_write(&space.session, (Method::POST, &path), &body, &write)
             .await?;
+        if answer["outcome"] == OUTCOME_WAITING {
+            return Ok(Outcome::sentence(answer, String::new()));
+        }
         Ok(terms_outcome(answer, None))
     }
     .await;
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    result
+    let outcome = result?;
+    if outcome.body["outcome"] == OUTCOME_WAITING {
+        if action == "approve"
+            && outcome.body["destination"].is_string()
+            && outcome.body["needs_click"] != true
+        {
+            return super::person_requests::hand_off_goal_step_up(
+                &space.session,
+                outcome.body,
+                no_wait,
+            )
+            .await;
+        }
+        let line = outcome.body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(outcome.body, line));
+    }
+    Ok(outcome)
 }
 
 fn escape_markers(text: &str) -> String {
@@ -2226,7 +2381,7 @@ async fn bind_mode(store: &Store, target: &GoalReference, mode: &str) -> Result<
 async fn spend(store: &Store, options: GoalSpendOptions) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target).await?;
     let path = space.path(&[GOALS, &goal, "spend-reports"])?;
-    let mut request = json!({"amount": options.amount, "unit":options.unit, "basis":options.basis});
+    let mut request = json!({"period": options.spend_period, "period_amount": options.spend_period_amount, "unsplit": options.spend_unsplit, "amount": options.amount, "unit":options.unit, "basis":options.basis});
     if let Some(as_of) = options.as_of {
         request["as_of"] = json!(as_of);
     }
@@ -2253,9 +2408,12 @@ async fn propose(store: &Store, options: GoalPropose, matches: &ArgMatches) -> R
         outcome: options
             .outcome
             .ok_or_else(|| usage("A new goal needs --outcome."))?,
-        due: options
-            .due
-            .ok_or_else(|| usage("A new goal needs --due."))?,
+        due: Some(
+            options
+                .due
+                .ok_or_else(|| usage("A new goal needs --due."))?,
+        ),
+        period: None,
         title: options.title,
         constraints: options.constraints,
         cadence: options.cadence,
@@ -2287,10 +2445,10 @@ async fn propose_change(
     };
     let (space, goal) = goal_named(store, &target).await?;
     let change = change_from_proposal(&options, target);
-    let mut request = change_body(&change)?;
+    let mut request = change_body(&change.edit)?;
     let mut checks = changed_checks(matches)?;
     let mut people = People::builder().build();
-    bind_people(&space, &mut people, &mut checks).await?;
+    bind_people(&space, &mut people, &mut checks, "decider").await?;
     request["checks"] = json!(checks);
     request["rationale"] = json!(
         options
@@ -2304,13 +2462,7 @@ async fn propose_change(
     if gates.len() > 1 {
         return Err(usage("Propose one ask-first gate at a time."));
     }
-    for gate in &mut gates {
-        gate["person"] = json!(
-            people
-                .resolve(&space, gate["person"].as_str().unwrap_or_default())
-                .await?
-        );
-    }
+    bind_people(&space, &mut people, &mut gates, "person").await?;
     request["gates"] = json!(gates);
     mark_proposal(&mut request);
     for field in &options.inferred {
@@ -2344,21 +2496,23 @@ fn change_from_proposal(options: &GoalPropose, target: GoalReference) -> GoalCha
     GoalChange {
         target_goal: target,
         version: options.version,
-        title: options.title.clone(),
-        outcome: options.outcome.clone(),
-        constraints: options.constraints.clone(),
-        due: options.due.clone(),
-        cadence: options.cadence.clone(),
-        budget: options.budget.clone(),
-        no_budget: options.no_budget,
-        check: options.check.clone(),
-        target: options.target.clone(),
-        edit_check: options.edit_check.clone(),
-        wording: options.wording.clone(),
-        kind: options.kind.clone(),
-        decided_by: options.decided_by.clone(),
-        evidence: options.evidence.clone(),
-        remove: options.remove.clone(),
+        edit: GoalEditOptions {
+            title: options.title.clone(),
+            outcome: options.outcome.clone(),
+            constraints: options.constraints.clone(),
+            due: options.due.clone(),
+            cadence: options.cadence.clone(),
+            budget: options.budget.clone(),
+            no_budget: options.no_budget,
+            check: options.check.clone(),
+            target: options.target.clone(),
+            edit_check: options.edit_check.clone(),
+            wording: options.wording.clone(),
+            kind: options.kind.clone(),
+            decided_by: options.decided_by.clone(),
+            evidence: options.evidence.clone(),
+            remove: options.remove.clone(),
+        },
     }
 }
 
@@ -2434,6 +2588,34 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+pub(super) async fn edit_body(
+    space: &Space,
+    options: &GoalEditOptions,
+    matches: &ArgMatches,
+) -> Result<Option<Value>> {
+    let mut body = change_body(options)?;
+    let mut checks = changed_checks(matches)?;
+    bind_people(
+        space,
+        &mut People::builder().build(),
+        &mut checks,
+        "decider",
+    )
+    .await?;
+    if !checks.is_empty() {
+        body["checks"] = json!(checks);
+    }
+    if options.remove.is_empty() {
+        body.as_object_mut()
+            .ok_or_else(invalid_response)?
+            .remove("remove");
+    }
+    Ok(body
+        .as_object()
+        .is_some_and(|body| !body.is_empty())
+        .then_some(body))
 }
 
 pub(super) async fn block_action(

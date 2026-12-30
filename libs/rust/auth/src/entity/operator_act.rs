@@ -9,11 +9,12 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub command: String,
-    pub account_id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub proof_one: String,
-    #[sea_orm(column_type = "Text")]
-    pub proof_two: String,
+    pub account_id: Option<Uuid>,
+    pub tenant_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub proof_one: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub proof_two: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub by_name: String,
     #[sea_orm(column_type = "Text")]
@@ -29,11 +30,24 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub decided_reason: Option<String>,
     pub decided_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub message_hash: Option<String>,
+    pub lease_id: Option<Uuid>,
+    pub lease_until: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    #[sea_orm(has_many = "super::operator_act_recipient::Entity")]
+    OperatorActRecipient,
+}
+
+impl Related<super::operator_act_recipient::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::OperatorActRecipient.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

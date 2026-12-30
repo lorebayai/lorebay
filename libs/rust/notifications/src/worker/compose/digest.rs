@@ -257,6 +257,7 @@ impl DeliveryWorker {
             }
             let kept = kept.get(&update.row.event_id);
             let context = RenderContext {
+                cut_title: None,
                 comment: digest_comment(facts, limit),
                 decision: facts.decision.clone(),
                 goal: facts.goal.clone(),

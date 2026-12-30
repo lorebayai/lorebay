@@ -29,6 +29,15 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     pub sent_at: DateTimeWithTimeZone,
     pub picked_up_at: Option<DateTimeWithTimeZone>,
+    pub withdrawn_at: Option<DateTimeWithTimeZone>,
+    pub addressed_at: Option<DateTimeWithTimeZone>,
+    pub declined_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub addressed_by_kind: Option<String>,
+    pub addressed_by_id: Option<Uuid>,
+    pub addressed_by_number: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decline_reason: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

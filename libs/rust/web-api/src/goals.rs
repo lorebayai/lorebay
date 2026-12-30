@@ -1,6 +1,9 @@
+use lorebay_core::RequestSizes;
+use lorebay_http::apply_body_limit;
 pub(crate) mod bearings;
 pub(crate) mod findings;
 pub(crate) mod history;
+pub(crate) mod outline;
 pub(crate) mod plans;
 pub(crate) mod rounds;
 pub(crate) mod spend;
@@ -27,7 +30,6 @@ use lorebay_http::idempotency_layer;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
-use crate::files::start_body_limit;
 use crate::idempotency::keyed_write;
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
@@ -35,58 +37,83 @@ use crate::spaces::SpacePath;
 
 const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
 
-pub(crate) fn findings_route<S: WebApiState>(inline_upload: u64) -> Router<S> {
+pub(crate) fn findings_route<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
     lorebay_http::apply_limits(
-        Router::new()
-            .route(
-                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer",
-                post(writes::offer::<S>),
-            )
-            .route(
-                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/accept",
-                post(writes::accept::<S>),
-            )
-            .route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
+        apply_body_limit(
+            Router::new()
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer",
+                    post(writes::offer::<S>),
+                )
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/goals/{goal}/accept",
+                    post(writes::accept::<S>),
+                )
+                .route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
+            sizes.file_start.max(sizes.verdict),
+        ),
         lorebay_http::RouteLimits::builder()
-            .body_limit(start_body_limit(inline_upload))
+            .body_limit(sizes.file_start.max(sizes.verdict))
             .build(),
     )
     .layer(idempotency_layer())
 }
 
-pub(crate) fn routes<S: WebApiState>() -> Router<S> {
-    Router::new()
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
-            post(writes::block::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
-            post(writes::answer::<S>),
-        )
-        .route(spend::SPEND_ROUTE, post(spend::add::<S>))
-        .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
-        .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/goals/propose",
-            post(propose::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes",
-            post(writes::propose_change::<S>),
-        )
-        .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
-            get(read::<S>).patch(writes::change::<S>),
-        )
-        .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
-        .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
-            get(history::history::<S>),
-        )
-        .merge(goal_action_routes())
+pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    apply_body_limit(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing",
+                post(writes::make_standing::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
+                post(writes::block::<S>),
+            )
+            .route(spend::SPEND_ROUTE, post(spend::add::<S>))
+            .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
+            .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/propose",
+                post(propose::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes",
+                post(writes::propose_change::<S>),
+            )
+            .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
+                get(read::<S>).patch(writes::change::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
+                get(history::history::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline",
+                get(outline::outline::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
+                post(writes::edit_review::<S>),
+            )
+            .merge(goal_action_routes()),
+        sizes.goal,
+    )
+    .merge(apply_body_limit(
+        Router::new().route(plans::PLANS_ROUTE, post(plans::revise::<S>)),
+        sizes.plan,
+    ))
+    .merge(apply_body_limit(
+        Router::new()
+            .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
+                post(writes::answer::<S>),
+            ),
+        sizes.round,
+    ))
 }
 
 fn goal_action_routes<S: WebApiState>() -> Router<S> {
@@ -160,15 +187,15 @@ pub(crate) struct NamespacePath {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalPath {
     /// The containing space, with its current slug.
-    space: String,
-    /// The goal record at the selected terms version.
-    goal: String,
+    pub(crate) space: String,
+    /// The goal at the selected proposal or terms version.
+    pub(crate) goal: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalVersion {
-    /// An earlier terms version to read; omission reads the current version.
+    /// A proposal version while Proposed, otherwise a terms version; omission reads the current version.
     v: Option<i64>,
 }
 
@@ -194,16 +221,18 @@ pub(crate) struct ListQuery {
 #[serde(deny_unknown_fields)]
 #[schema(as = GoalSetRequest)]
 pub(crate) struct SetRequest {
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     title: String,
-    /// The outcome the person wants to achieve, at most 2,000 characters.
+    /// The outcome the person wants to achieve, at most 2,000 characters by default; a server may set another.
     outcome: String,
     /// Limits on how to pursue the outcome, or null when omitted.
     constraints: Option<String>,
     /// The checks in their terms order.
     checks: Vec<CheckRequest>,
     /// The deadline in YYYY-MM-DD, judged against today in UTC.
-    due: String,
+    due: Option<String>,
+    /// Repeating day, week, two_weeks or month, in place of due and cadence.
+    period: Option<String>,
     /// The update interval; weekly when omitted at creation.
     cadence: Option<String>,
     /// The allowed amount with its unit and attributed words, or null.
@@ -237,7 +266,7 @@ pub(crate) struct CheckRequest {
 pub(crate) struct TargetRequest {
     /// The current display name, or the name of the measured quantity.
     name: String,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     unit: String,
     /// Whether a measurement passes at or above, or at or below, the target.
     direction: GoalDirection,
@@ -255,7 +284,7 @@ pub(crate) struct TargetRequest {
 pub(crate) struct BudgetRequest {
     /// A finite numeric amount in the accompanying unit.
     amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     unit: String,
     /// The human-readable statement accompanying this record.
     words: Option<String>,
@@ -292,7 +321,8 @@ impl From<SetRequest> for NewGoal {
             outcome: value.outcome,
             constraints: value.constraints,
             checks: value.checks.into_iter().map(Into::into).collect(),
-            due: value.due,
+            due: value.due.unwrap_or_default(),
+            period: value.period,
             cadence: value.cadence,
             budget: value.budget.map(Into::into),
             gates: value.gates.into_iter().map(Into::into).collect(),
@@ -490,7 +520,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space slug or ID"),
         ("goal" = String, Path, description = "The goal key or ID"),
-        ("v" = Option<i64>, Query, description = "An earlier terms version")),
+        ("v" = Option<i64>, Query, description = "A proposal version while Proposed, otherwise a terms version")),
     responses(
         (status = 200, body = GoalRead),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

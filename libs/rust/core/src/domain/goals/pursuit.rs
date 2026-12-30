@@ -385,7 +385,10 @@ pub async fn pursue_goal(
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
     let updated = update_goal(write, &row, Some(&started), now).await?;
-    let mut metadata = BTreeMap::from([("agent_id".into(), json!(agent))]);
+    let mut metadata = BTreeMap::from([
+        ("agent_id".into(), json!(agent)),
+        ("pursuit_id".into(), json!(started.id)),
+    ]);
     if let Some(previous) = latest.filter(|latest| latest.agent_id != agent) {
         metadata.insert("took_over_from".into(), json!(previous.agent_id));
     }
@@ -624,6 +627,31 @@ pub(super) async fn latest_row(
         .pop())
 }
 
+pub(super) async fn latest_at(
+    tx: &DatabaseTransaction,
+    goals: &[Uuid],
+    at: DateTime<Utc>,
+) -> Result<Vec<space_goal_pursuit::Model>, DbErr> {
+    let rows = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(goals)
+        .await?;
+    Ok(goals
+        .iter()
+        .filter_map(|goal| {
+            rows.iter()
+                .filter(|p| p.goal_id == *goal && p.started_at <= at)
+                .cloned()
+                .map(|mut p| {
+                    p.ended_at = p.ended_at.filter(|end| *end <= at);
+                    p
+                })
+                .max_by_key(|p| (p.ended_at.is_none(), p.ended_at, p.started_at, p.id))
+        })
+        .collect())
+}
+
 async fn already_pursued(
     write: &Write<'_>,
     caller: &Caller,
@@ -813,7 +841,7 @@ pub(super) async fn queue_goal_agent_notices(
     let findings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?;
     let mut agents: BTreeSet<Uuid> = verifiers.into_iter().map(|row| row.agent_id).collect();
     agents.extend(findings.into_iter().filter_map(|row| row.agent_id));
@@ -862,7 +890,11 @@ pub(super) async fn end_pursuits(
             tenant,
             (
                 vec![object_refs("goal", row.goal_id, Some(row.space_id))],
-                [("agent_id".into(), json!(row.agent_id))].into(),
+                [
+                    ("agent_id".into(), json!(row.agent_id)),
+                    ("pursuit_id".into(), json!(row.id)),
+                ]
+                .into(),
             ),
         );
     }

@@ -353,7 +353,7 @@ async fn prepare_cleaned_input(
     input: NewPlanRevision,
 ) -> Result<CleanedPlanRevision, GoalError> {
     let tx = write.transaction();
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(tx)
         .build()
@@ -1528,4 +1528,19 @@ fn task_ref(task: &space_task::Model, settings: &crate::LibrarySettings) -> Goal
         short_link: short_link(settings, LinkKind::Task, &task.link_token),
         title: task.title.clone(),
     }
+}
+
+pub(super) async fn outline_plan(
+    reader: (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+) -> Result<Option<GoalPlan>, GoalError> {
+    let Some(plan) = GoalPlanRepository::builder()
+        .connection(reader.0)
+        .build()
+        .latest_for_goal(goal.id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(build_goal_plan(reader, goal, &plan).await?.plan))
 }

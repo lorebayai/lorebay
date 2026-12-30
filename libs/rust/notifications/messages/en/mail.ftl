@@ -591,6 +591,7 @@ notifications-relayed-decision =
        *[false] { "" }
     }
 notifications-relayed-words = "{ $words }"
+notifications-recorded-answer = Answered
 notifications-named-take-back = { $text } · taken back by { $name } (Not me)
 notifications-relayed-option-words = "{ $option }": "{ $words }"
 notifications-relayed-place = { $place }
@@ -648,3 +649,6 @@ notifications-relay-entry-answer =
 notifications-relay-entry-space = This decision was recorded in { $space }.
 
 notifications-request-passed-goal-owner = It was waiting on { $from }, who no longer owns the goal.
+notifications-always-operator-message = Lorebay always sends messages from the server's operator.
+notifications-why-operator-message = You're receiving this email because you have an account with a verified address on this server.
+

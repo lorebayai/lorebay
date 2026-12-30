@@ -176,6 +176,7 @@ pub struct PersonSignInLookup {
     pub channel: Option<crate::ActorChannel>,
 }
 
+/// Acting caller supplied by the Host (`org_role` is `None` for Personal namespaces; `agent` carries an `AgentIdentity` stable across connections).
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
@@ -592,6 +593,8 @@ pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const RETURNED_FAILED_SURFACE: Surface = Surface("returned_failed");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
+pub const TRIM_SURFACE: Surface = Surface("trim");
+
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 pub const ACHIEVEMENT_REQUESTS_SURFACE: Surface = Surface("achievement_requests");
 
@@ -1026,6 +1029,10 @@ impl LibraryState {
             .keyed_digest("upload_address", &format!("{store}:{sign_in}"))
     }
 
+    pub(crate) fn request_state_mac(&self, binding: &str) -> [u8; 32] {
+        self.hash_key.keyed_digest("request_state", binding)
+    }
+
     pub(crate) async fn signed_in_agent(
         &self,
         transaction: &DatabaseTransaction,
@@ -1243,6 +1250,7 @@ impl LibraryState {
             .await
     }
 
+    /// Runs one Core write operation in a transaction and forwards its write records to `EventLog`.
     pub async fn run_write<T, E: From<anyhow::Error>>(
         &self,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
@@ -1884,6 +1892,7 @@ pub struct Write<'a> {
     opened_spaces: Mutex<BTreeSet<Uuid>>,
     created_tenants: HashSet<String>,
     progress: WriteProgress,
+    mutated: bool,
     erasure_records: Vec<ErasureRecord>,
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
@@ -1904,6 +1913,7 @@ pub struct Write<'a> {
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
+    purpose: WritePurpose,
     pub(crate) join_new_agent: bool,
     /// The tenant of the approval whose effect may give a setup link.
     pub(crate) setup_link_tenant: Option<String>,
@@ -2061,7 +2071,14 @@ enum JoinPass {
 impl<'a> Write<'a> {
     /// Lets a read run the previews a write runs; nothing is recorded or committed.
     pub(crate) fn preview(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
-        Self::new(state, transaction)
+        let mut write = Self::new(state, transaction);
+        write.purpose = WritePurpose::Preview;
+        write
+    }
+
+    /// A preview runs in a read-only transaction, where Postgres refuses a row lock.
+    pub(crate) fn is_preview(&self) -> bool {
+        matches!(self.purpose, WritePurpose::Preview)
     }
 
     fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
@@ -2089,11 +2106,13 @@ impl<'a> Write<'a> {
             pick_clock: OnceCell::new(),
             first_authorized_caller: None,
             records: Vec::new(),
+            mutated: false,
             erasure_records: Vec::new(),
             rate_limit_reservation: None,
             rate_limit_savepoint: None,
             deferred_agent_write_limit: None,
             unchanged_person: None,
+            purpose: WritePurpose::Commit,
             write_limit_charged: false,
             join_new_agent: false,
             setup_link_tenant: None,
@@ -2831,6 +2850,19 @@ impl<'a> Write<'a> {
     /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
     pub(crate) fn begin_server_operation(&mut self) -> InterfaceResult<()> {
         self.begin(None)
+    }
+
+    pub(crate) fn mark_mutated(&mut self) {
+        self.mutated = true;
+    }
+
+    pub(crate) fn is_clean_refusal(&self) -> bool {
+        self.operations == 1
+            && !self.mutated
+            && self.records.is_empty()
+            && self.erasure_records.is_empty()
+            && self.created_spaces.is_empty()
+            && self.created_tenants.is_empty()
     }
 
     pub(crate) fn begin_server_operation_as(
@@ -3786,6 +3818,7 @@ pub enum WriteOperation {
     AddExportContents,
     AddFileTexts,
     AddFinding,
+    AddGoalPeriods,
     AddGoalUpdate,
     AddHomeOpen,
     AddMember,
@@ -3796,6 +3829,7 @@ pub enum WriteOperation {
     AddRound,
     AddRun,
     AddSpendReport,
+    AddressSuggestion,
     AnswerGoal,
     AnswerRequest,
     ApproveGoal,
@@ -3857,6 +3891,7 @@ pub enum WriteOperation {
     DeclineGoal,
     DeclinePersonalContextProposal,
     DeclineRequest,
+    DeclineSuggestion,
     DeclineTask,
     DeleteAccount,
     DeleteCliSignIn,
@@ -3894,6 +3929,7 @@ pub enum WriteOperation {
     JoinSpaceAsOwner,
     LeaveSpace,
     LinkFile,
+    MakeGoalStanding,
     MarkInboxRead,
     MarkRequestOpened,
     MarkSeen,
@@ -3910,6 +3946,7 @@ pub enum WriteOperation {
     ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
+    RecordKeyOutcome,
     RecordKnowledgeReads,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
@@ -3950,6 +3987,7 @@ pub enum WriteOperation {
     WithdrawPersonRequest,
     WithdrawReport,
     WithdrawRequest,
+    WithdrawSuggestion,
 }
 
 /// How delivery verification checks the agent inside the write transaction.
@@ -4058,6 +4096,11 @@ fn holder_caller(tenant: &str, holder: Uuid) -> Caller {
         .agent_sign_in_id(None)
         .channel(Some(crate::ActorChannel::Web))
         .build()
+}
+
+enum WritePurpose {
+    Commit,
+    Preview,
 }
 
 enum WriteProgress {

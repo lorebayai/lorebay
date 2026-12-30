@@ -13,7 +13,7 @@ use futures_util::{StreamExt, stream};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use lorebay_http::{HttpLimits, serve as serve_http};
+use lorebay_http::{HttpLimits, ListenerKind, serve as serve_http};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -137,7 +137,7 @@ pub(crate) async fn serve(router: Router) -> (String, JoinHandle<()>) {
             listener,
             router,
             stopped,
-            HttpLimits::default().accept_retry,
+            ListenerKind::Public,
             lorebay_http::ConnectionLimits::default(),
         )
         .await

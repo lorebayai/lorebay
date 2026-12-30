@@ -14,8 +14,8 @@ use axum::routing::{get, post};
 use futures_util::stream;
 use ipnet::IpNet;
 use lorebay_http::{
-    AdmissionCount, ConnectionLimits, HttpLimits, ListenerKind, ProblemSettings, RouteLimits,
-    admit_requests, apply_limits, apply_listener, apply_problems, count_open_answers, serve,
+    AdmissionCount, ConnectionLimits, ListenerKind, ProblemSettings, RouteLimits, admit_requests,
+    apply_limits, apply_listener, apply_problems, count_open_answers, serve,
 };
 use lorebay_problem::ExitCodes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -222,15 +222,9 @@ async fn start(router: Router, limits: ConnectionLimits) -> (SocketAddr, JoinHan
     let address = listener.local_addr().expect("test listener must serve");
     let serving = tokio::spawn(async move {
         let (_stop, stopped) = watch::channel(false);
-        serve(
-            listener,
-            router,
-            stopped,
-            HttpLimits::default().accept_retry,
-            limits,
-        )
-        .await
-        .expect("test listener must serve");
+        serve(listener, router, stopped, ListenerKind::Public, limits)
+            .await
+            .expect("test listener must serve");
     });
     (address, serving)
 }

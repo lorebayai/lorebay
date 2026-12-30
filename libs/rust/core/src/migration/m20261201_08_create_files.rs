@@ -18,6 +18,17 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_file()).await?;
         create_agent_file_indexes(manager).await?;
         manager.create_table(agent_file_report()).await?;
+        manager
+            .create_index(index(
+                "space_agent_file_report_tenant_id_space_id_file_id_idx",
+                SpaceAgentFileReport::Table,
+                vec![
+                    SpaceAgentFileReport::TenantId,
+                    SpaceAgentFileReport::SpaceId,
+                    SpaceAgentFileReport::FileId,
+                ],
+            ))
+            .await?;
         manager.create_table(agent_file_version()).await?;
         create_version_indexes(manager).await?;
         manager.create_table(task_result_deliverable()).await?;
@@ -119,6 +130,10 @@ async fn create_finding_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
         (
             "space_goal_finding_goal_id_idx",
             vec![SpaceGoalFinding::GoalId],
+        ),
+        (
+            "space_goal_finding_tenant_id_goal_id_idx",
+            vec![SpaceGoalFinding::TenantId, SpaceGoalFinding::GoalId],
         ),
         (
             "space_goal_finding_round_id_idx",

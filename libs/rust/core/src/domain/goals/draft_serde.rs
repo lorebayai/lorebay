@@ -25,6 +25,7 @@ pub(super) struct Terms {
     pub reopened_from_achieved: bool,
     pub made_by_person_id: Uuid,
     pub decision_id: Option<Uuid>,
+    pub edited: bool,
     pub takes_back_decision_id: Option<Uuid>,
     pub made_channel: String,
     pub made_at: DateTimeWithTimeZone,

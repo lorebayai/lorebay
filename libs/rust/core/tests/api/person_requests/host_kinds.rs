@@ -570,6 +570,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
                     reason: Some("No".into()),
                     version: None,
                     quote: None,
+                    held: None,
                 },
             )
             .await
@@ -685,7 +686,7 @@ async fn decides_task_linked_at_result_v2(
                 &opened.request.details.id,
                 RequestApproval {
                     version: Some(advertised),
-                    quote: None,
+                    ..RequestApproval::default()
                 },
             )
             .await

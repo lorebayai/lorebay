@@ -18,7 +18,7 @@ use super::not_me;
 use super::records::{self, RecordKind};
 use super::{
     Listing, content, display_field, display_time, display_value, knowledge_health,
-    knowledge_proposals, knowledge_rules, list_page,
+    knowledge_proposals, knowledge_rules, list_page, spaces,
 };
 
 pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
@@ -63,7 +63,7 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         Command::History { .. }
         | Command::List { .. }
         | Command::Rules { .. }
-        | Command::Show { .. } => run_read_command(command, store).await,
+        | Command::Show { .. } => run_read_command(command, store, mode).await,
         Command::Health { .. }
         | Command::NotMe { .. }
         | Command::ReviewDate { .. }
@@ -116,7 +116,7 @@ async fn run_health_command(command: Command, store: &Store, mode: OutputMode) -
     }
 }
 
-async fn run_read_command(command: Command, store: &Store) -> Result<Outcome> {
+async fn run_read_command(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
         Command::History { space, entry, page } => history(store, (space, entry), page).await,
         Command::List {
@@ -124,7 +124,7 @@ async fn run_read_command(command: Command, store: &Store) -> Result<Outcome> {
             folder,
             keyword,
             page,
-        } => list(store, space.as_deref(), page, (folder, keyword)).await,
+        } => list(store, space.as_deref(), page, (folder, keyword), mode).await,
         Command::Rules { space, page } => {
             knowledge_rules::list(store, space.as_deref(), page).await
         }
@@ -439,19 +439,20 @@ async fn list(
     supplied: Option<&str>,
     page: Page,
     (folder, keyword): (Option<String>, Option<String>),
+    mode: OutputMode,
 ) -> Result<Outcome> {
     let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let mut command = "knowledge list".to_owned();
     let mut query = Vec::new();
-    if let Some(words) = keyword {
-        command.push_str(&format!(" --keyword={}", output::shell_word(&words)));
-        query.push(("keyword", words));
+    if let Some(words) = &keyword {
+        command.push_str(&format!(" --keyword={}", output::shell_word(words)));
+        query.push(("keyword", words.clone()));
     } else if let Some(folder) = folder {
         command.push_str(&format!(" {}", output::shell_word(&folder)));
         query.push(("prefix", folder));
     }
     command.push_str(&format!(" --space {}", space.argument()));
-    list_page(
+    let mut outcome = list_page(
         &space.session,
         page,
         Listing::builder()
@@ -462,7 +463,19 @@ async fn list(
             .fields(vec!["path", "name", "key", "summary", "short_link"])
             .build(),
     )
-    .await
+    .await?;
+    if let Some(words) = keyword
+        && matches!(mode, OutputMode::Human)
+        && outcome.body.as_array().is_some_and(Vec::is_empty)
+    {
+        let name = spaces::space_name(&space).await;
+        outcome.human = Outcome::sentence(
+            Value::Null,
+            format!("No entries match '{words}' in {name}."),
+        )
+        .human;
+    }
+    Ok(outcome)
 }
 
 async fn request(

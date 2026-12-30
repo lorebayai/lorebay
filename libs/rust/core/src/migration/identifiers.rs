@@ -400,6 +400,7 @@ pub(super) enum SpacePersonRequest {
     Details,
     FromTaskDeleted,
     FromTaskId,
+    Gate,
     GoalId,
     HostKind,
     HostTarget,
@@ -459,6 +460,7 @@ pub(super) enum SpaceRequestAssignment {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestOpener {
+    Edit,
     PersonId,
     RequestId,
     SentAt,
@@ -843,6 +845,8 @@ pub(super) enum Member {
     ContextRevision,
     CreatedAt,
     Id,
+    LoweredAt,
+    LoweredRole,
     OwnRole,
     RemovedActorAt,
     RemovedActorName,
@@ -1041,6 +1045,7 @@ pub(super) enum CatchUp {
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestRelay {
     AgentId,
+    Channel,
     CreatedAt,
     Id,
     KnowledgeId,
@@ -1061,7 +1066,6 @@ pub(super) enum SpaceRequestRelay {
     VendorName,
     VendorStrength,
     Version,
-    ViaChat,
     VoidedAt,
     VoidedBy,
 }
@@ -1271,6 +1275,7 @@ pub(super) enum SpaceGoalTerms {
     CreatedAt,
     Deadline,
     DecisionId,
+    Edited,
     Gates,
     GoalId,
     Id,
@@ -1338,6 +1343,20 @@ pub(super) enum SpaceTaskBlocker {
     TenantId,
 }
 
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceTaskGoalHistory {
+    ChangedAt,
+    CreatedAt,
+    GoalId,
+    Id,
+    SpaceId,
+    State,
+    Table,
+    TaskId,
+    TenantId,
+    UpdatedAt,
+}
+
 #[derive(DeriveIden)]
 pub(super) enum SpaceTaskKnowledge {
     CreatedAt,
@@ -1359,6 +1378,8 @@ pub(super) enum SpaceGoalSpendReport {
     CreatedAt,
     GoalId,
     Id,
+    PeriodAmount,
+    PeriodNumber,
     RoundId,
     SpaceId,
     SponsorPersonId,
@@ -1366,6 +1387,7 @@ pub(super) enum SpaceGoalSpendReport {
     TenantId,
     Unit,
     UnitKey,
+    UnsplitAmount,
 }
 
 #[derive(DeriveIden)]
@@ -1399,8 +1421,12 @@ pub(super) enum SpaceGoalPeriod {
     MissingAt,
     Number,
     Outcome,
+    Result,
     StartsAt,
     Table,
+    TasksDone,
+    TasksFailed,
+    TasksOpen,
     TenantId,
     Zone,
 }
@@ -1439,8 +1465,14 @@ pub(super) enum SpaceGoalUpdateResult {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceMemberSuggestion {
+    AddressedAt,
+    AddressedById,
+    AddressedByKind,
+    AddressedByNumber,
     AuthorPersonId,
     CreatedAt,
+    DeclineReason,
+    DeclinedAt,
     Id,
     LinkToken,
     Number,
@@ -1453,6 +1485,7 @@ pub(super) enum SpaceMemberSuggestion {
     TaskId,
     TenantId,
     UpdatedAt,
+    WithdrawnAt,
     Words,
 }
 #[derive(DeriveIden)]
