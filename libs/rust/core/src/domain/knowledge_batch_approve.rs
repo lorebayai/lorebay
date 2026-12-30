@@ -502,6 +502,7 @@ async fn evaluate_batch_candidates(
     viewed_hashes: &HashMap<Uuid, String>,
 ) -> Result<BatchEvaluation, PersonRequestError> {
     let mut state = BatchEvaluationState::default();
+    // Each approval can change entries and proposals read by later candidates, so no bulk query fits.
     for &(child, entry) in candidates {
         let (child, entry) = if state.touched_entries.contains(&child.knowledge_id) {
             (
