@@ -693,7 +693,8 @@ export function EntryEditorPage({
         onDismiss={onBack}
       >
         {spaceBanner}
-        {editor}
+        {/* A scrolling sheet body is a region, where a bare cover header reads as a page banner. */}
+        <section>{editor}</section>
         <EntryEditorNotes
           spaceName={spaceName}
           base={base}
