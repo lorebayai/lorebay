@@ -12,3 +12,6 @@ mcp-card-offer-waiting = Waiting on recipient
 mcp-card-offer-open = Open in Lorebay
 mcp-card-offer-answered = Answered
 mcp-card-offer-withdrawn = Withdrawn
+mcp-form-why = [qaa] Why: { $why }
+mcp-form-meanwhile = [qaa] Meanwhile: { $meanwhile }
+mcp-form-if-no-answer = [qaa] If no answer by { $by }: { $text }

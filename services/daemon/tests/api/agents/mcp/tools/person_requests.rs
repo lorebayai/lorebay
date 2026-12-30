@@ -21,7 +21,9 @@ async fn ask_question_offers_form_when_tool_shows_forms() {
     .await;
     let body = form_request(
         "ask_question",
-        json!({"question":"Which route?", "task_id":task["task_id"], "options":[{"label":"East"},{"label":"West"}]}),
+        json!({"question":"Which route?", "task_id":task["task_id"], "options":[{"label":"East"},{"label":"West"}],
+            "why":"The west road closes for repairs.", "meanwhile":"Prepare the packing list.",
+            "if_no_answer":{"text":"Take the east road.", "by":"2099-01-02T03:04:05Z"}}),
     );
     let offered = form_invoke(&server, &agent, &body).await;
     assert_eq!(offered["resultType"], "input_required", "{offered}");
@@ -40,6 +42,15 @@ async fn ask_question_offers_form_when_tool_shows_forms() {
             .unwrap()
             .contains("Plan the route")
     );
+    let message = form["params"]["message"].as_str().unwrap();
+    for context in [
+        "The west road closes for repairs.",
+        "Prepare the packing list.",
+        "Take the east road.",
+        "2099-01-02T03:04:05.000Z",
+    ] {
+        assert!(message.contains(context), "{message}");
+    }
     let schema = &form["params"]["requestedSchema"];
     assert_eq!(schema["required"], json!(["answer"]));
     assert!(schema["properties"]["answer"].get("default").is_none());

@@ -196,21 +196,7 @@ fn form(offer: FormOffer, notice: Option<String>) -> Result<CallToolResponse, To
     else {
         return Err(ToolError::internal());
     };
-    let Some(RequestWords::Question(words)) = &request.details.words else {
-        return Err(ToolError::internal());
-    };
-    let asker = match &request.details.asker {
-        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name,
-    };
-    let context = form_context(&request);
-    let mut prompt = message!(
-        messages,
-        "mcp-question-form",
-        asker = MessageValue::Text(asker.clone()),
-        context = MessageValue::Text(context),
-        question = MessageValue::Text(words.question.clone())
-    )
-    .english();
+    let mut prompt = form_prompt(&request)?;
     if let Some(notice) = notice {
         prompt.push_str(&format!("\n\n{notice}"));
     }
@@ -232,6 +218,59 @@ fn form(offer: FormOffer, notice: Option<String>) -> Result<CallToolResponse, To
         Some(request_state),
     )
     .into())
+}
+
+fn form_prompt(request: &PersonRequest) -> Result<String, ToolError> {
+    let Some(RequestWords::Question(words)) = &request.details.words else {
+        return Err(ToolError::internal());
+    };
+    let asker = match &request.details.asker {
+        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name,
+    };
+    let context = form_context(request);
+    let mut prompt = message!(
+        messages,
+        "mcp-question-form",
+        asker = MessageValue::Text(asker.clone()),
+        context = MessageValue::Text(context),
+        question = MessageValue::Text(words.question.clone())
+    )
+    .english();
+    if let Some(why) = &words.why {
+        prompt.push_str(&format!(
+            "\n\n{}",
+            message!(
+                messages,
+                "mcp-form-why",
+                why = MessageValue::Text(why.clone())
+            )
+            .english()
+        ));
+    }
+    if let Some(meanwhile) = &words.meanwhile {
+        prompt.push_str(&format!(
+            "\n\n{}",
+            message!(
+                messages,
+                "mcp-form-meanwhile",
+                meanwhile = MessageValue::Text(meanwhile.clone())
+            )
+            .english()
+        ));
+    }
+    if let Some(no_answer) = &words.if_no_answer {
+        prompt.push_str(&format!(
+            "\n\n{}",
+            message!(
+                messages,
+                "mcp-form-if-no-answer",
+                by = MessageValue::Text(no_answer.by.wire_value()),
+                text = MessageValue::Text(no_answer.text.clone())
+            )
+            .english()
+        ));
+    }
+    Ok(prompt)
 }
 
 fn form_context(request: &PersonRequest) -> String {
