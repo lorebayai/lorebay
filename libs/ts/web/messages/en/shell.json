@@ -111,7 +111,8 @@
   "home": {
     "title": "Home",
     "loading": "Loading Home",
-    "tooMany": "Home holds at most {limit} widgets. Remove some, then save."
+    "tooMany": "Home holds at most {limit} widgets. Remove some, then save.",
+    "saveError": "Couldn’t save this change. Try again."
   },
   "stateView": {
     "offline": "You’re offline. Your last view is shown here.",
