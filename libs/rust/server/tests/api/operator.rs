@@ -23,7 +23,7 @@ use lorebay_core::{
     EventWake, FreedBytes, Limit, LimitSubject, Preview, Refusal, RefusalKind, StorageOrigin,
     StoreAsk, TenantDetails, TenantSlug, Unlimited, WriteAsk, WriteOperation,
 };
-use lorebay_database::{Database, begin_read};
+use lorebay_database::{Database, DatabaseOptions, begin_read};
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{InboxQuery, list_deliveries, list_inbox};
@@ -594,7 +594,7 @@ async fn operator_export_refuses_account_erased_in_journal() -> Result<()> {
     let (serving, internal, auth) = serve_auth(users_file_builder(cfg.clone())).await?;
     let _alice = browser_session(internal, "alice").await;
     let account = give_address(&auth, "alice").await?;
-    journal_and_drop_account_erasure(&cfg, &auth.database, account).await?;
+    journal_and_drop_account_erasure(&cfg, &auth.database, account, None).await?;
     let out = fixture.directory.path().join("erased.json");
     let cmd = export_cmd(&account.to_string(), &out, "ops", REASON, &["m", "c"]);
     let err = run_cmd(cfg, cmd).await.unwrap_err();
@@ -614,6 +614,7 @@ async fn journal_and_drop_account_erasure(
     cfg: &ServerConfig,
     database: &Database,
     account: Uuid,
+    act_id: Option<Uuid>,
 ) -> Result<()> {
     let blobs = default_blob_store(&cfg.storage, &StorageSettings::default()).await?;
     let events = EventLog::new(Vec::new(), EventWake::default());
@@ -628,10 +629,11 @@ async fn journal_and_drop_account_erasure(
         cause: ErasureCause::Deletion,
         class: PurgeClass::Day,
     };
-    let parts = ErasureParts::from([(
-        "auth.account_deletion".into(),
-        json!((account, Uuid::now_v7())),
-    )]);
+    let payload = match act_id {
+        Some(act_id) => json!((account, Uuid::now_v7(), act_id)),
+        None => json!((account, Uuid::now_v7())),
+    };
+    let parts = ErasureParts::from([("auth.account_deletion".into(), payload)]);
     let record = database
         .write(async |tx| erase(tx, &registry, &[erasure], &parts).await)
         .await?;
@@ -787,7 +789,33 @@ impl Clock for TestClock {
     }
 }
 
-struct RefuseDelete(Unlimited);
+#[derive(Clone, Copy)]
+enum RefuseMode {
+    Allow,
+    Preview,
+}
+
+struct RefuseDelete {
+    inner: Unlimited,
+    mode: RefuseMode,
+}
+
+impl RefuseDelete {
+    fn new(mode: RefuseMode) -> Self {
+        Self {
+            inner: Unlimited::new(AuditLog::Off),
+            mode,
+        }
+    }
+}
+
+fn delete_refusal() -> Refusal {
+    Refusal::builder()
+        .kind(RefusalKind::Rule)
+        .code("account.blocked")
+        .sentence(verbatim("Account deletion blocked by host."))
+        .build()
+}
 
 impl Entitlements for RefuseDelete {
     fn allow<'a>(
@@ -795,19 +823,11 @@ impl Entitlements for RefuseDelete {
         tx: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        if ask.operation == WriteOperation::DeleteAccount {
-            return async {
-                Ok(Allowance::Refused(
-                    Refusal::builder()
-                        .kind(RefusalKind::Rule)
-                        .code("account.blocked")
-                        .sentence(verbatim("Account deletion blocked by host."))
-                        .build(),
-                ))
-            }
-            .boxed();
+        if matches!(self.mode, RefuseMode::Allow) && ask.operation == WriteOperation::DeleteAccount
+        {
+            return async { Ok(Allowance::Refused(delete_refusal())) }.boxed();
         }
-        self.0.allow(tx, ask)
+        self.inner.allow(tx, ask)
     }
     fn audit_enabled<'a>(
         &'a self,
@@ -815,12 +835,15 @@ impl Entitlements for RefuseDelete {
         tenant_id: Uuid,
         at: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool>> {
-        self.0.audit_enabled(conn, tenant_id, at)
+        self.inner.audit_enabled(conn, tenant_id, at)
     }
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             limits_shown: false,
-            operations: &[WriteOperation::DeleteAccount],
+            operations: match self.mode {
+                RefuseMode::Allow => &[WriteOperation::DeleteAccount],
+                RefuseMode::Preview => &[],
+            },
         }
     }
     fn limits<'a>(
@@ -828,21 +851,32 @@ impl Entitlements for RefuseDelete {
         conn: &'a DatabaseExecutor<'a>,
         subject: LimitSubject<'a>,
     ) -> BoxFuture<'a, Result<Vec<Limit>>> {
-        self.0.limits(conn, subject)
+        self.inner.limits(conn, subject)
     }
     fn preview<'a>(
         &'a self,
         conn: &'a DatabaseExecutor<'a>,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
-        self.0.preview(conn, ask)
+        if matches!(self.mode, RefuseMode::Preview)
+            && ask.operation == WriteOperation::DeleteAccount
+        {
+            return async {
+                Ok(Preview {
+                    refusal: Some(delete_refusal()),
+                    ..Preview::default()
+                })
+            }
+            .boxed();
+        }
+        self.inner.preview(conn, ask)
     }
     fn check_store<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
         store: &'a StoreAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        self.0.check_store(tx, store)
+        self.inner.check_store(tx, store)
     }
     fn settle_store<'a>(
         &'a self,
@@ -851,7 +885,7 @@ impl Entitlements for RefuseDelete {
         size: Option<u64>,
         origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.settle_store(tx, store_id, size, origin)
+        self.inner.settle_store(tx, store_id, size, origin)
     }
     fn free_bytes<'a>(
         &'a self,
@@ -859,7 +893,7 @@ impl Entitlements for RefuseDelete {
         freed: &'a [FreedBytes],
         origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.free_bytes(tx, freed, origin)
+        self.inner.free_bytes(tx, freed, origin)
     }
 }
 
@@ -951,8 +985,18 @@ async fn start_close_act(auth: &AuthState, account: Uuid, clock: &TestClock) -> 
             .build(),
     )
     .await?;
-    lorebay_auth::mark_close_mailed(&auth.database, started.act.id, clock.now()).await?;
+    lorebay_auth::mark_close_mailed(&auth.database, &auth.library, started.act.id, clock.now())
+        .await?;
     Ok(started.act.id)
+}
+
+async fn act_email_key(db: &Database, act_id: Uuid) -> Result<Option<String>> {
+    let row = db
+        .connection()
+        .query_one(&qeq("operator_act", "email_key", "id", act_id))
+        .await?
+        .context("missing operator_act row")?;
+    col(&row, 0)
 }
 
 async fn latest_close_act(db: &Database, account: Uuid) -> Result<lorebay_auth::OperatorAct> {
@@ -993,16 +1037,22 @@ async fn assert_close_prechecks_refuse(
     clock: &TestClock,
 ) -> Result<()> {
     let two = close_cmd("alice@example.com", "ops", REASON, &["m", "c"]);
+    cfg.help_email = Some("help@example.com".into());
+    let no_notifier = run_cmd_clock(cfg.clone(), two.clone(), clock)
+        .await
+        .unwrap_err();
     assert!(
-        run_cmd_clock(cfg.clone(), two.clone(), clock)
-            .await
-            .is_err()
+        format!("{no_notifier:#}").contains("Security email notifier"),
+        "{no_notifier:#}"
     );
+    cfg.help_email = None;
     configure_security_email(cfg, stub)?;
-    assert!(run_cmd_clock(cfg.clone(), two, clock).await.is_err());
+    let no_help = run_cmd_clock(cfg.clone(), two, clock).await.unwrap_err();
+    assert!(format!("{no_help:#}").contains("help_email"), "{no_help:#}");
     cfg.help_email = Some("help@example.com".into());
     let one = close_cmd("alice@example.com", "ops", REASON, &["only-one"]);
-    assert!(run_cmd_clock(cfg.clone(), one, clock).await.is_err());
+    let bad_proof = run_cmd_clock(cfg.clone(), one, clock).await.unwrap_err();
+    assert!(format!("{bad_proof:#}").contains("proof"), "{bad_proof:#}");
     assert_eq!(act_count(&auth.database).await?, 0);
     Ok(())
 }
@@ -1015,21 +1065,23 @@ async fn assert_close_deduplicates(
     clock: &TestClock,
 ) -> Result<()> {
     let cmd = close_cmd("alice@example.com", "ops", REASON, &["mailbox", "phone"]);
-    run_cmd_clock(cfg.clone(), cmd.clone(), clock).await?;
+    let (r1, r2) = tokio::join!(
+        run_cmd_clock(cfg.clone(), cmd.clone(), clock),
+        run_cmd_clock(cfg.clone(), cmd.clone(), clock),
+    );
+    r1?;
+    r2?;
+    assert_eq!(act_count(&auth.database).await?, 1);
     let first = latest_close_act(&auth.database, account).await?;
     assert_eq!(first.state, "waiting");
     assert!(first.wait_started_at.is_some());
-    let mails = stub.wait_for_messages(1, Duration::from_secs(5)).await?;
+    let mails = stub.messages();
+    assert_eq!(mails.len(), 1);
     assert_eq!(
         mails[0].fields.get("h:Reply-To").map(String::as_str),
         Some("help@example.com")
     );
-    let (r1, r2) = tokio::join!(
-        run_cmd_clock(cfg.clone(), cmd.clone(), clock),
-        run_cmd_clock(cfg.clone(), cmd, clock),
-    );
-    r1?;
-    r2?;
+    run_cmd_clock(cfg.clone(), cmd, clock).await?;
     assert_eq!(act_count(&auth.database).await?, 1);
     assert_eq!(stub.messages().len(), 1);
     Ok(())
@@ -1096,10 +1148,24 @@ async fn assert_early_and_host_refuse(
     clock.advance(Duration::from_secs(86_400));
     let blocked = Server::builder(cfg.clone())
         .clock(Arc::new(clock.clone()))
-        .entitlements(Arc::new(RefuseDelete(Unlimited::new(AuditLog::Off))))
+        .entitlements(Arc::new(RefuseDelete::new(RefuseMode::Allow)))
         .command(finish_cmd(act_id, "ops", "host"))
         .run();
-    assert!(Box::pin(blocked).await.is_err());
+    let err = Box::pin(blocked).await.unwrap_err();
+    assert!(
+        format!("{err:#}").contains("Account deletion blocked by host."),
+        "{err:#}"
+    );
+    let preview_blocked = Server::builder(cfg.clone())
+        .clock(Arc::new(clock.clone()))
+        .entitlements(Arc::new(RefuseDelete::new(RefuseMode::Preview)))
+        .command(finish_cmd(act_id, "ops", "preview"))
+        .run();
+    let preview_err = Box::pin(preview_blocked).await.unwrap_err();
+    assert!(
+        format!("{preview_err:#}").contains("host preview"),
+        "{preview_err:#}"
+    );
     Ok(())
 }
 
@@ -1110,6 +1176,19 @@ async fn assert_use_and_cancel_refuse(
     (account, act_id): (Uuid, Uuid),
     clock: &TestClock,
 ) -> Result<()> {
+    let cancel = cancel_cmd(act_id, "canceller", "person replied");
+    run_cmd_clock(cfg.clone(), cancel, clock).await?;
+    let cancelled = latest_close_act(&auth.database, account).await?;
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(cancelled.used_at.is_none());
+    assert_eq!(cancelled.decided_by_name.as_deref(), Some("canceller"));
+    assert_eq!(cancelled.decided_reason.as_deref(), Some("person replied"));
+    let after = run_cmd_clock(cfg.clone(), finish_cmd(act_id, "ops", "after"), clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{after:#}").contains("not waiting"), "{after:#}");
+
+    let act_login = start_close_act(auth, account, clock).await?;
     let cookie = browser_session(internal, "alice@example.com").await;
     assert!(
         latest_close_act(&auth.database, account)
@@ -1117,22 +1196,8 @@ async fn assert_use_and_cancel_refuse(
             .used_at
             .is_some()
     );
-    assert!(
-        run_cmd_clock(cfg.clone(), finish_cmd(act_id, "ops", "used"), clock)
-            .await
-            .is_err()
-    );
-    let cancel = cancel_cmd(act_id, "canceller", "person replied");
-    run_cmd_clock(cfg.clone(), cancel, clock).await?;
-    let cancelled = latest_close_act(&auth.database, account).await?;
-    assert_eq!(cancelled.state, "cancelled");
-    assert_eq!(cancelled.decided_by_name.as_deref(), Some("canceller"));
-    assert_eq!(cancelled.decided_reason.as_deref(), Some("person replied"));
-    assert!(
-        run_cmd_clock(cfg.clone(), finish_cmd(act_id, "ops", "after"), clock)
-            .await
-            .is_err()
-    );
+    run_cmd_clock(cfg.clone(), cancel_cmd(act_login, "ops", "reset"), clock).await?;
+
     let act_use = start_close_act(auth, account, clock).await?;
     assert!(
         latest_close_act(&auth.database, account)
@@ -1154,6 +1219,14 @@ async fn assert_use_and_cancel_refuse(
             .used_at
             .is_some()
     );
+    clock.advance(Duration::from_secs(7 * 86_400));
+    let used = run_cmd_clock(cfg.clone(), finish_cmd(act_use, "ops", "used"), clock)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{used:#}").contains("signed in or used"),
+        "{used:#}"
+    );
     run_cmd_clock(cfg.clone(), cancel_cmd(act_use, "ops", "reset"), clock).await?;
     Ok(())
 }
@@ -1165,35 +1238,53 @@ async fn assert_address_release_and_users_file(
     account: Uuid,
     clock: &TestClock,
 ) -> Result<()> {
-    let act2 = start_close_act(auth, account, clock).await?;
+    let act_move = start_close_act(auth, account, clock).await?;
+    let before_key = act_email_key(&auth.database, act_move).await?;
     clock.advance(Duration::from_secs(7 * 86_400));
-    AccountInbound::new(auth.clone())
+    let inbound = AccountInbound::new(auth.clone());
+    inbound
         .change_account_email(
             account,
             "new@example.com",
             DateTime::<Utc>::from(clock.now()),
         )
         .await?;
+    inbound
+        .change_account_email(
+            account,
+            "alice@example.com",
+            DateTime::<Utc>::from(clock.now()),
+        )
+        .await?;
+    let moved = latest_close_act(&auth.database, account).await?;
+    assert_eq!(moved.id, act_move);
+    assert_eq!(moved.state, "cancelled");
+    assert_eq!(moved.decided_by_name.as_deref(), Some("email_change"));
+    assert_eq!(act_email_key(&auth.database, act_move).await?, before_key);
     assert!(
-        run_cmd_clock(cfg.clone(), finish_cmd(act2, "ops", "moved"), clock)
+        run_cmd_clock(cfg.clone(), finish_cmd(act_move, "ops", "moved"), clock)
             .await
             .is_err()
     );
-    let tx = auth.database.begin_write().await?;
-    let count = cancel_waiting_operator_acts_in(&tx, clock.now()).await?;
-    auth.database.commit_write(tx).await?;
-    assert_eq!(count, 1);
+    let act_live = start_close_act(auth, account, clock).await?;
+    clock.advance(Duration::from_secs(7 * 86_400));
     let mut uf_cfg = cfg.clone();
     uf_cfg.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
         &["eve"],
     ));
-    assert!(
-        run_cmd_clock(uf_cfg, finish_cmd(act2, "ops", "uf"), clock)
-            .await
-            .is_err()
-    );
+    let uf_err = run_cmd_clock(uf_cfg, finish_cmd(act_live, "ops", "uf"), clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{uf_err:#}").contains("users-file"), "{uf_err:#}");
+    let tx = auth.database.begin_write().await?;
+    let count = cancel_waiting_operator_acts_in(&tx, clock.now()).await?;
+    auth.database.commit_write(tx).await?;
+    assert_eq!(count, 1);
+    let released = latest_close_act(&auth.database, account).await?;
+    assert_eq!(released.state, "cancelled");
+    assert_eq!(released.decided_by_name.as_deref(), Some("restore_release"));
     Ok(())
 }
 
@@ -1216,15 +1307,130 @@ async fn operator_close_finish_deletes_account_and_records_operator_audit_and_ac
     clock.advance(Duration::from_secs(7 * 86_400));
     let finish = finish_cmd(act_id, "finisher", "wait elapsed");
     run_cmd_clock(cfg.clone(), finish, &clock).await?;
-    let (serving, internal, auth) = serve_auth(Server::builder(cfg).clock(Arc::new(clock))).await?;
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock))).await?;
     assert_account_removed_and_event(&auth, alice, alice_ns, act_id).await?;
     assert_operator_audit_json_and_csv(internal).await?;
-    let act = latest_close_act(&auth.database, alice).await?;
-    assert_eq!(act.state, "finished");
-    assert_eq!(act.by_name, "ops");
-    assert_eq!(act.reason, REASON);
-    assert_eq!(act.decided_by_name.as_deref(), Some("finisher"));
-    assert_eq!(act.decided_reason.as_deref(), Some("wait elapsed"));
+    let listed = run_act_list(&fixture, &cfg)?;
+    let line = listed
+        .lines()
+        .find(|line| line.contains(&act_id.to_string()))
+        .context("missing act_id in act list output")?;
+    for expected in [
+        "finished account_close",
+        "by=ops",
+        &format!("reason={REASON}"),
+        "decided_by=finisher",
+        "decided_reason=wait elapsed",
+    ] {
+        assert!(line.contains(expected), "missing {expected} in {line}");
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_close_refusal_does_not_migrate_empty_database() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::unmigrated().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    let no_help = close_cmd("alice@example.com", "ops", REASON, &["m", "c"]);
+    configure_security_email(&mut cfg, &stub)?;
+    assert!(run_cmd(cfg.clone(), no_help).await.is_err());
+    cfg.help_email = Some("help@example.com".into());
+    let one_proof = close_cmd("alice@example.com", "ops", REASON, &["only-one"]);
+    assert!(run_cmd(cfg.clone(), one_proof).await.is_err());
+    let url = cfg.database_url.as_ref().context("db url")?.expose();
+    let db = Database::connect(&DatabaseOptions::from_url(url.to_owned().into())?).await?;
+    let exists = db
+        .connection()
+        .query_one(
+            &Query::select()
+                .column(Alias::new("table_name"))
+                .from((Alias::new("information_schema"), Alias::new("tables")))
+                .and_where(Expr::col(Alias::new("table_name")).eq("operator_act"))
+                .to_owned(),
+        )
+        .await;
+    let has_table = match exists {
+        Ok(row) => row.is_some(),
+        Err(_) => db
+            .connection()
+            .query_one(
+                &Query::select()
+                    .column(Alias::new("name"))
+                    .from(Alias::new("sqlite_master"))
+                    .and_where(Expr::col(Alias::new("type")).eq("table"))
+                    .and_where(Expr::col(Alias::new("name")).eq("operator_act"))
+                    .to_owned(),
+            )
+            .await?
+            .is_some(),
+    };
+    assert!(!has_table, "rejected close migrated empty database");
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_close_journal_replay_preserves_operator_act() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let service = object_store().await?;
+    let journal = service.locked_bucket(LockMode::Compliance, 42).await?;
+    let mut cfg = fixture.config.clone();
+    cfg.storage.blob_store = BlobStoreKind::S3;
+    cfg.storage.s3 = S3Config::builder()
+        .bucket(service.bucket().to_owned())
+        .journal_bucket(journal)
+        .endpoint(service.endpoint().to_owned())
+        .region(service.region().to_owned())
+        .access_key_id(service.access_key_id().to_owned())
+        .secret_access_key(service.secret_access_key().to_owned())
+        .build();
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, _internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let account = create_db_account(&auth, "alice", "alice@example.com").await?;
+    let act_id = start_close_act(&auth, account, &clock).await?;
+    journal_and_drop_account_erasure(&cfg, &auth.database, account, Some(act_id)).await?;
+    let out = fixture.directory.path().join("replayed.json");
+    let cmd = export_cmd(&account.to_string(), &out, "ops", REASON, &["m", "c"]);
+    let err = run_cmd(cfg, cmd).await.unwrap_err();
+    assert!(
+        format!("{err:#}").contains("account is being deleted"),
+        "{err:#}"
+    );
+    let change_row = auth
+        .database
+        .connection()
+        .query_one(&qeq(
+            "account_change",
+            "operator_act_id",
+            "account_id",
+            account,
+        ))
+        .await?
+        .context("missing replayed account_change")?;
+    let stored_act: Option<Uuid> = col(&change_row, 0)?;
+    assert_eq!(stored_act, Some(act_id));
+    let event_row = auth
+        .database
+        .connection()
+        .query_one(&qeq(
+            "event",
+            "metadata",
+            "kind",
+            "account.deletion_started",
+        ))
+        .await?
+        .context("missing replayed account.deletion_started event")?;
+    let meta: Value = col(&event_row, 0)?;
+    assert_eq!(meta["operator_act"], act_id.to_string());
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

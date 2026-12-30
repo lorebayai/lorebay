@@ -73,6 +73,10 @@ Any sign-in, hosted session reuse, browser session use, CLI sign-in use, or
 token refresh for the account marks `used_at` on the waiting act as it happens
 (even when `last_used_at` does not advance). Agent token use does not mark it.
 
+Replies sent to `help_email` do not stop the close automatically. Monitor
+`help_email`, check it before running `act finish`, and run `act cancel` on any
+reply from the person.
+
 ### Finish or cancel a waiting act
 
 ```bash
@@ -83,15 +87,16 @@ lorebayd act cancel <act> --by <name> --reason <text> --config /etc/lorebay/lore
 `act cancel` marks a waiting act `cancelled` with the cancelling operator's
 name, reason and time.
 
-`act finish` checks and marks the act `finished` in the same write that starts
-account deletion (with no step-up). It refuses if the act is missing, not an
-`account_close`, not `waiting`, not mailed, earlier than
-`wait_started_at + operator_wait`, used since start, or if the account's
+Before running `act finish`, confirm no reply arrived at `help_email`; if one
+did, run `act cancel` instead. `act finish` checks and marks the act `finished`
+in the same write that starts account deletion (with no step-up). It refuses if
+the act is missing, not an `account_close`, not `waiting`, not mailed, earlier
+than `wait_started_at + operator_wait`, used since start, or if the account's
 verified address changed, or wherever the person's own deletion would be
-refused (users file, Host `allow_account_write(DeleteAccount)`, or goal
-departures). Events emitted by the close carry `metadata.operator_act`, and each
-organization's audit log shows actor `operator` with the operator's name and
-reason.
+refused (users file, Host preview refusal, Host
+`allow_account_write(DeleteAccount)`, or goal departures). Events emitted by
+the close carry `metadata.operator_act`, and each organization's audit log
+shows actor `operator` with the operator's name and reason.
 
 ### Restoring a database
 

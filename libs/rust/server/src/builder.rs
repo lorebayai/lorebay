@@ -65,6 +65,7 @@ use tracing::instrument::WithSubscriber;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, fmt, registry};
 use utoipa::openapi::OpenApi;
+use uuid::Uuid;
 
 use crate::FeedToolLimits;
 use crate::account_mail::ServerAccountMail;
@@ -447,6 +448,7 @@ impl ServerBuilder {
 
     async fn run_command(mut self, command: ServerCommand) -> Result<()> {
         self.build_settings()?;
+        let prechecked = self.precheck_operator_command(&command)?;
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
                 "could not create data_directory {}",
@@ -455,7 +457,7 @@ impl ServerBuilder {
         })?;
         let options = self.migrate().await?;
         let database = Database::connect(&options).await?;
-        let outcome = self.execute_command(&database, command).await;
+        let outcome = self.execute_command(&database, command, prechecked).await;
         let closed = database
             .connection()
             .clone()
@@ -467,14 +469,70 @@ impl ServerBuilder {
         writeln!(io::stdout().lock(), "{message}").context("could not write command result")
     }
 
+    fn precheck_operator_command(&mut self, command: &ServerCommand) -> Result<Option<Prechecked>> {
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
+        match command {
+            ServerCommand::Account {
+                action:
+                    AccountAction::Close {
+                        by, reason, proofs, ..
+                    },
+            } => {
+                let cmd = CloseCommand::builder()
+                    .by(by)
+                    .reason(reason)
+                    .proofs(proofs.clone())
+                    .build();
+                let args = operator::validate_close_args(limits, &cmd)?;
+                let help_email = self
+                    .config
+                    .help_email
+                    .clone()
+                    .context("help_email must be configured to close an account")?;
+                self.load_email()?;
+                let notifier = self
+                    .parts
+                    .get::<Arc<dyn Notifier>>()
+                    .context("missing Notifier")?;
+                anyhow::ensure!(
+                    notifier.capabilities().offers_email(EmailClass::Security),
+                    "Security email notifier must be configured to close an account"
+                );
+                Ok(Some(Prechecked::Close {
+                    args,
+                    help_email,
+                    notifier,
+                }))
+            }
+            ServerCommand::Act {
+                action:
+                    ActAction::Cancel { act, by, reason } | ActAction::Finish { act, by, reason },
+            } => {
+                let cmd = ActDecideCommand::builder()
+                    .act(act)
+                    .by(by)
+                    .reason(reason)
+                    .build();
+                Ok(Some(Prechecked::Decide(operator::validate_decide_args(
+                    limits, &cmd,
+                )?)))
+            }
+            _ => Ok(None),
+        }
+    }
+
     async fn execute_command(
         &mut self,
         database: &Database,
         command: ServerCommand,
+        prechecked: Option<Prechecked>,
     ) -> Result<String> {
         match command {
             ServerCommand::Account { .. } | ServerCommand::Act { .. } => {
-                self.operator_command(database, command).await
+                self.operator_command(database, command, prechecked).await
             }
             ServerCommand::Allowlist { action } => {
                 let (change, address) = match action {
@@ -519,10 +577,13 @@ impl ServerBuilder {
         &mut self,
         database: &Database,
         command: ServerCommand,
+        prechecked: Option<Prechecked>,
     ) -> Result<String> {
         match command {
-            ServerCommand::Account { action } => self.account_command(database, action).await,
-            ServerCommand::Act { action } => self.act_command(database, action).await,
+            ServerCommand::Account { action } => {
+                self.account_command(database, action, prechecked).await
+            }
+            ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
             _ => Err(anyhow!("unexpected operator command")),
         }
     }
@@ -531,21 +592,20 @@ impl ServerBuilder {
         &mut self,
         database: &Database,
         action: AccountAction,
+        prechecked: Option<Prechecked>,
     ) -> Result<String> {
         match action {
-            AccountAction::Close {
-                account,
-                by,
-                reason,
-                proofs,
-            } => {
-                let cmd = CloseCommand {
-                    account,
-                    by,
-                    reason,
-                    proofs,
+            AccountAction::Close { account, .. } => {
+                let Some(Prechecked::Close {
+                    args,
+                    help_email,
+                    notifier,
+                }) = prechecked
+                else {
+                    return Err(anyhow!("missing validated close command"));
                 };
-                self.run_account_close(database, cmd).await
+                self.run_account_close(database, &account, (args, help_email, notifier))
+                    .await
             }
             AccountAction::Export {
                 account,
@@ -554,36 +614,45 @@ impl ServerBuilder {
                 reason,
                 proofs,
             } => {
-                let cmd = ExportCommand {
-                    account,
-                    to,
-                    by,
-                    reason,
-                    proofs,
-                };
+                let cmd = ExportCommand::builder()
+                    .account(account)
+                    .to(to)
+                    .by(by)
+                    .reason(reason)
+                    .proofs(proofs)
+                    .build();
                 self.run_account_export(database, cmd).await
             }
         }
     }
 
-    async fn act_command(&mut self, database: &Database, action: ActAction) -> Result<String> {
+    async fn act_command(
+        &mut self,
+        database: &Database,
+        action: ActAction,
+        prechecked: Option<Prechecked>,
+    ) -> Result<String> {
         match action {
-            ActAction::Cancel { act, by, reason } => {
-                restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
+            ActAction::Cancel { .. } => {
+                let Some(Prechecked::Decide(args)) = prechecked else {
+                    return Err(anyhow!("missing validated cancel command"));
+                };
+                self.prepare_operator_parts(database).await?;
+                let library = self
+                    .parts
+                    .get::<LibraryState>()
+                    .context("missing LibraryState")?;
                 let clock = self
                     .parts
                     .get::<Arc<dyn Clock>>()
                     .context("missing Clock")?;
-                let limits = self
-                    .parts
-                    .get::<OperatorLimits>()
-                    .context("missing OperatorLimits")?;
-                let cmd = ActDecideCommand { act, by, reason };
-                operator::cancel_act(database, clock.as_ref(), limits, cmd).await
+                operator::cancel_act(database, &library, clock.as_ref(), args).await
             }
-            ActAction::Finish { act, by, reason } => {
-                let cmd = ActDecideCommand { act, by, reason };
-                self.run_act_finish(database, cmd).await
+            ActAction::Finish { .. } => {
+                let Some(Prechecked::Decide(args)) = prechecked else {
+                    return Err(anyhow!("missing validated finish command"));
+                };
+                self.run_act_finish(database, args).await
             }
             ActAction::List { by, reason } => {
                 restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
@@ -1550,27 +1619,9 @@ impl ServerBuilder {
     async fn run_account_close(
         &mut self,
         database: &Database,
-        cmd: CloseCommand,
+        account: &str,
+        (args, help_email, notifier): ((String, String, String, String), String, Arc<dyn Notifier>),
     ) -> Result<String> {
-        let limits = self
-            .parts
-            .get::<OperatorLimits>()
-            .context("missing OperatorLimits")?;
-        let args = operator::validate_close_args(limits, &cmd)?;
-        let help_email = self
-            .config
-            .help_email
-            .clone()
-            .context("help_email must be configured to close an account")?;
-        self.load_email()?;
-        let notifier = self
-            .parts
-            .get::<Arc<dyn Notifier>>()
-            .context("missing Notifier")?;
-        anyhow::ensure!(
-            notifier.capabilities().offers_email(EmailClass::Security),
-            "Security email notifier must be configured to close an account"
-        );
         let bases = self.prepare_operator_parts(database).await?;
         let hash_key = self.identity_hash_key()?;
         let library = self
@@ -1600,7 +1651,7 @@ impl ServerBuilder {
             web_base: &bases.web,
             catalogs: catalogs.as_ref(),
         };
-        operator::close_account(deps, &cmd.account, args).await
+        operator::close_account(deps, account, args).await
     }
 
     fn identity_hash_key(&self) -> Result<HashKey> {
@@ -1618,13 +1669,8 @@ impl ServerBuilder {
     async fn run_act_finish(
         &mut self,
         database: &Database,
-        cmd: ActDecideCommand,
+        args: (Uuid, String, String),
     ) -> Result<String> {
-        let limits = self
-            .parts
-            .get::<OperatorLimits>()
-            .context("missing OperatorLimits")?;
-        let args = operator::validate_decide_args(limits, &cmd)?;
         self.prepare_operator_parts(database).await?;
         let auth = lorebay_auth::state(&self.parts)?;
         operator::finish_act(database, &auth, args).await
@@ -1684,10 +1730,6 @@ impl ServerBuilder {
     }
 
     async fn open_library(&mut self, database: &Database) -> Result<()> {
-        self.open_library_state(database, true).await
-    }
-
-    async fn open_library_state(&mut self, database: &Database, run_hook: bool) -> Result<()> {
         let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
         let identity = Arc::new(
             Identity::new(
@@ -1713,13 +1755,22 @@ impl ServerBuilder {
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
             accounts.bind_library(&shared_library)?;
         }
-        if run_hook && let Some(hook) = self.library_hook.take() {
+        if let Some(hook) = self.library_hook.take() {
             hook(&shared_library)?;
         }
         self.parts.insert(shared_library);
         self.parts.insert(library);
         Ok(())
     }
+}
+
+enum Prechecked {
+    Close {
+        args: (String, String, String, String),
+        help_email: String,
+        notifier: Arc<dyn Notifier>,
+    },
+    Decide((Uuid, String, String)),
 }
 
 type AccountsHook = Box<dyn FnOnce(AuthState) -> BoxFuture<'static, Result<()>> + Send + Sync>;

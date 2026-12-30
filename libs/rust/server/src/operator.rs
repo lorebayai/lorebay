@@ -79,6 +79,8 @@ impl Debug for OperatorHooks {
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ExportCommand {
     pub account: String,
     pub to: PathBuf,
@@ -87,13 +89,16 @@ pub(crate) struct ExportCommand {
     pub proofs: Vec<String>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct CloseCommand {
-    pub account: String,
     pub by: String,
     pub reason: String,
     pub proofs: Vec<String>,
 }
 
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct CloseDeps<'a> {
     pub database: &'a Database,
     pub library: &'a LibraryState,
@@ -106,6 +111,18 @@ pub(crate) struct CloseDeps<'a> {
     pub catalogs: &'a Catalogs,
 }
 
+impl Debug for CloseDeps<'_> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CloseDeps")
+            .field("operator_wait", &self.operator_wait)
+            .field("web_base", &self.web_base.as_str())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ActDecideCommand {
     pub act: String,
     pub by: String,
@@ -164,11 +181,20 @@ pub(crate) async fn close_account(
         ));
     }
     if send_close_mail(&deps, &started.email, &started.language, &reason).await {
-        let mailed = mark_close_mailed(deps.database, started.act.id, deps.clock.now()).await?;
-        let status = mailed.wait_started_at.map_or_else(
-            || "not_mailed".to_owned(),
-            |at| format!("wait_started={}", at.to_rfc3339()),
-        );
+        let mailed = mark_close_mailed(
+            deps.database,
+            deps.library,
+            started.act.id,
+            deps.clock.now(),
+        )
+        .await?;
+        let status = match mailed.wait_started_at {
+            Some(at) => format!("wait_started={}", at.to_rfc3339()),
+            None if mailed.state != OperatorActState::Waiting.to_value() => {
+                format!("state={} mailed=true", mailed.state)
+            }
+            None => "not_mailed".to_owned(),
+        };
         Ok(format!(
             "act={} account={} {status}",
             mailed.id, mailed.account_id
@@ -183,13 +209,13 @@ pub(crate) async fn close_account(
 
 pub(crate) async fn cancel_act(
     database: &Database,
+    library: &LibraryState,
     clock: &dyn Clock,
-    limits: OperatorLimits,
-    cmd: ActDecideCommand,
+    (act_id, by, reason): (Uuid, String, String),
 ) -> Result<String> {
-    let (act_id, by, reason) = validate_decide_args(limits, &cmd)?;
     let act = cancel_operator_act(
         database,
+        library,
         CancelActInput::builder()
             .act_id(act_id)
             .by_name(by)
