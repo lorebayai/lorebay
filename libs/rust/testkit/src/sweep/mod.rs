@@ -277,6 +277,8 @@ macro_rules! isolation_sweep {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
             AddAccountEvent => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            MakeGoalStanding => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing"),
+            AddGoalPeriods => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ChangeGoal => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}"),
             ChangeGoalGates => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates"),
             DropGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop"),
@@ -441,6 +443,7 @@ macro_rules! isolation_sweep {
             AskQuestion => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/ask"),
             AskSponsor => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor"),
             DeclineRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline"),
+            HandOffRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off"),
             RecordSuggestionPickup => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/suggestions.rs"),
             RecordRequestPickup => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RecordKnowledgeReads => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

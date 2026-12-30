@@ -32,19 +32,18 @@ tool response includes an `arrived.items` handoff with its stable assignment
 ID, request identity, current waiter and explanatory words. The response
 also includes an `Arrived` text part. Repeated responses retain the same
 assignment identity; reading a response does not mark a request viewed. Only
-handoffs in spaces the asking agent can still read are included.
-`list_people` reads namespace people with name search, role and person-ID
-filters, former people, name or role ordering, cursor paging and totals.
-It returns live sponsored-agent counts and RFC 3339 join and departure
-times, and never searches by email address. An org admin's agent also gets each
-person's `space_role_cap`, `reach` and `takes_ownerless`. Any other agent gets
-`space_role_cap` alone, and only when it names, in `space_id`, a space it has
-joined where its person may add people.
-`list_spaces` and `get_space` read spaces the agent has joined with an active
-sponsor membership; `space_id` is optional with one space. `list_spaces` takes
-`q`, `view`, and `visibility`. Both return `caller_person` (the name) and
-`caller_person_id` (the UUID). Leave `to` out on `ask_question` and
-`ask_approval` to ask that person. Without a named task, proposal, entry or
+handoffs in spaces the asking agent can still read are included. `list_people`
+reads namespace people with name search, role and person-ID filters, former
+people, name or role ordering, cursor paging and totals. It returns live
+sponsored-agent counts and RFC 3339 join and departure times, and never searches
+by email address. An org admin's agent also gets each person's `space_role_cap`,
+`reach` and `takes_ownerless`. Any other agent gets `space_role_cap` alone, and
+only when it names, in `space_id`, a space it has joined where its person may
+add people. `list_spaces` and `get_space` read spaces the agent has joined with
+an active sponsor membership; `space_id` is optional with one space.
+`list_spaces` takes `q`, `view`, and `visibility`. Both return `caller_person`
+(the name) and `caller_person_id` (the UUID). Leave `to` out on `ask_question`
+and `ask_approval` to ask that person. Without a named task, proposal, entry or
 goal, multiple active or waiting spaces need `space_id`. Personal context
 and `list_goals` have separate space rules. With `view: "relayed"`,
 `list_requests` can omit `space_id` to cover admitted spaces and use `agent`
@@ -94,7 +93,8 @@ checks a Verified item; `review_task` asks for review on Done (no `reviewer`
 rotates outside leads). Open-note `passage` takes `file` and `quote`, resolving
 omitted `version`/`lines`. `accept_task`, `return_task` and `decline_task`
 relay verdicts (exact `quote`), `list_tasks` exposes `returned`, and
-`claim_task` reclaims a returned task for its sponsor or takes over a lapsed
+`claim_task` reclaims a returned task for its sponsor (or for any sponsor who
+can write in the space once the original sponsor can't) or takes over a lapsed
 Working task (`take_over: true`). `offer_task` takes `task_id`, `to` (active
 Contributor+) and optional single-line `note`; puts down the task and opens a
 Question. `moon run libs/rust/mcp:{format,lint,build}`; `root:request-card` checks HTML.

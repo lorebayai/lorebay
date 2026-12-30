@@ -15,6 +15,9 @@ use uuid::Uuid;
 
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
+use crate::domain::operator::{
+    has_unmarked_waiting_close_in, mark_waiting_close_used_in, record_close_use,
+};
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{
@@ -260,20 +263,37 @@ async fn find_recorded_session(
         .build()
         .by_pair(issuer, subject)
         .await?;
-    let recorded = if let Some(identity) = identity {
+    let (recorded, needs_close_use) = if let Some(identity) = identity {
         refuse_inactive_account(&transaction, identity.account_id)
             .await
             .map_err(InboundError::from)?;
         let used = (now, state.settings.browser_idle);
-        recorded_session(&transaction, identity.account_id, session_key, used).await?
+        let found = recorded_session(&transaction, identity.account_id, session_key, used).await?;
+        let needs_use = if found.is_some() {
+            has_unmarked_waiting_close_in(&transaction, identity.account_id).await?
+        } else {
+            false
+        };
+        (
+            found.map(|session| (identity.account_id, session)),
+            needs_use,
+        )
     } else {
         refuse_deleted_identity(&transaction, issuer, subject)
             .await
             .map_err(InboundError::from)?;
-        None
+        (None, false)
     };
     transaction.commit().await?;
-    Ok(recorded)
+    let Some((account_id, session)) = recorded else {
+        return Ok(None);
+    };
+    if needs_close_use {
+        record_close_use(&state.database, account_id, state.clock.now())
+            .await
+            .map_err(InboundError::from)?;
+    }
+    Ok(Some(session))
 }
 
 async fn recorded_session(
@@ -326,6 +346,7 @@ async fn prepare_hosted_session(
     )
     .await?
     {
+        mark_waiting_close_used_in(transaction, account.id, state.clock.now()).await?;
         return Ok(PreparedWrite::empty(recorded));
     }
     if account
@@ -389,6 +410,7 @@ async fn record_first_use(
         .occurred_at(sign_in.now)
         .build();
     append_account_event(&state.library, transaction, event).await?;
+    mark_waiting_close_used_in(transaction, account_id, state.clock.now()).await?;
 
     let record = account_scoped_record(WriteOperation::CreateSession, account_id, "session", id);
     let created = HostedSession::builder()

@@ -8,10 +8,10 @@ restore marks).
 ## Proof and recording rules
 
 - Every command requires `--by <name>` and `--reason <text>`, both non-blank.
-- `account export` also requires `--proof <text>` twice, distinct and non-blank.
-  One proof is a way to reach the requester known before the request and learned
-  without the mailbox or account. The sign-in mailbox counts once at most, and an
-  export requires it.
+- `account export` and `account close` also require `--proof <text>` twice,
+  distinct and non-blank. One proof is a way to reach the requester known before
+  the request and learned without the mailbox or account. The sign-in mailbox
+  counts once at most, and an export requires it.
 - Do not put an email address or anyone's content in `--by`, `--reason` or either
   `--proof`.
 - Every act is stored permanently in `operator_act` with its ID, command, target
@@ -51,6 +51,58 @@ The command:
 The operator sends the file only to that verified address after confirming it
 still resolves to the same account ID. Someone who lost access to the mailbox
 receives no copy.
+
+### Close an account
+
+```bash
+lorebayd account close <account> --by <name> --reason <text> --proof <text> --proof <text> --config /etc/lorebay/lorebayd.json
+```
+
+Starts a waiting close for a verified account (including stopped accounts). It
+requires an email notifier offering Security email and `help_email` configured,
+and refuses before any database write if either is missing. It records a
+`waiting` act bound to the account ID and verified address key, mails the
+address with `Reply-To` set to `help_email`, and starts the
+`sign_in.advanced.operator_wait` timer (default and minimum `7d`, up to `90d`)
+when the notifier accepts the mail. If delivery fails, the command prints
+`unmailed=<address>` and leaves the wait unstarted, which blocks `act finish`.
+Running `account close` again while a close is waiting returns the same act and
+sends no second email.
+
+Any sign-in, hosted session reuse, browser session use, CLI sign-in use, or
+token refresh for the account marks `used_at` on the waiting act as it happens
+(even when `last_used_at` does not advance). Agent token use does not mark it.
+
+Replies sent to `help_email` do not stop the close automatically. Monitor
+`help_email`, check it before running `act finish`, and run `act cancel` on any
+reply from the person.
+
+### Finish or cancel a waiting act
+
+```bash
+lorebayd act finish <act> --by <name> --reason <text> --config /etc/lorebay/lorebayd.json
+lorebayd act cancel <act> --by <name> --reason <text> --config /etc/lorebay/lorebayd.json
+```
+
+`act cancel` marks a waiting act `cancelled` with the cancelling operator's
+name, reason and time.
+
+Before running `act finish`, confirm no reply arrived at `help_email`; if one
+did, run `act cancel` instead. `act finish` checks and marks the act `finished`
+in the same write that starts account deletion (with no step-up). It refuses if
+the act is missing, not an `account_close`, not `waiting`, not mailed, earlier
+than `wait_started_at + operator_wait`, used since start, or if the account's
+verified address changed, or wherever the person's own deletion would be
+refused (users file, Host preview refusal, Host
+`allow_account_write(DeleteAccount)`, or goal departures). Events emitted by
+the close carry `metadata.operator_act`, and each organization's audit log
+shows actor `operator` with the operator's name and reason.
+
+### Restoring a database
+
+Before releasing a restored database, copy operator act records and message
+marks from the replaced database whenever it survives. If the replaced database
+is lost, do not re-run any message started before the restore.
 
 ### List operator acts
 
