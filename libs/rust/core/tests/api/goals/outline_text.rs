@@ -1,9 +1,10 @@
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, DecisionInput, GoalAnswer, GoalBlock, GoalError, GoalHealthValue,
-    GoalOutlineTextInput as Input, NewPlanItem, NewPlanRevision, NewRoundFound, ProposedGoalChange,
-    RequestAnswer, answer_goal, answer_request, ask_question, block_goal, get_goal_bearings,
-    propose_goal_change, read_goal_outline_text as outline,
+    AskQuestion, DecisionInput, GoalAnswer, GoalBlock, GoalChanges, GoalError, GoalHealthValue,
+    GoalOutlineTextInput as Input, NewGoalBudget, NewPlanItem, NewPlanRevision, NewRoundFound,
+    ProposedGoalChange, RequestAnswer, answer_goal, answer_request, ask_question, block_goal,
+    change_goal, get_goal_bearings, propose_goal_change, read_goal_outline_text as outline,
+    set_goal,
 };
 use serde_json::json;
 
@@ -56,6 +57,47 @@ async fn text_has_two_chapters_and_identical_words_for_every_reader() {
             );
         }
         assert!(agent.text.contains(" (you)"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn text_health_reasons_use_current_terms_after_budget_changes() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = super::pursuit::clocked(f);
+        let mut terms = super::input();
+        let budget = NewGoalBudget {
+            amount: 100.0,
+            unit: "USD".into(),
+            words: None,
+        };
+        terms.budget = Some(budget.clone());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, terms).await)
+            .await
+            .unwrap();
+        super::pursuit::pursue(&state, &f.agent, "G-1")
+            .await
+            .unwrap();
+        super::health::spend_now(&state, &clock, &f.agent, 75.0).await;
+        let changes = GoalChanges {
+            version: 1,
+            budget: Some(Some(NewGoalBudget {
+                amount: 50.0,
+                ..budget
+            })),
+            ..GoalChanges::default()
+        };
+        let changed = state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        assert_eq!(changed.health.reason, "Spend 150% of budget");
+        let text = outline(&state, &f.agent, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert!(text.text.contains(&changed.health.reason), "{}", text.text);
     })
     .await;
 }

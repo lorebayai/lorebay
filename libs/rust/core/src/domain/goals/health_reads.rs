@@ -87,7 +87,16 @@ pub(super) async fn load_for_text(
     terms: &[space_goal_terms::Model],
     now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
-    load_with_readers((tx, state, Some(caller), None), goals, inputs, terms, now).await
+    let terms = terms
+        .iter()
+        .filter(|t| {
+            goals
+                .iter()
+                .any(|g| g.id == t.goal_id && g.terms_version == t.version)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    load_with_readers((tx, state, Some(caller), None), goals, inputs, &terms, now).await
 }
 
 async fn load_with_readers(
