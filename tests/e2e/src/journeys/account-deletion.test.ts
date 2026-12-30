@@ -36,7 +36,9 @@ async function checkDeletionUnavailable(
   ) => Promise<Session>,
 ) {
   const session = await signIn(org, personAt(org, 0));
-  if (!handOffSurfaces.every((surface) => discovery.surfaces.includes(surface))) {
+  if (
+    !handOffSurfaces.every((surface) => discovery.surfaces.includes(surface))
+  ) {
     const refused = await session.cli.run("account", "delete");
     expect(refused.exitCode).toBe(7);
     expect(refused.problem?.code).toBe("server.feature_unsupported");
