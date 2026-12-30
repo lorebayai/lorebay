@@ -91,7 +91,7 @@
   flex: 1 1 0;
   align-items: center;
   gap: var(--space-xs);
-  min-inline-size: 0;
+  min-inline-size: min(30%, 5rem);
 }
 
 .name {

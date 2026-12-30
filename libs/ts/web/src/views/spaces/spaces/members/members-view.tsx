@@ -1268,6 +1268,8 @@ function Roster({
                     : "web.spaceManage.members.asks",
                   {
                     name: firstWait.name,
+                    phone: phone ? "yes" : "no",
+                    hold: (chunks) => <div>{chunks}</div>,
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
                   },
                 )}

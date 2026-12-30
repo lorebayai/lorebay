@@ -72,6 +72,10 @@
   .paneCard {
     --sheet-pad: var(--focused-page-sheet-phone-padding);
   }
+
+  .paneCard[data-compact] .paneBody {
+    padding-inline: var(--space-md);
+  }
 }
 
 .paneBody {
