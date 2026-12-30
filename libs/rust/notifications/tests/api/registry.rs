@@ -7,7 +7,7 @@ use lorebay_core::Event;
 use lorebay_messages::Locale;
 use lorebay_notifications::{
     EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    TypeHandler, TypeRegistry, UpdateKind,
+    TypeHandler, TypeRegistry, UpdateKind, core_types,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -48,6 +48,20 @@ fn registry_renders_registered_type() -> Result<()> {
             action: None,
         }),
         "Stored fields and resolved names reach the registered renderer"
+    );
+    Ok(())
+}
+
+#[test]
+fn offer_declined_is_activity_update_without_email() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry.get("goals.offer_declined").unwrap();
+    assert_eq!(notice.class, NotificationClass::Activity { category: None });
+    assert_eq!(notice.update_kind, Some(UpdateKind::Goal));
+    assert_eq!(notice.email, EmailRule::Never);
+    assert_eq!(
+        notice.moments,
+        BTreeMap::from([("goal.offer_declined".into(), vec![1])])
     );
     Ok(())
 }
