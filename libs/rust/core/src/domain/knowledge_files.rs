@@ -24,7 +24,7 @@ use super::agent_files::{
 use super::key::{KeyKind, format_key};
 use super::knowledge::{
     DirectChange, SpaceWriteLock, apply_direct_change, check_version, knowledge_write_entry,
-    named_entry, resolved_display_name,
+    latest, named_entry, resolved_display_name,
 };
 use super::knowledge_input::KnowledgeFileChanges;
 use super::people::names_and_former;
@@ -48,7 +48,7 @@ use crate::repository::{
 };
 use crate::{
     AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, DisplayNameChange,
-    FileAdder, FileStreams, KnowledgeChanges, KnowledgeEntryWrite, KnowledgeError,
+    FileAdder, FileStreams, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite, KnowledgeError,
     KnowledgeInputError, KnowledgeProposalEntryFile, KnowledgeTarget, KnowledgeWriteOutcome,
     LibrarySettings, LibraryState, OperationHandle, PersonRequestContent, SpaceRole,
     VersionedKnowledgeTarget, Write, WriteOperation,
@@ -325,17 +325,7 @@ async fn land_knowledge_file(
         .await?;
         KnowledgeWriteOutcome::Proposed(Box::new(submitted))
     } else {
-        let published = apply_direct_change(
-            write,
-            caller,
-            DirectChange::builder()
-                .operation(operation)
-                .entry(entry)
-                .changes(changes)
-                .copy(None)
-                .build(),
-        )
-        .await?;
+        let published = publish_attachment(write, caller, (entry, changes), &row).await?;
         KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
             entry: published,
             removed: Vec::new(),
@@ -359,6 +349,33 @@ async fn land_knowledge_file(
     })
 }
 
+// Version erasure leaves gaps in the numbers, so the base can't tell which version a store made.
+async fn publish_attachment(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (entry, changes): (entry::Model, KnowledgeChanges),
+    row: &stored::Model,
+) -> Result<KnowledgeEntry, CompleteUploadError> {
+    let change = DirectChange::builder()
+        .operation(WriteOperation::AttachKnowledge)
+        .entry(entry)
+        .changes(changes)
+        .copy(None)
+        .build();
+    let published = apply_direct_change(write, caller, change).await?;
+    let mut call = row.attach_call.clone().ok_or(AgentFileError::StoreEnded)?;
+    call["created_version"] = json!(published.version);
+    let mut landed = row.clone().into_active_model();
+    landed.attach_call = Set(Some(call));
+    AgentFileVersionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(landed)
+        .await
+        .map_err(AgentFileError::from)?;
+    Ok(published)
+}
+
 pub(super) async fn replay_knowledge_upload(
     (state, handle): (&LibraryState, OperationHandle<'_>),
     caller: &Caller,
@@ -374,14 +391,14 @@ pub(super) async fn replay_knowledge_upload(
         if entry.deleted_at.is_some() {
             return Err(AgentFileError::NotFound.into());
         }
-        let number = attachment_base(row)?
-            .checked_add(1)
-            .ok_or(AgentFileError::StoreEnded)?;
-        let version = KnowledgeVersionRepository::builder()
+        let mut version = KnowledgeVersionRepository::builder()
             .connection(tx)
             .build()
-            .in_tenant_by_number(file.tenant_id, entry.id, number)
+            .in_tenant_by_number(file.tenant_id, entry.id, created_version(row)?)
             .await?;
+        if version.erased_at.is_some() {
+            version = latest(tx, &entry).await?;
+        }
         KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
             entry: named_entry((state, caller), handle, entry, version).await?,
             removed: Vec::new(),
@@ -399,6 +416,20 @@ fn attachment_base(row: &stored::Model) -> Result<i64, AgentFileError> {
         .and_then(|call| call.get("version"))
         .and_then(Value::as_i64)
         .ok_or(AgentFileError::StoreEnded)
+}
+
+fn created_version(row: &stored::Model) -> Result<i64, AgentFileError> {
+    let recorded = row
+        .attach_call
+        .as_ref()
+        .and_then(|call| call.get("created_version"))
+        .and_then(Value::as_i64);
+    match recorded {
+        Some(version) => Ok(version),
+        None => attachment_base(row)?
+            .checked_add(1)
+            .ok_or(AgentFileError::StoreEnded),
+    }
 }
 
 async fn refuse_knowledge_store(

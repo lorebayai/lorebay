@@ -137,6 +137,39 @@ async fn removing_an_entry_refuses_its_unfinished_upload_and_releases_the_reserv
 }
 
 #[tokio::test]
+async fn repeating_an_attach_answers_with_the_version_it_made() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    change(&server, &owner, &path, json!({"content":"Revised"})).await;
+    erase_version(&server, &owner, &path, 2).await;
+    let attach_path = resource(&path, "attach");
+    let key = Uuid::now_v7().to_string();
+    let body = json!({
+        "version":1,"name":"note.txt","encoding":"base64",
+        "content":BASE64_STANDARD.encode("note"),
+    });
+    let attach = async || {
+        let call = (Method::POST, attach_path.as_str(), key.as_str());
+        let response = idempotency::send(&server, &owner, call, body.clone()).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        response.json::<Value>().await.unwrap()
+    };
+    assert_eq!(attach().await["version"], 3);
+    assert_eq!(attach().await["version"], 3);
+    erase_version(&server, &owner, &path, 3).await;
+    assert_eq!(attach().await["version"], 1);
+    server.stop().await;
+}
+
+async fn erase_version(server: &Server, owner: &Value, path: &str, version: i64) {
+    let path = format!("{path}/versions/{version}");
+    let confirmed = json!({"confirm":true,"name":"Guide"});
+    let response = request(server, owner, Method::DELETE, &path, confirmed).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
     let server = Server::configured(|config| {
         config["audit"] = json!(true);
