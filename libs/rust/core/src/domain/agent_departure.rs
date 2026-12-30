@@ -1457,7 +1457,7 @@ impl From<AgentMembershipError> for RemoveAgentStep {
     }
 }
 
-/// Removes a sponsored agent from a space; acting on another sponsor's agent requires `manage_agents` (apply `end_sponsored_agent_work` in the same transaction and record the departure afterwards).
+/// Removes a sponsored agent from a space; removing another sponsor's agent requires `manage_agents`.
 pub async fn remove_agent_for_sponsor(
     state: &LibraryState,
     caller: &Caller,
