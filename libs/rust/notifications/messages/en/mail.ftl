@@ -230,6 +230,7 @@ notifications-task-canceled = { $form ->
         [activity] { $actor } canceled { $agent }’s task · { $space }
        *[sentence] { $actor } canceled { $agent }'s { $task } · { $space }
     }
+notifications-link-cant-open = { $actor } can't open { $agent }'s link { $link } · { $space }
 notifications-result-accepted = { $form ->
         [activity] { $decider } accepted { $agent }'s result v{ $version } · { $space }
        *[sentence] { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }

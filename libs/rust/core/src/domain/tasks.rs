@@ -15,6 +15,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
@@ -77,10 +78,11 @@ use crate::entity::{
 use crate::operation::{OperationAccess, boxed, object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
-    AgentArrivalRepository, AgentFileRepository, AgentFileVersionRepository, CheckpointRepository,
-    CommentRepository, CommentTargetRepository, GoalFilter, GoalRepository, NamespaceTaskAfter,
-    NamespaceTaskQuery, PersonRequestRepository, RequestAssignmentRepository, SpaceRepository,
-    TaskListFilter, TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository,
+    AgentFileVersionRepository, CheckpointRepository, CommentRepository, CommentTargetRepository,
+    GoalFilter, GoalRepository, NamespaceTaskAfter, NamespaceTaskQuery, PersonRequestRepository,
+    RequestAssignmentRepository, SpaceRepository, TaskListFilter, TaskRepository,
+    TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
@@ -1633,6 +1635,17 @@ async fn delete_task_source(
         .await?;
     let files_repo = AgentFileRepository::builder().connection(tx).build();
     files_repo.lock_for_task(task_id).await?;
+    let file_ids: Vec<Uuid> = files_repo
+        .completed(&task_id.to_string())
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    AgentFileReportRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_for_files(deletion.tenant_id, &file_ids)
+        .await?;
     delete_results_for_task(tx, task_id, stored_time(deletion.at_millis)?).await?;
     let versions = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -3232,6 +3245,7 @@ async fn completed_agent_files(
     let versions = FileVisibility::load(transaction, &rows).await?;
     let people = file_person_names(transaction, &caller.tenant_id, &rows, versions.rows()).await?;
     let turned_down = TurnedDown::load(transaction, &rows).await?;
+    let reports = LinkReports::load(transaction, &rows).await?;
     rows.into_iter()
         .filter(|row| versions.visible(row))
         .map(|row| {
@@ -3239,6 +3253,7 @@ async fn completed_agent_files(
             let version = versions.version(id);
             let mut file = AgentFile::from_row(row, version, &names, &people, settings)?;
             turned_down.mark(id, &mut file);
+            reports.mark(id, &mut file);
             Ok(file)
         })
         .collect()

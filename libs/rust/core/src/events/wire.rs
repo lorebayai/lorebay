@@ -283,6 +283,16 @@ pub const FILE_REMOVED: EventKind = EventKind {
     name: "file.removed",
     version: 1,
 };
+/// `ReportFile`: a person reported that a link record could not be opened.
+pub const FILE_REPORTED: EventKind = EventKind {
+    name: "file.reported",
+    version: 1,
+};
+/// `WithdrawReport`: a person withdrew their broken-link report.
+pub const FILE_REPORT_WITHDRAWN: EventKind = EventKind {
+    name: "file.report_withdrawn",
+    version: 1,
+};
 /// A space lead copied a stored version of a Done task's file.
 pub const FILE_RESTORED: EventKind = EventKind {
     name: "file.restored",
@@ -643,6 +653,8 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_REMOVED,
+    FILE_REPORTED,
+    FILE_REPORT_WITHDRAWN,
     FILE_RESTORED,
     FILE_STORE_ENDED,
     FILE_TEXT_ADDED,
@@ -805,7 +817,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
         WriteOperation::RemoveFile => "RemoveFile",
+        WriteOperation::ReportFile => "ReportFile",
         WriteOperation::RestoreFile => "RestoreFile",
+        WriteOperation::WithdrawReport => "WithdrawReport",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
@@ -976,7 +990,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
         WriteOperation::RemoveFile => Some(FILE_REMOVED),
+        WriteOperation::ReportFile => Some(FILE_REPORTED),
         WriteOperation::RestoreFile => Some(FILE_RESTORED),
+        WriteOperation::WithdrawReport => Some(FILE_REPORT_WITHDRAWN),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
@@ -1251,7 +1267,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
@@ -1412,6 +1430,7 @@ async fn complete(
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
+        | FILE_REPORTED
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
         | GOAL_READY_TO_CONFIRM
