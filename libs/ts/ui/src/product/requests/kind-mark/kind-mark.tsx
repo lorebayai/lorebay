@@ -57,6 +57,7 @@ export type KindActor = {
   type?: "person" | "agent" | "org";
   tint?: 1 | 2 | 3;
   logo?: string;
+  harness?: string;
 };
 
 export type KindMarkProps = Omit<PartProps<"span">, "children"> & {

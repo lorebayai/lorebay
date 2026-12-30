@@ -299,8 +299,7 @@ export class TaskPage {
       return;
     }
     const sheet = await this.openReviewSheet(version, scope);
-    const name =
-      version === 1 ? "Looks good" : `Accept version ${String(version)}`;
+    const name = "Looks good";
     await sheet.getByRole("radio", { name, exact: true }).click();
     await sheet.getByRole("button", { name, exact: true }).click();
     await expect(sheet).toBeHidden();
@@ -592,11 +591,9 @@ export class TaskPage {
 
   async answerQuestionOwnWords(words: string): Promise<void> {
     const card = this.waitingCard();
-    await card.getByRole("button", { name: /Write my own answer/u }).click();
+    await card.getByRole("button", { name: /Write another answer/u }).click();
     await card.getByRole("textbox").fill(words);
-    await card
-      .getByRole("button", { name: "Send answer", exact: true })
-      .click();
+    await card.getByRole("button", { name: "Send", exact: true }).click();
   }
 
   async approveWaitingRequest(): Promise<void> {
@@ -624,7 +621,7 @@ export class TaskPage {
       card.getByRole("button", { name: "Decline…", exact: true }),
     ).toHaveCount(0);
     await expect(
-      card.getByRole("button", { name: /Write my own answer/u }),
+      card.getByRole("button", { name: /Write another answer/u }),
     ).toHaveCount(0);
   }
 
