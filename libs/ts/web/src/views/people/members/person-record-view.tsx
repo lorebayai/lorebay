@@ -1036,7 +1036,10 @@ function Record({
         showRecord ? undefined : t("web.people.personRecordView.member")
       }
     >
-      <header className={styles.paneTitle}>
+      <header
+        className={styles.paneTitle}
+        data-phone-header={phone ? "" : undefined}
+      >
         {back && (
           <Link
             ref={backLink}

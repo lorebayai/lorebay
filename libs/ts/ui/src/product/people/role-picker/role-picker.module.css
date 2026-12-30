@@ -6,11 +6,11 @@
   gap: var(--space-xs);
   min-width: 0;
   min-height: var(--role-picker-trigger-height);
-  border: var(--space-border) solid var(--color-outline-strong);
+  border: var(--space-border) solid transparent;
   border-radius: var(--radius-md);
   padding-block: 0;
-  padding-inline: 10px var(--space-xs);
-  background: var(--color-surface-raised);
+  padding-inline: var(--space-xs);
+  background: transparent;
   color: var(--color-on-surface);
   font: var(--type-label-md);
   text-align: start;
@@ -223,7 +223,6 @@
 
 @media (hover: hover) and (pointer: fine) {
   .trigger:hover {
-    border-color: var(--color-outline-strong);
     background: var(--color-surface-hover);
   }
 
@@ -426,17 +425,23 @@
 }
 
 .invite[data-variant="phone"] :is(.inviteRole, .inviteFact) {
-  grid-template-columns: minmax(0, 1fr) var(--space-md);
-  align-content: center;
   min-block-size: var(--settings-phone-row-height);
 }
 
-.invite[data-variant="phone"] .inviteValue {
-  grid-column: 1;
-}
+/* Enlarged text leaves the value no room beside its label. */
+@container (width < 16rem) {
+  .invite[data-variant="phone"] :is(.inviteRole, .inviteFact) {
+    grid-template-columns: minmax(0, 1fr) var(--space-md);
+    align-content: center;
+  }
 
-.invite[data-variant="phone"] .inviteRole svg {
-  grid-area: 1 / 2 / span 2;
+  .invite[data-variant="phone"] .inviteValue {
+    grid-column: 1;
+  }
+
+  .invite[data-variant="phone"] .inviteRole svg {
+    grid-area: 1 / 2 / span 2;
+  }
 }
 
 .invalidAddress.invalidAddress {
