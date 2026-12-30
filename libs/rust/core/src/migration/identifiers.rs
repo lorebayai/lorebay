@@ -843,6 +843,8 @@ pub(super) enum Member {
     ContextRevision,
     CreatedAt,
     Id,
+    LoweredAt,
+    LoweredRole,
     OwnRole,
     RemovedActorAt,
     RemovedActorName,
