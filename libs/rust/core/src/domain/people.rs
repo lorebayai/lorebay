@@ -38,6 +38,9 @@ use super::spaces::{SpaceError, read_directory_space};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
+/// Maps a person ID string to `(display_name, former)`.
+pub(super) type PeopleFlags = HashMap<String, (String, bool)>;
+
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
 #[non_exhaustive]

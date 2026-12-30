@@ -257,6 +257,12 @@ alone changes nothing:
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
+| `files.advanced.trim.candidates` | `100000` | `1` to `100000` | Maximum older versions one trim plan counts; lowering it leaves existing plans whole. |
+| `files.advanced.trim.page` | `1000` | `1` to `1000` | Candidates read together while counting versions for a trim. |
+| `files.advanced.trim.batch` | `200` | `1` to `200` | Counted versions rechecked per trim step; lowering it leaves existing plans whole. |
+| `files.advanced.trim.plan_lasts` | `15m` | `1s` to `24h` | How long a count remains available to start a trim run. |
+| `files.advanced.trim.claim_lasts` | `20s` | `1s` to `5m` | Time reserved between trim steps; a claim also includes the write budgets for every batch-reduction attempt. |
+| `files.advanced.trim.record_kept` | `30d` | `1s` to `3650d` | How long a finished trim run remains available to read. |
 | `files.advanced.inline_upload` | `1MiB` | `64KiB` to `8MiB`, at most `part_size` and `largest_file` | Largest file accepted inside one inline upload call (unset: smallest of `1MiB`, `part_size` and `largest_file`; keep nginx's general limit at least `6 × inline_upload + 64 KiB`). |
 | `files.advanced.part_size` | `8MiB` | `5MiB` to `64MiB`, whole `64KiB` frames | Size of one multipart upload part (raise nginx's upload location limit with it). |
 | `files.advanced.uploads_at_once` | `4` | `1` to `32` | Concurrent upload parts one caller may stream at once. |
@@ -376,6 +382,7 @@ retention setting deletes older records at the next cleanup pass.
 | `capacity.advanced.proxy.connections` | `8` | `1` to `256` | Idle upstream connections kept to the web process. |
 | `capacity.advanced.proxy.idle` | `4s` | `1s` to `10m` | How long a pooled web-process connection stays idle (above `5s`, Node may close it mid-reuse). |
 | `capacity.advanced.proxy.body` | `2MiB` | `64KiB` to `64MiB` | Largest request body buffered when proxying an unknown path to the web process. |
+| `capacity.advanced.paces.trim` | `1s` | `100ms` to `1m` | Interval between passes that continue file version trim runs. |
 | `capacity.advanced.paces.task_times` | `15s` | `1s` to `5m` | Interval between task quiet/lapse sweeps. |
 | `capacity.advanced.paces.request_reminders` | `15s` | `1s` to `5m` | Interval between open-request reminder passes. |
 | `capacity.advanced.paces.goal_health` | `15s` | `1s` to `5m` | Interval between goal health evaluation passes. |

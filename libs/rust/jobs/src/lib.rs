@@ -15,10 +15,6 @@ pub use runner::*;
 mod capacity;
 mod config;
 #[expect(
-    dead_code,
-    reason = "job_cursor stays unused until follow-up schema cleanup"
-)]
-#[expect(
     clippy::arbitrary_source_item_ordering,
     reason = "sea-orm-cli emits columns in database order"
 )]

@@ -593,6 +593,8 @@ pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const RETURNED_FAILED_SURFACE: Surface = Surface("returned_failed");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
+pub const TRIM_SURFACE: Surface = Surface("trim");
+
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 pub const ACHIEVEMENT_REQUESTS_SURFACE: Surface = Surface("achievement_requests");
 
@@ -3799,6 +3801,7 @@ pub enum WriteOperation {
     AddRound,
     AddRun,
     AddSpendReport,
+    AddressSuggestion,
     AnswerGoal,
     AnswerRequest,
     ApproveGoal,
@@ -3860,6 +3863,7 @@ pub enum WriteOperation {
     DeclineGoal,
     DeclinePersonalContextProposal,
     DeclineRequest,
+    DeclineSuggestion,
     DeclineTask,
     DeleteAccount,
     DeleteCliSignIn,
@@ -3954,6 +3958,7 @@ pub enum WriteOperation {
     WithdrawPersonRequest,
     WithdrawReport,
     WithdrawRequest,
+    WithdrawSuggestion,
 }
 
 /// How delivery verification checks the agent inside the write transaction.

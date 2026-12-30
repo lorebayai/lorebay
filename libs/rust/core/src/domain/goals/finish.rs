@@ -544,7 +544,7 @@ pub(super) async fn reopen_locked(
     )
     .await?;
     let row = locked.goal;
-    let mut draft = draft(write, &row).await?;
+    let mut draft = draft(write.transaction(), &row).await?;
     next_version(write, caller, &row, &mut draft).await?;
     let now = health::now(write)?;
     let mut facts = row.clone();

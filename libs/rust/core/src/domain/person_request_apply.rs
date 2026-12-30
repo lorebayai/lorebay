@@ -83,6 +83,8 @@ pub enum ApprovePersonRequestOutcome {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StepUpWait {
+    #[builder(default = None)]
+    pub review: Option<Box<super::goals::EditReview>>,
     pub waiting_on: String,
     pub request_id: Option<String>,
     #[builder(default = None)]
@@ -1877,6 +1879,7 @@ async fn try_spend_rule_step_up(
     };
     write.finish_without_record();
     Ok(Some(StepUpWait {
+        review: None,
         waiting_on,
         request_id: Some(parent.id.to_string()),
         proposal_id: None,

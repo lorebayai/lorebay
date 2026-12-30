@@ -234,6 +234,7 @@ async fn change_goal_gates_keeps_approval_when_only_wording_attribution_changes(
         })).unwrap();
         let proposed = f.state.run_write(async |write| lorebay_core::propose_goal(write, &f.agent, SPACE, terms).await).await.unwrap();
         let approval = lorebay_core::GoalApproval {
+            edit: Default::default(),
             from_step_up_page: false,
             request: Some(proposed.proposed.as_ref().unwrap().expect_full().request.id.to_string()),
             version: 1,

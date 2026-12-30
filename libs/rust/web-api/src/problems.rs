@@ -162,6 +162,24 @@ pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
     title: "Task canceled",
     exit_code: 1,
 };
+pub(crate) const SUGGESTION_ALREADY_PICKED_UP: ErrorCode = ErrorCode {
+    code: "suggestion.already_picked_up",
+    status: 409,
+    title: "Suggestion already picked up",
+    exit_code: 1,
+};
+pub(crate) const SUGGESTION_NOT_RECIPIENT: ErrorCode = ErrorCode {
+    code: "suggestion.not_recipient",
+    status: 403,
+    title: "Not the suggestion's recipient",
+    exit_code: 1,
+};
+pub(crate) const SUGGESTION_STATE_INVALID: ErrorCode = ErrorCode {
+    code: "suggestion.state_invalid",
+    status: 409,
+    title: "Wrong suggestion state",
+    exit_code: 1,
+};
 pub(crate) const SUGGESTION_TOO_MANY: ErrorCode = ErrorCode {
     code: "suggestion.too_many",
     status: 429,
@@ -272,6 +290,17 @@ impl ApiProblem {
 
     pub(crate) fn is_stale_plan(&self) -> bool {
         self.1
+    }
+
+    pub(crate) fn retry_smaller_batch(self, batch: &mut u64) -> Result<(), Self> {
+        let Self(response, stale_plan, departure) = self;
+        let problem = response.into_problem();
+        if *batch > 1 && problem.code.code == server_timeout().code.code {
+            *batch /= 2;
+            Ok(())
+        } else {
+            Err(Self(problem.into(), stale_plan, departure))
+        }
     }
 
     pub(crate) fn new(code: ErrorCode, detail: impl Into<Message>) -> Self {
@@ -1134,6 +1163,12 @@ impl From<lorebay_core::SuggestionError> for ApiProblem {
             SuggestionError::Task(error) => error.into(),
             SuggestionError::Access(error) => error.into(),
             SuggestionError::Caller(error) => error.into(),
+            SuggestionError::AlreadyPickedUp(detail) => {
+                Self::new(SUGGESTION_ALREADY_PICKED_UP, detail)
+            }
+            SuggestionError::NotFound => Self::not_found(),
+            SuggestionError::NotRecipient(detail) => Self::new(SUGGESTION_NOT_RECIPIENT, detail),
+            SuggestionError::StateInvalid(detail) => Self::new(SUGGESTION_STATE_INVALID, detail),
             error @ SuggestionError::TooMany { retry_at, .. } => {
                 let mut problem = Problem::builder()
                     .code(SUGGESTION_TOO_MANY)

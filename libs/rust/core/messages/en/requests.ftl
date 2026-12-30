@@ -310,6 +310,12 @@ core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a 
 request-stale-goal-ended = { $goal } was { $state }
 request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
+request-passed-role-changed = their space role changed
+request-passed-goal-accepted = the goal changed owners
+request-passed-member-removed = they were removed from the space
+request-passed-member-left = they left the space
+request-passed-person-removed = they were removed from the org
+request-passed-person-left = they left the org
 request-feed-taken-back-unnamed = { $answer } · taken back (Not me)
 request-relayed-answer-quote = Relayed words “{ $quote }”
 

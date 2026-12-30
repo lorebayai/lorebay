@@ -29,6 +29,7 @@ pub(crate) enum ToolName {
     AddGoalUpdate,
     AddRound,
     AddSpendReport,
+    AddressSuggestion,
     AnswerGoal,
     AnswerRequest,
     ApproveGoal,
@@ -45,6 +46,7 @@ pub(crate) enum ToolName {
     DeclineGoal,
     DeclineKnowledge,
     DeclineRequest,
+    DeclineSuggestion,
     DeclineTask,
     FinishTask,
     GetAgentFileUrl,
@@ -96,6 +98,7 @@ pub(crate) enum ToolName {
     UploadAgentFile,
     VerifyTask,
     WithdrawRequest,
+    WithdrawSuggestion,
 }
 
 impl ToolName {
@@ -107,6 +110,7 @@ impl ToolName {
         match self {
             Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
+            Self::AddressSuggestion => "address_suggestion",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
             Self::AddGoalUpdate => "add_goal_update",
@@ -129,6 +133,7 @@ impl ToolName {
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
+            Self::DeclineSuggestion => "decline_suggestion",
             Self::NotMeRequest => "not_me_request",
             Self::AnswerGoal => "answer_goal",
             Self::AcceptGoal => "accept_goal",
@@ -179,6 +184,7 @@ impl ToolName {
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
+            Self::WithdrawSuggestion => "withdraw_suggestion",
         }
     }
 }
@@ -298,6 +304,11 @@ pub(crate) fn tool_target(
         | ToolName::RevisePersonRequest
         | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
+        }
+        ToolName::WithdrawSuggestion
+        | ToolName::AddressSuggestion
+        | ToolName::DeclineSuggestion => {
+            arg("suggestion_id").map(|id| OwnedCallTarget::Object(TargetKind::Suggestion, id))
         }
         ToolName::ListPeople
         | ToolName::ListSpaces
@@ -460,6 +471,9 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_task_history(),
         get_task_outline(),
         suggest_task(texts),
+        withdraw_suggestion(),
+        address_suggestion(),
+        decline_suggestion(texts),
         add_checkpoint(texts),
         claim_task(),
         verify_task(texts),
@@ -596,7 +610,7 @@ fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddCheckpoint,
         format!(
-            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
             note = texts.note
         ),
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
@@ -1115,6 +1129,39 @@ fn suggest_task(texts: &TextSettings) -> (ToolName, Tool) {
         ),
         json!({"task_id":{"type":"string"},"words":{"type":"string","minLength":1,"maxLength":texts.suggestion},"on":{"type":"array","items":{"type":"object","properties":{"record":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["record"],"additionalProperties":false}}}),
         &["task_id", "words"],
+        false,
+    )
+}
+
+fn withdraw_suggestion() -> (ToolName, Tool) {
+    tool(
+        ToolName::WithdrawSuggestion,
+        "Withdraw an unpicked-up suggestion sent by you or your person, by suggestion_id. Refused with suggestion.already_picked_up after pickup. Returns outcome done and the suggestion with its Withdrawn receipt.",
+        json!({"suggestion_id":{"type":"string","format":"uuid"}}),
+        &["suggestion_id"],
+        false,
+    )
+}
+
+fn address_suggestion() -> (ToolName, Tool) {
+    tool(
+        ToolName::AddressSuggestion,
+        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt.",
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"by":{"type":"string","format":"uuid"}}),
+        &["suggestion_id", "by"],
+        false,
+    )
+}
+
+fn decline_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::DeclineSuggestion,
+        format!(
+            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt.",
+            texts.reason
+        ),
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason}}),
+        &["suggestion_id", "reason"],
         false,
     )
 }

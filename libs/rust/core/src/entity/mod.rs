@@ -100,3 +100,6 @@ pub mod space_task_verified_outcome;
 pub mod space_tenant;
 pub mod space_tenant_slug;
 pub mod space_view_choice;
+pub mod trim_plan;
+pub mod trim_plan_version;
+pub mod trim_run;

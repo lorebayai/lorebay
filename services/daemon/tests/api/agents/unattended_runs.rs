@@ -326,9 +326,19 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
     let refused = call_error(server, &tokens, "get_personal_context", arguments).await;
     assert_eq!(refused["code"], "agent_sign_in.audience_not_allowed");
     let task = create_task(server, &harbor, "team", "Compare lanes").await;
+    assert_unattended_suggestion_relays_refused(server, &sponsor.alice, &tokens, &task).await;
+    sponsor.server.stop().await;
+}
+
+async fn assert_unattended_suggestion_relays_refused(
+    server: &Server,
+    alice: &Value,
+    tokens: &Value,
+    task: &Value,
+) {
     let refused = call_error(
         server,
-        &tokens,
+        tokens,
         "suggest_task",
         json!({"task_id": task["task_id"], "words": "Try the south lane."}),
     )
@@ -339,7 +349,34 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
         detail.contains("An unattended run can't relay alice's suggestions"),
         "{detail}"
     );
-    sponsor.server.stop().await;
+    let path = format!(
+        "{}/tasks/{}/suggestions",
+        namespace_space_path("team"),
+        task["task_id"].as_str().unwrap()
+    );
+    let sent = request(
+        server,
+        alice,
+        Method::POST,
+        &path,
+        json!({"words": "Try the north lane."}),
+    )
+    .await;
+    assert_eq!(sent.status(), StatusCode::CREATED);
+    let sent: Value = sent.json().await.unwrap();
+    let refused = call_error(
+        server,
+        tokens,
+        "withdraw_suggestion",
+        json!({"suggestion_id": sent["id"]}),
+    )
+    .await;
+    assert_eq!(refused["code"], "request.relay_not_allowed");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("An unattended run can't relay alice's suggestions"),
+        "{detail}"
+    );
 }
 
 #[tokio::test]

@@ -46,6 +46,12 @@ request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.
+request-passed-role-changed = [qaa] their space role changed
+request-passed-goal-accepted = [qaa] the goal changed owners
+request-passed-member-removed = [qaa] they were removed from the space
+request-passed-member-left = [qaa] they left the space
+request-passed-person-removed = [qaa] they were removed from the org
+request-passed-person-left = [qaa] they left the org
 
 core-validation-failed-gate-needs-goal = [qaa] Name the goal when naming a gate.
 core-validation-failed-gate-task-goal = [qaa] The task belongs to another goal.

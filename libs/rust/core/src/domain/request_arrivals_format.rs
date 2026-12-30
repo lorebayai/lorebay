@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::StoredReason;
 use crate::entity::{
     agent_arrival, space_agent_file, space_goal, space_goal_finding, space_goal_plan,
-    space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_request_relay, space_task, space_task_verdict,
+    space_goal_pursuit, space_knowledge_proposal, space_member_suggestion, space_person_request,
+    space_request_assignment, space_request_relay, space_task, space_task_verdict,
 };
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
@@ -42,6 +42,7 @@ pub(super) struct FlippedCheck {
 
 pub(super) struct ArrivalLookups<'a> {
     pub suggestions: &'a HashMap<Uuid, super::Suggestion>,
+    pub suggestion_rows: &'a HashMap<Uuid, space_member_suggestion::Model>,
     pub settings: &'a LibrarySettings,
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
@@ -76,7 +77,13 @@ pub(super) fn format_suggestion(
         let task = lookups.tasks.get(&row.task_id?)?;
         let key = format_key(KeyKind::Task, task.number);
         let address = task_web_address(lookups, task.space_id, &key);
-        let waiting = matches!(task.state.as_str(), "working" | "waiting");
+        let ended_on_suggestion = row
+            .source_id
+            .and_then(|id| lookups.suggestion_rows.get(&id))
+            .is_some_and(|s| {
+                s.withdrawn_at.is_some() || s.addressed_at.is_some() || s.declined_at.is_some()
+            });
+        let waiting = matches!(task.state.as_str(), "working" | "waiting") && !ended_on_suggestion;
         return Some(
             ArrivalItem::builder()
                 .id(row.id.to_string())
@@ -621,7 +628,7 @@ pub(super) fn format_acceptance(
         let verdict = super::task_verdicts::format_verdict_words(
             super::TaskReviewState::Accepted,
             row.version?,
-            &actor,
+            (&actor, &actor),
             false,
             (None, None),
         );
@@ -1065,16 +1072,36 @@ pub(super) fn format_unreadable_request(row: &agent_arrival::Model, count: u64) 
         .build()
 }
 
-pub(super) fn cause_sentence(cause: &str) -> &str {
-    match cause {
-        "role_changed" => "their space role changed",
-        "goal_accepted" => "they no longer own the goal",
-        "member_removed" => "they were removed from the space",
-        "member_left" => "they left the space",
-        "person_removed" => "they were removed from the org",
-        "person_left" => "they left the org",
-        _ => cause,
-    }
+pub(super) fn passed_reason_message(
+    cause: &str,
+) -> Option<(&'static str, lorebay_messages::Message)> {
+    Some(match cause {
+        "role_changed" => (
+            "request_passed.role_changed",
+            message!(messages, "request-passed-role-changed"),
+        ),
+        "goal_accepted" => (
+            "request_passed.goal_accepted",
+            message!(messages, "request-passed-goal-accepted"),
+        ),
+        "member_removed" => (
+            "request_passed.member_removed",
+            message!(messages, "request-passed-member-removed"),
+        ),
+        "member_left" => (
+            "request_passed.member_left",
+            message!(messages, "request-passed-member-left"),
+        ),
+        "person_removed" => (
+            "request_passed.person_removed",
+            message!(messages, "request-passed-person-removed"),
+        ),
+        "person_left" => (
+            "request_passed.person_left",
+            message!(messages, "request-passed-person-left"),
+        ),
+        _ => return None,
+    })
 }
 
 pub(super) fn passing_words(
@@ -1094,7 +1121,8 @@ pub(super) fn passing_words(
         return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
     }
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
-    let reason = cause_sentence(cause);
+    let reason =
+        passed_reason_message(cause).map_or_else(|| cause.to_owned(), |(_, msg)| msg.english());
     if let Some(person) = to {
         format!(
             "{key} passed to {} from {previous}: {reason}. It now waits on {}.",
@@ -1670,6 +1698,7 @@ mod tests {
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
             suggestions: &HashMap::new(),
+            suggestion_rows: &HashMap::new(),
             settings: &settings,
             names: &names,
             space_slugs: &space_slugs,

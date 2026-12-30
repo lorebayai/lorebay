@@ -593,6 +593,7 @@ async fn non_web_join_approve(
         let waiting_on = non_web_join_waiting_line(write, caller, parent, target.member_id).await?;
         write.finish_without_record();
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
+            review: None,
             waiting_on,
             request_id: Some(parent.id.to_string()),
             proposal_id: None,
