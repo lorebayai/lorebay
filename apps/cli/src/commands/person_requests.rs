@@ -361,8 +361,16 @@ async fn answer_not_yet(
     (space, person_request): (Option<&str>, &str),
     (reason, quote, revision): (&str, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
+    let named = records::named(store, space, person_request, RecordKind::Request).await?;
+    let (place, key, current) = placed(&named.store, named.space.as_deref(), &named.item).await?;
+    if let Some(target) =
+        WriteKey::saved_target(&place.session().store, &place.session().sign_in).await?
+        && target.path.is_some()
+    {
+        return goals::not_yet_saved(place.session(), target, (reason, quote)).await;
+    }
     let (space, goal, id) =
-        asked_goal(store, space, person_request, ("achievement", "confirm")).await?;
+        asked_goal_from((place, &key, current), ("achievement", "confirm")).await?;
     goals::not_yet((&space, &goal), Some(&id), (reason, quote, revision)).await
 }
 
@@ -370,14 +378,21 @@ async fn asked_goal(
     store: &Store,
     supplied: Option<&str>,
     reference: &str,
-    (kind, verb): (&str, &str),
+    asked: (&str, &str),
 ) -> Result<(Space, String, String)> {
     let named = records::named(store, supplied, reference, RecordKind::Request).await?;
     let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+    asked_goal_from((place, &key, current), asked).await
+}
+
+async fn asked_goal_from(
+    (place, key, current): (RequestPlace, &str, Option<Value>),
+    (kind, verb): (&str, &str),
+) -> Result<(Space, String, String)> {
     let current = match current {
         Some(current) => current,
-        None => place.read(&key).await?,
+        None => place.read(key).await?,
     };
     let goal = current["target"]["id"]
         .as_str()

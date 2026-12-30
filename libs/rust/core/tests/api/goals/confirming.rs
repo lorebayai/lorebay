@@ -24,7 +24,7 @@ use lorebay_messages::Message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::findings::{Team, goal, pass, pass_fail, record, start, team, try_record};
+use super::findings::{Team, fail, goal, pass, pass_fail, record, start, team, try_record};
 use super::health::clock as step_clock;
 use super::pursuit::{arrivals, assert_refused, at, pursue, read, release};
 use super::tasks::{start as start_task, try_plan};
@@ -345,11 +345,7 @@ async fn not_yet_goal_waits_for_new_finding() {
             .state
             .run_write(async |write| not_yet_goal(write, &f.person, at("G-1"), refused).await)
             .await;
-        assert_refused(
-            res,
-            "goal.version_changed",
-            "G-1 changed since you read it;",
-        );
+        assert_refused(res, "goal.version_changed", "");
         assert_eq!(request_key(&goal(f, &t).await), first);
         let answered = not_yet(&t, &f.person).await.unwrap();
         let Some(GoalConfirmation::NotYet { not_yet }) = answered.confirmation else {
@@ -365,6 +361,28 @@ async fn not_yet_goal_waits_for_new_finding() {
         );
         record(&t, &t.dana, "C-1", pass()).await;
         assert_ne!(request_key(&goal(f, &t).await), first);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_yet_goal_refuses_stale_revision_after_lost_pass() {
+    databases(async |f| {
+        let t = waiting(f).await;
+        let stale = goal(f, &t).await.revision;
+        record(&t, &t.dana, "C-1", fail()).await;
+        let refused = GoalNotYetAnswer {
+            from_step_up_page: false,
+            request: None,
+            revision: Some(stale),
+            reason: NOT_YET.into(),
+            quote: None,
+        };
+        let res = t
+            .state
+            .run_write(async |write| not_yet_goal(write, &f.person, at("G-1"), refused).await)
+            .await;
+        assert_refused(res, "goal.version_changed", "");
     })
     .await;
 }

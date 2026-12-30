@@ -17,7 +17,7 @@ use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
     VALIDATION_FAILED,
 };
-use crate::credentials::{Credential, Store, WriteTarget};
+use crate::credentials::{Credential, Session, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome, Render};
@@ -698,8 +698,8 @@ async fn reopen(store: &Store, target: &GoalReference) -> Result<Outcome> {
 async fn observe_goal_revision(
     http: &Http,
     space: &Space,
-    goal: &str,
-    revision: Option<i64>,
+    (goal, verb): (&str, &str),
+    (revision, request): (Option<i64>, Option<&str>),
 ) -> Result<(Space, WriteTarget)> {
     let current = http
         .authorized(
@@ -721,9 +721,12 @@ async fn observe_goal_revision(
             .ok_or_else(invalid_response)?,
     };
     let space = space_by_ids(http, space, required_text(&current["space"], "id")?).await?;
+    let path = space.path(&[GOALS, &id.to_string(), verb])?;
     let target = WriteTarget::builder()
         .id(id)
         .version(Some(revision))
+        .path(Some(path))
+        .label(request.map(str::to_owned))
         .build();
     Ok((space, target))
 }
@@ -733,6 +736,13 @@ fn revision_input(mut input: Value, revision: Option<i64>) -> Value {
         input["revision"] = json!(revision);
     }
     input
+}
+
+fn goal_target_path(space: &Space, target: &WriteTarget, verb: &str) -> Result<String> {
+    match target.path.as_deref() {
+        Some(path) => Ok(path.to_owned()),
+        None => space.path(&[GOALS, &target.id.to_string(), verb]),
+    }
 }
 
 async fn drop_goal(
@@ -751,7 +761,7 @@ async fn drop_goal(
         return Err(bound_elsewhere());
     }
     let result = async {
-        let path = space.path(&[GOALS, &target.id.to_string(), "drop"])?;
+        let path = goal_target_path(&space, &target, "drop")?;
         let input = revision_input(json!({"reason": reason, "confirm": true}), target.version);
         let body = http
             .authorized_write(&space.session, (Method::POST, &path), &input, &write)
@@ -774,8 +784,9 @@ async fn observe_drop_target(
     (space, goal): (&Space, &str),
     (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
 ) -> Result<(Space, WriteTarget)> {
-    let (space, target) = observe_goal_revision(http, space, goal, revision).await?;
-    let path = space.path(&[GOALS, &target.id.to_string(), "drop"])?;
+    let (space, target) =
+        observe_goal_revision(http, space, (goal, "drop"), (revision, None)).await?;
+    let path = goal_target_path(&space, &target, "drop")?;
     let input = revision_input(json!({"reason": reason, "confirm": false}), target.version);
     let result = http
         .authorized_without_key(&space.session, Method::POST, &path, Some(&input))
@@ -1031,15 +1042,41 @@ pub(super) async fn not_yet(
     let http = Http::new()?;
     let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => (space.clone(), target),
-        None => observe_goal_revision(&http, space, goal, revision).await?,
+        None => observe_goal_revision(&http, space, (goal, "not-yet"), (revision, request)).await?,
     };
+    send_not_yet(&http, &space, (target, request), (reason, quote)).await
+}
+
+/// Resends a saved Not yet write using its bound path and request ID.
+pub(super) async fn not_yet_saved(
+    session: &Session,
+    target: WriteTarget,
+    (reason, quote): (&str, Option<&str>),
+) -> Result<Outcome> {
+    let http = Http::new()?;
+    let space = Space {
+        session: session.clone(),
+        slug: String::new(),
+        id: None,
+    };
+    send_not_yet(&http, &space, (target, None), (reason, quote)).await
+}
+
+async fn send_not_yet(
+    http: &Http,
+    space: &Space,
+    (target, request): (WriteTarget, Option<&str>),
+    (reason, quote): (&str, Option<&str>),
+) -> Result<Outcome> {
+    let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let bound = write.bind_target(store, target.clone()).await?;
     if bound.id != target.id || bound.version != target.version {
         return Err(bound_elsewhere());
     }
     let result = async {
-        let path = space.path(&[GOALS, &target.id.to_string(), "not-yet"])?;
+        let path = goal_target_path(space, &target, "not-yet")?;
+        let request = target.label.as_deref().or(request);
         let mut input = revision_input(
             json!({"request": request, "reason": reason}),
             target.version,

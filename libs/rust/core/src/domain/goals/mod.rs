@@ -1653,12 +1653,6 @@ pub enum GoalError {
         given: String,
         expected: String,
     },
-    #[error("{}", self.message().english())]
-    RevisionChanged {
-        goal: String,
-        current: i64,
-        given: i64,
-    },
     #[error("{}", .0.english())]
     RelayNotAllowed(Message),
     #[error("{}", .0.english())]
@@ -1667,6 +1661,12 @@ pub enum GoalError {
     RequestStale(Message),
     #[error("{}", .0.english())]
     RequestWithdrawn(Message),
+    #[error("{}", self.message().english())]
+    RevisionChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
     #[error("{}", .0.english())]
     RoleHeld(Message),
     #[error("{}", .0.english())]

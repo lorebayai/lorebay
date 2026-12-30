@@ -189,6 +189,9 @@ pub async fn not_yet_goal(
         write.state().settings().core.texts.reason,
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
+    if input.request.is_none() {
+        require_goal_revision(&row, input.revision)?;
+    }
     let answer = Answer::NotYet(&input.reason);
     let ctx = resolve_goal_request(
         write,
