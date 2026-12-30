@@ -1,5 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
+import { focusedRecoverySample } from "../../../../sample/focused-request";
+import { requests } from "../../../../sample/inbox";
 import { InboxStatesStory } from "../../../../sample/inbox-states";
+import { reviseInStory } from "../../../../sample/story-revision";
 
 const meta = {
   title: "Catch-up/Notifications/Inbox/States",
@@ -122,4 +126,51 @@ export const TakeBackNone: Story = {
 export const TakeBackNonePhone: Story = {
   name: "Take back a decision with nothing to undo · phone",
   ...onPhone(TakeBackNone),
+};
+
+async function typeInInboxThenClose(canvasElement: HTMLElement) {
+  const body = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await body.findByRole("button", { name: /Write another answer/i }),
+  );
+  await userEvent.type(
+    await body.findByRole("textbox"),
+    focusedRecoverySample.unsentText,
+  );
+  reviseInStory();
+}
+
+export const ClosedWithdrawnInInbox: Story = {
+  name: "Question closed while open in Inbox · withdrawn",
+  args: {
+    closeFirstQuestion: {
+      reason: "withdrawn",
+      asker: requests[0].asker,
+    },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeInInboxThenClose(canvasElement);
+    await expect(
+      await canvas.findByText(/withdrew this question\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
+};
+
+export const ClosedNoAccessInInbox: Story = {
+  name: "Question closed while open in Inbox · access refused",
+  args: {
+    closeFirstQuestion: { reason: "no-access" },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeInInboxThenClose(canvasElement);
+    await expect(
+      await canvas.findByText(/You don’t have access\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
 };

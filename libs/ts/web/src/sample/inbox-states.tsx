@@ -14,6 +14,8 @@ import type {
 } from "../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../views/spaces/requests/take-back-dialog";
+import type { ClosedQuestion } from "../views/spaces/requests/request";
+import { useStoryRevision } from "./story-revision";
 import { SampleAppFrame } from "./frame-search";
 import { sampleCounts, sampleNavigation, sharedFrame } from "./frame";
 import {
@@ -91,6 +93,8 @@ export type InboxStatesStoryProps = {
   /** Opens the take-back dialog with this many effects. */
   takeBack?: number;
   takeBackEnds?: WriteOutcome["kind"];
+  /** Closes the first question once the story types an answer. */
+  closeFirstQuestion?: ClosedQuestion;
 };
 
 const firstPage = 4;
@@ -143,7 +147,9 @@ export function InboxStatesStory({
   failedWrites = 0,
   takeBack,
   takeBackEnds,
+  closeFirstQuestion,
 }: InboxStatesStoryProps) {
+  const revised = useStoryRevision();
   const [tab, setTab] = useState(initialTab);
   const [filters, setFilters] = useState(initialFilters);
   const [order, setOrder] = useState<InboxOrder>("default");
@@ -222,6 +228,11 @@ export function InboxStatesStory({
         status={status}
         readError={readError}
         receipt={receipt}
+        closed={
+          revised && closeFirstQuestion && shown[0]
+            ? { id: shown[0].id, ...closeFirstQuestion }
+            : undefined
+        }
         writeRetries={writeRetries}
         recordDialog={
           dialog
@@ -307,6 +318,7 @@ export function InboxStatesStory({
         ]}
         order={order}
         selected={selected}
+        initiallyOpen={Boolean(closeFirstQuestion)}
         markThrough={recent.find(({ updateId }) => updateId)?.updateId}
         older={older}
         onTabChange={(next) => {
