@@ -46,7 +46,7 @@ Shipped nginx uses `TLSv1.2` and `TLSv1.3`, drops mismatched SNI or `Host`
   process can reach loopback without nginx caller limits.
 - If running `lorebay-renderer`, keep its sandbox networkless with the default
   `sandbox.runtime = "runsc"`; `runc` requires `sandbox.compose_stack = true`.
-  See [libs/rust/renderer/README.md](../libs/rust/renderer/README.md#configuration).
+  See [Preview renderer configuration](configuration.md#preview-renderer).
 
 ## File and process permissions
 

@@ -98,6 +98,7 @@ interface InboxContentProps {
   /** Immutable viewer ID used to isolate saved Display preferences. */
   viewerId?: string;
   inboxBanner?: ReactNode;
+  linkedClosed?: "stale" | "withdrawn";
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
   hasBanner?: boolean;
   /** In place of the empty Waiting on you, above the resolved requests. */
@@ -357,6 +358,7 @@ export const verbMessageKeys = {
   Recorded: "web.catchUp.inbox.verbRecorded",
   "Taken back": "web.catchUp.inbox.verbTakenBack",
   Withdrawn: "web.catchUp.inbox.verbWithdrawn",
+  "Out of date": "web.catchUp.inbox.requestOutOfDate",
 } as const;
 
 export function verbLabel(t: Translate, verb: string) {

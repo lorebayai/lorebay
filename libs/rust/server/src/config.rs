@@ -626,3 +626,6 @@ fn release_overrides<'de, D: Deserializer<'de>>(
             .collect()
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -21,3 +21,4 @@ Its states, in [the wireframes](wireframes.md):
 - [Your agent's product request answered elsewhere](wireframes.md#your-agents-product-request-answered-elsewhere)
 - [Your agent's product decision not recorded](wireframes.md#your-agents-product-decision-not-recorded)
 - [Your agent's grouped product requests](wireframes.md#your-agents-grouped-product-requests)
+- [The request address no longer applies](wireframes.md#the-request-address-no-longer-applies)

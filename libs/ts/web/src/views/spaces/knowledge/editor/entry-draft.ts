@@ -192,7 +192,7 @@ export type KnowledgeDraftTarget =
       moved?: true;
     };
 
-export type RemoveTarget = { entryId: string; version: number };
+export type RemoveTarget = { entryId: string; version: number; name: string };
 
 /** Keeps the previously shown entry while an editor is open and another record takes its path. */
 export function resolveKeptKnowledge<T extends KnowledgeDraftTarget>(
@@ -244,6 +244,26 @@ export function removeTargetMatches(
     resolved.entry.id === target.entryId &&
     (resolved.version ?? 1) === target.version
   );
+}
+
+export function removeInterruption(
+  t: Translate,
+  target: RemoveTarget,
+  resolved: KnowledgeDraftTarget,
+  gone: boolean,
+  canRemove: boolean,
+  unconfirmed = false,
+) {
+  if (resolved.mode !== "entry" || resolved.entry.id !== target.entryId) return;
+  const name = `\u2068${target.name}\u2069`;
+  if (unconfirmed) return t("web.library.client.removeUnconfirmed", { name });
+  if (gone || resolved.entry.removed)
+    return t("web.library.client.removeEntryGone", { name });
+  if (!canRemove) return t("web.library.client.removeAccessChanged", { name });
+  return t("web.library.client.removeVersionChanged", {
+    name,
+    version: resolved.version ?? 1,
+  });
 }
 
 /** Moves a draft onto the newer version, keeping the person's own changes if `keep`. */

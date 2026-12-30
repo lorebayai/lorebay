@@ -84,7 +84,7 @@ All supplied paths are absolute; every bind refuses a missing source.
 | Env key | Value |
 | --- | --- |
 | `HASH_KEY`, `PREVIEWS_GRANT_KEY` | Required 64 lowercase hex characters each: generate once with `openssl rand -hex 32`, share across processes and keep with backups |
-| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default `team` and `Our organization` |
+| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default [`team` and `Our organization`](../../docs/configuration.md#org-and-people) |
 | `ACTIONS_KEY` | Web process's Server Actions key; generate with `openssl rand -base64 32` |
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |
 | `DATA_DIRECTORY` | Existing private local directory, writable by UID 65532 |
@@ -94,7 +94,7 @@ All supplied paths are absolute; every bind refuses a missing source.
 | `HTTPS_PORT` | Published nginx port; default `443` |
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
-nginx forwards IPs and raises one app budget. Custom API paths update uploads
-and the device map. Keep subnets aligned. Allow 9 MiB upload parts, 11 MiB other
-bodies; raise with texts/uploads. Run `nginx -t`, reload, then
-`moon run deploy:check`. [Keys](../../services/daemon/README.md#configuration).
+nginx forwards IPs, limits callers, raises a budget; custom paths update
+uploads/device map; align subnets. Allow 11 MiB (raise with texts/uploads),
+9 MiB for [8 MiB parts](../../docs/configuration.md#files). `nginx -t`, reload,
+`moon run deploy:check`. [Keys](../../docs/configuration.md).

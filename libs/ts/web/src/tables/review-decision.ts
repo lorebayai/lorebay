@@ -40,7 +40,10 @@ export function hasReview(
       if (!words || !("proposals" in words)) return true;
       return review?.kind === "goal" || review?.kind === "goal-terms";
     case "approve_goal":
-      return review?.kind === "goal" || review?.kind === "goal-terms";
+      return review?.kind === "goal"
+        ? review.change.id === decision.bound.goal &&
+            review.change.version === decision.bound.version
+        : review?.kind === "goal-terms";
     default:
       return true;
   }

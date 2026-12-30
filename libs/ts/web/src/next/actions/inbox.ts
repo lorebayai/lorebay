@@ -871,7 +871,9 @@ async function prepareDecision(
 
   const goalProposal =
     operation === "approve_goal" ||
-    (operation === "decline_goal" && !!row.words && "proposals" in row.words);
+    (operation === "decline_goal" &&
+      row.kind === "proposal" &&
+      row.target?.kind === "goal");
   if (taskDecision && bound.task !== row.target?.id) changed();
   if (goalProposal && bound.goal !== row.target?.id) changed();
   const open = row.state === "open";
@@ -1419,17 +1421,20 @@ export async function deliverInboxSubmission(
       if (challenge) (await cookies()).set(challenge);
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
-      if (
-        error.code === "goal.version_changed" &&
-        intent.kind === "decision" &&
-        intent.operation === "not_yet_goal"
-      )
-        throw localError(
-          409,
-          "goal.version_changed",
-          "This confirmation changed. Review the current request.",
-          "web.catchUp.inbox.confirmationChanged",
-        );
+      if (error.code === "goal.version_changed" && intent.kind === "decision") {
+        if (
+          intent.operation === "approve_goal" ||
+          intent.operation === "decline_goal"
+        )
+          changed();
+        if (intent.operation === "not_yet_goal")
+          throw localError(
+            409,
+            "goal.version_changed",
+            "This confirmation changed. Review the current request.",
+            "web.catchUp.inbox.confirmationChanged",
+          );
+      }
       if (
         error.code === "session.fresh_sign_in_required" &&
         intent.kind === "decision" &&

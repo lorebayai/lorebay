@@ -1,7 +1,7 @@
 {
   "errorState": {
-    "genericTitle": "This doesn't exist, or isn't shared with you",
-    "genericWhy": "We can't say which, so that private things stay private.",
+    "genericTitle": "We can't open this page",
+    "genericWhy": "The link may be old, or you may not have access. Ask the person who sent it.",
     "genericCheck": "Check that the link is complete, or ask whoever sent it to share it with you.",
     "signedInAs": "Signed in as <v>{account}</v>",
     "offlineTitle": "You’re offline",
@@ -109,7 +109,6 @@
     "alsoShow": "Also show",
     "reset": "Reset",
     "done": "Done",
-    "unreadOnly": "Unread only",
     "markAllRead": "Mark all as read",
     "all": "All"
   },

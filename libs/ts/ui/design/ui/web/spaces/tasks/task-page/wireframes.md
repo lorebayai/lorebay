@@ -224,6 +224,8 @@ The version switcher lists saved versions newest first with each attempt’s rev
 
 Story: Compare attempts.
 
+The line under the task title names who answered and ends with Not me when the reader can take that verdict back. Details preserves the version, date, reason and relay information. An earlier verdict shows outcome, version and date on the first line, followed by who answered or took it back. Open the row to read the reply and provenance.
+
 ## A new attempt in progress
 
 When rework is underway, Attempt 2 shows the return reason and tag beside the active workspace while the version switcher names the current attempt and lists Version 1 so readers can inspect it and record checks on the latest saved result without replacing it with the live draft.
@@ -330,3 +332,11 @@ The task’s side column gives them the Connect your AI card.
 
 The connection card sits below the task facts, with the task’s address to
 open on a computer.
+
+## Replaced result with a review waiting
+
+The old request’s key and the newer result version sit in a stale notice above the task’s review. The new request’s key links to its own address.
+
+## Replaced result without a review waiting
+
+The stale notice names the old request and the newer result version when known. If no visible review is waiting, the notice ends there. A stale request whose result has no known replacement says it no longer applies. Any taken-back decision remains visible.
