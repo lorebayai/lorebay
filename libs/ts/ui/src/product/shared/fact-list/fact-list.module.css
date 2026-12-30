@@ -466,6 +466,7 @@
 .facts[data-variant="sheet"] .fact {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   align-items: baseline;
   gap: var(--space-3xs) var(--space-md);
   min-block-size: 0;
@@ -475,7 +476,6 @@
 }
 
 .facts[data-variant="sheet"] dd {
-  margin-inline-start: auto;
   justify-content: flex-start;
   text-align: start;
 }

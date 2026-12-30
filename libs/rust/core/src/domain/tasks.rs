@@ -47,6 +47,7 @@ use super::task_access::{
 };
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
+use super::task_holds::sponsor_can_write;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
 use super::task_links::{
     add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
@@ -81,14 +82,15 @@ use crate::repository::PinRepository;
 use crate::repository::{
     AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository,
     AgentFileVersionRepository, CheckpointRepository, CommentRepository, CommentTargetRepository,
-    GoalFilter, GoalRepository, NamespaceTaskAfter, NamespaceTaskQuery, PersonRequestRepository,
-    RequestAssignmentRepository, SpaceRepository, TaskListFilter, TaskRepository,
-    TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    GoalFilter, GoalRepository, MemberRepository, NamespaceTaskAfter, NamespaceTaskQuery,
+    PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
+    TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
-    AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, PersonRequestStatus, RequestAudience, RequestRead, ServerWordsInput,
-    TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
+    ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings,
+    LibraryState, OperationHandle, PersonRequestStatus, RequestAudience, RequestRead,
+    ServerWordsInput, SpaceRole, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation,
+    fold_letters, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -492,12 +494,24 @@ pub struct TaskRead {
     pub offer: Option<RequestRead<TaskOffer>>,
     #[builder(default = None)]
     pub offering: Option<TaskOffering>,
+    /// Rework eligibility on browser reads of a Done task with an agent.
+    #[builder(default = None)]
+    pub rework: Option<TaskRework>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
     pub preview: Option<AgentCheckpointPreview>,
     pub files: Vec<AgentFile>,
     pub results: Option<Page<TaskResultVersion>>,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskRework {
+    /// The latest agent has write access and a live sign-in.
+    pub agent_active: bool,
+    /// The latest sponsor has an active write-capable membership.
+    pub sponsor_can_rework: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -3241,6 +3255,7 @@ fn task_record(
         waiting_requests: Vec::new(),
         offer: None,
         offering: None,
+        rework: None,
         space,
         task,
         outline: checkpoints,
@@ -3636,6 +3651,7 @@ async fn task_with(
         (state.now_millis()?, db_now, &state.settings().core.tasks),
     )
     .await?;
+    read.rework = task_rework((state, caller), transaction, &read).await?;
     read.preview = preview;
     read.results = results;
     filter_task_files(
@@ -3652,6 +3668,46 @@ async fn task_with(
     let slots = read_slots(&mut read);
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(read)
+}
+
+async fn task_rework(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    read: &TaskRead,
+) -> Result<Option<TaskRework>, TaskError> {
+    let task = &read.task;
+    let Some(agent) = task.agent_id.as_deref().filter(|_| {
+        !caller.is_agent()
+            && caller.channel == Some(ActorChannel::Web)
+            && task.state == TaskState::Done
+    }) else {
+        return Ok(None);
+    };
+    let agent = require_stored_id(agent)?;
+    let sponsor_can_rework =
+        !task.person_former && sponsor_can_write(tx, &read.space.id, &task.person_id).await?;
+    let sponsor = require_stored_id(&task.person_id)?;
+    let agent_active = sponsor_can_rework
+        && MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .by_agent(require_stored_id(&read.space.id)?, agent)
+            .await?
+            .is_some_and(|member| {
+                member.state == "active"
+                    && member.account_id == sponsor
+                    && SpaceRole::try_from(member.role.as_str())
+                        .is_ok_and(|role| WRITE_ROLES.contains(&role))
+            })
+        && state
+            .agent_has_live_sign_in(tx, require_stored_id(&caller.tenant_id)?, agent)
+            .await?;
+    Ok(Some(
+        TaskRework::builder()
+            .agent_active(agent_active)
+            .sponsor_can_rework(sponsor_can_rework)
+            .build(),
+    ))
 }
 
 // A call by task ID names no space, so a space the caller can't see answers as an unknown task.

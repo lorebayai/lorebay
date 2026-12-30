@@ -142,7 +142,7 @@ export function Agent({
   bareName?: string;
   label?: boolean;
   small?: boolean;
-  tileSize?: "sm" | "md";
+  tileSize?: "sm" | "md" | "lg";
   labelContent?: ReactNode;
   suffix?: ReactNode;
   harness?: string;

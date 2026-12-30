@@ -1,18 +1,15 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
-import {
-  followRouteLink,
-  type RouteNavigation,
-} from "../../../shell/route-navigation";
-import type { OverlayLifecycle } from "../../../shell/overlay-presence";
-import { shownTarget, type Request } from "../../spaces/requests/request";
-import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
+import { followRouteLink } from "../../../shell/route-navigation";
+import { needsStepUp, type Request } from "../../spaces/requests/request";
+import { AgentFace as SharedAgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Figure } from "@lorebay/ui/figure";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { Link } from "@lorebay/ui/link";
 import {
   Menu,
   MenuContent,
@@ -23,19 +20,15 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "@lorebay/ui/menu";
-import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
-import { RequestChip } from "@lorebay/ui/request-chip";
 import type { Translate } from "@lorebay/ui/messages";
 import { Spot } from "@lorebay/ui/spot";
 import { Tile } from "@lorebay/ui/tile";
-import { Tray, TrayHeader } from "@lorebay/ui/tray";
-import { Receipt, type DecisionReceipt } from "@lorebay/ui/waiting-card";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { catalog, widgetIcons, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
-import type { HomeContributor, HomeSpace } from "./model";
+import { SaveRefused, type HomeContributor, type HomeSpace } from "./model";
 
 import {
   defaultPreferences,
@@ -43,31 +36,22 @@ import {
   type Option,
   type Preferences,
 } from "./widget-options";
-import { DotValues } from "@lorebay/ui/ltr-value";
 
 export function WidgetOptions({
   title,
-  spaces,
   prefs,
-  savedScopes = [],
   onPrefs,
   orders = [],
   filters = [],
 }: {
   title: string;
-  spaces: readonly HomeSpace[];
   prefs: Preferences;
-  savedScopes?: readonly string[];
   onPrefs: (prefs: Preferences) => void;
   orders?: readonly Option[];
   filters?: readonly Filter[];
 }) {
   const t = useTranslations();
-  if (!orders.length && !filters.length && !spaces.length) return null;
-  const savedChoice = "__saved";
-  const selectedSpace =
-    prefs.space ??
-    (savedScopes.length > 1 ? savedChoice : (savedScopes[0] ?? ""));
+  if (!orders.length && !filters.length) return null;
   return (
     <Menu>
       <MenuTrigger
@@ -92,37 +76,6 @@ export function WidgetOptions({
               {orders.map(({ value, label }) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-        )}
-        {spaces.length > 0 && (
-          <MenuGroup>
-            {orders.length > 0 && <MenuSeparator />}
-            <MenuGroupLabel>{t("web.home.widgets.space")}</MenuGroupLabel>
-            <MenuRadioGroup
-              value={selectedSpace}
-              onValueChange={(space) => {
-                onPrefs({
-                  ...prefs,
-                  space: space === savedChoice ? undefined : space,
-                });
-              }}
-            >
-              <MenuRadioItem value="">
-                {t("web.home.widgets.allSpaces")}
-              </MenuRadioItem>
-              {savedScopes.length > 1 && (
-                <MenuRadioItem value={savedChoice}>
-                  {t("web.home.widgets.savedSpaces", {
-                    count: savedScopes.length,
-                  })}
-                </MenuRadioItem>
-              )}
-              {spaces.map(({ id, name }) => (
-                <MenuRadioItem value={id} key={id}>
-                  {name}
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -160,7 +113,6 @@ export function WidgetOptions({
 export function WidgetCard({
   kind,
   spaces,
-  showSpaceFilter = true,
   title: suppliedTitle,
   children,
   onOpen,
@@ -171,16 +123,15 @@ export function WidgetCard({
   orders,
   filters,
   scopes,
-  savedScopes,
   onClear,
   onRetry,
   loading = false,
   preview = false,
   waiting = false,
+  hideHeader = false,
 }: {
   kind: WidgetKind;
   spaces: readonly HomeSpace[];
-  showSpaceFilter?: boolean;
   title?: string;
   children: ReactNode;
   onOpen?: () => void;
@@ -191,13 +142,13 @@ export function WidgetCard({
   filters?: readonly Filter[];
   onPrefs?: (prefs: Preferences) => void;
   scopes?: readonly string[];
-  savedScopes?: readonly string[];
   onClear?: (scope: string) => void;
   /** The widget couldn't load; this replaces its children with the failure. */
   onRetry?: () => void;
   loading?: boolean;
   waiting?: boolean;
   preview?: boolean;
+  hideHeader?: boolean;
 }) {
   const t = useTranslations();
   const title = suppliedTitle ?? catalog(t)[kind].title;
@@ -250,9 +201,7 @@ export function WidgetCard({
   const menu = onPrefs && !preview && (
     <WidgetOptions
       title={title}
-      spaces={showSpaceFilter ? spaces : []}
       prefs={prefs}
-      savedScopes={savedScopes}
       onPrefs={onPrefs}
       orders={orders}
       filters={filters}
@@ -312,21 +261,13 @@ export function WidgetCard({
     </>
   );
   return (
-    <Tray
-      className={waiting ? css.flatTray : css.homeTray}
+    <section
+      className={css.homeCard}
       data-kind={kind}
-      data-variant="card"
+      data-waiting={waiting || undefined}
     >
-      {!waiting && (
-        <TrayHeader
-          icon={IconType}
-          heading={heading}
-          actions={menu}
-          className={css.trayHead}
-        />
-      )}
       <Card className={waiting ? css.raisedWidget : css.traySheet}>
-        {waiting && (
+        {!hideHeader && (
           <header className={css.raisedHead}>
             <Icon icon={IconType} />
             {heading}
@@ -335,7 +276,7 @@ export function WidgetCard({
         )}
         {content}
       </Card>
-    </Tray>
+    </section>
   );
 }
 
@@ -403,13 +344,11 @@ export function RequestLine({
   actor,
   onOpen,
   lead = false,
-  receipt,
 }: {
   request: Request;
   actor?: HomeContributor;
   onOpen?: () => void;
   lead?: boolean;
-  receipt?: DecisionReceipt;
 }) {
   const t = useTranslations();
   const words = (
@@ -427,6 +366,13 @@ export function RequestLine({
           {!lead && <span>{requestKindText(t, request.kind)}</span>}
         </span>
         <strong>{request.question}</strong>
+        {request.hold && (
+          <span className={css.requestByline}>
+            {t("web.home.widgets.answered", {
+              answer: `\u2068${request.hold.optionLabel}\u2069`,
+            })}
+          </span>
+        )}
         {request.amount && (
           <span className={css.requestByline}>{request.amount}</span>
         )}
@@ -434,13 +380,6 @@ export function RequestLine({
       <time className={css.age}>{request.age}</time>
     </>
   );
-  if (receipt)
-    return (
-      <div className={css.requestLine} data-request-row={request.id}>
-        {words}
-        <DecisionReceiptView receipt={receipt} />
-      </div>
-    );
   return onOpen ? (
     <button
       className={css.requestLine}
@@ -456,62 +395,65 @@ export function RequestLine({
   );
 }
 
-export function HomeAnswer({
+function DecisionAsker({
   request,
-  phone = false,
   actor,
-  shortcuts,
-  navigation,
-  onAnswer,
+  spaceName,
 }: {
   request: Request;
-  phone?: boolean;
   actor?: HomeContributor;
-  shortcuts: boolean;
-  navigation: RouteNavigation;
-  onAnswer: (
-    request: Request,
-    label: string,
-    held: boolean,
-    optionId?: string,
-  ) => void;
+  spaceName?: string;
 }) {
+  const t = useTranslations();
+  const bareName = request.who ?? request.asker;
+  const name = request.who ?? request.askerLabel ?? request.asker;
+  const harness = request.who ? undefined : request.askerHarness;
+  const subtitle = request.blocking
+    ? spaceName
+      ? t("web.home.widgets.spaceBlocking", { space: spaceName })
+      : t("web.home.widgets.blocking")
+    : spaceName;
   return (
-    <div className={css.answers} data-phone={phone || undefined}>
-      <InlineDecision
-        request={request}
-        phone={phone}
-        shortcuts={shortcuts}
-        navigation={navigation}
-        answerLayout={phone ? "phone" : undefined}
-        holdKeyboardPicks
-        askerTint={actor?.tint}
-        onDecision={(_verb, label, held, details) => {
-          onAnswer(request, label, held ?? false, details?.pickedOptionId);
+    <div className={css.decisionAsker}>
+      <SharedAgentFace
+        agent={{
+          name: bareName,
+          harness,
+          tone: widgetTint[actor?.tint ?? 1],
         }}
+        size="home"
       />
+      <div className={css.decisionByline}>
+        <strong>
+          {request.kind === "Question" ? (
+            t.rich("web.home.widgets.asks", {
+              actor: () => <bdi>{name}</bdi>,
+            })
+          ) : (
+            <bdi>{name}</bdi>
+          )}
+        </strong>
+        {subtitle && <span>{subtitle}</span>}
+      </div>
     </div>
   );
-}
-
-export function DecisionReceiptView({ receipt }: { receipt: DecisionReceipt }) {
-  return <Receipt receipt={receipt} />;
 }
 
 export function WaitingContents({
   requests,
   actor,
   first,
-  receipt,
-  statusReceipt,
-  shortcuts,
+  refreshing,
   onAnswer,
-  onOpenRequest,
+  requestInboxHref,
   inboxHref,
   onNavigate,
-  navigation,
   phone,
   hideTotal,
+  hideMore,
+  headingLevel = 3,
+  total,
+  spaceName,
   preview,
   readOnly = false,
   quiet = false,
@@ -519,53 +461,99 @@ export function WaitingContents({
   requests: readonly Request[];
   actor?: HomeContributor;
   first?: Request;
-  receipt?: DecisionReceipt;
-  statusReceipt?: DecisionReceipt;
-  shortcuts: boolean;
+  refreshing?: ReadonlySet<string>;
   onAnswer?: (
     request: Request,
     label: string,
     held: boolean,
     optionId?: string,
-  ) => void;
-  onOpenRequest?: (request: Request) => void;
+  ) => unknown;
+  requestInboxHref?: string;
   inboxHref?: string;
   onNavigate?: (href: string) => void;
-  navigation: RouteNavigation;
   phone: boolean;
   hideTotal?: boolean;
+  hideMore?: boolean;
+  headingLevel?: 2 | 3;
+  total?: number;
+  spaceName?: string;
   preview?: boolean;
   readOnly?: boolean;
   quiet?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const [sendingId, setSendingId] = useState<string>();
+  const [error, setError] = useState<{ id: string; text: string }>();
   if (!requests.length)
     return (
       <div className={css.asleep}>
         <Spot name="empty" />
         <span>{t("web.home.widgets.nothingWaiting")}</span>
-        {statusReceipt && (
-          <div data-home-status="">
-            <Receipt receipt={statusReceipt} />
-          </div>
-        )}
       </div>
     );
-  const more = requests.length - 1;
+  const shownTotal =
+    total !== undefined ? Math.max(total, requests.length) : requests.length;
+  const more = shownTotal - 1;
+  const canPick = Boolean(
+    first &&
+    !readOnly &&
+    !first.hold &&
+    first.options?.length &&
+    first.answerVersion !== undefined &&
+    !needsStepUp(first) &&
+    onAnswer,
+  );
+  const options = first?.options
+    ? [
+        ...first.options.filter((option) => option.recommended),
+        ...first.options.filter((option) => !option.recommended),
+      ]
+    : [];
+  const primaryOption = options[0];
+  const secondaryOptions = phone ? [] : options.slice(1, 4);
+  const busy = Boolean(
+    first && (sendingId === first.id || refreshing?.has(first.id)),
+  );
+  const showError = first && error?.id === first.id ? error.text : undefined;
+  const pickOption = (option: NonNullable<Request["options"]>[number]) => {
+    if (!first || !onAnswer || busy) return;
+    const targetId = first.id;
+    setSendingId(targetId);
+    setError(undefined);
+    void Promise.resolve()
+      .then(() => onAnswer(first, option.label, true, option.id))
+      .catch((reason: unknown) => {
+        setError({
+          id: targetId,
+          text:
+            reason instanceof SaveRefused
+              ? reason.message
+              : t("web.home.view.saveError"),
+        });
+      })
+      .finally(() => {
+        setSendingId((current) => (current === targetId ? undefined : current));
+      });
+  };
+  const openLabel = first?.options
+    ? first.answerVersion !== undefined && !needsStepUp(first)
+      ? t("web.home.widgets.answer")
+      : t("web.home.widgets.open")
+    : t("web.home.widgets.review");
   return (
     <div className={css.waitBody} data-phone={phone || undefined}>
       {!hideTotal && (
         <p
           className={css.waitNumber}
           aria-label={t("web.home.widgets.waitingCountLabel", {
-            number: requests.length,
-            count: format.number(requests.length),
+            number: shownTotal,
+            count: format.number(shownTotal),
           })}
         >
-          <strong>{format.number(requests.length)}</strong>
+          <strong>{format.number(shownTotal)}</strong>
           <span>
-            {t("web.home.widgets.waitingRequests", { count: requests.length })}
+            {t("web.home.widgets.waitingRequests", { count: shownTotal })}
           </span>
         </p>
       )}
@@ -576,61 +564,123 @@ export function WaitingContents({
           data-active-request={first.id}
         >
           <div className={css.decisionQuestion}>
-            <div className={css.requestMeta}>
-              <AgentFace
-                request={first}
-                actor={actor}
-                asks={first.kind === "Question"}
-              />
-              <time>{first.age}</time>
-            </div>
-            <h3 tabIndex={-1} data-home-question dir="auto">
-              {first.question}
-            </h3>
+            <DecisionAsker
+              request={first}
+              actor={actor}
+              spaceName={spaceName}
+            />
+            {headingLevel === 2 ? (
+              <h2 tabIndex={-1} data-home-question dir="auto">
+                {first.question}
+              </h2>
+            ) : (
+              <h3 tabIndex={-1} data-home-question dir="auto">
+                {first.question}
+              </h3>
+            )}
           </div>
-          {receipt?.onUndo ? (
-            <Receipt receipt={receipt} />
-          ) : (
-            <>
-              {!readOnly && (
-                <div className={css.decisionAnswers}>
-                  {first.options && onAnswer ? (
-                    <HomeAnswer
-                      request={first}
-                      phone={phone}
-                      actor={actor}
-                      shortcuts={shortcuts}
-                      navigation={navigation}
-                      onAnswer={onAnswer}
-                    />
-                  ) : (
-                    onOpenRequest && (
-                      <Button
-                        size={phone ? "touch" : "md"}
-                        variant={quiet ? "secondary" : "primary"}
-                        onClick={() => {
-                          onOpenRequest(first);
-                        }}
-                      >
-                        {first.options
-                          ? t("web.home.widgets.answer")
-                          : t("web.home.widgets.review")}
-                      </Button>
-                    )
-                  )}
-                </div>
+          {first.hold ? (
+            <div className={css.heldAnswer} role="status">
+              <p>
+                {t("web.home.widgets.answered", {
+                  answer: `\u2068${first.hold.optionLabel}\u2069`,
+                })}
+              </p>
+              {requestInboxHref && (
+                <Link
+                  href={requestInboxHref}
+                  onClick={(event) => {
+                    followRouteLink(event, requestInboxHref, onNavigate);
+                  }}
+                >
+                  {t("web.home.widgets.undoInInbox")}
+                </Link>
               )}
-              {receipt && <Receipt receipt={receipt} />}
-            </>
+            </div>
+          ) : canPick && primaryOption ? (
+            <div className={css.decisionAnswers}>
+              {phone && primaryOption.recommended && (
+                <p className={css.recommendsHint}>
+                  {t("web.home.widgets.recommends", {
+                    name: first.who ?? first.askerLabel ?? first.asker,
+                  })}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant={quiet ? "secondary" : "primary"}
+                size={phone ? "touch" : "md"}
+                disabled={busy}
+                onClick={() => {
+                  pickOption(primaryOption);
+                }}
+              >
+                {primaryOption.label}
+              </Button>
+              {secondaryOptions.map((option) => (
+                <Button
+                  key={option.id}
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  disabled={busy}
+                  onClick={() => {
+                    pickOption(option);
+                  }}
+                >
+                  {option.label}
+                </Button>
+              ))}
+              {requestInboxHref &&
+                (phone ? (
+                  <Button
+                    variant="secondary"
+                    size="touch"
+                    render={<a href={requestInboxHref} />}
+                    onClick={(event) => {
+                      followRouteLink(event, requestInboxHref, onNavigate);
+                    }}
+                  >
+                    {t("web.home.widgets.moreAnswers")}
+                  </Button>
+                ) : (
+                  <a
+                    className={css.moreAnswersLink}
+                    href={requestInboxHref}
+                    onClick={(event) => {
+                      followRouteLink(event, requestInboxHref, onNavigate);
+                    }}
+                  >
+                    <span>{t("web.home.widgets.moreAnswers")}</span>
+                    <Icon icon={ChevronRight} />
+                  </a>
+                ))}
+              {showError && <p role="alert">{showError}</p>}
+            </div>
+          ) : (
+            !readOnly && (
+              <div className={css.decisionAnswers}>
+                {first.heldSpaceDetail && (
+                  <p className={css.heldDetail}>{first.heldSpaceDetail}</p>
+                )}
+                {requestInboxHref && (
+                  <Button
+                    size={phone ? "touch" : "md"}
+                    variant={quiet ? "secondary" : "primary"}
+                    render={<a href={requestInboxHref} />}
+                    onClick={(event) => {
+                      followRouteLink(event, requestInboxHref, onNavigate);
+                    }}
+                  >
+                    {openLabel}
+                  </Button>
+                )}
+              </div>
+            )
           )}
         </div>
       )}
-      {statusReceipt && (
-        <div data-home-status="">
-          <Receipt receipt={statusReceipt} />
-        </div>
-      )}
-      {more > 0 && !preview && inboxHref && (
+      {more > 0 && !hideMore && !preview && inboxHref && (
         <footer className={css.waitFoot}>
           <a
             href={inboxHref}
@@ -653,153 +703,5 @@ export function WaitingContents({
         </footer>
       )}
     </div>
-  );
-}
-
-export function QuestionContext({
-  request,
-  actor,
-  space,
-  href,
-  onNavigate,
-}: {
-  request: Request;
-  actor?: HomeContributor;
-  space?: HomeSpace;
-  href?: string;
-  onNavigate?: (href: string) => void;
-}) {
-  const t = useTranslations();
-  const target = shownTarget(request.target);
-  return (
-    <div className={css.questionContext}>
-      <span className={css.requestMeta}>
-        <AgentFace request={request} actor={actor} asks />
-        <time>{request.age}</time>
-      </span>
-      <RequestChip kind={request.kind} blocking={request.blocking} />
-      <RequestLink href={href} onNavigate={onNavigate}>
-        <DotValues
-          values={[
-            space?.name ?? request.target.spaceId,
-            target?.objectKey,
-            target?.title,
-          ]}
-        />
-      </RequestLink>
-      {request.meanwhile && (
-        <p>
-          {t.rich("web.home.widgets.meanwhile", {
-            asker: request.askerLabel ?? request.asker,
-            text: request.meanwhile,
-            askerMark: (chunks) => <bdi>{chunks}</bdi>,
-            textMark: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function QuestionSheet({
-  request,
-  lifecycle,
-  shortcuts,
-  actor,
-  space,
-  onClose,
-  onAnswer,
-  held,
-  navigation,
-  href,
-  onNavigate,
-}: {
-  request: Request;
-  lifecycle: OverlayLifecycle;
-  shortcuts: boolean;
-  actor?: HomeContributor;
-  space?: HomeSpace;
-  held?: DecisionReceipt;
-  navigation: RouteNavigation;
-  href?: string;
-  onNavigate?: (href: string) => void;
-  onClose: () => void;
-  onAnswer?: (
-    request: Request,
-    label: string,
-    held: boolean,
-    optionId?: string,
-  ) => void;
-}) {
-  return (
-    <PhoneSheet
-      {...lifecycle}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <PhoneSheetContent
-        inert={!lifecycle.open}
-        variant="question"
-        initialFocus="[data-home-question]"
-        title={
-          <span
-            className={css.sheetQuestion}
-            tabIndex={-1}
-            data-home-question=""
-          >
-            {request.question}
-          </span>
-        }
-        detail={
-          <QuestionContext
-            request={request}
-            actor={actor}
-            space={space}
-            href={href}
-            onNavigate={onNavigate}
-          />
-        }
-      >
-        {held ? (
-          <Receipt receipt={held} />
-        ) : (
-          onAnswer && (
-            <HomeAnswer
-              request={request}
-              actor={actor}
-              shortcuts={shortcuts}
-              navigation={navigation}
-              phone
-              onAnswer={onAnswer}
-            />
-          )
-        )}
-      </PhoneSheetContent>
-    </PhoneSheet>
-  );
-}
-
-function RequestLink({
-  href,
-  onNavigate,
-  children,
-}: {
-  href?: string;
-  onNavigate?: (href: string) => void;
-  children: ReactNode;
-}) {
-  if (!href) return <span>{children}</span>;
-  return (
-    <a
-      href={href}
-      className={css.recordLink}
-      onClick={(event) => {
-        followRouteLink(event, href, onNavigate);
-      }}
-    >
-      {children}
-      <Icon icon={ChevronRight} />
-    </a>
   );
 }

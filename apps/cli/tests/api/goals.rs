@@ -10,6 +10,62 @@ use crate::helpers::{
 };
 
 #[tokio::test]
+async fn goal_standing_and_period_spend_from_terminal() {
+    let (server, space, agent) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let converted = server
+        .run(&[
+            "goal", "standing", "G-1", "--space", &space, "--period", "week", "--json",
+        ])
+        .await;
+    assert_success(&converted);
+    assert_eq!(body(&converted)["kind"], "standing");
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let pursued = server
+        .json(
+            Method::POST,
+            &format!("{path}/pursue"),
+            json!(null),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let id = pursued["pursuer"]["agent"]["id"].as_str().unwrap();
+    let env = agent_shell(
+        &server,
+        Some(&agent),
+        (Some(id), Some(&space)),
+        "standing-spend",
+    )
+    .await;
+    assert_success(
+        &run_shell(
+            &server,
+            &env,
+            &[
+                "goal",
+                "spend",
+                "G-1",
+                "--amount",
+                "10",
+                "--unit",
+                "usd",
+                "--basis",
+                "estimated",
+                "--spend-period",
+                "1",
+                "--spend-period-amount",
+                "10",
+            ],
+        )
+        .await,
+    );
+    assert_eq!(
+        get(&server, &path).await["spend"]["other_units"][0]["amount"].as_f64(),
+        Some(10.0)
+    );
+}
+
+#[tokio::test]
 async fn goal_set_list_and_show_answer_as_the_web_api() {
     let (server, space) = knowledge_context().await;
     let empty = server.run(&["goal", "list", "--space", &space]).await;
@@ -184,20 +240,43 @@ async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
     assert_success(&goal_command(&server, &space, "gate", &["--remove", "1"]).await);
     assert_goal_current(&server, &space, 4, "active").await;
     assert_drop_confirmation(&server, &space).await;
+    assert_drop_and_reopen_goal(&server, &space).await;
+}
+
+async fn assert_drop_and_reopen_goal(server: &Server, space: &str) {
+    assert_json_error(
+        &goal_command(
+            server,
+            space,
+            "drop",
+            &[
+                "--reason",
+                "Partner pulled out",
+                "--revision",
+                "1",
+                "--yes",
+                "--json",
+            ],
+        )
+        .await,
+        1,
+        "goal.version_changed",
+    );
+    assert_goal_current(server, space, 4, "active").await;
     let dropped = goal_command(
-        &server,
-        &space,
+        server,
+        space,
         "drop",
         &["--reason", "Partner pulled out", "--yes"],
     )
     .await;
     assert_success(&dropped);
     assert!(String::from_utf8_lossy(&dropped.stdout).contains("Dropped: 'Partner pulled out'"));
-    assert_goal_current(&server, &space, 4, "dropped").await;
-    let reopened = goal_command(&server, &space, "reopen", &[]).await;
+    assert_goal_current(server, space, 4, "dropped").await;
+    let reopened = goal_command(server, space, "reopen", &[]).await;
     assert_success(&reopened);
     assert!(String::from_utf8_lossy(&reopened.stdout).contains(" · Active · "));
-    assert_goal_current(&server, &space, 5, "active").await;
+    assert_goal_current(server, space, 5, "active").await;
 }
 
 #[tokio::test]
@@ -209,6 +288,18 @@ async fn goal_confirm_and_not_yet_from_the_terminal() {
     let refused = goal_command(&server, &space, "confirm", &[]).await;
     assert_eq!(refused.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&refused.stdout).contains("C-1 · Ready · "));
+    assert_eq!(pass_and_read_request(&server, &space).await, first);
+    assert_json_error(
+        &goal_command(
+            &server,
+            &space,
+            "not-yet",
+            &["--reason", "No EU page", "--revision", "1", "--json"],
+        )
+        .await,
+        1,
+        "goal.version_changed",
+    );
     assert_eq!(pass_and_read_request(&server, &space).await, first);
     let answered = goal_command(&server, &space, "not-yet", &["--reason", "No EU page"]).await;
     assert_success(&answered);

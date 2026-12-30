@@ -627,6 +627,31 @@ pub(super) async fn latest_row(
         .pop())
 }
 
+pub(super) async fn latest_at(
+    tx: &DatabaseTransaction,
+    goals: &[Uuid],
+    at: DateTime<Utc>,
+) -> Result<Vec<space_goal_pursuit::Model>, DbErr> {
+    let rows = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(goals)
+        .await?;
+    Ok(goals
+        .iter()
+        .filter_map(|goal| {
+            rows.iter()
+                .filter(|p| p.goal_id == *goal && p.started_at <= at)
+                .cloned()
+                .map(|mut p| {
+                    p.ended_at = p.ended_at.filter(|end| *end <= at);
+                    p
+                })
+                .max_by_key(|p| (p.ended_at.is_none(), p.ended_at, p.started_at, p.id))
+        })
+        .collect())
+}
+
 async fn already_pursued(
     write: &Write<'_>,
     caller: &Caller,
@@ -816,7 +841,7 @@ pub(super) async fn queue_goal_agent_notices(
     let findings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?;
     let mut agents: BTreeSet<Uuid> = verifiers.into_iter().map(|row| row.agent_id).collect();
     agents.extend(findings.into_iter().filter_map(|row| row.agent_id));

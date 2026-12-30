@@ -20,6 +20,50 @@ function onPhone({ args }: Story): Story {
   };
 }
 
+export const StaleRequestAddress: Story = {
+  name: "The request address no longer applies",
+  args: { staleAddress: true },
+  async play({ canvas }) {
+    await expect(
+      await canvas.findByText("The request you opened no longer applies."),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("region", { name: "Selected record" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const StaleRequestAddressPhone: Story = {
+  name: "The request address no longer applies · phone",
+  ...onPhone(StaleRequestAddress),
+  async play(context) {
+    await StaleRequestAddress.play?.(context);
+    const tabs = context.canvas.getByRole("tablist");
+    const all = within(tabs).getByRole("tab", { name: /^All$/u });
+    await expect(tabs.closest('[data-page-column="record"]')).toHaveAttribute(
+      "data-phone",
+      "true",
+    );
+    await expect(all).toBeVisible();
+    await expect(
+      Math.floor(all.getBoundingClientRect().right),
+    ).toBeLessThanOrEqual(Math.ceil(tabs.getBoundingClientRect().right));
+  },
+};
+
+export const StaleRequestAddressAll: Story = {
+  name: "The request address no longer applies · All",
+  args: { ...StaleRequestAddress.args, tab: "all" },
+  async play(context) {
+    await StaleRequestAddress.play?.(context);
+    await expect(
+      context.canvas.getByRole("tab", { name: "All", selected: true }),
+    ).toBeVisible();
+    const list = context.canvasElement.querySelector("[data-no-pane]");
+    await expect(list).toBeVisible();
+  },
+};
+
 export const LongFilter: Story = {
   name: "A long filter label and many values",
   args: { filters: { space: ["field-operations"], kind: ["Question"] } },

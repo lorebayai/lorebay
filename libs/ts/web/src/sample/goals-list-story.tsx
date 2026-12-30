@@ -38,13 +38,9 @@ import {
   type GoalListDialog,
   type GoalsListViewProps,
 } from "../views/spaces/goals/goals-list/goals-list-view";
-import {
-  hasAchievementBasis,
-  type GoalListGoal,
-} from "../views/spaces/goals/goals-list/goals-list-model";
+import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { GoalCheck } from "../views/spaces/goals/goal-page/goal-model";
-import type { CheckFinding } from "../views/spaces/goals/check-this/check-this-view";
 import { type AppFrameProps, type FrameSpace } from "../shell/app-frame";
 import { SampleAppFrame } from "./frame-search";
 import { world } from "@lorebay/ui/story-data";
@@ -58,8 +54,6 @@ import {
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import { GoalStory } from "./goal-story";
 import {
-  applyCheckFinding,
-  approvedProposalChecks,
   createsAchievementRequest,
   goalForReader,
   GoalTermsOwner,
@@ -72,23 +66,8 @@ import {
   withAchievementRequest,
   type SavedGoalTerms,
 } from "./goal-findings";
-import { crewProposals } from "./goal-proposals";
 import { listGoalFixtures, reservedGoalKeys } from "./space-goals";
 import { orgPath } from "./spaces";
-
-const inspect: Record<string, string> = {
-  panel: "G-1",
-  "read-only": "G-1",
-  payment: "G-1",
-  "decline-payment": "G-1",
-  "new-unpursued": "G-301",
-  "viewer-unpursued": "G-301",
-  "passed-to": "G-16",
-  "goal-update": "G-1",
-  "goal-results": "G-1",
-  "pricing-checks": "G-4",
-  "offline-waiting": "G-1",
-};
 
 function status(state: string): GoalsListViewProps["state"] {
   switch (state) {
@@ -114,7 +93,6 @@ function GoalsListScenario({
   phone = false,
   spaceFixture,
   nearestDeadline,
-  addressedGoalKey,
   shell,
   onExit,
 }: {
@@ -123,7 +101,6 @@ function GoalsListScenario({
   phone?: boolean;
   spaceFixture?: FrameSpace;
   nearestDeadline?: boolean;
-  addressedGoalKey?: string;
   shell?: {
     viewer: AppFrameProps["viewer"];
     spaces: readonly FrameSpace[];
@@ -209,12 +186,6 @@ function GoalsListScenario({
   ) {
     session.findings.changeCollection(space.id, initialGoalState, change);
   }
-  function setGoals(update: (previous: GoalListGoal[]) => GoalListGoal[]) {
-    setGoalState((previous) => ({
-      ...previous,
-      goals: update(previous.goals),
-    }));
-  }
   function saveTerms(goalId: string, draft: SavedGoalTerms) {
     if (!canWrite || availability !== "ready") return;
     const record = savedGoals.find((goal) => goal.id === goalId);
@@ -279,33 +250,12 @@ function GoalsListScenario({
       ...(state === "filtered" ? { owner: [access.id] } : {}),
       ...(state === "finished" ? { view: ["Finished"] } : {}),
     },
-    sort: nearestDeadline ? "Nearest deadline" : "Worst first",
+    sort: nearestDeadline ? "deadline" : undefined,
     page: 0,
-    ...(state === "timeline"
-      ? { mode: "timeline" }
-      : {
-          record:
-            addressedGoalKey ??
-            inspect[state] ??
-            (!phone &&
-            ([
-              "default",
-              "filtered",
-              "all-health",
-              "worst-case",
-              "offline",
-            ].includes(state) ||
-              state.startsWith("create"))
-              ? goals[0]?.key
-              : undefined),
-        }),
+    ...(state === "timeline" ? { mode: "timeline" } : {}),
   }));
   const [dialog, setDialog] = useState<GoalListDialog | undefined>(() =>
-    state.startsWith("create")
-      ? { kind: "create" }
-      : state === "payment" || state === "decline-payment"
-        ? { kind: "request" }
-        : undefined,
+    state.startsWith("create") ? { kind: "create" } : undefined,
   );
   const [openGoal, setOpenGoal] = useState<GoalListGoal | undefined>(
     () => undefined,
@@ -424,7 +374,7 @@ function GoalsListScenario({
     }));
     setDialog(undefined);
     setNotice("Goal created.");
-    setAddress((value) => ({ ...value, mode: undefined, record: key }));
+    setAddress((value) => ({ ...value, mode: undefined }));
   }
 
   function recordCheck(goalKey: string, updated: GoalCheck) {
@@ -440,11 +390,12 @@ function GoalsListScenario({
     const ticket = createsAchievementRequest(existing, apply(existing), updated)
       ? session.findings.allocateAchievementTicket(nextAchievement)
       : undefined;
-    if (ticket !== undefined)
+    if (ticket !== undefined) {
       setGoalState((previous) => ({
         ...previous,
         nextAchievement: Math.max(previous.nextAchievement, ticket + 1),
       }));
+    }
     session.findings.change(record, (raw) => {
       const before = projectGoal(raw);
       const after = apply(before);
@@ -452,8 +403,9 @@ function GoalsListScenario({
       if (
         ticket === undefined ||
         !createsAchievementRequest(before, after, updated)
-      )
+      ) {
         return { ...raw, ...goalRecordChanges(before, after) };
+      }
       return {
         ...raw,
         ...goalRecordChanges(before, after),
@@ -466,115 +418,6 @@ function GoalsListScenario({
         ),
       };
     });
-  }
-
-  function save(goal: GoalListGoal, finding: CheckFinding) {
-    if (!canWrite || availability !== "ready") return;
-    const current = goals.find(({ key }) => key === goal.key);
-    if (!current?.mayCheck || current.finished) return;
-    const check = current.checks.find(({ id }) => id === finding.checkId);
-    const updated = check && applyCheckFinding(check, finding, reader);
-    if (!updated) return;
-    recordCheck(goal.key, updated);
-    setDialog(undefined);
-  }
-
-  function decide(
-    goal: GoalListGoal,
-    verb: string,
-    reason?: string,
-  ): undefined {
-    const current = goals.find(({ key }) => key === goal.key);
-    const request = current?.request;
-    if (
-      !current ||
-      !request?.mayDecide ||
-      request.id !== goal.request?.id ||
-      !canWrite ||
-      availability !== "ready"
-    )
-      return;
-    if (
-      request.kind === "confirm" &&
-      (current.owner !== reader ||
-        !hasAchievementBasis(current) ||
-        (verb !== "Confirmed" && (verb !== "Not yet" || !reason?.trim())))
-    )
-      return;
-    if (crew && request.id === "R-33") {
-      if (verb !== "Approved" && verb !== "Declined") return;
-      recordCrewPayment(session, access, verb, reason);
-      setDialog(undefined);
-      setNotice(reason ? `${verb} · ${reason}` : `${verb}.`);
-      return;
-    }
-    const accepted = ["Approved", "Confirmed", "Accepted"].includes(verb);
-    const raw = savedGoals.find(({ key }) => key === goal.key);
-    if (!raw) return;
-    if (request.kind === "proposal" && !accepted)
-      setGoals((records) => records.filter(({ key }) => key !== goal.key));
-    else
-      session.findings.change(raw, (record, savedTerms) => {
-        const live = projectGoal(record);
-        if (
-          live.request?.id !== request.id ||
-          !live.request.mayDecide ||
-          live.finished
-        )
-          return record;
-        if (
-          request.kind === "confirm" &&
-          (live.owner !== reader || !hasAchievementBasis(record))
-        )
-          return record;
-        const settled = { ...record, request: undefined };
-        if (request.kind === "confirm")
-          return accepted
-            ? {
-                ...settled,
-                health: undefined,
-                finished: "Achieved",
-                finishedOn: "2026-11-25",
-                reason: `Achieved Nov 25 · confirmed by ${reader.split(" ")[0] ?? reader}`,
-              }
-            : {
-                ...settled,
-                reason: `Not yet · ${reason ?? "Elena deferred confirmation"}`,
-                deferredReason: reason ?? "Elena deferred confirmation",
-              };
-        if (request.kind === "proposal")
-          return {
-            ...settled,
-            health: undefined,
-            reason: "New · no agent yet",
-            checks: approvedProposalChecks(
-              record.checks,
-              savedTerms ??
-                terms.get(goalStateKey(record, session.findings.orgId)),
-              crewProposals.find(({ key }) => key === record.key),
-            ),
-          };
-        if (request.kind === "offer")
-          return {
-            ...settled,
-            owner: accepted ? reader : record.owner,
-            ownerId: accepted ? access.id : record.ownerId,
-            reason: "Speakers confirmed · Nov 12",
-          };
-        if (request.kind === "change")
-          return {
-            ...settled,
-            due: accepted ? "Dec 21" : record.due,
-            reason: accepted
-              ? "Deadline extended to Dec 21"
-              : "Deadline change declined",
-          };
-        return settled;
-      });
-    if (request.kind === "proposal" && !accepted)
-      setAddress((value) => ({ ...value, record: undefined }));
-    setDialog(undefined);
-    setNotice(reason ? `${verb} · ${reason}` : `${verb}.`);
   }
 
   function show(goal: GoalListGoal) {
@@ -665,8 +508,15 @@ function GoalsListScenario({
               availability === "ready" &&
               opened.request?.approval?.amount &&
               opened.request.mayDecide
-            )
-              decide(opened, verb, reason);
+            ) {
+              recordCrewPayment(
+                session,
+                access,
+                verb === "Approved" ? "Approved" : "Declined",
+                reason,
+              );
+              setNotice(reason ? `${verb} · ${reason}` : `${verb}.`);
+            }
           }}
           onCheckRecorded={(check) => {
             recordCheck(opened.key, check);
@@ -794,19 +644,10 @@ function GoalsListScenario({
               }
             : undefined
         }
-        finishedOpen={state === "finished"}
-        openWork={state === "goal-results"}
-        openUpdates={state === "goal-update"}
-        initialPaymentDecline={state === "decline-payment"}
-        requesters={Object.fromEntries(
-          world.agents.map((agent) => [agent.id, agent]),
-        )}
         onAddress={setAddress}
         onDialog={setDialog}
         onOpenGoal={show}
         onCreate={create}
-        onCheck={save}
-        onDecide={decide}
         onRetry={() => {
           if (shell?.access.availability !== "offline")
             setAvailability("ready");

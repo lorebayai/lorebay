@@ -63,7 +63,7 @@ pub struct GoalChapterHeading {
     pub due_at: ApiTime,
     pub ended_at: Option<ApiTime>,
     pub plan_change: String,
-    /// The latest reports known at this chapter's close, totaled by unit.
+    /// Per-period spending on a standing goal, or figures known at a finite chapter's close.
     pub spend: Vec<GoalAmount>,
     pub has_failure: bool,
 }
@@ -228,7 +228,27 @@ pub(super) async fn load_chapters(
         .person_time_zone(tx, goal.tenant_id, goal.owner_person_id)
         .await?
         .unwrap_or_else(|| "UTC".into());
-    let chapters = chapters(goal, &periods, current, &zone)?;
+    let standing_first = terms
+        .iter()
+        .filter(|t| t.period.is_some())
+        .min_by_key(|t| t.version)
+        .and_then(|t| {
+            periods.iter().find(|p| {
+                if t.version == 1 {
+                    p.starts_at >= t.made_at
+                } else {
+                    p.starts_at > t.made_at
+                }
+            })
+        })
+        .map(|p| p.number);
+    let chapters = chapters(
+        goal,
+        &periods,
+        current,
+        &zone,
+        (state.read_time(), standing_first),
+    )?;
     Ok((chapters, terms))
 }
 

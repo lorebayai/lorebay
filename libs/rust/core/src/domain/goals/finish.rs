@@ -10,7 +10,10 @@ use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
+use super::change::{
+    draft, goal_key, lock_owned_goal, next_version, require_revision as require_goal_revision,
+    require_state,
+};
 use super::confirmation::{self, Touched};
 use super::health;
 use super::pursuit::{
@@ -88,6 +91,7 @@ pub async fn drop_goal(
     let (authorized, row) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::DropGoal).await?;
     require_state(write, &row).await?;
+    require_goal_revision(&row, input.revision)?;
     super::input::clean_line(
         &mut input.reason,
         "reason",
@@ -184,7 +188,16 @@ pub(super) async fn end_goal(
     (ending, open): (Ending, Vec<space_task::Model>),
 ) -> Result<space_goal::Model, GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
-    let now = super::periods::close_time(write, row, health::now(write)?).await?;
+    let clock_now = health::now(write)?;
+    if row.kind == "standing" {
+        let rest = super::requests::rest_until(write.transaction(), &[row.id], clock_now)
+            .await?
+            .remove(&row.id);
+        while super::periods::advance(write, row, clock_now, rest).await? {
+            super::updates::capture_elapsed_period(write, row, clock_now).await?;
+        }
+    }
+    let now = super::periods::close_time(write, row, clock_now).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
     super::requests::close_for_ended_goal(write, caller, &updated).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {

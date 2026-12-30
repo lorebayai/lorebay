@@ -72,7 +72,7 @@ function deadlineTime({ deadline }: ScheduledDeadline) {
 }
 
 const weekLength = 7;
-const agendaLimits = { S: 3, M: 5, L: 8, phone: 3 } as const;
+const agendaLimits = { S: 3, M: 3, L: 3, phone: 3 } as const;
 const shortWeekdayOptions = { timeZone: "UTC", weekday: "short" } as const;
 const longWeekdayOptions = { timeZone: "UTC", weekday: "long" } as const;
 const fullDateOptions = {

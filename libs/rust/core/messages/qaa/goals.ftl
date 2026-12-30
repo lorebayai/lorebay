@@ -85,6 +85,7 @@ goal-change-field-outcome = Outcome
 goal-change-field-constraints = Constraints
 goal-change-field-deadline = Deadline
 goal-change-field-cadence = Cadence
+goal-change-field-period = Period
 goal-change-field-budget = Budget
 goal-change-field-budget-words = Budget words
 goal-change-field-evidence = evidence
@@ -239,6 +240,35 @@ goal-outline-outcome = { $status ->
     [stale] Out of date
    *[other] { $outcome }
     }
+
+goal-standing-exclusive = [qaa] Give a period instead of a deadline and cadence.
+goal-standing-fixed-period = [qaa] A standing goal keeps its period. Drop it and set a new goal to change that period.
+goal-standing-finite-only = [qaa] Only an active finite goal can be made standing.
+goal-standing-period = [qaa] Give day, week, two_weeks or month.
+goal-standing-spend-period = [qaa] Name a period that has begun.
+goal-standing-spend-amount = [qaa] Give exactly one of period_amount and unsplit, at least zero.
+goal-standing-spend-finite = [qaa] A finite goal does not take period spending.
+request-stale-goal-standing = [qaa] { $goal } repeats now
+
+goal-standing-held = [qaa] Held { $held } of { $total }
+goal-standing-label = [qaa] { $period ->
+    [day] day { $number }
+    [week] wk { $number }
+    [month] month { $number }
+   *[other] period { $number }
+    }
+goal-standing-no-report = [qaa] { $label } · no report run
+goal-standing-dates = [qaa] { $label } · { $from }–{ $to }
+goal-standing-unsplit = [qaa] { $amount } reported { $date } not split between { $from } and { $to }
+goal-standing-partial = [qaa] spend partly reported
+goal-standing-burn = [qaa] spend { $percent }% of { $period ->
+    [day] this day's
+    [week] this week's
+    [month] this month's
+   *[other] this period's
+    } pace
+
+goal-standing-result = [qaa] Period ended · { $result }
 
 goal-offer-owner-only = [qaa] Only the goal's owner or a space Owner or Admin may offer it.
 goal-offer-already-owner = [qaa] That person already owns the goal.

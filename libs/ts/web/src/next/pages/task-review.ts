@@ -49,15 +49,21 @@ function firstName(name: string) {
   return name.split(" ")[0] ?? name;
 }
 
-function returnedSponsorAsk(
+function nextAttemptAsk(
   t: Translate,
   task: TaskDetail,
   standing: TaskVerdictResponse | undefined,
   clock: TaskClock,
-  taskHref?: string,
+  taskShortLink?: string,
 ): Ask | undefined {
-  const { name: agent, harness } = taskAgent(task);
-  const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
+  const { name, harness } = taskAgent(task);
+  const agent = task.agent_active === false ? undefined : name;
+  const target =
+    taskShortLink ??
+    t("web.tasks.taskReview.returnedPromptTarget", {
+      task: task.task_id,
+      space: task.space.id,
+    });
   const tagKey = task.return_tag ?? standing?.tag;
   const tag = tagKey ? returnTagLabel(t, tagKey) : undefined;
   const reason = (task.review_reason ?? standing?.reason)?.trim();
@@ -88,7 +94,13 @@ function returnedSponsorAsk(
       button: agent
         ? t("web.tasks.taskReview.copyPromptForAgent", { agent })
         : t("web.tasks.taskReview.copyPromptToContinue"),
-      text,
+      text:
+        task.agent_active === false && task.sponsor_can_rework
+          ? t("web.tasks.taskReview.returnedPromptForSponsor", {
+              sponsor: task.person,
+              prompt: text,
+            })
+          : text,
       hint: agent
         ? t("web.tasks.taskPage.pasteInNamedAgentChat", { agent })
         : t("web.tasks.taskPage.pasteInAgentChat"),
@@ -241,7 +253,7 @@ export function projectCompletedReview(
     writable,
     isSponsor,
     clock,
-    taskHref,
+    taskShortLink,
   }: {
     selected: TaskResultVersion | undefined;
     verdict: ResolvedReview | undefined;
@@ -250,7 +262,7 @@ export function projectCompletedReview(
     writable: boolean;
     isSponsor: boolean;
     clock: TaskClock;
-    taskHref?: string;
+    taskShortLink?: string;
   },
 ): CompletedReviewProjection {
   const version = selected ? selected.version : task.result_version;
@@ -333,8 +345,11 @@ export function projectCompletedReview(
       canAnswer: false,
       sceneStatus: "returned",
       ask:
-        isSponsor && !selected
-          ? returnedSponsorAsk(t, task, standing, clock, taskHref)
+        !selected &&
+        writable &&
+        canActInSpace(space) &&
+        (isSponsor || task.agent_active === false)
+          ? nextAttemptAsk(t, task, standing, clock, taskShortLink)
           : undefined,
       status: {
         kind: "delivered",

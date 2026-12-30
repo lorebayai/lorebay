@@ -15,3 +15,6 @@ server-existing-account-body = [qaa] Someone tried to sign up for Lorebay with t
 server-existing-account-action = [qaa] Sign in
 server-email-change-subject = [qaa] Confirm your new email for Lorebay
 server-email-change-body = [qaa] Someone asked to use this address for a Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email.
+server-account-close-subject = [qaa] The server's operator started closing your Lorebay account
+server-account-close-body = [qaa] The operator gave this reason: { $reason }. Your account will close after { $wait } unless you reply to this email or sign in before then.
+server-account-close-action = [qaa] Open Lorebay

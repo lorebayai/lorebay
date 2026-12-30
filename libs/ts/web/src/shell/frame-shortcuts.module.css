@@ -27,11 +27,16 @@
   margin: 0;
 }
 
+.more {
+  margin-block-start: var(--space-sm);
+}
+
 /* The phone layouts of the app shell and Settings, where Help lists no keys. */
 @media (width <= 640px),
   (width < 1024px) and (height <= 500px),
   (width <= 1024px) and (height <= 480px) {
-  .bindings {
+  .bindings,
+  .more {
     display: none;
   }
 }

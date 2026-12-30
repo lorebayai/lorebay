@@ -21,7 +21,10 @@ import {
   storySpaceMembership,
 } from "../../../../sample/story-account";
 import { useSpaceStorySession } from "../../../../sample/story-session";
-import { ConfirmAchievedShortLink } from "./confirm-achieved-view";
+import {
+  ConfirmAchievedShortLink,
+  ConfirmAchievedView,
+} from "./confirm-achieved-view";
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GoalStory } from "../../../../sample/goal-story";
@@ -217,5 +220,86 @@ export const RestrictedShortLink: Story = {
         `a[href="${routePath("goal_link", { token: "3vb8yt6c" })}"]`,
       ),
     ).toBeNull();
+  },
+};
+
+function GoalBackedAfterRelease() {
+  const session = useSpaceStorySession();
+  const reader = sampleReader(sharedFrame.viewer, undefined, "crew");
+  const access = reader && storySpaceMembership(session, reader, "crew");
+  const goal = goalLiveSample("done");
+  const evidence = requiredFixture(goal.confirmation, "Crew launch evidence");
+  const revision = requiredFixture(evidence.revision, "Goal revision");
+  const key = requiredFixture(goal.key, "Crew launch");
+  const [receipt, setReceipt] = useState<string>();
+  const preview: GoalConfirmation = {
+    revision,
+    effects: [evidence.effect],
+    spend: [evidence.spend],
+    checks: evidence.checks.map((finding) => ({
+      key: finding.key,
+      wording: quotedWords(finding.text, world.me.name),
+      state: "passed",
+      state_line: `${finding.by} · ${finding.when}`,
+      source: finding.by,
+      evidence: [
+        {
+          label: finding.proof,
+          url: finding.href ?? null,
+          attached: null,
+        },
+      ],
+      corroboration: finding.claim,
+    })),
+  };
+  if (receipt) return <output>{receipt}</output>;
+  const authorized = access?.role === "Owner" && contentWritable(access);
+  return (
+    <ConfirmAchievedView
+      namespace={world.org.slug}
+      spaceId={goal.spaceId}
+      spaceSlug={goal.spaceId}
+      goalKey={key}
+      goalId={goal.id}
+      navigation={sampleNavigation(
+        { ...sharedFrame, released: everySurface },
+        undefined,
+        authorized,
+      )}
+      subject={{
+        kind: "goal",
+        spaceId: goal.spaceId,
+        goalId: goal.id,
+        goalKey: key,
+        revision,
+      }}
+      authority={{ confirm: authorized, notYet: authorized }}
+      context={goal.goal}
+      agent={goal.agent}
+      preview={preview}
+      phone={false}
+      onClose={() => undefined}
+      onConfirm={({ subject }) => {
+        setReceipt(
+          `Confirmed ${subject.goalKey} at revision ${String(subject.revision)}`,
+        );
+        return undefined;
+      }}
+      onNotYet={() => undefined}
+    />
+  );
+}
+
+export const GoalBackedWithRequestsReleased: Story = {
+  name: "Goal-backed confirmation after requests release",
+  render: () => <GoalBackedAfterRelease />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const confirm = await page.findByRole("button", { name: "Confirm" });
+    await expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    await expect(
+      await page.findByText("Confirmed G-1 at revision 2"),
+    ).toBeVisible();
   },
 };

@@ -1,5 +1,5 @@
 import { expect, waitFor } from "storybook/test";
-import { everySurface } from "../../sample/frame";
+import { everySurface, sharedFrame } from "../../sample/frame";
 import { refuseClipboard } from "../../sample/story-clipboard";
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -55,6 +55,9 @@ const meta = {
       <AppFrame
         released={released}
         viewer={world.me}
+        rail={sharedFrame.rail}
+        searchGroups={sharedFrame.searchGroups}
+        onSearchSelect={() => undefined}
         area="spaces"
         {...defaultNoticeFrame}
         spaceId={activeSpace?.id}
@@ -124,7 +127,9 @@ export const OpenSpace: Story = {
     await expect(
       canvas.getByText("You’re not in this space yet."),
     ).toBeVisible();
-    await expect(canvas.queryByText("Ask your agent:")).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("button", { name: "Copy prompt" }),
+    ).not.toBeInTheDocument();
   },
 };
 
@@ -218,7 +223,7 @@ export const CopyRefused: Story = {
       origin +
         routePath("task", { namespace, space: task.space, key: task.key }),
     );
-    const control = await canvas.findByRole("button", { name: "Copy" });
+    const control = await canvas.findByRole("button", { name: "Copy prompt" });
     await userEvent.click(control);
     await waitFor(async () => {
       await expect(control).toHaveAttribute("data-copy-state", "failed");

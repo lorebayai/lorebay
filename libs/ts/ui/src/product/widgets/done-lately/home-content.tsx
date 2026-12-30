@@ -48,7 +48,7 @@ export function HomeDoneLately({
   const t = useTranslations();
   const format = useFormats();
   const counts = doneLatelyTotals(input);
-  const showGoal = kind !== "result";
+  const showGoal = kind !== "result" && counts.goalsAchieved !== undefined;
   const showResult = kind !== "goal";
   const showTrend = showResult && size === "L" && !phone && !fullList;
 
@@ -57,7 +57,7 @@ export function HomeDoneLately({
       <div className={css.outcomes} data-trend={showTrend || undefined}>
         <Figure name={t("ui.homeOnlyWidgets.doneLately.outcomesThisWeek")}>
           <div className={css.countPair}>
-            {showGoal && (
+            {showGoal && counts.goalsAchieved !== undefined && (
               <Count
                 value={format.number(counts.goalsAchieved)}
                 label={t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
