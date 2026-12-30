@@ -39,8 +39,11 @@ export const StaleRequestAddressPhone: Story = {
   async play(context) {
     await StaleRequestAddress.play?.(context);
     const tabs = context.canvas.getByRole("tablist");
-    const all = within(tabs).getByRole("tab", { name: "All", exact: true });
-    await expect(tabs.closest("[data-phone]")).toBeVisible();
+    const all = within(tabs).getByRole("tab", { name: /^All$/u });
+    await expect(tabs.closest('[data-page-column="record"]')).toHaveAttribute(
+      "data-phone",
+      "true",
+    );
     await expect(all).toBeVisible();
     await expect(
       Math.floor(all.getBoundingClientRect().right),
