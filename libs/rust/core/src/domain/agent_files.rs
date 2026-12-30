@@ -421,6 +421,7 @@ impl AgentFileError {
             Self::DeleteConfirm(_) | Self::InvalidReason(_) => "validation.failed",
             Self::FileTooLarge { .. } => "file.too_large",
             Self::GoalRefused { code, .. } => match code.as_bytes() {
+                b"knowledge.entry_removed" => "knowledge.entry_removed",
                 b"knowledge.version_changed" => "knowledge.version_changed",
                 _ => "validation.failed",
             },

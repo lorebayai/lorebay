@@ -984,6 +984,7 @@ fn store_end_checks(table: &mut TableCreateStatement) {
                     "goal.check_changed",
                     "goal.check_wording_removed",
                     "goal.state_invalid",
+                    "knowledge.entry_removed",
                     "knowledge.path_taken",
                     "knowledge.rules_limit_reached",
                     "knowledge.version_changed",

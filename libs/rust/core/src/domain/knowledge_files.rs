@@ -448,7 +448,32 @@ fn knowledge_refusal_code(error: &KnowledgeError) -> Option<&'static str> {
         }
         KnowledgeError::Access(SpaceAccessError::Archived { .. }) => Some("space.archived"),
         KnowledgeError::Access(SpaceAccessError::Held { .. }) => Some("space.held"),
-        _ => None,
+        KnowledgeError::EntryRemoved => Some("knowledge.entry_removed"),
+        KnowledgeError::Access(_)
+        | KnowledgeError::Caller(_)
+        | KnowledgeError::ConfirmMismatch
+        | KnowledgeError::Database(_)
+        | KnowledgeError::EraseConfirm(_)
+        | KnowledgeError::File(_)
+        | KnowledgeError::Input(_)
+        | KnowledgeError::Internal(_)
+        | KnowledgeError::InvalidCursor
+        | KnowledgeError::InvalidFilter
+        | KnowledgeError::InvalidHealthFlag
+        | KnowledgeError::InvalidHealthFolder
+        | KnowledgeError::InvalidInput { .. }
+        | KnowledgeError::InvalidMarkBatch { .. }
+        | KnowledgeError::InvalidMarkVersionConflict
+        | KnowledgeError::InvalidPageSize(_)
+        | KnowledgeError::InvalidReviewDate
+        | KnowledgeError::MergeAvailable(..)
+        | KnowledgeError::NameTaken { .. }
+        | KnowledgeError::NameTakenByProposal { .. }
+        | KnowledgeError::OwnVersionMark
+        | KnowledgeError::ProposalOpen { .. }
+        | KnowledgeError::RelayNotAllowed(_)
+        | KnowledgeError::RulesLimitReached { .. }
+        | KnowledgeError::Unsupported => None,
     }
 }
 

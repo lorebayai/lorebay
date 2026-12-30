@@ -7,6 +7,8 @@ use crate::requests::person_requests::helpers as request_helpers;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Query};
 use serde_json::{Value, json};
 use tokio::task::yield_now;
 use tokio::time::{Duration, sleep, timeout};
@@ -82,6 +84,56 @@ async fn audit_page_after(server: &Server, reader: &Value, target: &Value) -> Ve
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn removing_an_entry_refuses_its_unfinished_upload_and_releases_the_reservation() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &resource(&path, "attach"),
+        json!({"version":1,"name":"note.txt","size":4}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let store: Value = response.json().await.unwrap();
+    api_helpers::upload_ok(&server, &owner, &store, "note").await;
+    let removal = format!("{path}?version=1");
+    let response = request(&server, &owner, Method::DELETE, &removal, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let url = format!("{}&sent=4", store["upload"].as_str().unwrap());
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response = server
+            .client
+            .post(&url)
+            .bearer_auth(owner["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", &key)
+            .send()
+            .await
+            .unwrap();
+        assert_problem(response, StatusCode::CONFLICT, "knowledge.entry_removed").await;
+    }
+    // An ended store holds no reservation.
+    let database = server.open_database().await;
+    let store_row = database
+        .query_one(
+            &Query::select()
+                .column(Alias::new("end_code"))
+                .from(Alias::new("space_agent_file_version"))
+                .to_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let code: Option<String> = store_row.try_get("", "end_code").unwrap();
+    assert_eq!(code.as_deref(), Some("knowledge.entry_removed"));
+    database.close().await.unwrap();
+    server.stop().await;
 }
 
 #[tokio::test]

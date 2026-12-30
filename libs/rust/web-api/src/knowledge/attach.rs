@@ -94,7 +94,7 @@ impl TryFrom<KnowledgeUpload> for KnowledgeAttachResponse {
         (status = 201, body = AttachAnswer),
         (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.version_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.entry_removed; knowledge.version_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; file.secret_found; file.scan_unfinished", body = ProblemDocument, content_type = "application/problem+json")
     )
