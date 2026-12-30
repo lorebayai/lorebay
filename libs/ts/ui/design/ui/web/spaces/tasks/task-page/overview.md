@@ -67,3 +67,5 @@ Its states, in [the wireframes](wireframes.md):
 - [Phone, Offer taken](wireframes.md#phone-offer-taken)
 - [Offer taken, Connect your AI](wireframes.md#offer-taken-connect-your-ai)
 - [Phone, Offer taken, Connect your AI](wireframes.md#phone-offer-taken-connect-your-ai)
+- [Replaced result with a review waiting](wireframes.md#replaced-result-with-a-review-waiting)
+- [Replaced result without a review waiting](wireframes.md#replaced-result-without-a-review-waiting)

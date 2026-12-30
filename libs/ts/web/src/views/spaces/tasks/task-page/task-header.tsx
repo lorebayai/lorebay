@@ -3,6 +3,8 @@ import { relayProvenance } from "../../../../relay-provenance";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
+import { LtrValue } from "@lorebay/ui/ltr-value";
+import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
 import { ArrowLeft, X } from "lucide-react";
@@ -18,6 +20,49 @@ import { TitleTools } from "./title-tools";
 import { ReturnedAgentGuidance } from "./result-page";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
+
+export function StaleResultNotice({
+  request,
+  version,
+  replacement,
+  history,
+}: {
+  request: string;
+  version?: number;
+  replacement?: { request: string; href?: string };
+  history?: readonly { id: string; words: string }[];
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      <Notice tone="stale" role="status">
+        {version === undefined
+          ? t.rich("web.tasks.taskPage.staleResult", {
+              request: () => <LtrValue>{request}</LtrValue>,
+            })
+          : t.rich("web.tasks.taskPage.replacedResult", {
+              request: () => <LtrValue>{request}</LtrValue>,
+              version,
+            })}
+        {replacement?.href && (
+          <>
+            {" "}
+            {t.rich("web.tasks.taskPage.replacementResultLink", {
+              request: () => (
+                <TaskLink href={replacement.href}>
+                  <LtrValue>{replacement.request}</LtrValue>
+                </TaskLink>
+              ),
+            })}
+          </>
+        )}
+      </Notice>
+      {history?.map(({ id, words }) => (
+        <Notice key={id}>{words}</Notice>
+      ))}
+    </>
+  );
+}
 
 /** The phone toolbar, a sibling of the header so its sticky range spans the page. */
 export function PhoneHeaderRow({ view }: { view: TaskView }) {

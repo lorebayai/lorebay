@@ -12,3 +12,5 @@ Its states, in [the wireframes](wireframes.md):
 - [Waiting on you on a phone](wireframes.md#waiting-on-you-on-a-phone)
 - [Request result changes form, agent gone](wireframes.md#request-result-changes-form-agent-gone)
 - [Request result changes form, agent gone on a phone](wireframes.md#request-result-changes-form-agent-gone-on-a-phone)
+- [Batch decline stops partway through](wireframes.md#batch-decline-stops-partway-through)
+- [Standalone request page · Knowledge batch revised while declining](wireframes.md#standalone-request-page--knowledge-batch-revised-while-declining)

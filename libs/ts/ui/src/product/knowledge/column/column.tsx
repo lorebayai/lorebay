@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
@@ -10,11 +10,9 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../../../icon";
-import { Badge } from "../../../primitives/badge";
-import {
-  Pagination,
-  type PaginationLabels,
-} from "../../../primitives/pagination";
+import { useFormats } from "../../../format";
+import { Button } from "../../../primitives/button";
+import type { PaginationLabels } from "../../../primitives/pagination";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import { coverColors, type CoverHue } from "../cover";
@@ -54,8 +52,9 @@ export function TrailRow({
   onOpen,
 }: TrailRowProps) {
   const t = useTranslations();
+  const { number } = useFormats();
   const folder = item.kind === "folder";
-  const marked = Object.values(item.counts).some((count) => count > 0);
+  const marked = item.counts.review > 0 || item.counts.fix > 0;
   const attributes = {
     className: cx(styles.row, folder && coverColors(item.hue)),
     "data-trail-row": "",
@@ -63,7 +62,6 @@ export function TrailRow({
     "data-marked": marked || undefined,
     "data-folder": folder || undefined,
     "data-phone": phone || undefined,
-    "data-selected": expanded || undefined,
     "aria-current": chosen || undefined,
     "aria-expanded": expanded,
   };
@@ -91,12 +89,10 @@ export function TrailRow({
             </VisuallyHidden>{" "}
           </>
         )}
-        <span className={styles.rowTitle} dir="auto">
+        <span className={styles.rowTitle} dir="auto" title={item.name}>
           {item.name}
         </span>
-        {folder && (
-          <Badge variant="total" className={styles.total} count={item.total} />
-        )}
+        {folder && <small>{number(item.total)}</small>}
         {note && <small>{note}</small>}
       </span>
       {marked && (
@@ -104,13 +100,11 @@ export function TrailRow({
           <RowMark counts={item.counts} />
         </span>
       )}
-      <span className={styles.rowEnd} aria-hidden="true">
-        {folder ? (
-          <Icon icon={ChevronRight} />
-        ) : expanded !== undefined ? (
+      {expanded !== undefined && (
+        <span className={styles.rowEnd} aria-hidden="true">
           <Icon icon={expanded ? ChevronUp : ChevronDown} />
-        ) : null}
-      </span>
+        </span>
+      )}
     </>
   );
   return href ? (
@@ -168,8 +162,6 @@ export interface ColumnProps {
   letterHeadings?: boolean;
   pageSize?: number;
   onBack?: () => void;
-  /** Moves into the open folder's column. */
-  onForward?: () => void;
   hrefFor?: (item: TrailItem) => string | undefined;
   onOpen: (item: TrailItem, keyboard: boolean) => void;
   reading?: ReactNode;
@@ -210,7 +202,6 @@ export function Column({
   letterHeadings = true,
   pageSize = defaultPageSize,
   onBack,
-  onForward,
   hrefFor,
   onOpen,
   reading,
@@ -218,42 +209,24 @@ export function Column({
   afterRows,
 }: ColumnProps) {
   const t = useTranslations();
-  const pageLabels = useColumnPageLabels();
-  const firstEntry = useRef<HTMLLIElement>(null);
-  const paged = useRef(false);
+  const selectedRow = useRef<HTMLLIElement>(null);
   const entries = items.filter(({ kind }) => kind === "entry");
   const folders = items.filter(({ kind }) => kind === "folder");
-  const pages = Math.ceil(entries.length / pageSize);
-  const pageOf = (entryId?: string) => {
-    const index = entries.findIndex((entry) => entry.id === entryId);
-    return index < 0 ? undefined : Math.floor(index / pageSize);
-  };
-  const own = pageOf(chosen);
-  const [paging, setPaging] = useState({
-    chosen,
-    opened,
-    page: own ?? 0,
-    follows: true,
-  });
-  const changed = paging.chosen !== chosen || paging.opened !== opened;
-  const follows = changed || paging.follows;
-  const page = Math.min(
-    (follows ? own : undefined) ?? paging.page,
-    Math.max(0, pages - 1),
+  const foldersOnly = phone && root && entries.length === 0;
+  const GroupHeading = root ? "h2" : "h3";
+  const selectedIndex = entries.findIndex((entry) => entry.id === chosen);
+  const selectedPage = Math.floor(selectedIndex / pageSize) + 1;
+  const [pagesShown, setPagesShown] = useState(Math.max(1, selectedPage));
+  if (selectedPage > pagesShown) setPagesShown(selectedPage);
+  const visibleEntries = entries.slice(
+    0,
+    Math.max(pagesShown, selectedPage) * pageSize,
   );
-  // An opened entry brings its page; closing one, or opening a folder, keeps the page shown.
-  if (changed || page !== paging.page)
-    setPaging({ chosen, opened, page, follows });
-  const visible = [
-    ...folders,
-    ...entries.slice(page * pageSize, (page + 1) * pageSize),
-  ];
 
   useLayoutEffect(() => {
-    if (!paged.current) return;
-    paged.current = false;
-    firstEntry.current?.scrollIntoView({ block: phone ? "start" : "nearest" });
-  }, [page, phone]);
+    if (selectedPage > 1)
+      selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [chosen, opened, selectedPage]);
 
   function move(event: KeyboardEvent<HTMLElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -261,7 +234,7 @@ export function Column({
     if (!(event.target instanceof HTMLElement)) return;
     const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     if (
-      !visible.length &&
+      !items.length &&
       event.target === event.currentTarget &&
       event.key === (rtl ? "ArrowRight" : "ArrowLeft") &&
       onBack
@@ -273,7 +246,7 @@ export function Column({
     if (!event.target.hasAttribute("data-trail-row")) return;
     const rows = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>(
-        ":scope > ul > li > [data-trail-row], :scope > ul > li > h2 > [data-trail-row]",
+        ":scope > section > ul > li > [data-trail-row], :scope > section > ul > li > h3 > [data-trail-row]",
       ),
     );
     const row = event.target;
@@ -285,7 +258,6 @@ export function Column({
     } else if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
       event.preventDefault();
       if (!isOpen(row)) row.click();
-      else if (row.hasAttribute("data-folder")) onForward?.();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const next =
@@ -304,70 +276,93 @@ export function Column({
       data-column=""
       data-list-keys="[data-trail-row]"
       data-phone={phone || undefined}
+      data-folders-only={foldersOnly || undefined}
       data-tight={tight || undefined}
       tabIndex={-1}
       data-trail-track={id}
     >
       {!root && !phone && <h2 className={styles.columnTitle}>{name}</h2>}
       {beforeRows}
-      <ul
-        className={styles.rows}
-        data-has-path={Boolean(beforeRows) || undefined}
-      >
-        {visible.map((item, index) => {
-          const isEntry = item.kind === "entry";
-          const expanded = phone && isEntry ? chosen === item.id : undefined;
-          const previous = visible[index - 1];
-          const letter = firstLetter(item.name);
-          const showLetter =
-            letterHeadings &&
-            pages > 1 &&
-            isEntry &&
-            (previous?.kind !== "entry" ||
-              firstLetter(previous.name) !== letter);
-          const row = (
-            <TrailRow
-              item={item}
-              phone={phone}
-              chosen={(!phone || !isEntry) && chosen === item.id}
-              expanded={expanded}
-              href={hrefFor?.(item)}
-              onOpen={(keyboard) => {
-                onOpen(item, keyboard);
-              }}
-            />
-          );
-          return (
-            <li
-              key={item.id}
-              ref={index === folders.length ? firstEntry : undefined}
-              data-open={expanded || undefined}
-            >
-              {showLetter && <p className={styles.letter}>{letter}</p>}
-              {phone && isEntry ? (
-                <h2 className={styles.rowHeading}>{row}</h2>
-              ) : (
-                row
+      {[
+        {
+          group: "folders",
+          rows: folders,
+          label: t("ui.knowledge.column.folders"),
+        },
+        {
+          group: "entries",
+          rows: visibleEntries,
+          label: t("ui.knowledge.column.entries"),
+        },
+      ].map(
+        ({ group, rows, label }) =>
+          rows.length > 0 && (
+            <section key={group} aria-label={label}>
+              {!(foldersOnly && group === "folders") && (
+                <GroupHeading className={styles.groupTitle}>
+                  {label}
+                </GroupHeading>
               )}
-              {expanded && reading}
-            </li>
-          );
-        })}
-      </ul>
-      {pages > 1 && (
-        <Pagination
-          className={styles.paging}
-          aria-label={t("ui.knowledge.column.folderPages", { name })}
-          size="compact"
-          labels={pageLabels}
-          page={page + 1}
-          pageSize={pageSize}
-          total={entries.length}
-          onPageChange={(page) => {
-            paged.current = true;
-            setPaging({ chosen, opened, page: page - 1, follows: false });
+              <ul className={styles.rows}>
+                {rows.map((item, index) => {
+                  const isEntry = item.kind === "entry";
+                  const expanded =
+                    phone && reading && isEntry
+                      ? chosen === item.id
+                      : undefined;
+                  const previous = rows[index - 1];
+                  const letter = firstLetter(item.name);
+                  const showLetter =
+                    letterHeadings &&
+                    entries.length > pageSize &&
+                    isEntry &&
+                    (previous?.kind !== "entry" ||
+                      firstLetter(previous.name) !== letter);
+                  const row = (
+                    <TrailRow
+                      item={item}
+                      phone={phone}
+                      chosen={(!phone || !isEntry) && chosen === item.id}
+                      expanded={expanded}
+                      href={hrefFor?.(item)}
+                      onOpen={(keyboard) => {
+                        onOpen(item, keyboard);
+                      }}
+                    />
+                  );
+                  return (
+                    <li
+                      key={item.id}
+                      ref={
+                        isEntry && chosen === item.id ? selectedRow : undefined
+                      }
+                      data-open={expanded || undefined}
+                    >
+                      {showLetter && <p className={styles.letter}>{letter}</p>}
+                      {phone && isEntry ? (
+                        <h3 className={styles.rowHeading}>{row}</h3>
+                      ) : (
+                        row
+                      )}
+                      {expanded && reading}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ),
+      )}
+      {visibleEntries.length < entries.length && (
+        <Button
+          className={styles.showMore}
+          variant="ghost"
+          size={phone ? "touch" : "md"}
+          onClick={() => {
+            setPagesShown(pagesShown + 1);
           }}
-        />
+        >
+          {t("ui.knowledge.column.showMore")}
+        </Button>
       )}
       {afterRows}
     </nav>

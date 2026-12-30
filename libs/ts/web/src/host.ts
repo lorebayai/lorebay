@@ -198,6 +198,8 @@ export interface Host {
     /** Opt into the six-cell digit input only when the account store enforces exactly six digits. */
     readonly authenticatorFormat?: "six-digits";
   };
+  /** Whether a host-run email change requires confirming both the current and new addresses. */
+  readonly emailChangeConfirmBoth?: boolean;
   /** The org roles the role picker lists, in order, worded in `locale`. */
   readonly roles: (locale: string) => readonly HostRole[];
   readonly roleAdapter?: HostRoleAdapter;

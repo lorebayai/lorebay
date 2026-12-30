@@ -99,7 +99,8 @@ export function DeletionStepUpView({
               size="lg"
               type="submit"
               form={formId}
-              disabled={deleting}
+              disabled={emptyPrompt || deleting}
+              focusableWhenDisabled
               loading={deleting}
               loadingLabel={t("web.account.profile.delete.deleting")}
             >
@@ -135,9 +136,10 @@ export function DeletionStepUpView({
         {canConfirm && confirmation && (
           <form
             id={formId}
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              if (deleting) return;
+              if (emptyPrompt || deleting) return;
               onDelete(deletion, typed);
             }}
           >

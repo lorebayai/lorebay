@@ -2,7 +2,11 @@ import { Button } from "@lorebay/ui/button";
 import { TaskPageView, type TaskPageViewProps } from "./task-page-view";
 import type { Scene } from "./model";
 import type { AnswerRecord, TaskRequestOutcome } from "./use-task";
-import { relayedVerdicts, taskSample } from "../../../../sample/task";
+import {
+  relayedVerdicts,
+  replacedTaskReview,
+  taskSample,
+} from "../../../../sample/task";
 import {
   createRef,
   useImperativeHandle,
@@ -37,6 +41,29 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {
   name: "Task page, a result waiting for review",
   args: { state: "review" },
+};
+
+export const ReplacedResultOpen: Story = {
+  name: "Replaced result with a review waiting",
+  args: { state: "replaced-result-open" },
+  async play({ canvas }) {
+    const notice = await canvas.findByText(/was replaced by result version 2/);
+    await expect(
+      within(notice.parentElement ?? notice).getByRole("link"),
+    ).toHaveAttribute(
+      "href",
+      routePath("request", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: replacedTaskReview.nextRequest,
+      }),
+    );
+  },
+};
+
+export const ReplacedResultClosed: Story = {
+  name: "Replaced result without a review waiting",
+  args: { state: "replaced-result-closed" },
 };
 
 export const DefaultPhone: Story = {

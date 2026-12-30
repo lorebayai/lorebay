@@ -265,6 +265,7 @@ Stories in Storybook
 - Waiting on you on a phone, every kind
 - Question · no target · phone
 - Approval · nothing left to change · phone
+
 ## Request result changes form, agent gone
 
 The changes form shows the disconnected-agent sentence above the reason field. The closed `Tag (optional)` row opens the tag selector. The action is `Ask for changes`.
@@ -272,3 +273,11 @@ The changes form shows the disconnected-agent sentence above the reason field. T
 ## Request result changes form, agent gone on a phone
 
 The same sentence stays with the reason field on the phone form. `Ask for changes` is the main action.
+
+## Batch decline stops partway through
+
+One warning in the request pane counts recorded declines, names any changes already approved, and distinguishes an unconfirmed decline from the changes left waiting because they were never sent. The failed send can be retried on its own.
+
+## Standalone request page · Knowledge batch revised while declining
+
+The confirmation names every revised change and keeps the typed reason. Show the new version closes the confirmation and scrolls to the first revised change, placing focus on its heading control.

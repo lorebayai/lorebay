@@ -14,7 +14,6 @@ import { getGoal, getKnowledge } from "../../api/objects";
 import {
   approvedRemovals,
   getInboxNamespaceRequest,
-  getLinkedInboxRequest,
   getInboxRequest,
   listAlsoDecide,
   listInboxRequests,
@@ -478,12 +477,11 @@ export async function readLinkedRequest(
 ) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getLinkedInboxRequest, {
+  return call(getInboxNamespaceRequest, {
     namespace,
     request,
     inbox: includeTitle ? true : undefined,
   }).catch((error: unknown) => {
-    // A stale link still opens the Inbox.
     if (
       error instanceof WebApiError &&
       (error.code.startsWith("not_found.") || error.code === "access.denied")
@@ -561,7 +559,12 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     const record = await call(getGoal, { ...scope, goal: target.id });
     if (record.id !== target.id || record.space.id !== row.space.id)
       invalidProjection();
-    return { kind: "goal" as const, key: record.key, title: record.title };
+    return {
+      kind: "goal" as const,
+      key: record.key,
+      title: record.title,
+      revision: record.revision,
+    };
   }
   if (target.kind === "entry") {
     if (row.words && "proposals" in row.words) return;

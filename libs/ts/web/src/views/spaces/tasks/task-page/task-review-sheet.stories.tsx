@@ -241,7 +241,7 @@ export const ReviewSheetRetired: Story = {
     await expect(await sheet.findByRole("textbox")).toBeVisible();
     requiredFixture(retire.current ?? undefined, "Current review scope")();
     await expect(
-      await sheet.findByText("This doesn’t exist or you don’t have access"),
+      await sheet.findByText("We can't open this page"),
     ).toBeVisible();
     await expect(
       sheet.queryByText("How many people can use Crew?", { exact: true }),
@@ -291,7 +291,7 @@ export const DifferentHomeRequestRefused: Story = {
       await page.findByRole("dialog", { name: "Review result" }),
     );
     await expect(
-      await sheet.findByText("This doesn’t exist or you don’t have access"),
+      await sheet.findByText("We can't open this page"),
     ).toBeVisible();
     await expect(
       sheet.queryByRole("heading", { name: "Crew FAQ and emails" }),

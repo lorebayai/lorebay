@@ -120,7 +120,7 @@ function ensureFolderPath(
         id: segment,
         slug: segment,
         name: isLeaf && displayName ? displayName : deriveFolderName(segment),
-        hue: folderHue(segment),
+        hue: current === root ? folderHue(segment) : current.hue,
         entries: [],
         folders: [],
       };
@@ -253,6 +253,8 @@ export function projectEntry(
   return {
     id: entry.id,
     key: entry.key,
+    shortLink: entry.short_link ?? undefined,
+    version: entry.version ?? undefined,
     slug,
     canonicalPath: segments.slice(0, -1),
     changedAt: entry.provenance?.put_back?.at ?? entry.provenance?.at,
@@ -263,6 +265,14 @@ export function projectEntry(
     proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
     linkedFrom: entry.linked_from,
+    reviewBy: entry.review_date,
+    canMark: entry.can_mark,
+    agentReads: entry.agent_reads,
+    flag: entry.flags?.some(({ flag }) => flag === "broken_link")
+      ? "broken-links"
+      : entry.flags?.some(({ flag }) => flag === "review_date_passed")
+        ? "review-due"
+        : undefined,
     brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
       ?.count,
     ...entryCredit(t, locale, entry, timeZone),
