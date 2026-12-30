@@ -160,10 +160,17 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             "waits_on" => request["status"] == "pending",
             _ => true,
         })
-        .map(|(label, field)| (label, field, request))
+        .filter_map(|(label, field)| {
+            expected_label(request, label, field).map(|label| (label, field, request))
+        })
         .collect::<Vec<_>>();
-    for assignment in request["assignments"].as_array().unwrap() {
-        fields.push(("Assignment", "assignment", assignment));
+    let history = request["hand_offs"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .or_else(|| request["assignments"].as_array())
+        .unwrap();
+    for entry in history {
+        fields.push(("Assignment", "assignment", entry));
     }
     for child in request["proposals"].as_array().unwrap() {
         assert!(
@@ -178,7 +185,10 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             if field == "decisions" && expected_proposal_decisions(child).is_empty() {
                 continue;
             }
-            if field != "new_rule" || !child["new_rule"].is_null() {
+            if (field != "new_rule" || !child["new_rule"].is_null())
+                && (field != "channel" || child["channel"].is_string())
+                && let Some(label) = expected_label(child, label, field)
+            {
                 fields.push((label, field, child));
             }
         }
@@ -386,7 +396,7 @@ const REQUEST_FIELDS: [(&str, &str); 9] = [
     ("Decisions", "decisions"),
 ];
 
-const PROPOSAL_FIELDS: [(&str, &str); 25] = [
+const PROPOSAL_FIELDS: [(&str, &str); 26] = [
     ("Proposal", "id"),
     ("Action", "action"),
     ("Status", "status"),
@@ -410,9 +420,20 @@ const PROPOSAL_FIELDS: [(&str, &str); 25] = [
     ("Revised at", "revised_at"),
     ("Decided by", "decided_by"),
     ("Decided at", "decided_at"),
+    ("Channel", "channel"),
     ("Decline reason", "reject_reason"),
     ("Decisions", "decisions"),
 ];
+
+fn expected_label(record: &Value, label: &'static str, field: &str) -> Option<&'static str> {
+    match (record["status"].as_str(), field) {
+        (Some("withdrawn"), "decided_by") => record[field].as_str().map(|_| "Withdrawn by"),
+        (Some("withdrawn"), "decided_at") => Some("Withdrawn at"),
+        (Some("stale"), "decided_by") => None,
+        (Some("stale"), "decided_at") => Some("Closed at"),
+        _ => Some(label),
+    }
+}
 
 fn expected_field(record: &Value, field: &str) -> String {
     let value = match (field, &record[field]) {
@@ -429,13 +450,7 @@ fn expected_field(record: &Value, field: &str) -> String {
         ("revised_by", _) if record["reviser_agent_name"].is_string() => {
             record["reviser_agent_name"].as_str().unwrap().to_owned()
         }
-        ("assignment", _) => format!(
-            "{} -> {}: {} at {}",
-            record["from"]["name"].as_str().unwrap_or("Unassigned"),
-            record["to"]["name"].as_str().unwrap_or("Unassigned"),
-            record["cause"].as_str().unwrap(),
-            human_time(&record["at"])
-        ),
+        ("assignment", _) => expected_assignment(record),
         ("rationale", Value::String(value)) => format!(
             "\"{value}\" — {}",
             record["requester_agent_name"].as_str().unwrap()
@@ -471,6 +486,31 @@ fn expected_field(record: &Value, field: &str) -> String {
             }
         })
         .collect()
+}
+
+fn expected_assignment(record: &Value) -> String {
+    let format_person = |person: &Value| {
+        if person.is_null() {
+            "Unassigned".to_owned()
+        } else {
+            let name = person["name"].as_str().unwrap();
+            if person["former"] == true {
+                format!("{name} · former member")
+            } else {
+                name.to_owned()
+            }
+        }
+    };
+    let reason = record["reason"]
+        .as_str()
+        .or_else(|| record["cause"].as_str())
+        .unwrap();
+    format!(
+        "{} -> {}: {reason} at {}",
+        format_person(&record["from"]),
+        format_person(&record["to"]),
+        human_time(&record["at"])
+    )
 }
 
 fn expected_proposal_decisions(record: &Value) -> String {

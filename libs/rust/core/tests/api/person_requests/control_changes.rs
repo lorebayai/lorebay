@@ -5,15 +5,17 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
-    ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, Entitlements,
-    EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit, LimitSubject, NewSpace,
-    NewTask, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval, RequestDecline,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole,
-    SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TaskState, TenantKind, WriteAsk,
-    WriteOperation, WriteSubject, agent_join_code, approve_request_in_namespace, ask_approval,
-    ask_control_operation, change_space, claim_task, create_space, decline_request, end_agent_work,
-    list_arrivals, list_person_requests, plan_task, read_person_request_by_id, read_space,
+    ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, CallerPolicy,
+    Entitlements, EntitlementsCapabilities, Event, FeedFilters, FeedPosition, FreedBytes,
+    KnowledgeEntry, KnowledgeTarget, LibraryState, Limit, LimitSubject, NewSpace, NewTask,
+    PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
+    Preview, Refusal, RefusalKind, RequestApproval, RequestDecline, RequestNotificationRead,
+    RequestWords, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
+    SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TaskState, TenantKind,
+    VersionedKnowledgeTarget, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
+    approve_request_in_namespace, ask_approval, ask_control_operation, change_space, claim_task,
+    create_space, decline_request, delete_knowledge_entry, end_agent_work, list_arrivals,
+    list_feed, list_person_requests, plan_task, read_person_request_by_id, read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -23,7 +25,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::agent_file_stores::uploaded_as;
-use crate::helpers::with_local_blob_stores;
+use crate::catch_up::{flat_lines, index_feed};
+use crate::declined_duplicates::RefuseReadTarget;
+use crate::helpers::{notification_reads, with_local_blob_stores};
 
 use super::super::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, browser, change_space_member_role, target, title,
@@ -514,6 +518,333 @@ async fn refuses_erasure_ask(fixture: &Fixture, contributor: &Caller) -> anyhow:
     .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
     Ok(())
+}
+
+#[tokio::test]
+async fn erase_approval_hides_identity_where_entry_reads_are_denied() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (entry, id) = pending_milk_erase(fixture).await;
+        let policy = Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: entry.id.clone(),
+            agent_only: false,
+        });
+        let denied = fixture.state_with(Gates {
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        });
+        let owner = browser(&fixture.person);
+        let request_id = id.parse().unwrap();
+        let visible = format!("Erase Milk ({}, in Dairy) for good", entry.key);
+        let general = "Erase the Knowledge entry for good";
+
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        assert_notification_title(fixture, (&AllowAll, &owner), request_id, &visible).await;
+        assert_notification_title(fixture, (policy.as_ref(), &owner), request_id, general).await;
+        index_feed(fixture, 1, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Asked to approve", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Asked to approve", general).await;
+
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        index_feed(fixture, 2, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Approved", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Approved", general).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pending_erase_approval_names_the_removed_entry() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (entry, id) = pending_milk_erase(fixture).await;
+        let owner = browser(&fixture.person);
+        let target =
+            VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.id).unwrap(), 1)
+                .unwrap();
+        fixture
+            .state
+            .run_write(async |write| delete_knowledge_entry(write, &owner, SPACE, target).await)
+            .await
+            .unwrap();
+        assert_eq!(
+            erase_title(&fixture.state, &owner, &id).await,
+            format!("Erase Milk ({}, in Dairy) for good", entry.key)
+        );
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn proposal_erase_approval_names_entry_and_gates_reads() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let owner = browser(&fixture.person);
+        let pending = super::submit(&fixture.state, &fixture.person, "Dairy/Milk")
+            .await
+            .unwrap()
+            .person_request;
+        super::relays::decline(&fixture.state, &owner, SPACE, &pending.details.id).await;
+        let child = &pending.details.proposals[0];
+        let entry_id = child.target.id.clone();
+        let key = child.target.key.as_deref().unwrap();
+        let id = ask(
+            fixture,
+            &fixture.agent,
+            "erase_knowledge",
+            json!({"proposal": child.id, "name": "Milk"}),
+        )
+        .await
+        .unwrap()
+        .request
+        .details
+        .id;
+        let policy = Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: entry_id,
+            agent_only: false,
+        });
+        let denied = fixture.state_with(Gates {
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        });
+        let request_id = id.parse().unwrap();
+        let visible = format!("Erase Milk ({key}, in Dairy) for good");
+        let general = "Erase the Knowledge entry for good";
+
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, visible);
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        assert_notification_title(fixture, (&AllowAll, &owner), request_id, &visible).await;
+        assert_notification_title(fixture, (policy.as_ref(), &owner), request_id, general).await;
+        index_feed(fixture, 1, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Asked to approve", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Asked to approve", general).await;
+
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, visible);
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        index_feed(fixture, 2, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Approved", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Approved", general).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn approved_version_erase_keeps_recorded_receipt_title() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let owner = browser(&fixture.person);
+        let entry = create_entry(
+            &fixture.state,
+            &fixture.person,
+            "Dairy/milk",
+            "Summary",
+            "# milk",
+        )
+        .await
+        .unwrap();
+        update_entry(fixture, &owner, &entry.id, "# Milk").await;
+        let id = ask(
+            fixture,
+            &fixture.agent,
+            "erase_knowledge",
+            json!({"entry": entry.id, "version": 2, "name": "Milk"}),
+        )
+        .await
+        .unwrap()
+        .request
+        .details
+        .id;
+        let request_id: Uuid = id.parse().unwrap();
+        let expected = format!("Erase v2 of Milk ({}, in Dairy) for good", entry.key);
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+        move_entry_to(fixture, &owner, &entry.id, "Pantry/Oat milk").await;
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+        index_feed(fixture, 2, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Approved", &expected).await;
+    })
+    .await;
+}
+
+async fn move_entry_to(fixture: &Fixture, owner: &Caller, entry_id: &str, to: &str) {
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+        1,
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::move_knowledge_entry(write, owner, SPACE, target, to.to_owned()).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn update_entry(fixture: &Fixture, owner: &Caller, entry_id: &str, body: &str) {
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+        1,
+    )
+    .unwrap();
+    let changes = lorebay_core::KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        None,
+        Some(body.to_owned()),
+        None,
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(write, owner, SPACE, target, changes).await
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn pending_erase_approval_omits_short_link_on_removed_entry() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (entry, erase_id) = pending_milk_erase(fixture).await;
+        let owner = browser(&fixture.person);
+        let proposal_id = declined_change_on_entry(fixture, &owner, &entry.id).await;
+        let target =
+            VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.id).unwrap(), 1)
+                .unwrap();
+        fixture
+            .state
+            .run_write(async |write| delete_knowledge_entry(write, &owner, SPACE, target).await)
+            .await
+            .unwrap();
+
+        let (record, _) = read_person_request_by_id(&fixture.state, &owner, &erase_id)
+            .await
+            .unwrap();
+        assert!(record.details.target.unwrap().short_link.is_none());
+
+        let page = list_person_requests(
+            &fixture.state,
+            &owner,
+            SPACE,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            PersonRequestFilters::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        for id in [erase_id, proposal_id] {
+            let item = page.items.iter().find(|item| item.id == id).unwrap();
+            assert!(item.target.as_ref().unwrap().short_link.is_none(), "{id}");
+        }
+    })
+    .await;
+}
+
+async fn declined_change_on_entry(fixture: &Fixture, owner: &Caller, entry_id: &str) -> String {
+    let proposal = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::submit_person_request(
+                write,
+                &fixture.person,
+                lorebay_core::PersonRequestSource::Space(SPACE),
+                lorebay_core::PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+                        1,
+                    )
+                    .unwrap(),
+                    changes: lorebay_core::KnowledgeChanges::new(
+                        None,
+                        lorebay_core::DisplayNameChange::Keep,
+                        None,
+                        Some("Updated".to_owned()),
+                        None,
+                    )
+                    .unwrap(),
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    super::relays::decline(&fixture.state, owner, SPACE, &proposal.details.id).await;
+    proposal.details.id
+}
+
+async fn pending_milk_erase(fixture: &Fixture) -> (KnowledgeEntry, String) {
+    fixture.space().await;
+    let entry = create_entry(
+        &fixture.state,
+        &fixture.person,
+        "Dairy/Milk",
+        "Summary",
+        "Stock",
+    )
+    .await
+    .unwrap();
+    let request = ask(
+        fixture,
+        &fixture.agent,
+        "erase_knowledge",
+        json!({"entry":entry.id,"name":"Milk"}),
+    )
+    .await
+    .unwrap();
+    (entry, request.request.details.id)
+}
+
+async fn erase_title(state: &LibraryState, owner: &Caller, id: &str) -> String {
+    let (record, _) = read_person_request_by_id(state, owner, id).await.unwrap();
+    let Some(RequestWords::Approval(words)) = record.details.words else {
+        panic!("Expected an approval")
+    };
+    words.action
+}
+
+async fn assert_notification_title(
+    fixture: &Fixture,
+    reader: (&dyn CallerPolicy, &Caller),
+    id: Uuid,
+    title: &str,
+) {
+    let reads = notification_reads(fixture, reader, &[id]).await.unwrap();
+    let Some(RequestNotificationRead::Open(facts)) = reads.get(&id) else {
+        panic!("{reads:?}");
+    };
+    assert_eq!(facts.words, title);
+}
+
+async fn assert_feed_erase_title(state: &LibraryState, reader: &Caller, action: &str, title: &str) {
+    let page = list_feed(
+        state,
+        reader,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let lines: Vec<_> = page
+        .items
+        .iter()
+        .flat_map(|card| flat_lines(&card.lines))
+        .collect();
+    let expected = format!("{action} “{title}”");
+    assert!(lines.iter().any(|line| line.text == expected), "{lines:?}");
 }
 
 #[tokio::test]

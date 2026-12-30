@@ -122,6 +122,8 @@ async fn hand_off_request_moves_request_to_recipient() {
             "to": {"id": dana_id, "name": "bob"},
             "by": {"id": sam_id, "name": "alice"},
             "reason": "Dana owns refunds",
+            "reason_code": null,
+            "reason_values": null,
             "at": handed["hand_offs"][0]["at"],
             "not_me": null,
         })

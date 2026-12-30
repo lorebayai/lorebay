@@ -1,92 +1,75 @@
 # Lorebay
 
 Lorebay lets a team see what its members' agents did and how they did it.
-`lorebayd` stores each job an agent does as a task with its checkpoints and files,
-keeps the team's shared Knowledge, serves the Web API and MCP server, and
-forwards every web page, including OAuth consent, to `@lorebay/app`.
+`lorebayd` stores each agent job as a task with checkpoints and files, keeps
+shared Knowledge, serves the Web API and MCP server, and forwards every web
+page—including OAuth consent and approvals—to `@lorebay/app`.
 
 ## Getting started
 
-`lorebayd` runs on one server host for the whole team. Each person runs the
-`lorebay` CLI and an agent harness (Claude Code, Codex or Antigravity) on their
-own machine, and both reach the server over HTTPS.
+`lorebayd` and `@lorebay/app` run on one server host for the whole team; each
+person runs `lorebay` and an agent harness (Claude Code, Codex or Antigravity)
+locally over HTTPS.
 
-On the server host, follow [the deployment guides](deploy/README.md) to run
-`lorebayd` behind nginx HTTPS, as systemd services or with Docker Compose. The
-installer qualifies x86_64 Debian 12 and Ubuntu 26.04; Linux musl archives are
-also available for manual use on x86_64 and aarch64. Supply the users file,
-domain, certificate, key and private data path, and optionally the org name
-and slug. The installer checks the selected archives against the release's
-`SHA256SUMS`. Back up the data directory only while `lorebayd` is stopped.
+- **Run / Self-host:** follow [deploy/README.md](deploy/README.md) (systemd or
+  Docker Compose behind nginx) or [docs/install.md](docs/install.md).
+- **CLI and agents:** on Linux, get
+  `lorebay-$(uname -m)-unknown-linux-musl.tar.gz` from the same release, check
+  `SHA256SUMS`, unpack and run the first command; elsewhere, build with Rust
+  using the second (set `SSL_CERT_FILE` per
+  [skill/README.md](skill/README.md#configuration) for a private CA). Sign in,
+  create a space and connect from the Agents page (optional skill plugin:
+  [skill/README.md](skill/README.md)):
 
-Both installation guides run `lorebayd` and the `@lorebay/app` web process,
-which serves agent consent, device sign-in and the pages where people approve
-what agents ask; without it an ask is refused. Native installs need Node.js 26.
+  ```bash
+  install -m 0755 lorebay /usr/local/bin/
+  cargo install --locked --git https://github.com/lorebayai/lorebay \
+    --tag v0.1.4 lorebay-cli
+  lorebay login --device --server https://lorebay.example.com
+  lorebay space create Team
+  ```
 
-On each person's machine, get `lorebay` from the same release on Linux, using
-`lorebay-$(uname -m)-unknown-linux-musl.tar.gz`, check it against `SHA256SUMS`,
-unpack it, and install it with the first command below; elsewhere, use the
-second, which needs Rust. A server
-whose certificate comes from a private authority needs `SSL_CERT_FILE`, as
-[skill/README.md](skill/README.md#configuration) describes. Then sign in with
-`--device` and create a space:
-
-```bash
-install -m 0755 lorebay /usr/local/bin/
-cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
-lorebay login --device --server https://lorebay.example.com
-lorebay space create Team
-```
-
-Connect each person's tool with the message on Lorebay's Agents page. The plugin, which adds
-the skill, is a separate choice that [skill/README.md](skill/README.md) describes.
-
-To change Lorebay, set up the tools as
-[CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools) describes.
-
-Every pull request must pass these jobs, then pass them again in the merge queue:
-
-- `format` runs `:format` and `typecheck` runs `:typecheck`.
-- `unit` runs library unit tests in the crates named in
-  [the workflow](.github/workflows/pull-request.yml) when a Rust test task is affected.
-- `build` runs web `:build` and `:build-storybook` tasks (`language!=rust`) and the action lockfile check.
-- `lint-crates` runs workspace Clippy on Rust changes, plus `crate-layers` and `request-card`.
-- `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm key-management SDK ban)
-  and affected non-Rust `:lint`, `:check`, `:plugin` and `:stylelint` tasks outside `libs/ts`, whose
-  `:lint` and `:stylelint` run in `lint-web`.
-- `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
-- `integration-shard` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
-  with `root:integration-batch` (`cli` also runs `cargo test --package lorebay-cli --bins --locked`).
-- `integration-postgres-shard` runs `server` and `libs` on Postgres 18 with
-  `root:integration-postgres-batch` and adds the two daemon parts in the merge queue.
-- `deny` runs `moon run services/daemon:deny apps/cli:deny` with `CI` empty and
-  `bash ci/check-ring-ban.sh` (no `ring` in the workspace), then
-  `bash ci/check-converter-c-ban.sh` (no C/C++ builds in preview converters).
-- `ci` runs `python3 -B ci/check-ci.py` to require every job to pass, reject cancelled runs, and check
-  `needs`, job timeouts, matrices and `.moon/ci-jobs.toml`. Its summary lists each job's minutes, and
-  it warns, without failing, about a job over 12 minutes and a test over 60 seconds.
-
-Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- libs`.
+- **Contribute:** set up tools in
+  [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools); pull request and
+  merge-queue jobs live in
+  [pull-request.yml](.github/workflows/pull-request.yml).
 
 ## Repository layout
 
-- `apps/`: `cli/`, the Rust crate that builds the `lorebay` command-line
-  client, and `app/`, the web host package of the self-hosted server.
-- `ci/`: CI scripts.
-- `deploy/`: installation guides, shared nginx policy and certificate tools.
-- `docs/`: the user manuals, listed in its README.
-- `libs/`: the Rust crates in `rust/`, among them the library crates and the
-  migrations, and the shared TypeScript web packages in `ts/`.
-- `playbook/`: conventions for coding agents, imported from `AGENTS.md` files.
-- `services/`: `daemon/`, the Rust crate that builds the `lorebayd` executable.
-- `skill/`: the agent skill Lorebay ships, which tells agents how to record
-  their work in a space.
-- `tests/`: team journeys, deployment qualification and real-harness skill
-  acceptance scenarios.
+- `apps/`: `cli/` (`lorebay` client) and `app/` (`@lorebay/app` web host).
+- `ci/`: CI checks, entity-generation and toolchain scripts.
+- `deploy/`: systemd and Docker Compose guides, nginx policy and TLS tools.
+- `docs/`: user, operator and contributor manuals ([index](docs/README.md)).
+- `libs/`: shared Rust crates (`rust/`) and TypeScript packages (`ts/`).
+- `playbook/`: conventions for coding agents, imported from `AGENTS.md`.
+- `services/`: `daemon/`, the Rust crate that builds `lorebayd`.
+- `skill/`: the agent skill teaching agents how to record work.
+- `tests/`: E2E journeys, deployment qualification and skill suites.
 
 ## Docs
 
-Start at the [manual index](docs/README.md).
+Start at the [manual index](docs/README.md), or jump by reader goal:
+
+### Run / Self-host
+
+[Install](docs/install.md) · [Deploy](deploy/README.md) ·
+[Configuration](docs/configuration.md) · [People](docs/people.md) ·
+[Operations](docs/operations.md) · [Backup and restore](docs/backup.md) ·
+[Upgrades](docs/upgrades.md) · [Security](docs/security.md) ·
+[Troubleshooting](docs/troubleshooting.md)
+
+### Reference
+
+[Concepts](docs/concepts.md) · [Rules](docs/rules.md) ·
+[Connect agents](docs/agents.md) · [CLI](docs/reference/cli.md) ·
+[MCP tools](docs/reference/mcp.md) · [Web API](docs/reference/web-api.md) ·
+[Data and privacy](docs/data.md) · [Operator](docs/operator.md)
+
+### Contribute / Architecture
+
+[Contributing](CONTRIBUTING.md) · [Repo and crates](docs/contributing.md) ·
+[Extending Lorebay](docs/extending.md) ·
+[CI workflow](.github/workflows/pull-request.yml)
 
 ## License
 
