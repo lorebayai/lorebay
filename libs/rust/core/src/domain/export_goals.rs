@@ -30,7 +30,7 @@ macro_rules! msg {
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
-#[builder(field_defaults(default, setter(into)))]
+#[builder(field_defaults(setter(into)))]
 struct GoalHistory {
     terms: Vec<terms::Model>,
     checks: BTreeMap<i64, Vec<check::Model>>,

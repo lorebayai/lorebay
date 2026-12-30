@@ -179,7 +179,7 @@ fn assert_goal_files(
         assert_eq!(data["updates"][0]["agent_name"], "research");
         assert_eq!(
             data["updates"][0]["results"][0]["task"],
-            task.task_id.expose()
+            task.task_id.expose().as_str()
         );
         assert_eq!(data["updates"][0]["results"][0]["version"], 1);
         assert!(markdown.contains("The rollout is incomplete"));
