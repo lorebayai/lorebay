@@ -30,8 +30,8 @@ async function beginDraft(page: Page, web: string, org: Org, session: Session) {
   );
   const knowledge = new KnowledgePage(page, web);
   await page.goto(knowledge.address(org.slug, space.slug, name).href);
-  await knowledge.openEntryAction(name, "Edit entry");
-  return { knowledge, body: await knowledge.write() };
+  await knowledge.editEntry(name);
+  return { knowledge, body: knowledge.write() };
 }
 
 async function signBackIn(page: Page, web: string, person: Person) {
