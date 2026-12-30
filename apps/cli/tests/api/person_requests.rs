@@ -647,7 +647,7 @@ async fn request_show_says_why_a_viewers_request_was_withdrawn() {
             Method::POST,
             &path,
             json!({"proposals":[
-                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"Steps"}
+                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"Steps", "rationale":"Share the procedure"}
             ]}),
             agent["access_token"].as_str(),
         )

@@ -403,8 +403,8 @@ async fn request_show_prints_the_pending_batch_child_relay() {
             &team.harbor,
             "knowledge/propose",
             json!({"proposals": [
-                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"First"},
-                {"action":"create", "path":"manual.md", "summary":"Manual", "content":"Second"}
+                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"First", "rationale":"Publish the guide"},
+                {"action":"create", "path":"manual.md", "summary":"Manual", "content":"Second", "rationale":"Document the steps"}
             ]}),
         )
         .await;
