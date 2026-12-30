@@ -200,6 +200,9 @@ alone changes nothing:
 | `agents.advanced.feed.cards` | `25` | `1` to `100` | Feed cards returned per `list_feed` MCP call. |
 | `agents.advanced.feed.changes` | `5` | `1` to `50` | Newest changes kept per card before merging in `list_feed`. |
 | `agents.advanced.feed.text` | `200` | `50` to `2000` | Characters kept per change text before ellipsis truncation in `list_feed`. |
+| `agents.advanced.hook.reminder_every` | `30m` | `1m` to `24h` | Time between plugin stop reminders, delivered through discovery. |
+| `agents.advanced.hook.pause_after_failure` | `60s` | `1s` to `1h` | Pause after a failed plugin call before trying again, delivered through discovery. |
+| `agents.advanced.hook.refresh_every` | `1h` | `1m` to `24h` | Time between plugin discovery refreshes, delivered through discovery. |
 
 ### tasks
 

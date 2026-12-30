@@ -53,9 +53,6 @@ moon run root:entities-check-server
 
 Every server key, default and range is listed in
 [Configuration reference](../../../docs/configuration.md).
-Plugins receive `agents.advanced.hook` through discovery: `reminder_every`
-defaults to `30m` (`1m` to `24h`), `pause_after_failure` to `60s` (`1s` to `1h`)
-and `refresh_every` to `1h` (`1m` to `24h`).
 
 Public answers 404 to `…/preview[/text|/listing]` and
 `…/preview-grants[/renewals]`; Public `/previews/…` carries no `exit_code`.
