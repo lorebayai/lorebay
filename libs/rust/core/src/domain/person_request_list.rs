@@ -328,7 +328,7 @@ pub struct RequestRelay {
     pub sponsor: PersonRequestPerson,
     pub vendor: crate::RelayVendor,
     pub sign_in: RelaySignInRef,
-    pub quote: String,
+    pub quote: Option<String>,
     /// The Question option the agent mapped the words to.
     #[schema(required = true)]
     pub mapped_option: Option<RelayOption>,
@@ -3057,7 +3057,9 @@ impl RequestProjection<'_> {
             let id = id.to_string();
             option_label(row, &id).map(|label| RelayOption { id, label })
         });
-        let attribution = if row.kind == "result" {
+        let attribution = if relay.channel == "form" {
+            None
+        } else if row.kind == "result" {
             let made_it = row
                 .decision_id
                 .and_then(|id| self.verdicts.get(&id))

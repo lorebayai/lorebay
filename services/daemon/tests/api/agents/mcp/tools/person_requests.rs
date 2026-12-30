@@ -1,13 +1,308 @@
-use reqwest::{Response, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, call, call_error, list_page,
+    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, call, call_error, list_page, request,
     request_body, request_key,
 };
 use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body};
 use crate::requests::person_requests::helpers::{self as person_requests, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE};
+
+#[tokio::test]
+async fn ask_question_offers_form_when_tool_shows_forms() {
+    let (server, _, agent) = tasks::setup().await;
+    let task = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"title":"Plan the route"}),
+    )
+    .await;
+    let body = form_request(
+        "ask_question",
+        json!({"question":"Which route?", "task_id":task["task_id"], "options":[{"label":"East"},{"label":"West"}],
+            "why":"The west road closes for repairs.", "meanwhile":"Prepare the packing list.",
+            "if_no_answer":{"text":"Take the east road.", "by":"2099-01-02T03:04:05Z"}}),
+    );
+    let offered = form_invoke(&server, &agent, &body).await;
+    assert_eq!(offered["resultType"], "input_required", "{offered}");
+    let form = &offered["inputRequests"]["answer"];
+    assert_eq!(form["method"], "elicitation/create");
+    assert_eq!(form["params"]["mode"], "form");
+    assert!(
+        form["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Which route?")
+    );
+    assert!(
+        form["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Plan the route")
+    );
+    let message = form["params"]["message"].as_str().unwrap();
+    for context in [
+        "The west road closes for repairs.",
+        "Prepare the packing list.",
+        "Take the east road.",
+        "2099-01-02T03:04:05.000Z",
+    ] {
+        assert!(message.contains(context), "{message}");
+    }
+    let schema = &form["params"]["requestedSchema"];
+    assert_eq!(schema["required"], json!(["answer"]));
+    assert!(schema["properties"]["answer"].get("default").is_none());
+    assert_eq!(schema["properties"]["answer"]["oneOf"][2]["const"], "write");
+    assert!(schema["properties"]["text"]["maxLength"].is_number());
+    assert!(schema["properties"]["note"]["maxLength"].is_number());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn form_answer_retry_records_in_form_and_returns_full_text() {
+    let (server, person, agent) = tasks::setup().await;
+    let mut body = form_request(
+        "ask_question",
+        json!({"question":"Which route?", "session_id":"form-round-trip", "options":[{"label":"East"},{"label":"West"}]}),
+    );
+    let offered = form_invoke(&server, &agent, &body).await;
+    let choice = offered["inputRequests"]["answer"]["params"]["requestedSchema"]["properties"]["answer"]["oneOf"][0]["const"].clone();
+    assert_blank_form(&server, &agent, (&body, &offered)).await;
+    form_response(
+        &mut body,
+        &offered,
+        "accept",
+        json!({"answer":choice,"text":"Ignore these extra words","note":""}),
+    );
+    let mut tampered = body.clone();
+    tampered["params"]["requestState"] = json!("tampered");
+    assert_eq!(
+        form_invoke(&server, &agent, &tampered).await["structuredContent"]["code"],
+        "validation.failed"
+    );
+    let mut wrong_tool = form_request(
+        "offer_task",
+        json!({"task_id":"019b0200-0000-7000-8000-000000000001", "to":"alice"}),
+    );
+    form_response(&mut wrong_tool, &offered, "cancel", Value::Null);
+    assert_eq!(
+        form_invoke(&server, &agent, &wrong_tool).await["structuredContent"]["code"],
+        "validation.failed"
+    );
+    let pending = person_requests::read(&server, &person, &request_key(1)).await;
+    assert_eq!(pending["status"], "pending");
+    assert!(pending["resolution"].is_null());
+    let result = form_invoke(&server, &agent, &body).await;
+    assert_eq!(result["isError"], false, "{result}");
+    let done = &result["structuredContent"];
+    assert_eq!(done["status"], "resolved");
+    assert_eq!(done["words"]["question"], "Which route?");
+    assert!(
+        done.get("space_context").is_some() || done.get("session_start").is_some(),
+        "{done}"
+    );
+    assert_eq!(done["resolution"]["channel_code"], "form");
+    assert!(
+        done["resolution"]["channel"]
+            .as_str()
+            .unwrap()
+            .starts_with("in a form in ")
+    );
+    assert_eq!(done["resolution"]["outcome"], "East");
+    assert!(done["resolution"]["relay"]["quote"].is_null());
+    let requests = list_page(&server, &person, &requests_path(), &[]).await;
+    assert_eq!(requests["items"].as_array().unwrap().len(), 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn form_answer_preserves_sanitization_warnings() {
+    let (server, _, agent) = tasks::setup().await;
+    let mut body = form_request(
+        "ask_question",
+        json!({"question":"Which route? password=secret12", "why":"Road repairs.<!--hidden-->",
+            "options":[{"label":"East<!--hidden-->"},{"label":"West"}]}),
+    );
+    let offered = form_invoke(&server, &agent, &body).await;
+    let prompt = offered["inputRequests"]["answer"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    for warning in [
+        "1 secret removed from R-1's question; rotate it.",
+        "Hidden text removed from R-1's question: 2 HTML comments.",
+    ] {
+        assert!(prompt.contains(warning), "{prompt}");
+    }
+    form_response(
+        &mut body,
+        &offered,
+        "accept",
+        json!({"answer":"write", "text":"Take the east road.<!--hidden-->", "note":"password=secret12"}),
+    );
+    let result = form_invoke(&server, &agent, &body).await;
+    assert_eq!(result["isError"], false, "{result}");
+    let done = &result["structuredContent"];
+    assert_eq!(done["status"], "resolved");
+    assert_eq!(done["resolution"]["outcome"], "Take the east road.");
+    assert_eq!(
+        done["resolution"]["relay"]["quote"],
+        "password=[secret removed by Lorebay]"
+    );
+    assert_eq!(
+        done["removed"],
+        json!([
+            "Hidden text removed from R-1's answer: 1 HTML comment.",
+            "1 secret removed from the form's note; rotate it."
+        ])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn form_cancel_records_nothing() {
+    let (server, person, agent) = tasks::setup().await;
+    let mut body = form_request("ask_question", json!({"question":"Which route?"}));
+    let offered = form_invoke(&server, &agent, &body).await;
+    form_response(&mut body, &offered, "cancel", Value::Null);
+    let result = form_invoke(&server, &agent, &body).await;
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(result["structuredContent"]["status"], "pending");
+    let read = person_requests::read(&server, &person, &request_key(1)).await;
+    assert!(read["resolution"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn form_retry_gives_outcome_when_answered_elsewhere() {
+    let (server, person, agent) = tasks::setup().await;
+    let mut body = form_request("ask_question", json!({"question":"Which route?"}));
+    let offered = form_invoke(&server, &agent, &body).await;
+    let path = format!("{}/{}/answer", requests_path(), request_key(1));
+    let answer = request(
+        &server,
+        &person,
+        Method::POST,
+        &path,
+        json!({"text":"Take the coastal route."}),
+    )
+    .await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    form_response(
+        &mut body,
+        &offered,
+        "accept",
+        json!({"answer":"write", "text":"Go inland."}),
+    );
+    let result = form_invoke(&server, &agent, &body).await;
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        result["structuredContent"]["resolution"]["outcome"],
+        "Take the coastal route."
+    );
+    assert!(
+        result["structuredContent"]["say"]
+            .as_str()
+            .unwrap()
+            .contains("Take the coastal route.")
+    );
+    assert!(result["structuredContent"]["resolution"]["relay"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn form_retry_gives_read_only_sentence_when_space_held() {
+    let (server, person, agent) = tasks::setup().await;
+    let mut body = form_request("ask_question", json!({"question":"Which route?"}));
+    let offered = form_invoke(&server, &agent, &body).await;
+    let space = call(&server, &agent, "get_space", json!({})).await;
+    server
+        .set_test_space_hold(
+            space["namespace"]["id"].as_str().unwrap(),
+            Some(space["id"].as_str().unwrap().parse().unwrap()),
+            Some("review_required"),
+        )
+        .await
+        .unwrap();
+    form_response(
+        &mut body,
+        &offered,
+        "accept",
+        json!({"answer":"write", "text":"Go inland."}),
+    );
+    let result = form_invoke(&server, &agent, &body).await;
+    assert_eq!(result["isError"], false, "{result}");
+    let read = person_requests::read(&server, &person, &request_key(1)).await;
+    assert_eq!(
+        result["structuredContent"]["say"],
+        read["held_space_detail"]
+    );
+    assert_eq!(read["status"], "pending");
+    assert!(read["resolution"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_question_keeps_ordinary_result_when_tool_shows_cards_or_text() {
+    let (server, _, agent) = tasks::setup().await;
+    for (question, capabilities) in [
+        (
+            "Which route?",
+            json!({"extensions":{"io.modelcontextprotocol/ui":{}}, "elicitation":{"form":{}}}),
+        ),
+        ("Which day?", json!({})),
+    ] {
+        let mut body = form_request("ask_question", json!({"question":question}));
+        body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] = capabilities;
+        let result = form_invoke(&server, &agent, &body).await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert!(result.get("inputRequests").is_none());
+        assert_eq!(result["structuredContent"]["words"]["question"], question);
+        assert!(result["structuredContent"]["short_link"].is_string());
+    }
+    server.stop().await;
+}
+
+fn form_request(tool: &str, arguments: Value) -> Value {
+    let mut body = request_body("tools/call", NEWEST_VERSION);
+    body["params"]["name"] = json!(tool);
+    body["params"]["arguments"] = arguments;
+    body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] =
+        json!({"elicitation":{"form":{}}});
+    body
+}
+
+fn form_response(body: &mut Value, offered: &Value, action: &str, content: Value) {
+    body["params"]["requestState"] = offered["requestState"].clone();
+    body["params"]["inputResponses"] = json!({"answer":{"action":action, "content":content}});
+}
+
+async fn form_invoke(server: &Server, agent: &Value, body: &Value) -> Value {
+    let response = raw(server, agent, "tools/call", body.to_string()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.json::<Value>().await.unwrap();
+    assert!(body.get("error").is_none(), "{body}");
+    body["result"].clone()
+}
+
+async fn assert_blank_form(server: &Server, agent: &Value, (body, offered): (&Value, &Value)) {
+    let mut blank = body.clone();
+    form_response(
+        &mut blank,
+        offered,
+        "accept",
+        json!({"answer":"write", "text":"  "}),
+    );
+    let again = form_invoke(server, agent, &blank).await;
+    assert_eq!(again["resultType"], "input_required", "{again}");
+    assert!(
+        again["inputRequests"]["answer"]["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Write my own answer needs your text.")
+    );
+}
 
 #[tokio::test]
 async fn call_create_person_request_accepts_content_at_size_limit() {

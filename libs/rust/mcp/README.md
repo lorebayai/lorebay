@@ -1,8 +1,8 @@
 # lorebay-mcp
 
-MCP tools, the request card resource, each namespace's MCP address with its
-authorization challenge and protected resource metadata, and `McpTool`, a
-host's own tool registered through the server builder.
+MCP tools, request cards and Question forms with sealed retries on 2026-07-28,
+authorized namespace addresses and protected resource metadata. Hosts register
+their own tools through `McpTool` and the server builder.
 
 ## Usage
 

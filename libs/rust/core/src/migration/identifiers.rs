@@ -1054,6 +1054,7 @@ pub(super) enum CatchUp {
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestRelay {
     AgentId,
+    Channel,
     CreatedAt,
     Id,
     KnowledgeId,
@@ -1074,7 +1075,6 @@ pub(super) enum SpaceRequestRelay {
     VendorName,
     VendorStrength,
     Version,
-    ViaChat,
     VoidedAt,
     VoidedBy,
 }

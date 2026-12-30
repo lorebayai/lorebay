@@ -28,7 +28,7 @@ use super::request_card::ReadMode;
 
 mod files;
 mod goals;
-mod knowledge;
+pub(super) mod knowledge;
 mod links;
 mod personal_context;
 

@@ -222,6 +222,12 @@ pub(crate) fn tool_beside<'a>(
 }
 
 fn recorded_words(decision: &DecisionFacts, limit: usize) -> MessageValue {
+    if decision.words.is_none() {
+        return decision.option_label.as_ref().map_or_else(
+            || MessageValue::Message(message!(messages, "notifications-recorded-answer")),
+            |option| MessageValue::Text(option.clone()),
+        );
+    }
     let quote = decision.words.as_deref().unwrap_or_default();
     let words = MessageValue::Text(super::email_quote(quote, limit).unwrap_or_default());
     let message = match decision

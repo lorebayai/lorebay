@@ -8,6 +8,7 @@ request-channel-chat-relay = in chat, relayed by { $agent }
 request-channel-cli = CLI
 request-channel-cli-device = CLI, { $device }
 request-channel-cli-relay = relayed by { $agent }
+request-channel-form = in a form in { $tool }
 request-channel-relayer = { $agent } ({ $vendor })
 request-channel-step-up = on the step-up page
 request-channel-step-up-tool = on the step-up page, opened from { $tool }
