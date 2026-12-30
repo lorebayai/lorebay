@@ -133,6 +133,29 @@ async fn search_files_finds_visible_text_and_omits_hidden_runs() {
 }
 
 #[tokio::test]
+async fn search_files_matches_literal_sql_wildcards() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Wildcard text").await;
+        uploaded_named(store, &task, "plain.txt", b"growth 100X and fooAbar").await;
+        let exact =
+            uploaded_named(store, &task, "symbols.txt", b"growth 100% and foo_bar a\\b").await;
+        let state = indexed_search_state(store, 2).await;
+        for needle in ["100%", "foo_bar", "a\\b"] {
+            let page = search(&state, &fixture.person, needle).await;
+            assert_eq!(page.matches.len(), 1, "{needle}");
+            assert_eq!(page.matches[0].count, 1, "{needle}");
+            assert_eq!(
+                page.items[0].files[0].file.file.id, exact.file_id,
+                "{needle}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn search_files_limits_extracted_text_to_the_first_megabyte() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
