@@ -378,6 +378,8 @@
 .sheetRow[data-layout="fit"] .rowTitle {
   flex: 1 1 8rem;
   min-inline-size: 6rem;
+  text-align: start;
+  unicode-bidi: isolate;
 }
 
 .sheetRow[data-layout="fit"] .rowFacts {
@@ -389,6 +391,11 @@
   font: var(--type-body-md);
 }
 
+.sheetRow[data-layout="fit"] .rowFact {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
 .sheetRow[data-layout="fit"] .rowReason {
   flex: none;
   max-inline-size: 100%;
@@ -396,7 +403,8 @@
 }
 
 .sheetRow[data-layout="fit"] .rowTrailing {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
   max-inline-size: 100%;
 }
 

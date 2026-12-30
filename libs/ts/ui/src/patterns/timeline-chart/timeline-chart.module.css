@@ -725,6 +725,7 @@
 }
 
 .rowsBeside {
+  container-type: inline-size;
   flex: none;
   inline-size: var(--timeline-chart-mini-bar-width);
   display: flex;
@@ -1015,7 +1016,7 @@
 
 .datesTop {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3xs) var(--space-sm);
   min-inline-size: 0;
@@ -1036,7 +1037,7 @@
 .datesFact {
   flex: 0 1 auto;
   min-inline-size: 0;
-  max-inline-size: 8rem;
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1046,7 +1047,7 @@
 
 .datesWordGroup {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2xs);

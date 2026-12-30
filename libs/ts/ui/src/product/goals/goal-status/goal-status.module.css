@@ -4,7 +4,7 @@
 
 .rowLayout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, auto);
   align-items: center;
   gap: 6px var(--space-sm);
   padding-block: 10px;
@@ -109,12 +109,16 @@
 }
 
 .rowStatus .pips {
+  flex: 1 1 0;
   min-inline-size: 0;
   overflow: hidden;
 }
 
 .rowStatus .fraction {
+  flex: 0 1 auto;
   min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

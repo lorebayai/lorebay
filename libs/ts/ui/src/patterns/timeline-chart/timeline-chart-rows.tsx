@@ -406,7 +406,13 @@ export function TimelineRows({
                           </span>
                         ) : (
                           <>
-                            <span className={styles.rowsDate} dir="auto">
+                            <span
+                              className={styles.rowsDate}
+                              dir="auto"
+                              aria-hidden={
+                                (item.finished && isSpanBar) || undefined
+                              }
+                            >
                               {date}
                             </span>
                             {item.words?.map((word) => (
