@@ -157,10 +157,6 @@
 }
 
 .sheet .row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs) var(--space-md);
   inline-size: 100%;
   min-block-size: 56px;
   padding-block: var(--space-xs);
@@ -169,6 +165,10 @@
   font: var(--type-body-md);
   text-align: start;
   text-decoration: none;
+}
+
+.sheet .row:active {
+  background: var(--color-surface-sunken);
 }
 
 .rowTrailing {
@@ -198,8 +198,9 @@
 .rowWords {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-3xs) var(--space-sm);
 }
 
 .rowWord {
@@ -210,6 +211,10 @@
   max-inline-size: 100%;
   color: var(--color-on-surface);
   font: var(--type-body-md);
+  white-space: nowrap;
+}
+
+.phoneRow .rowWord {
   white-space: normal;
   overflow-wrap: break-word;
 }
@@ -245,16 +250,17 @@
 }
 
 .rowBar {
-  flex: 0 1 var(--check-pips-row-width);
+  flex: none;
   inline-size: var(--check-pips-row-width);
-  min-inline-size: 6rem;
+  min-inline-size: var(--check-pips-row-width);
   display: flex;
   align-items: center;
 }
 
 .rowDate {
   flex: none;
-  min-inline-size: 80px;
+  inline-size: 7.5rem;
+  min-inline-size: 7.5rem;
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
   font-variant-numeric: tabular-nums;
@@ -267,12 +273,6 @@
   font-weight: 500;
 }
 
-@container goals-sheet (inline-size < 46rem) {
-  .rowBar {
-    flex: 1 1 8rem;
-  }
-}
-
 .phoneRow {
   display: block;
   inline-size: 100%;
@@ -283,6 +283,10 @@
   font: var(--type-body-md);
   text-align: start;
   text-decoration: none;
+}
+
+.phoneRow:active {
+  background: var(--color-surface-hover);
 }
 
 .phoneStack {
@@ -329,6 +333,12 @@
   white-space: nowrap;
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
+}
+
+@media (width < 640px) {
+  .phoneExtra {
+    display: none;
+  }
 }
 
 .phoneBottom {
