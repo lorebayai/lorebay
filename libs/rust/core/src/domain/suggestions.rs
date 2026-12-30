@@ -1198,7 +1198,15 @@ pub(super) async fn read_back_goal_suggestions(
     items: Vec<NewRoundReadBack>,
     now: DateTimeWithTimeZone,
 ) -> Result<(), SuggestionError> {
+    if items.is_empty() {
+        return Ok(());
+    }
     let limit = write.state().settings().core.texts.suggestion;
+    let mut suggestions = MemberSuggestionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(goal.tenant_id, goal.space_id, goal.id)
+        .await?;
     for (idx, item) in items.into_iter().enumerate() {
         let (line, _) = read_back_words(item.as_line, limit).map_err(|err| match err {
             TaskError::Validation { detail, .. } => SuggestionError::Goal(GoalError::Validation {
@@ -1207,26 +1215,26 @@ pub(super) async fn read_back_goal_suggestions(
             }),
             other => SuggestionError::Task(other),
         })?;
-        let found = MemberSuggestionRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .find_in_space(
-                goal.tenant_id,
-                goal.space_id,
-                ItemRef::parse(KeyKind::Suggestion, &item.suggestion),
-            )
-            .await?
-            .filter(|row| row.goal_id == Some(goal.id))
+        let reference = ItemRef::parse(KeyKind::Suggestion, &item.suggestion);
+        let found = suggestions
+            .iter_mut()
+            .find(|row| match reference {
+                ItemRef::Id(id) => stored_id(id) == Some(row.id),
+                ItemRef::Key(number) => row.number == number,
+            })
             .ok_or(SuggestionError::NotFound)?;
-        if !can_read_back_row(&found) {
-            return Err(read_back_state_error_for_row(&found));
+        if !can_read_back_row(found) {
+            return Err(read_back_state_error_for_row(found));
         }
-        let updated = MemberSuggestionRepository::builder()
+        // Each entry writes its own restatement with a conditional state check.
+        let Some(updated) = MemberSuggestionRepository::builder()
             .connection(write.transaction())
             .build()
             .read_back(found.tenant_id, found.id, line, now)
             .await?
-            .ok_or(read_back_miss_error(write.transaction(), &found).await)?;
+        else {
+            return Err(read_back_miss_error(write.transaction(), found).await);
+        };
         write.record(
             WriteOperation::ReadBackSuggestion,
             &caller.tenant_id,
@@ -1236,6 +1244,7 @@ pub(super) async fn read_back_goal_suggestions(
                 Some(updated.space_id),
             )],
         );
+        *found = updated;
     }
     Ok(())
 }
