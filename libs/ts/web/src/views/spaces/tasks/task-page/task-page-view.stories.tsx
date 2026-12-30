@@ -307,7 +307,7 @@ export const PhoneReviewSheetFailedCheck: Story = {
     await expect(first).toHaveAccessibleName(/^Failed.*V-2/u);
     await expect(sheet.getByText(/Deliverables \d/u)).toBeInTheDocument();
     await expect(
-      sheet.getByRole("radio", { name: "Accept version 2" }),
+      sheet.getByRole("radio", { name: "Looks good" }),
     ).not.toBeChecked();
   },
 };
@@ -2928,15 +2928,13 @@ export const MultiHoldPager: Story = {
     await expectHeldAnswer(page, "Dec 12");
     await userEvent.click(await page.findByRole("button", { name: "Undo" }));
     await userEvent.click(
-      await page.findByRole("button", { name: /Write my own answer/u }),
+      await page.findByRole("button", { name: /Write another answer/u }),
     );
     await userEvent.type(
       await page.findByRole("textbox"),
       "Send Starter email on Dec 12 with canary checks.",
     );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Send answer" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Send" }));
     await expect(
       await view.findByRole("button", { name: "Approve" }),
     ).toBeVisible();
@@ -3027,13 +3025,11 @@ export const QuestionCustomAnswerError: Story = {
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: /Write my own answer/u }),
+      await page.findByRole("button", { name: /Write another answer/u }),
     );
     const box = await page.findByRole("textbox");
     await userEvent.type(box, "Hold launch until support sign-off clears.");
-    await userEvent.click(
-      await page.findByRole("button", { name: "Send answer" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Send" }));
     await expect(
       await page.findByText("Temporary outage. Try again."),
     ).toBeVisible();
@@ -3056,13 +3052,11 @@ export const QuestionCustomAnswerErrorPhone: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const sheet = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await sheet.findByRole("button", { name: /Write my own answer/u }),
+      await sheet.findByRole("button", { name: /Write another answer/u }),
     );
     const box = await sheet.findByRole("textbox");
     await userEvent.type(box, "Hold launch until support sign-off clears.");
-    await userEvent.click(
-      await sheet.findByRole("button", { name: "Send answer" }),
-    );
+    await userEvent.click(await sheet.findByRole("button", { name: "Send" }));
     await expect(
       await sheet.findByText("Temporary outage. Try again."),
     ).toBeVisible();
@@ -3341,7 +3335,7 @@ export const ReviewAsViewer: Story = {
     ).not.toBeInTheDocument();
     await expect(
       view.queryByRole("button", {
-        name: /^(Accept|Ask for changes|Request changes|Decline)/u,
+        name: /^(Accept|Looks good|Ask for changes|Request changes|Decline)/u,
       }),
     ).not.toBeInTheDocument();
   },
@@ -3682,7 +3676,7 @@ export const NewerResultArrivedSwitch: Story = {
         page.getByRole("heading", { name: "Review version 2" }),
       ).toBeVisible();
       await expect(
-        page.getByRole("radio", { name: "Accept version 2" }),
+        page.getByRole("radio", { name: "Looks good" }),
       ).toBeVisible();
     });
   },
@@ -3725,7 +3719,7 @@ export const OwnAgentContributor: Story = {
       ).toBeVisible();
     });
     await expect(
-      page.queryByRole("radio", { name: /^Accept version/u }),
+      page.queryByRole("radio", { name: "Looks good" }),
     ).not.toBeInTheDocument();
     await expect(
       page.getByRole("radio", { name: "Ask for changes" }),

@@ -85,6 +85,8 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
+    NotLinkFile,
+    #[error("{}", self.message().english())]
     NotTaskFile,
     #[error("{}", self.message().english())]
     NotUploaded,
@@ -423,6 +425,7 @@ impl AgentFileError {
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::InvalidVersion(_)
             | Self::NotCheckFile
+            | Self::NotLinkFile
             | Self::NotTaskFile
             | Self::RemovePreview { .. } => "validation.failed",
             Self::PartChanged { .. } => "file.part_changed",
@@ -481,6 +484,7 @@ impl AgentFileError {
                 message!(messages, "core-validation-failed-file-remove-preview")
             }
             Self::NotFound => message!(messages, "agent-file-not-found"),
+            Self::NotLinkFile => message!(messages, "file-link-required"),
             Self::NotTaskFile => message!(messages, "file-restore-task-file"),
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),

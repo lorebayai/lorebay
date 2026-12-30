@@ -526,6 +526,7 @@ function sceneChapters(
         time: moment(chapter.at, clock),
         href: chapterHref(chapter.number),
         count: chapter.count,
+        failed: Boolean(chapter.has_failure),
         body:
           checkpoint?.kind === "checkpoint"
             ? (checkpoint.record.body ?? undefined)
@@ -881,6 +882,7 @@ export function projectLiveScene({
     attempt: task.attempt,
     version: task.result_version || undefined,
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
+    next: (task.result?.next ?? task.failure?.next)?.trim() || undefined,
     tested: task.result
       ? (() => {
           const versions = savedDeliverableVersions(task.result);
