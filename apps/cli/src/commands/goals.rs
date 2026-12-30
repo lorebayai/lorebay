@@ -40,12 +40,8 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::AskSponsor {
-            target,
-            agent,
-            words,
-        } => ask_sponsor(store, &target, (&agent, &words)).await,
-        command @ (GoalCommand::Block { .. }
+        command @ (GoalCommand::AskSponsor { .. }
+        | GoalCommand::Block { .. }
         | GoalCommand::Answer { .. }
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }) => block_command(command, store).await,
@@ -333,6 +329,11 @@ async fn decline_named(
 
 async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
     match command {
+        GoalCommand::AskSponsor {
+            target,
+            agent,
+            words,
+        } => ask_sponsor(store, &target, (&agent, &words)).await,
         GoalCommand::Offer { target, to, quote } => {
             let (space, goal) = goal_named(store, &target).await?;
             block_action((&space, &goal), "offer", json!({"to":to,"quote":quote})).await
