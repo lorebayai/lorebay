@@ -192,6 +192,7 @@ export function ReviewSheetBody({
   const [testedOpen, setTestedOpen] = useState(checksOpen);
   const duplicateId = useId();
   const blockedId = useId();
+  const changesEffectId = useId();
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const latestAction = useRef<HTMLButtonElement>(null);
@@ -516,7 +517,11 @@ export function ReviewSheetBody({
         >
           {simpleChanges ? (
             <div className={css.phoneChangesForm}>
-              {agentGone && <p className={css.authority}>{changesEffect}</p>}
+              {agentGone && (
+                <p className={css.authority} id={changesEffectId}>
+                  {changesEffect}
+                </p>
+              )}
               <Textarea
                 className={css.phoneChangesTextarea}
                 dir="auto"
@@ -525,6 +530,7 @@ export function ReviewSheetBody({
                 disabled={pending}
                 readOnly={locked}
                 aria-label={t("web.tasks.taskReview.whatShouldChange")}
+                aria-describedby={agentGone ? changesEffectId : undefined}
                 placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                 value={changeValue.text}
                 onChange={(event) => {
