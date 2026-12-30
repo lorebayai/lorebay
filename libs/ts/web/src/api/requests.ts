@@ -272,6 +272,17 @@ export const asker = z.discriminatedUnion("kind", [
     vendor: vendor.optional(),
   }),
 ]);
+const handOff = z.object({
+  kind: z.enum(["hand_off", "reassigned", "passed_on"]),
+  from: member.nullable(),
+  to: member.nullable(),
+  by: member.nullable(),
+  reason: z.string(),
+  reason_code: z.string().nullish(),
+  reason_values: z.record(z.string(), z.unknown()).nullish(),
+  at: time,
+  not_me: previewOnly.nullable(),
+});
 const takenBackDecisions = z
   .array(z.object({ id, outcome: z.string(), voided_by: named }))
   .optional();
@@ -281,7 +292,7 @@ const row = ref.extend({
   short_link: z.string().nullable().default(null),
   space: space.nullable(),
   asker,
-  waits_on: named.nullable(),
+  waits_on: member.nullable(),
   target: z
     .object({
       id: z.string().min(1),
@@ -313,17 +324,7 @@ const row = ref.extend({
   acknowledged: z
     .object({ by: time, relayed: z.boolean(), not_me: previewOnly.nullable() })
     .nullable(),
-  hand_offs: z.array(
-    z.object({
-      kind: z.enum(["hand_off", "reassigned", "passed_on"]),
-      from: named.nullable(),
-      to: named.nullable(),
-      by: named.nullable(),
-      reason: z.string(),
-      at: time,
-      not_me: previewOnly.nullable(),
-    }),
-  ),
+  hand_offs: z.array(handOff),
   held_space_detail: z.string().nullable(),
   receipts: z.object({
     picked_up_at: time.nullable(),
@@ -612,8 +613,8 @@ const requestTarget = z.object({
   version: positive.nullable(),
 });
 const requestAssignment = z.object({
-  from: personRef.nullable(),
-  to: personRef.nullable(),
+  from: member.nullable(),
+  to: member.nullable(),
   cause: z.string(),
   at: time,
 });
@@ -744,7 +745,7 @@ export const requestDetail = z.object({
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
   asker: asker.optional(),
-  waits_on: personRef.nullable(),
+  waits_on: member.nullable(),
   created_at: time,
   target: requestTarget.nullable(),
   words: detailWords,
@@ -780,6 +781,7 @@ export const requestDetail = z.object({
   decided_at: time.nullable(),
   proposals: z.array(requestKnowledgeProposal),
   assignments: z.array(requestAssignment),
+  hand_offs: z.array(handOff).optional(),
 });
 
 export type PersonRequestDetail = z.output<typeof requestDetail>;

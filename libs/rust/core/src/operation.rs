@@ -176,6 +176,7 @@ pub struct PersonSignInLookup {
     pub channel: Option<crate::ActorChannel>,
 }
 
+/// Acting caller supplied by the Host (`org_role` is `None` for Personal namespaces; `agent` carries an `AgentIdentity` stable across connections).
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
@@ -592,6 +593,8 @@ pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const RETURNED_FAILED_SURFACE: Surface = Surface("returned_failed");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
+pub const TRIM_SURFACE: Surface = Surface("trim");
+
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 pub const ACHIEVEMENT_REQUESTS_SURFACE: Surface = Surface("achievement_requests");
 
@@ -1243,6 +1246,7 @@ impl LibraryState {
             .await
     }
 
+    /// Runs one Core write operation in a transaction and forwards its write records to `EventLog`.
     pub async fn run_write<T, E: From<anyhow::Error>>(
         &self,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
@@ -3812,6 +3816,7 @@ pub enum WriteOperation {
     AddRound,
     AddRun,
     AddSpendReport,
+    AddressSuggestion,
     AnswerGoal,
     AnswerRequest,
     ApproveGoal,
@@ -3873,6 +3878,7 @@ pub enum WriteOperation {
     DeclineGoal,
     DeclinePersonalContextProposal,
     DeclineRequest,
+    DeclineSuggestion,
     DeclineTask,
     DeleteAccount,
     DeleteCliSignIn,
@@ -3968,6 +3974,7 @@ pub enum WriteOperation {
     WithdrawPersonRequest,
     WithdrawReport,
     WithdrawRequest,
+    WithdrawSuggestion,
 }
 
 /// How delivery verification checks the agent inside the write transaction.

@@ -132,6 +132,7 @@ import {
   type SettledProposals,
 } from "./inbox-projection";
 import { answerResult, useHeldNotes } from "./request-held";
+import { handOffHistoryEntry, movedReasonForRequest } from "./request-move";
 import { networkResult } from "./network-result";
 import {
   closedCardFor,
@@ -142,14 +143,6 @@ import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
 const empty = {};
-const handOffReasonKeys = {
-  goal_accepted: "web.catchUp.inbox.reasonGoalOwnership",
-  role_changed: "web.catchUp.inbox.reasonRoleChanged",
-  member_removed: "web.catchUp.inbox.reasonMemberRemoved",
-  member_left: "web.catchUp.inbox.reasonMemberLeft",
-  person_removed: "web.catchUp.inbox.reasonPersonRemoved",
-  person_left: "web.catchUp.inbox.reasonPersonLeft",
-} as const;
 type Older = "idle" | "loading" | "error" | "done";
 type ClientText =
   | {
@@ -2839,44 +2832,31 @@ export function InboxClient({
         ]
       : [{ kind: "text", text: focusedRow.asker.name ?? "" }]
     : [];
+  const latestMoveIndex =
+    focusedRow &&
+    focusedRow.state === "open" &&
+    focusedRow.hand_offs.length > 0 &&
+    focusedRow.hand_offs.at(-1)?.not_me === null &&
+    movedReasonForRequest(t, true, focusedRow.hand_offs, reader) !== undefined
+      ? focusedRow.hand_offs.length - 1
+      : -1;
   const history =
     focusedRow &&
     [
-      ...focusedRow.hand_offs.map((entry) => {
-        const reason =
-          entry.reason && Object.hasOwn(handOffReasonKeys, entry.reason)
-            ? t(
-                handOffReasonKeys[
-                  entry.reason as keyof typeof handOffReasonKeys
-                ],
-              )
-            : entry.reason;
-        const from = entry.from?.name;
-        const to = entry.to?.name;
-        const text =
-          from && to && reason
-            ? t("web.catchUp.inbox.handOffChangeReason", { from, to, reason })
-            : from && to
-              ? t("web.catchUp.inbox.handOffChange", { from, to })
-              : from && reason
-                ? t("web.catchUp.inbox.handOffFromReason", { from, reason })
-                : to && reason
-                  ? t("web.catchUp.inbox.handOffToReason", { to, reason })
-                  : ([from, to, reason].find(Boolean) ?? "");
-        return {
-          at: entry.at,
-          label:
-            entry.kind === "hand_off"
-              ? t("web.catchUp.inbox.handedOff")
-              : entry.kind === "reassigned"
-                ? t("web.catchUp.inbox.reassigned")
-                : t("web.catchUp.inbox.passedOn"),
-          actor: entry.by?.name,
-          text,
-          channel: undefined,
-          target: entry.not_me,
-        };
-      }),
+      ...focusedRow.hand_offs
+        .map((entry, index) => ({ entry, index }))
+        .filter(({ index }) => index !== latestMoveIndex)
+        .map(({ entry }) => {
+          const { label, actor, text } = handOffHistoryEntry(t, entry);
+          return {
+            at: entry.at,
+            label,
+            actor,
+            text,
+            channel: undefined,
+            target: entry.not_me,
+          };
+        }),
       ...(focusedRow.acknowledged
         ? [
             {

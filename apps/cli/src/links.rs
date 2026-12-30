@@ -82,7 +82,7 @@ fn current_bases(store: &Store) -> Result<(String, Url)> {
     Ok((sign_in.bases.api.clone(), web))
 }
 
-fn not_a_link(input: &str) -> Failure {
+pub(crate) fn not_a_link(input: &str) -> Failure {
     Failure::local(
         CLI_USAGE,
         format!("Not a Lorebay link or reference: {input}."),

@@ -974,7 +974,7 @@ export const GoalLiveStopCopyRefused: Story = {
     const selection = canvasElement.ownerDocument.getSelection()?.toString();
     await expect(selection).toBe(
       storyTranslator(globals)("web.goalOutlines.panel.stopPrompt", {
-        goal: "\u2068Crew launch\u2069",
+        goal: "G-1",
       }),
     );
     await expect(liveClipboard.writes).toEqual([selection]);
