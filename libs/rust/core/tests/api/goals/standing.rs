@@ -210,16 +210,35 @@ async fn standing_closed_chapter_counts_work_at_due_time_after_early_update() {
             .unwrap();
         clock.advance(1);
         claim_and_finish_task(&state, &f.agent, &child, "Ship release").await;
+        let input = GoalOutlineInput::builder().build();
+        let live = get_goal_outline(&state, &f.person, at("G-1"), input.clone())
+            .await
+            .unwrap();
         clock.advance(FIRST_DUE - 1);
-        let input = GoalOutlineInput::builder()
-            .chapter(Some(PageArgument::Json(serde_json::json!(1))))
-            .build();
         let before = get_goal_outline(&state, &f.person, at("G-1"), input.clone())
             .await
             .unwrap();
         assert_eq!(before.chapters[0].heading.state, "closed");
         let counts = &before.chapters[0].tasks;
         assert_eq!((counts.done, counts.failed, counts.open), (1, 0, 1));
+        let delta = get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder()
+                .since(Some(PageArgument::Text(live.revision)))
+                .build(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            format!("{:?}", delta.chapters),
+            format!("{:?}", before.chapters)
+        );
+        assert_eq!(
+            format!("{:?}", delta.objects),
+            format!("{:?}", before.objects)
+        );
         clock.advance(1);
         goal_parent(&state, &f.agent, "Next period work").await;
         tick(&state).await;

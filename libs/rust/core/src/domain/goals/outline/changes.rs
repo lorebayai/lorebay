@@ -247,6 +247,11 @@ pub(super) async fn select(
     };
     let sources = Sources::load(read, &events).await?;
     let mut changes = Changes::default();
+    changes.boundaries.extend(chapters.iter().filter_map(|c| {
+        c.end
+            .filter(|end| end.timestamp_millis() > base.issued_at)
+            .map(|_| c.number)
+    }));
     for event in events.iter().filter(|e| {
         e.refs.space_id == Some(read.goal.space_id) && !OUTSIDE_OUTLINE.contains(&e.kind.as_str())
     }) {
