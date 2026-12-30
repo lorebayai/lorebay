@@ -505,6 +505,24 @@ export-goal-former-agent = a former agent
 export-goal-gates = ### Ask-first gates
 export-goal-owner = Owner: { $person }
 export-goal-period = Period: { $period }
+export-goal-period-ended = Ended: { $at }
+export-goal-period-ended-by = Ended: { $at } ({ $state }) by { $person }
+export-goal-period-ended-state = Ended: { $at } ({ $state })
+export-goal-period-heading = Period { $number }
+export-goal-period-health = Health: { $health }
+export-goal-period-health-reason = Health reason: { $text }
+export-goal-period-outcome =
+    { $outcome ->
+        [closed] Closed
+        [missing] Missing
+        [skipped] Skipped
+        [ended] Ended
+        [open] Open
+       *[other] { $outcome }
+    }
+export-goal-period-reason = Reason: { $text }
+export-goal-period-window = Starts { $starts } · Due { $due } · Missing after { $missing } ({ $zone })
+export-goal-periods = ## Reporting periods
 export-goal-plan = Plan rev { $number }
 export-goal-plan-base = Base rev { $base }
 export-goal-plan-drop-outcome =

@@ -14,8 +14,9 @@ use super::export_tasks::load_agents;
 use super::goals::collect_text_ids;
 use super::key::{KeyKind, format_key};
 use crate::entity::{
-    space_goal as goal, space_goal_finding as finding, space_goal_spend_report as spend_report,
-    space_goal_term_check as check, space_goal_terms as terms, space_goal_update as update,
+    space_goal as goal, space_goal_finding as finding, space_goal_period as period,
+    space_goal_spend_report as spend_report, space_goal_term_check as check,
+    space_goal_terms as terms, space_goal_update as update,
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository,
@@ -29,6 +30,7 @@ macro_rules! msg {
     };
 }
 
+mod periods;
 mod plans;
 mod rounds;
 mod spend;
@@ -42,6 +44,7 @@ struct GoalHistory {
     terms: Vec<terms::Model>,
     checks: BTreeMap<i64, Vec<check::Model>>,
     findings: Vec<finding::Model>,
+    periods: Vec<period::Model>,
     plans: Vec<ExportPlan>,
     rounds: Vec<ExportRound>,
     spend: Vec<spend_report::Model>,
@@ -142,10 +145,11 @@ impl GoalExportBatch {
             versions.push(terms_data(version, wordings, &self.check_keys));
         }
         self.write_findings(&mut markdown, &history.findings)?;
+        self.write_periods(&mut markdown, &history.periods)?;
         self.write_plans(&mut markdown, &history.plans)?;
         self.write_rounds(&mut markdown, &history.rounds)?;
         self.write_spend_reports(&mut markdown, &history.spend, &history.rounds)?;
-        self.write_updates(&mut markdown, &history.updates)?;
+        self.write_updates(&mut markdown, &history.updates, &history.periods)?;
         let people = build_export_people(
             history
                 .people
@@ -156,6 +160,7 @@ impl GoalExportBatch {
             "goal": goal_data(row, key),
             "terms": versions,
             "findings": history.findings.iter().map(|row| self.finding_data(row)).collect::<Vec<_>>(),
+            "periods": history.periods.iter().map(|row| self.period_data(row)).collect::<Vec<_>>(),
             "plans": history.plans.iter().map(|row| self.plan_data(row)).collect::<Vec<_>>(),
             "rounds": history.rounds.iter().map(|row| self.round_data(row)).collect::<Vec<_>>(),
             "spend_reports": history.spend.iter().map(|row| self.spend_data(row)).collect::<Vec<_>>(),
@@ -250,6 +255,19 @@ async fn load_history(
     {
         history.entry(row.goal_id).or_default().updates.push(row);
     }
+    load_activity(tx, tenant, goals, &mut history).await?;
+    Ok(history)
+}
+
+async fn load_activity(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    goals: &[Uuid],
+    history: &mut HashMap<Uuid, GoalHistory>,
+) -> Result<()> {
+    for row in periods::load(tx, tenant, goals).await? {
+        history.entry(row.goal_id).or_default().periods.push(row);
+    }
     for plan in plans::load(tx, tenant, goals).await? {
         history
             .entry(plan.row.goal_id)
@@ -267,7 +285,7 @@ async fn load_history(
     for row in spend::load(tx, tenant, goals).await? {
         history.entry(row.goal_id).or_default().spend.push(row);
     }
-    Ok(history)
+    Ok(())
 }
 
 fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
@@ -298,6 +316,12 @@ fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
                 .filter_map(|check| check.decider_person_id),
         )
         .chain(history.findings.iter().map(|finding| finding.person_id))
+        .chain(
+            history
+                .periods
+                .iter()
+                .filter_map(|period| period.finished_by_person_id),
+        )
         .chain(history.plans.iter().map(|plan| plan.row.person_id))
         .chain(
             history
@@ -497,6 +521,7 @@ impl GoalExportBatch {
     fn update_data(&self, row: &update::Model) -> Value {
         json!({
             "id": row.id,
+            "period_id": row.period_id,
             "headline": row.headline,
             "health": row.health,
             "agent_id": row.agent_id,
@@ -684,7 +709,12 @@ impl GoalExportBatch {
         }
     }
 
-    fn write_updates(&self, md: &mut String, rows: &[update::Model]) -> Result<()> {
+    fn write_updates(
+        &self,
+        md: &mut String,
+        rows: &[update::Model],
+        periods: &[period::Model],
+    ) -> Result<()> {
         if !rows.is_empty() {
             writeln!(md, "\n{}\n", msg!("export-goal-updates"))?;
         }
@@ -692,7 +722,23 @@ impl GoalExportBatch {
             let at = row.created_at.to_rfc3339();
             let health = msg!("export-goal-update-health", health = &row.health);
             let author = self.author(row.sponsor_person_id, Some(row.agent_id));
-            writeln!(md, "### {}\n\n{health} · {author} · {at}", row.headline)?;
+            let period = periods
+                .iter()
+                .find(|period| period.id == row.period_id)
+                .map(|period| {
+                    msg!(
+                        "export-goal-period-heading",
+                        number = period.number.to_string()
+                    )
+                });
+            match period {
+                Some(period) => writeln!(
+                    md,
+                    "### {}\n\n{period} · {health} · {author} · {at}",
+                    row.headline
+                )?,
+                None => writeln!(md, "### {}\n\n{health} · {author} · {at}", row.headline)?,
+            }
             self.write_update_details(md, row)?;
         }
         Ok(())

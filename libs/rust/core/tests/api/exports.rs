@@ -174,6 +174,7 @@ fn assert_goal_files(
     assert!(markdown.contains("Owner: alice"));
     assert_eq!(data["people"][0]["name"], "alice");
     if let Some(task) = work {
+        assert_goal_periods(&data, &markdown, true);
         assert_goal_plans(&data, &markdown);
         assert_goal_rounds(&data, &markdown);
         assert_goal_spend(&data, &markdown);
@@ -182,6 +183,7 @@ fn assert_goal_files(
             "The rollout is incomplete"
         );
         assert_eq!(data["updates"][0]["headline"], "The rollout needs review");
+        assert_eq!(data["updates"][0]["period_id"], data["periods"][0]["id"]);
         assert_eq!(data["updates"][0]["agent_name"], "research");
         assert_eq!(
             data["updates"][0]["results"][0]["task"],
@@ -190,16 +192,40 @@ fn assert_goal_files(
         assert_eq!(data["updates"][0]["results"][0]["version"], 1);
         assert!(markdown.contains("The rollout is incomplete"));
         assert!(markdown.contains("The rollout needs review"));
-        assert!(markdown.contains("Off track · research (for alice)"));
+        assert!(markdown.contains("Period 1 · Off track · research (for alice)"));
         assert!(markdown.contains("Verified C-1: Retested the rollout"));
         assert!(markdown.contains(&format!("Result: {} v1", task.key)));
     } else {
+        assert_goal_periods(&data, &markdown, false);
         assert_eq!(data["plans"], json!([]));
         assert!(!markdown.contains("## Plans"));
         assert_eq!(data["rounds"], json!([]));
         assert!(!markdown.contains("## Rounds"));
         assert_eq!(data["spend_reports"], json!([]));
         assert!(!markdown.contains("## Spending reports"));
+    }
+}
+
+fn assert_goal_periods(data: &Value, markdown: &str, active: bool) {
+    let periods = data["periods"].as_array().unwrap();
+    assert!(!periods.is_empty());
+    let period = &periods[0];
+    assert_eq!(period["number"], 1);
+    assert!(period["starts_at"].is_string());
+    assert!(period["due_at"].is_string());
+    assert!(period["missing_at"].is_string());
+    assert!(period["zone"].is_string());
+    assert!(markdown.contains("## Reporting periods"));
+    assert!(markdown.contains("- Period 1 · "));
+    assert!(markdown.contains("Due "));
+    assert!(markdown.contains("Missing after "));
+    if !active {
+        assert_eq!(period["outcome"], "ended");
+        assert_eq!(period["finish_state"], "dropped");
+        assert_eq!(period["finished_by_person_id"], data["people"][0]["id"]);
+        assert_eq!(period["finish_reason"], "The release was canceled");
+        assert!(markdown.contains("- Period 1 · Ended"));
+        assert!(markdown.contains("The release was canceled"));
     }
 }
 
