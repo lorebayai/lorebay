@@ -52,22 +52,23 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     assert_eq!(fs::read(&path).unwrap(), unchanged);
     fs::write(&path, &original).unwrap();
     assert_context_refusals(&proxy, &space, &agent).await;
-    for (group, verb) in [
-        ("knowledge", "show"),
-        ("request", "show"),
-        ("file", "download"),
+    for (group, verb, target, expected_calls) in [
+        ("knowledge", "show", "missing /?&%+é", 1),
+        ("request", "show", "missing /?&%+é", 1),
+        ("file", "download", "missing ?&%+é", 1),
+        ("file", "download", "missing /?&%+é", 0),
     ] {
         let before = proxy.calls.load(Ordering::SeqCst);
         let refused = proxy
             .server
-            .run(&[group, verb, "missing /?&%+é", "--space", &space, "--json"])
+            .run(&[group, verb, target, "--space", &space, "--json"])
             .await;
         assert_eq!(refused.status.code(), Some(4));
         assert_eq!(
             serde_json::from_slice::<Value>(&refused.stderr).unwrap()["code"],
             "not_found.generic"
         );
-        assert_eq!(proxy.calls.load(Ordering::SeqCst), before + 1);
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before + expected_calls);
     }
 
     let shown = proxy.server.run(&["space", "show", &space, "--json"]).await;
