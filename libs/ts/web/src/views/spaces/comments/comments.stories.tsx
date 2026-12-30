@@ -375,9 +375,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
       }
       if (state === "previous-entry-link") {
         await userEvent.click(
-          await scope.findByRole("button", {
-            name: /^Next · Crew plan limits$/u,
-          }),
+          await scope.findByRole("link", { name: /^Crew plan limits/u }),
         );
         await scope.findByText(
           "User limits, phone support and the wording for the Crew FAQ.",
