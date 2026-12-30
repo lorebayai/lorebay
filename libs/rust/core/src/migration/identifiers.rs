@@ -445,10 +445,12 @@ pub(super) enum SpacePersonRequest {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceRequestAssignment {
+    ByPersonId,
     Cause,
     CreatedAt,
     FromPersonId,
     Id,
+    Reason,
     RequestId,
     Table,
     TenantId,
