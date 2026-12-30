@@ -179,15 +179,18 @@ function Group({
                   monogram: file.sourceMark,
                 }}
                 mark={
+                  file.cantOpenNotice ??
                   warning ??
                   (sameAsScene || !file.mark
                     ? undefined
                     : fileMarkLabel(t, file.mark))
                 }
                 markTone={
-                  warning || sameAsScene ? undefined : fileMarkTone(file.mark)
+                  file.cantOpenNotice || warning || sameAsScene
+                    ? undefined
+                    : fileMarkTone(file.mark)
                 }
-                warning={Boolean(warning)}
+                warning={Boolean(file.cantOpenNotice || warning)}
                 phone={phone}
                 action={fileAction(t, file)}
                 secondaryLink={

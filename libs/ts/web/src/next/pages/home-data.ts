@@ -5,6 +5,7 @@ import "server-only";
 import { host } from "@host";
 import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
 import { formats } from "@lorebay/ui/format";
+import { formatLinkReports } from "@lorebay/ui/link-card";
 import { unstable_rethrow } from "next/navigation";
 
 import type { ListedAgent } from "../../api/agents";
@@ -532,6 +533,13 @@ function resultCard(
     ),
     file: file.title,
     version: file.version ? `v${String(file.version)}` : undefined,
+    cantOpenNotice: file.link
+      ? formatLinkReports(
+          context.t,
+          formats(context.locale, context.timeZone),
+          file.link.reports,
+        )
+      : undefined,
   };
 }
 

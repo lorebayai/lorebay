@@ -91,6 +91,9 @@ const originals = [
     sourceMark: "R",
     url: "https://sheets.rowanfield.example/crew/plan",
     live: true,
+    ...(world.people[0]
+      ? { cantOpenNotice: `${world.people[0].name} can’t open this · Nov 18` }
+      : {}),
   },
 ] satisfies [
   FileRecord,

@@ -2,6 +2,7 @@ import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
+import { formatLinkReports } from "@lorebay/ui/link-card";
 import type { Translate } from "@lorebay/ui/messages";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
@@ -134,6 +135,7 @@ function status(task: TaskDetail): TaskLiveScene["status"] {
 }
 
 interface FileSource {
+  t: Translate;
   task: TaskDetail;
   clock: TaskClock;
   download: (file: string, version: number) => string;
@@ -141,14 +143,18 @@ interface FileSource {
 }
 
 function fileRecord(file: OutlineFile, source: FileSource) {
-  const { task, download, fileHref } = source;
+  const { t, clock, task, download, fileHref } = source;
   const link = file.link;
   return taskFile(
     link
       ? {
           id: file.id,
           summary: file.summary,
-          link: { address: link.address, title: link.title ?? file.title },
+          link: {
+            address: link.address,
+            title: link.title ?? file.title,
+            reports: link.reports,
+          },
         }
       : {
           id: file.id,
@@ -169,6 +175,8 @@ function fileRecord(file: OutlineFile, source: FileSource) {
         },
     task,
     {
+      t,
+      clock,
       fileHref,
       downloadUrl: (id, version) =>
         version === undefined ? undefined : { url: download(id, version) },
@@ -427,7 +435,14 @@ function record(
                   version: row.record.version,
                 })
               : undefined,
-        detail: row.record.summary,
+        detail: [
+          row.record.summary,
+          row.record.link
+            ? formatLinkReports(t, fmt, row.record.link.reports)
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · "),
       };
     default:
       return undefined;
@@ -905,6 +920,7 @@ export function projectLiveScene({
       : [],
     chapters,
     files: shelfFiles(index?.header?.files ?? [], loadedRows, {
+      t,
       task,
       clock,
       download,

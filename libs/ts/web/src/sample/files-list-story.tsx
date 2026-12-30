@@ -25,6 +25,12 @@ const samplePerson = world.people.find(({ id }) => id === "dana") ?? {
   id: "dana",
   name: "Dana",
 };
+const sampleReporter = world.people.find(
+  ({ id }) => id !== samplePerson.id,
+) ?? {
+  id: "sam",
+  name: "Sam",
+};
 
 const baseItems: readonly FilesListItem[] = [
   {
@@ -52,6 +58,17 @@ const baseItems: readonly FilesListItem[] = [
     warnings: ["Not scanned for secrets"],
     facts: [`T-14 · ${sampleSpace.name}`, "1.2 MB", "Spreadsheet"],
     cover: { kind: "sheet" },
+  },
+  {
+    id: "file-reported-link",
+    title: "Restricted design review doc",
+    age: "4d",
+    cantOpen: {
+      text: `${sampleReporter.name} can’t open this · Nov 18`,
+    },
+    warnings: [],
+    facts: [`T-16 · ${sampleSpace.name}`, samplePerson.name, "Link"],
+    cover: { kind: "link", monogram: "R" },
   },
   {
     id: "file-3",
@@ -129,6 +146,17 @@ const sampleHits: readonly FilesHitGroup[] = [
         snippet: "Covers rollout timing and customer support ownership.",
         warnings: ["Not scanned for secrets"],
         cover: { kind: "deck" },
+      },
+      {
+        id: "file-reported-link",
+        title: "Restricted design review doc",
+        place: "in the link title",
+        snippet: "External review notes for the launch checklist.",
+        cantOpen: {
+          text: `${sampleReporter.name} can’t open this · Nov 18`,
+        },
+        warnings: [],
+        cover: { kind: "link", monogram: "R" },
       },
     ],
   },

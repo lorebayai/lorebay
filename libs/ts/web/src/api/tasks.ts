@@ -466,7 +466,11 @@ const storedTaskFile = z.object({
 const linkedTaskFile = z.object({
   id: z.string(),
   summary: z.string().optional(),
-  link: z.object({ address: z.string(), title: z.string().optional() }),
+  link: z.object({
+    address: z.string(),
+    title: z.string().optional(),
+    reports: linkReportsSchema,
+  }),
 });
 
 const taskFile = z.union([storedTaskFile, linkedTaskFile]);

@@ -26,6 +26,7 @@ export function fileDetail(t: Translate, file: TaskLiveFile) {
   return [
     versionText(t, file),
     file.asOf && t("web.outlines.files.asOf", { when: file.asOf }),
+    file.cantOpenNotice,
   ]
     .filter(Boolean)
     .join(" · ");

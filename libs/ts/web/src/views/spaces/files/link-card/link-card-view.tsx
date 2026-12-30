@@ -40,7 +40,7 @@ import { FoldRow } from "@lorebay/ui/fold-row";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
-import { LinkGlyph } from "@lorebay/ui/link-card";
+import { LinkGlyph, linkReportDisplayName } from "@lorebay/ui/link-card";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
@@ -722,11 +722,7 @@ function LinkCard({
                             format.list(
                               record.reporters.map(({ id, name, former }) => (
                                 <bdi key={id}>
-                                  {former
-                                    ? personLabel(t, { name, former })
-                                    : name === "a former member"
-                                      ? name
-                                      : (name.split(" ")[0] ?? name)}
+                                  {linkReportDisplayName(t, { name, former })}
                                 </bdi>
                               )),
                               "and",

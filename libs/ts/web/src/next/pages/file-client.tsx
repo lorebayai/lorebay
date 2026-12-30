@@ -742,7 +742,7 @@ function FileDetailView({
       : (file.link?.reports ?? []);
   const reportDates: string[] = [];
   for (const entry of linkReports) {
-    const day = formats(locale, timeZone).date(entry.reported_at, readAt);
+    const day = formats(locale, timeZone).monthDay(entry.reported_at);
     if (day && !reportDates.includes(day)) reportDates.push(day);
   }
   const linkCard: LinkCardRecord | undefined = file.link

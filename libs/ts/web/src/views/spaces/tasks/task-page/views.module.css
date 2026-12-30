@@ -363,6 +363,20 @@
   list-style: none;
 }
 
+.draftCantOpen {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-3xs);
+  margin: 0 0 var(--space-xs);
+  color: var(--color-danger);
+  font: var(--type-body-xs);
+}
+
+.draftCantOpen > svg {
+  flex: none;
+  margin-block-start: 0.15em;
+}
+
 .outline {
   min-inline-size: 0;
   padding: var(--space-sm) var(--space-md);

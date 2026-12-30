@@ -8,6 +8,7 @@ import type { ReturnedAndFailedRecord } from "@lorebay/ui/returned-and-failed";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
 import type { HomeGoal } from "@lorebay/ui/widget-content";
 import { formats } from "@lorebay/ui/format";
+import { formatLinkReports } from "@lorebay/ui/link-card";
 import "server-only";
 
 import {
@@ -384,6 +385,13 @@ async function readResults(context: OverviewContext) {
       deliveredOn: formats(context.locale, timeZone).isoDay(
         result.delivered_at,
       ),
+      cantOpenNotice: file.link
+        ? formatLinkReports(
+            context.t,
+            formats(context.locale, timeZone),
+            file.link.reports,
+          )
+        : undefined,
     };
   });
   return { rows, complete: !next_cursor };

@@ -24,6 +24,7 @@ import {
   FileText,
   FileX,
   Layers,
+  Link2Off,
   Mail,
   RotateCcw,
   Waypoints,
@@ -70,6 +71,7 @@ type Draft = {
   /** Bytes. */
   size?: number;
   unscanned?: boolean;
+  cantOpenNotice?: string;
   host?: string;
 } & (
   | { href?: string; url?: never }
@@ -536,7 +538,17 @@ function Drafts({
       {items.length > 0 && (
         <ul>
           {items.map(
-            ({ id, label, href, kind, size, unscanned, host, url }) => {
+            ({
+              id,
+              label,
+              href,
+              kind,
+              size,
+              unscanned,
+              cantOpenNotice,
+              host,
+              url,
+            }) => {
               const draft = kind !== "link";
               return (
                 <li key={id}>
@@ -573,6 +585,12 @@ function Drafts({
                         : { kind: "pdf", draw: "doc", title: "", sub: "" }
                     }
                   />
+                  {cantOpenNotice && (
+                    <p className={css.draftCantOpen}>
+                      <Link2Off size={12} aria-hidden="true" />
+                      <span>{cantOpenNotice}</span>
+                    </p>
+                  )}
                 </li>
               );
             },
