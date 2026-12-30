@@ -742,21 +742,225 @@ async fn standing_health_history_uses_the_due_time_for_silence() {
         );
     })
     .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_dated_record_before_due_time_when_task_ends_in_grace() {
     databases(async |f| {
         let (state, clock) = silent_setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
         clock.advance(FIRST_DUE - 1800);
-        let task = super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        let plan = NewPlanRevision {
+            base: 0,
+            reason: "Start work".into(),
+            items: vec![NewPlanItem {
+                title: Some("Task work".into()),
+                brief: Some("Do work".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| revise_plan(w, &f.agent, at("G-1"), plan.clone()).await)
+            .await
+            .unwrap();
+        let t1 = TaskTarget {
+            path_space: Some(SPACE),
+            task_id: "T-1",
+        };
+        state
+            .run_write(async |w| claim_task(w, &f.agent, t1).await)
+            .await
+            .unwrap();
         clock.advance(3600);
+        super::health::fail_health_task(f, &state, "T-1", None).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_grace_update_on_its_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(3600);
+        let mut late = report(GoalHealthValue::OffTrack);
+        late.headline = Some("Grace update".into());
+        send(&state, &f.agent, late).await.unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Grace update"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_update_missing_on_missed_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(DAY + 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::UpdateMissing),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert_eq!(goal.health.history[0].reason, "Update missing");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_ignores_later_missed_period_on_updated_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let mut first = report(GoalHealthValue::OnTrack);
+        first.headline = Some("Period 1 update".into());
+        send(&state, &f.agent, first).await.unwrap();
+        clock.advance(FIRST_DUE + 2 * DAY + 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Period 1 update"),
+            "{}",
+            goal.health.history[0].reason
+        );
+        assert_eq!(
+            goal.health.history[1].health,
+            Some(GoalHealthValue::UpdateMissing),
+            "{:?}",
+            goal.health.history[1]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_skips_task_write_after_due_time_for_silence() {
+    databases(async |f| {
+        let (state, clock) = silent_setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 4 * 3600);
+        let task = super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(4 * 3600 + 1800);
         let finish = TaskFinishInput::builder()
             .ending(TaskEnding::Failed(
                 TaskFailureInput::builder()
-                    .reason(TaskReason::try_from("Blocked after due time".to_owned()).unwrap())
+                    .reason(TaskReason::try_from("Done in grace".to_owned()).unwrap())
                     .build(),
             ))
             .build();
         state
             .run_write(async |w| finish_task(w, &f.agent, target(&task), finish.clone()).await)
+            .await
+            .unwrap();
+        clock.advance(1800);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::AtRisk),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0]
+                .reason
+                .contains("has written nothing"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_ignores_spend_reported_after_due_time() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        spend(&state, &f.agent, 1, Figure::Split(20.0)).await;
+        clock.advance(3600);
+        spend(&state, &f.agent, 1, Figure::Split(150.0)).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert_eq!(goal.standing.unwrap().periods[0].spend, "$150");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_ignores_grace_plan_revision_for_failed_tasks() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        for title in ["Fail 1", "Fail 2", "Fail 3"] {
+            let task = super::tasks::start(&state, &f.agent, SPACE, title, Some("G-1")).await;
+            super::health::fail_health_task(f, &state, &task.key, None).await;
+        }
+        clock.advance(3600);
+        let plan = NewPlanRevision {
+            base: 0,
+            reason: "Link tasks in grace".into(),
+            items: ["T-1", "T-2", "T-3"]
+                .into_iter()
+                .map(|key| NewPlanItem {
+                    task: Some(key.into()),
+                    brief: Some("Try route".into()),
+                    serves: vec!["C-1".into()],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| revise_plan(w, &f.agent, at("G-1"), plan.clone()).await)
             .await
             .unwrap();
         send(&state, &f.agent, report(GoalHealthValue::OnTrack))
@@ -774,49 +978,20 @@ async fn standing_health_history_uses_the_due_time_for_silence() {
 }
 
 #[tokio::test]
-async fn standing_health_history_ignores_post_due_updates_and_missing_outcomes() {
+async fn standing_health_history_keeps_goal_dropped_after_reopen() {
     databases(async |f| {
         let (state, clock) = setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
-        clock.advance(FIRST_DUE - 1800);
-        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
-        clock.advance(3600);
-        let mut late = report(GoalHealthValue::OffTrack);
-        late.headline = Some("Grace update".into());
-        send(&state, &f.agent, late).await.unwrap();
-        let goal = read(&state, &f.person, "G-1").await;
-        assert_eq!(
-            goal.health.history[0].health,
-            Some(GoalHealthValue::OnTrack),
-            "{:?}",
-            goal.health.history[0]
-        );
-        assert!(
-            goal.health.history[0].reason.starts_with("Update due"),
-            "{}",
-            goal.health.history[0].reason
-        );
-    })
-    .await;
-    databases(async |f| {
-        let (state, clock) = setup(f).await;
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        clock.advance(FIRST_DUE - 1800);
-        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
-        clock.advance(DAY + 3600);
+        clock.advance(FIRST_DUE + 1800);
+        drop_key(&state, &f.person, "G-1").await;
+        state
+            .run_write(async |w| lorebay_core::reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
         tick(&state).await;
         let goal = read(&state, &f.person, "G-1").await;
-        assert_eq!(
-            goal.health.history[0].health,
-            Some(GoalHealthValue::OnTrack),
-            "{:?}",
-            goal.health.history[0]
-        );
-        assert!(
-            goal.health.history[0].reason.starts_with("Update due"),
-            "{}",
-            goal.health.history[0].reason
-        );
+        assert_eq!(goal.health.history[0].health, None);
+        assert_eq!(goal.health.history[0].reason, "Dropped");
     })
     .await;
 }

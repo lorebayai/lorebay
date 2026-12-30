@@ -458,9 +458,20 @@ async fn capture_snapshot<'a>(
         });
     }
     let at = period.due_at.to_utc();
+    snapshot.state = period
+        .finish_state
+        .clone()
+        .unwrap_or_else(|| "active".into());
     snapshot.terms_version =
         periods::terms_version_at(write.transaction(), row, period.due_at).await?;
-    let loaded = health::load_facts_at(write, from_ref(&snapshot), at).await?;
+    if let Some(since) = reads
+        .periods
+        .get(&row.id)
+        .and_then(|rows| periods::run_active_since(rows, period))
+    {
+        snapshot.active_since = since;
+    }
+    let loaded = health::load_facts_at(write, &snapshot, period).await?;
     let latest = super::pursuit::latest_at(write.transaction(), &[row.id], at)
         .await?
         .pop();

@@ -333,7 +333,13 @@ async fn budget_total(
     let Some((budget, unit)) = terms.budget_amount.zip(terms.budget_unit.as_deref()) else {
         return Ok(None);
     };
-    let totals = scoped_totals(write.transaction(), from_ref(goal), health::now(write)?).await?;
+    let totals = scoped_totals(
+        write.transaction(),
+        from_ref(goal),
+        health::now(write)?,
+        false,
+    )
+    .await?;
     let unit_key = unit.to_lowercase();
     Ok(Some((
         budget,
@@ -491,6 +497,7 @@ pub(super) async fn scoped_totals(
     tx: &sea_orm::DatabaseTransaction,
     goals: &[space_goal::Model],
     now: DateTime<Utc>,
+    historical: bool,
 ) -> Result<Vec<(Uuid, String, f64)>, sea_orm::DbErr> {
     let Some(first) = goals.first() else {
         return Ok(Vec::new());
@@ -508,7 +515,14 @@ pub(super) async fn scoped_totals(
         .collect();
     let repo = GoalSpendReportRepository::builder().connection(tx).build();
     let mut totals = repo.totals(first.tenant_id, &finite).await?;
-    totals.extend(repo.period_totals(first.tenant_id, &periods).await?);
+    totals.extend(
+        repo.period_totals(
+            first.tenant_id,
+            &periods,
+            historical.then_some(now.fixed_offset()),
+        )
+        .await?,
+    );
     Ok(totals)
 }
 

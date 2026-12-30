@@ -34,7 +34,7 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
         goals: &[Uuid],
         (start, end): (DateTime<Utc>, DateTime<Utc>),
     ) -> Result<Vec<Model>, DbErr> {
-        let before = ranked(tenant, goals, ReportGrouping::Cumulative)
+        let before = ranked(tenant, goals, ReportGrouping::Cumulative, None)
             .and_where(Column::SpaceId.eq(space))
             .and_where(Column::AsOf.lt(start))
             .to_owned();
@@ -67,6 +67,7 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
                 tenant,
                 goals,
                 ReportGrouping::Cumulative,
+                None,
             ))))
             .order_by_asc(Column::AgentId)
             .order_by_asc(Column::Unit)
@@ -74,7 +75,12 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
             .await
     }
 
-    pub async fn period_reports(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+    pub async fn period_reports(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+        through: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Model>, DbErr> {
         if goals.is_empty() {
             return Ok(Vec::new());
         }
@@ -82,6 +88,7 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::GoalId.is_in(goals.iter().copied()))
             .filter(Column::PeriodNumber.is_not_null())
+            .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)))
             .all(self.connection)
             .await
     }
@@ -90,6 +97,7 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
         &self,
         tenant: Uuid,
         periods: &[(Uuid, i64)],
+        through: Option<DateTimeWithTimeZone>,
     ) -> Result<Vec<(Uuid, String, f64)>, DbErr> {
         if periods.is_empty() {
             return Ok(Vec::new());
@@ -110,7 +118,7 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
                 Alias::new("amount"),
             )
             .from_subquery(
-                ranked(tenant, &goals, ReportGrouping::Period),
+                ranked(tenant, &goals, ReportGrouping::Period, through),
                 Alias::new("ranked"),
             )
             .and_where(Expr::col(Alias::new("place")).eq(1))
@@ -146,7 +154,7 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
             .column(Column::UnitKey)
             .expr_as(Func::sum(Expr::col(Column::Amount)), Alias::new("amount"))
             .from_subquery(
-                ranked(tenant, goals, ReportGrouping::Cumulative),
+                ranked(tenant, goals, ReportGrouping::Cumulative, None),
                 Alias::new("ranked"),
             )
             .and_where(Expr::col(Alias::new("place")).eq(1))
@@ -182,7 +190,12 @@ fn winners(rows: SelectStatement) -> SelectStatement {
         .to_owned()
 }
 
-fn ranked(tenant: Uuid, goals: &[Uuid], grouping: ReportGrouping) -> SelectStatement {
+fn ranked(
+    tenant: Uuid,
+    goals: &[Uuid],
+    grouping: ReportGrouping,
+    through: Option<DateTimeWithTimeZone>,
+) -> SelectStatement {
     let mut window = WindowStatement::partition_by(Column::GoalId);
     window
         .partition_by(Column::AgentId)
@@ -190,7 +203,8 @@ fn ranked(tenant: Uuid, goals: &[Uuid], grouping: ReportGrouping) -> SelectState
     if matches!(grouping, ReportGrouping::Period) {
         window.partition_by(Column::PeriodNumber);
     }
-    Query::select()
+    let mut query = Query::select();
+    query
         .column(Column::Id)
         .column(Column::GoalId)
         .column(Column::Unit)
@@ -209,8 +223,11 @@ fn ranked(tenant: Uuid, goals: &[Uuid], grouping: ReportGrouping) -> SelectState
         )
         .from(Entity)
         .and_where(Column::TenantId.eq(tenant))
-        .and_where(Column::GoalId.is_in(goals.iter().copied()))
-        .to_owned()
+        .and_where(Column::GoalId.is_in(goals.iter().copied()));
+    if let Some(at) = through {
+        query.and_where(Column::CreatedAt.lte(at));
+    }
+    query
 }
 
 impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {

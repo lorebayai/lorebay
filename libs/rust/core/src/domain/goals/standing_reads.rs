@@ -60,7 +60,7 @@ pub(super) async fn reads(
     let reports = GoalSpendReportRepository::builder()
         .connection(tx)
         .build()
-        .period_reports(first.tenant_id, &ids)
+        .period_reports(first.tenant_id, &ids, None)
         .await?;
     clocks
         .into_iter()

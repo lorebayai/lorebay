@@ -24,7 +24,7 @@ use crate::{LibraryState, TaskSettings};
 #[builder(field_defaults(setter(into)))]
 pub(super) struct RuleInputs {
     #[builder(default = None)]
-    as_of: Option<DateTime<Utc>>,
+    pub(super) as_of: Option<DateTime<Utc>>,
     pub periods: HashMap<Uuid, super::periods::StandingClock>,
     pub tasks: Vec<space_task::Model>,
     pub reports: Vec<space_goal_spend_report::Model>,
@@ -76,7 +76,11 @@ impl RuleInputs {
         let serving = GoalPlanRepository::builder()
             .connection(tx)
             .build()
-            .serving_checks(first.tenant_id, &terms)
+            .serving_checks(
+                first.tenant_id,
+                &terms,
+                historical.then_some(now.fixed_offset()),
+            )
             .await?;
         let records = GoalRepository::builder()
             .connection(tx)
@@ -112,10 +116,18 @@ impl RuleInputs {
                 .unwrap_or(newest),
         );
         for task in self.tasks.iter().filter(|t| t.goal_id == Some(goal)) {
-            if task.agent_id == Some(pursuit.agent_id) {
+            if task.agent_id == Some(pursuit.agent_id)
+                && self
+                    .as_of
+                    .is_none_or(|at| task.last_holder_write_at.to_utc() <= at)
+            {
                 newest = newest.max(task.last_holder_write_at.to_utc());
             }
-            if task.state_changed_agent_id == Some(pursuit.agent_id) {
+            if task.state_changed_agent_id == Some(pursuit.agent_id)
+                && self
+                    .as_of
+                    .is_none_or(|at| task.state_changed_at.to_utc() <= at)
+            {
                 newest = newest.max(task.state_changed_at.to_utc());
             }
         }
@@ -348,7 +360,13 @@ async fn spend_inputs_with(
     let repo = GoalSpendReportRepository::builder().connection(tx).build();
     let mut reports = repo.latest_for(first.tenant_id, &ids).await?;
     let clocks = super::periods::standing_clocks(tx, &ids, now).await?;
-    let periodic = repo.period_reports(first.tenant_id, &ids).await?;
+    let periodic = repo
+        .period_reports(
+            first.tenant_id,
+            &ids,
+            historical.then_some(now.fixed_offset()),
+        )
+        .await?;
     for (id, clock) in clocks {
         reports.retain(|r| r.goal_id != id);
         reports.extend(super::spend::period_reports(
@@ -376,10 +394,18 @@ fn coverage_at(
     let mut required = BTreeMap::<Uuid, DateTime<Utc>>::new();
     for task in tasks.iter().filter(|t| {
         t.goal_id == Some(goal)
-            && t.state == "working"
-            && as_of.is_none_or(|at| t.started_at.is_some_and(|s| s <= at))
+            && match as_of {
+                Some(at) => {
+                    t.started_at.is_some_and(|s| s <= at) && t.ended_at.is_none_or(|end| end > at)
+                }
+                None => t.state == "working",
+            }
     }) {
-        if let Some(agent) = task.holder
+        let agent = match as_of {
+            Some(_) => task.agent_id,
+            None => task.holder,
+        };
+        if let Some(agent) = agent
             && let Some(started) = task.started_at
         {
             required

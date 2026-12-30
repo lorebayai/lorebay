@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::slice::from_ref;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -319,6 +320,20 @@ impl LoadedFacts {
             .is_some_and(|at| at <= now)
     }
 
+    fn period_slice(&self, goal: Uuid) -> &[space_goal_period::Model] {
+        let all = self.periods.get(&goal).map_or(&[][..], Vec::as_slice);
+        let Some(clock) = self.inputs.periods.get(&goal) else {
+            return all;
+        };
+        let start = all.partition_point(|p| p.number < clock.first_number);
+        let end = if self.inputs.as_of.is_some() {
+            all.partition_point(|p| p.number <= clock.current.number)
+        } else {
+            all.len()
+        };
+        &all[start..end.max(start)]
+    }
+
     pub(super) fn derive(
         &self,
         row: &space_goal::Model,
@@ -338,43 +353,33 @@ impl LoadedFacts {
                     .get(&unit.to_lowercase())
                     .map(|total| (*total, budget))
             });
+        let standings = self.standings.get(&row.id).map_or(&[][..], Vec::as_slice);
         let mut derived = for_goal(
             row,
             terms,
             (latest, self.waiting.contains(&row.id)),
-            (
-                self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
-                spend,
-            ),
+            (standings, spend),
             at,
         );
         self.inputs.apply(
             (row, terms, latest.filter(|p| p.ended_at.is_none())),
-            self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
+            standings,
             (at.0, &self.settings),
             &mut derived,
         );
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
-        let start = self.inputs.periods.get(&row.id).map_or(0, |c| {
-            periods.partition_point(|p| p.number < c.first_number)
-        });
+        let periods = self.period_slice(row.id);
+        let update = self
+            .updates
+            .get(&row.id)
+            .filter(|u| update_is_current(u, self.reset_times.get(&row.id).copied()));
+        let historical = self.inputs.as_of.is_some();
         apply_periods(
-            (
-                &periods[start..],
-                self.updates
-                    .get(&row.id)
-                    .filter(|u| update_is_current(u, self.reset_times.get(&row.id).copied())),
-            ),
+            (periods, update),
             row,
             latest,
-            (at.0, self.rests.get(&row.id).copied()),
+            (at.0, self.rests.get(&row.id).copied(), historical),
             &mut derived,
         );
-        derived.due_at = derived
-            .due_at
-            .into_iter()
-            .chain(super::periods::snapshot_boundary(periods))
-            .min();
         if row.state == "active" && self.blocked.contains(&row.id) {
             derived.rules.push(HealthRule::Blocked);
         }
@@ -389,7 +394,7 @@ pub(super) fn apply_periods(
     ),
     row: &space_goal::Model,
     latest: Option<&space_goal_pursuit::Model>,
-    (now, rest_until): (DateTime<Utc>, Option<DateTime<Utc>>),
+    (now, rest_until, historical): (DateTime<Utc>, Option<DateTime<Utc>>, bool),
     derived: &mut Derived,
 ) {
     if row.state == "active" {
@@ -406,10 +411,10 @@ pub(super) fn apply_periods(
             .or(ready.then_some(GoalHealthValue::OnTrack));
         let missed = active.iter().rev().find(|p| p.outcome.is_some());
         if rest_until.is_none_or(|until| now >= until)
-            && let Some(period) = missed.filter(|p| {
-                p.outcome.as_deref() == Some("missing") && p.ended_at.is_some_and(|end| end <= now)
-            })
-            && latest.is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
+            && let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
+            && (historical
+                || latest
+                    .is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at))
             && update.is_none_or(|u| Some(u.created_at) < period.ended_at)
         {
             derived.rules.push(HealthRule::UpdateMissing);
@@ -432,23 +437,24 @@ pub(super) async fn load_facts(
     goals: &[space_goal::Model],
 ) -> Result<LoadedFacts, DbErr> {
     let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
-    load_facts_with(write, goals, now, false).await
+    load_facts_with(write, goals, now, None).await
 }
 
 pub(super) async fn load_facts_at(
     write: &Write<'_>,
-    goals: &[space_goal::Model],
-    at: DateTime<Utc>,
+    goal: &space_goal::Model,
+    period: &space_goal_period::Model,
 ) -> Result<LoadedFacts, DbErr> {
-    load_facts_with(write, goals, at, true).await
+    load_facts_with(write, from_ref(goal), period.due_at.to_utc(), Some(period)).await
 }
 
 async fn load_facts_with(
     write: &Write<'_>,
     goals: &[space_goal::Model],
     now: DateTime<Utc>,
-    historical: bool,
+    period: Option<&space_goal_period::Model>,
 ) -> Result<LoadedFacts, DbErr> {
+    let historical = period.is_some();
     let tx = write.transaction();
     let pairs: Vec<_> = goals
         .iter()
@@ -464,9 +470,9 @@ async fn load_facts_with(
         .map(|row| (row.goal_id, row))
         .collect();
     let standings = load_standings(write, &pairs, &ids, now).await?;
-    let totals = load_spend_totals(tx, goals, now).await?;
+    let totals = load_spend_totals(tx, goals, now, historical).await?;
     let periods = load_periods(tx, &ids).await?;
-    let updates = load_updates(tx, &ids, now, historical).await?;
+    let updates = load_updates(tx, &ids, now, period).await?;
     let reset_times = check_reset_times(tx, &pairs).await?;
     let rests = if historical {
         super::requests::rest_until_at(tx, &terms, &ids, now).await?
@@ -489,7 +495,11 @@ async fn load_facts_with(
         reset_times,
         standings,
         totals,
-        waiting: super::confirmation::waiting_goals(write, goals).await?,
+        waiting: if historical {
+            BTreeSet::new()
+        } else {
+            super::confirmation::waiting_goals(write, goals).await?
+        },
     })
 }
 
@@ -513,16 +523,25 @@ async fn load_updates(
     tx: &sea_orm::DatabaseTransaction,
     ids: &[Uuid],
     now: DateTime<Utc>,
-    historical: bool,
+    period: Option<&space_goal_period::Model>,
 ) -> Result<HashMap<Uuid, space_goal_update::Model>, DbErr> {
     let repo = crate::repository::GoalUpdateRepository::builder()
         .connection(tx)
         .build();
-    let rows = if historical {
-        repo.latest_through(ids, now).await?
-    } else {
-        repo.latest_for(ids).await?
+    let mut rows = match period {
+        Some(_) => repo.latest_through(ids, now).await?,
+        None => repo.latest_for(ids).await?,
     };
+    if let Some(period) = period.filter(|p| p.outcome.as_deref() == Some("closed"))
+        && let Some(closing) = repo
+            .for_periods((period.tenant_id, period.goal_id), &[period.id])
+            .await?
+            .into_iter()
+            .max_by_key(|u| (u.created_at, u.id))
+    {
+        rows.retain(|u| u.goal_id != period.goal_id);
+        rows.push(closing);
+    }
     Ok(rows.into_iter().map(|u| (u.goal_id, u)).collect())
 }
 
@@ -565,6 +584,7 @@ async fn load_spend_totals(
     tx: &sea_orm::DatabaseTransaction,
     goals: &[space_goal::Model],
     now: DateTime<Utc>,
+    historical: bool,
 ) -> Result<HashMap<Uuid, HashMap<String, f64>>, DbErr> {
     let mut by_tenant = HashMap::<_, Vec<_>>::new();
     for goal in goals {
@@ -575,7 +595,7 @@ async fn load_spend_totals(
     }
     let mut totals = HashMap::<_, HashMap<_, _>>::new();
     for rows in by_tenant.into_values() {
-        for (goal, unit, amount) in super::spend::scoped_totals(tx, &rows, now).await? {
+        for (goal, unit, amount) in super::spend::scoped_totals(tx, &rows, now, historical).await? {
             totals.entry(goal).or_default().insert(unit, amount);
         }
     }

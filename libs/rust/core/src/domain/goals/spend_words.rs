@@ -111,6 +111,7 @@ pub(super) async fn reads(
         .period_reports(
             require_stored_id(&caller.tenant_id)?,
             &rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            None,
         )
         .await?;
     let (bare_names, prompts) = bounds_context(tx, caller, &spaces, pursuers).await?;

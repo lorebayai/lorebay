@@ -1493,7 +1493,7 @@ async fn draft_health(
         ),
         row,
         latest.as_ref().map(|p| &p.row),
-        (now, rests.get(&row.id).copied()),
+        (now, rests.get(&row.id).copied(), false),
         &mut derived,
     );
     let mut facts = row.clone();

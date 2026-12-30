@@ -159,6 +159,20 @@ pub(super) fn pursued_at(pursuits: &[space_goal_pursuit::Model], at: DateTime<Ut
         .any(|p| p.started_at <= at && p.ended_at.is_none_or(|end| end > at))
 }
 
+pub(super) fn run_active_since(
+    periods: &[space_goal_period::Model],
+    period: &space_goal_period::Model,
+) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    let upto = periods
+        .partition_point(|p| p.number <= period.number)
+        .min(periods.len());
+    let start = periods[..upto]
+        .iter()
+        .rposition(|p| p.number < period.number && p.outcome.as_deref() == Some("ended"))
+        .map_or(0, |index| index + 1);
+    periods[start..upto].first().map(|p| p.starts_at)
+}
+
 pub(super) fn active_periods(
     periods: &[space_goal_period::Model],
     active_since: DateTime<Utc>,
