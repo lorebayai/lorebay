@@ -266,11 +266,11 @@ export class KnowledgePage {
 
   async declineWithReason(reason: string): Promise<void> {
     await this.page
-      .getByRole("button", { name: "Decline…", exact: true })
+      .getByRole("button", { name: "Decline", exact: true })
       .click();
     await this.page.getByRole("button", { name: reason, exact: true }).click();
     await this.page
-      .getByRole("button", { name: "Decline change", exact: true })
+      .getByRole("button", { name: "Decline", exact: true })
       .click();
   }
 

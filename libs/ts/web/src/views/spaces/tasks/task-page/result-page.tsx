@@ -5,11 +5,6 @@ import { Badge } from "@lorebay/ui/badge";
 import { Button } from "@lorebay/ui/button";
 import { PromptCopyAction } from "../../prompt-copy-action";
 import { PhoneAskHeader, PhoneTaskScreen } from "./phone-task-screen";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { TextEnd, useReadFirstVersion } from "@lorebay/ui/read-first";
@@ -43,10 +38,11 @@ import {
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { CommentsPanel } from "../../comments/comments-panel";
+import { ChecksFold } from "./checks-fold";
 import { CompareView } from "./compare-view";
 import { FileCard, FileWarning } from "./file-card";
 import type { FileRecord } from "./files-model";
-import { Mark, Pips } from "./frame";
+import { Mark } from "./frame";
 import { isUnrequestedDelivery } from "./model";
 import {
   canAcceptResultNow,
@@ -399,13 +395,14 @@ function ResultChecks({
   const t = useTranslations();
   const unavailableHidden = hasUnavailableHiddenRuns(view);
   const hiddenCount = hiddenTextFilesCount(view);
-  const hasChecks = view.tested.length > 0;
-  const checksSummary = hasChecks
+  const states = view.tested.map((item) =>
+    item.state === "claimed" ? ("says" as const) : item.state,
+  );
+  const checksSummary = view.tested.length
     ? (view.verifiedCount ?? checkedWords(view.tested, t))
     : t("web.tasks.taskReview.noChecksAgreed");
-
-  return (
-    <div className={css.checksSlot} data-result-checks="">
+  const lead = (
+    <>
       {hiddenCount > 0 && (
         <p className={css.hiddenWarning}>
           <Icon icon={EyeOff} />
@@ -421,34 +418,31 @@ function ResultChecks({
           {t("web.tasks.taskPage.hiddenTextScanUnavailable")}
         </p>
       )}
-      {hasChecks ? (
-        <Disclosure open={open} onOpenChange={onOpenChange}>
-          <DisclosureTrigger
-            variant={
-              view.phone && isWaitingResultReview(view) ? "detail" : "row"
-            }
-            className={css.checksTrigger}
-          >
-            <span className={css.checksInline}>
-              <Pips items={view.tested} />
-              <span>{checksSummary}</span>
-            </span>
-          </DisclosureTrigger>
-          <DisclosurePanel>
-            <div className={css.checksScroll}>
-              <TestedContent
-                view={view}
-                onOpenEvidence={(file) => {
-                  view.openResultFile(file);
-                }}
-              />
-            </div>
-          </DisclosurePanel>
-        </Disclosure>
-      ) : (
-        <p className={css.checksPlain}>{checksSummary}</p>
-      )}
-    </div>
+    </>
+  );
+  return (
+    <ChecksFold
+      className={css.checksSlot}
+      triggerVariant={
+        view.phone && isWaitingResultReview(view) ? "detail" : "row"
+      }
+      triggerClassName={css.checksTrigger}
+      states={states}
+      summary={checksSummary}
+      emptyLabel={t("web.tasks.taskReview.noChecksAgreed")}
+      open={open}
+      onOpenChange={onOpenChange}
+      lead={hiddenCount > 0 || unavailableHidden ? lead : undefined}
+    >
+      <div className={css.checksScroll}>
+        <TestedContent
+          view={view}
+          onOpenEvidence={(file) => {
+            view.openResultFile(file);
+          }}
+        />
+      </div>
+    </ChecksFold>
   );
 }
 

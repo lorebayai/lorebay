@@ -1325,7 +1325,13 @@ export default function FrameRoute({
     },
     hideDesktopHeader: true,
     phonePage:
-      match?.id === "task" || section === "knowledge" ? "full" : undefined,
+      match?.id === "task" ||
+      match?.id === "task_live" ||
+      match?.id === "goal_live" ||
+      match?.id === "goal_history" ||
+      section === "knowledge"
+        ? "full"
+        : undefined,
     scrollPhoneWorkspace: true,
     onCreateSpace: canCreateSpace
       ? () => {
