@@ -111,13 +111,13 @@
   }
 
   .rulePage.rulePage[data-appearance="sheet"]
-    [data-slot="dialog-footer"]:not([data-stacked]) {
+    [data-slot="dialog-footer"]:not([data-stacked]):not([data-measuring]) {
     display: flex;
     inline-size: 100%;
   }
 
   .rulePage.rulePage[data-appearance="sheet"]
-    [data-slot="dialog-footer"]:not([data-stacked])
+    [data-slot="dialog-footer"]:not([data-stacked]):not([data-measuring])
     > button {
     flex: 1 1 0;
   }
@@ -131,7 +131,7 @@
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
-    min-block-size: 100dvh;
+    min-block-size: 100%;
     padding: 0;
     background: var(--color-surface);
   }
@@ -140,7 +140,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--space-xs) max(20px, env(safe-area-inset-right)) 0
+    padding: max(12px, env(safe-area-inset-top))
+      max(20px, env(safe-area-inset-right)) 0
       max(20px, env(safe-area-inset-left));
     border-block-end: 0;
   }
@@ -198,7 +199,7 @@
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
-    min-block-size: 100dvh;
+    min-block-size: 100%;
     background: var(--color-surface);
   }
 }

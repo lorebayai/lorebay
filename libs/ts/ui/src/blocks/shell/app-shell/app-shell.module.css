@@ -498,6 +498,10 @@ a:is(.area, .tab, .section) {
     display: none;
   }
 
+  .frame[data-phone-page="full"]:has([data-phone-bleed]) .workspace {
+    padding-block-start: 0;
+  }
+
   .frame[data-phone-page="full"]:has([data-phone-bleed]) .content {
     --shell-inset-left: 0px;
     --shell-inset-right: 0px;

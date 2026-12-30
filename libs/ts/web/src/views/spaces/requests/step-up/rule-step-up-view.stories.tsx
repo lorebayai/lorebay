@@ -272,8 +272,7 @@ const singleRemovalModel = {
               summary: "What an agent may claim about Crew.",
               rule: true,
             },
-            previousBody:
-              "Crew: up to 25 users; phone support is Fleet-only.",
+            previousBody: "Crew: up to 25 users; phone support is Fleet-only.",
             change: {
               ...change.proposal.change,
               entry: null,

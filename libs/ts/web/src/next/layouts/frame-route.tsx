@@ -1026,7 +1026,13 @@ export default function FrameRoute({
 
       void askServer(url)
         .then(async (response) => {
-          if (!response || !stillActive()) return;
+          if (!stillActive()) return;
+          if (!response) {
+            if (accessChanged && match?.id === "request_link") {
+              window.dispatchEvent(new Event("lorebay:request-link-refresh"));
+            }
+            return;
+          }
           if (response.status === 404) {
             liveOutline.session?.stop();
             leaveLostNamespace();

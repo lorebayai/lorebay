@@ -81,6 +81,7 @@ export function RequestStepUpClient({
   const [notFound, setNotFound] = useState(false);
   const [offline, setOffline] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [rereadFailed, setRereadFailed] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
   const approveKeys = useRef(new Map<string, string>());
@@ -109,6 +110,32 @@ export function RequestStepUpClient({
     ],
   );
 
+  const revalidate = useEffectEvent(() => {
+    const current = modelRef.current;
+    const shown =
+      current.kind === "rule" ? current.changes.map((c) => c.id) : [];
+    void rereadRuleStepUpAction({ token: current.token, shown })
+      .then((reread) => {
+        if (!reread.ok) {
+          setRereadFailed(true);
+          return;
+        }
+        if (!reread.value) {
+          setNotFound(true);
+          return;
+        }
+        if (reread.value.kind === "redirect") {
+          window.location.assign(reread.value.href);
+          return;
+        }
+        setRereadFailed(false);
+        applyReread(reread.value);
+      })
+      .catch(() => {
+        setRereadFailed(true);
+      });
+  });
+
   useEffect(() => {
     // Isolated browsers can open the page with navigator.onLine already false.
     const disconnected = () => {
@@ -119,26 +146,6 @@ export function RequestStepUpClient({
     };
     const restored = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
-    };
-    const revalidate = () => {
-      const current = modelRef.current;
-      const shown =
-        current.kind === "rule" ? current.changes.map((c) => c.id) : [];
-      void rereadRuleStepUpAction({ token: current.token, shown }).then(
-        (reread) => {
-          if (!reread.ok) return;
-          if (!reread.value) {
-            setNotFound(true);
-            return;
-          }
-          if (reread.value.kind === "redirect") {
-            window.location.assign(reread.value.href);
-            return;
-          }
-          modelRef.current = reread.value;
-          setModel(reread.value);
-        },
-      );
     };
     window.addEventListener("offline", disconnected);
     window.addEventListener("online", connected);
@@ -164,7 +171,7 @@ export function RequestStepUpClient({
 
   function applyReread(
     next: RequestStepUpModel,
-    pressedId: string,
+    pressedId?: string,
     pressedDetail?: string,
   ) {
     const previousById = new Map(
@@ -844,6 +851,19 @@ export function RequestStepUpClient({
 
   if (notFound) {
     return <AddressStateView state="unknown" outside="decision" />;
+  }
+
+  if (rereadFailed) {
+    return (
+      <AddressStateView
+        state="error"
+        outside="decision"
+        onRetry={() => {
+          setRereadFailed(false);
+          window.dispatchEvent(new Event("lorebay:request-link-refresh"));
+        }}
+      />
+    );
   }
 
   if (!ready) return null;

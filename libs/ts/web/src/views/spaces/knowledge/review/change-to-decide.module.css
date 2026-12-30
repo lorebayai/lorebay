@@ -58,7 +58,7 @@
   display: grid;
   gap: var(--space-2xs);
   min-inline-size: 0;
-  padding: var(--space-sm) 18px;
+  padding: 14px 18px;
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   overflow-wrap: anywhere;
