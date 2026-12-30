@@ -17,6 +17,7 @@ use lorebay_messages::Message;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{Arguments, ToolError, ToolName, page_response, target, value};
 use crate::arguments::id_only;
@@ -49,6 +50,25 @@ pub(super) async fn ask(
     })
     .await?;
     let asked = settle_asked(state, caller, waits, written).await?;
+    asked_result(state, caller, waits, asked).await
+}
+
+pub(crate) async fn repeat_ask(
+    state: &LibraryState,
+    caller: &Caller,
+    request: Uuid,
+) -> Result<CallToolResult, ToolError> {
+    let written = Written::Repeated(recorded(request));
+    let asked = settle_asked(state, caller, false, written).await?;
+    asked_result(state, caller, false, asked).await
+}
+
+async fn asked_result(
+    state: &LibraryState,
+    caller: &Caller,
+    waits: bool,
+    asked: RequestRead<AskedRequest>,
+) -> Result<CallToolResult, ToolError> {
     let RequestRead::Full(asked) = asked else {
         return Ok(CallToolResult::structured(value(WriteResult {
             outcome: if waits {

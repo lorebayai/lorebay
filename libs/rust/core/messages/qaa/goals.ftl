@@ -236,6 +236,19 @@ goal-history-finished = { $state ->
     }
 core-validation-failed-goal-sponsor-agent = [qaa] Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
 
+goal-outline-request-asked = { $kind ->
+    [achievement] Asked the owner to confirm { $goal }
+    [knowledge] Asked for knowledge { $key }
+   *[other] Asked { $kind } { $key }
+    }
+goal-outline-waiting-at-close = { $words } · still waiting when the chapter closed
+
+goal-outline-outcome = { $status ->
+    [withdrawn] Withdrawn
+    [stale] Out of date
+   *[other] { $outcome }
+    }
+
 goal-standing-exclusive = [qaa] Give a period instead of a deadline and cadence.
 goal-standing-fixed-period = [qaa] A standing goal keeps its period. Drop it and set a new goal to change that period.
 goal-standing-finite-only = [qaa] Only an active finite goal can be made standing.

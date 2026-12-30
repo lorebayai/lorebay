@@ -1897,6 +1897,28 @@ fn latest_result_for_task_version(task_id: Uuid, version: i64) -> sea_orm::Selec
         .order_by_desc(Column::Id)
 }
 
+impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    pub async fn outline_for_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        use crate::entity::space_task as task;
+        use sea_orm::sea_query::Query;
+        let tasks = Query::select()
+            .column(task::Column::Id)
+            .from(task::Entity)
+            .and_where(task::Column::GoalId.eq(goal))
+            .to_owned();
+        Entity::find()
+            .filter(
+                Column::GoalId
+                    .eq(goal)
+                    .or(Column::FromTaskId.in_subquery(tasks)),
+            )
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+}
+
 fn gate_approvals(goal: Uuid) -> Select<Entity> {
     Entity::find()
         .filter(Column::GoalId.eq(goal))

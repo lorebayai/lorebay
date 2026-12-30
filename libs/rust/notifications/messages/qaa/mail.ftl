@@ -1,4 +1,5 @@
 # The mail lorebay-notifications words.
+notifications-recorded-answer = [qaa] Answered
 
 # The IDs tests read in the fixture language.
 notifications-kind-security = [qaa] Security

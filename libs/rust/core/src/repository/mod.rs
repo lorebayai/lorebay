@@ -110,6 +110,7 @@ pub(crate) use task::{
     TaskSnapshot,
 };
 pub(crate) use task_blocker::TaskBlockerRepository;
+pub(crate) use task_goal_history::TaskGoalHistoryRepository;
 pub(crate) use task_knowledge::TaskKnowledgeRepository;
 pub(crate) use task_outline::{OutlineChildRow, ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
@@ -171,6 +172,7 @@ pub(crate) use space_hold::{
 mod space_slug;
 mod task;
 mod task_blocker;
+mod task_goal_history;
 mod task_knowledge;
 mod task_outline;
 mod task_result;

@@ -1780,16 +1780,7 @@ async fn approved_proposal_erase_id(
         .await
         .unwrap();
     let id = asked.request.details.id;
-    state
-        .run_write(async |write| {
-            lorebay_core::approve_request_in_namespace(
-                write,
-                owner,
-                &id,
-                lorebay_core::RequestApproval::default(),
-            )
-            .await
-        })
+    super::person_requests::control_changes::approve(state, owner, &id)
         .await
         .unwrap();
     id

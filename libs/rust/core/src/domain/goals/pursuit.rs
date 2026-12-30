@@ -385,7 +385,10 @@ pub async fn pursue_goal(
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
     let updated = update_goal(write, &row, Some(&started), now).await?;
-    let mut metadata = BTreeMap::from([("agent_id".into(), json!(agent))]);
+    let mut metadata = BTreeMap::from([
+        ("agent_id".into(), json!(agent)),
+        ("pursuit_id".into(), json!(started.id)),
+    ]);
     if let Some(previous) = latest.filter(|latest| latest.agent_id != agent) {
         metadata.insert("took_over_from".into(), json!(previous.agent_id));
     }
@@ -887,7 +890,11 @@ pub(super) async fn end_pursuits(
             tenant,
             (
                 vec![object_refs("goal", row.goal_id, Some(row.space_id))],
-                [("agent_id".into(), json!(row.agent_id))].into(),
+                [
+                    ("agent_id".into(), json!(row.agent_id)),
+                    ("pursuit_id".into(), json!(row.id)),
+                ]
+                .into(),
             ),
         );
     }

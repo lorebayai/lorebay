@@ -10,17 +10,56 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use super::super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::changes::{Changes, Guard, reset};
-use super::{OutlineRead, PageArgument, Position, TaskError, TaskOutlineInput};
-use crate::events::{Position as EventPosition, head_position, outline_event_id};
-use crate::messages;
+use super::changes::{Guard, reset};
+use super::{PageArgument, Position, TaskError, TaskOutlineInput};
+use crate::entity::{space_goal, space_task};
+use crate::events::{
+    Position as EventPosition, backfill_position, head_position, outline_event_id,
+};
+use crate::{Caller, LibraryState, OperationHandle, messages};
+use typed_builder::TypedBuilder;
 
 const CURSOR_VERSION: u16 = 2;
 const REVISION_VERSION: u8 = 2;
 const REVISION_PURPOSE: &[u8] = b"revision";
 const CONTINUATION_PURPOSE: &[u8] = b"continuation";
 
-pub(super) struct Query<'a> {
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(in crate::domain) struct CursorRead<'a> {
+    pub handle: OperationHandle<'a>,
+    pub state: &'a LibraryState,
+    pub caller: &'a Caller,
+    pub subject: Subject<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::domain) enum Subject<'a> {
+    Goal(&'a space_goal::Model),
+    Task(&'a space_task::Model),
+}
+impl Subject<'_> {
+    pub fn scope(self) -> (&'static str, Uuid, Uuid, Uuid) {
+        match self {
+            Self::Goal(row) => ("goal", row.tenant_id, row.space_id, row.id),
+            Self::Task(row) => ("task", row.tenant_id, row.space_id, row.id),
+        }
+    }
+    fn parent(self) -> Option<Uuid> {
+        match self {
+            Self::Goal(_) => None,
+            Self::Task(row) => row.parent_id,
+        }
+    }
+    pub fn reads(self) -> &'static [&'static str] {
+        match self {
+            Self::Goal(_) => &["get_task", "get_request", "get_file", "get_knowledge"],
+            Self::Task(_) => &["get_file", "get_request", "get_knowledge"],
+        }
+    }
+}
+
+pub(in crate::domain) struct Query<'a> {
     pub chapter: Option<i64>,
     pub limit: usize,
     since: Option<&'a str>,
@@ -62,16 +101,17 @@ impl<'a> Query<'a> {
     }
 }
 
-pub(super) struct Walk {
+pub(in crate::domain) struct Walk {
     pub revision: String,
     pub after: Option<Position>,
-    pub changes: Option<Changes>,
+    pub base: Option<Revision>,
+    pub through: EventPosition,
     binding: CursorBinding,
     cipher: RandomizedNonceKey,
 }
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct Revision {
+pub(in crate::domain) struct Revision {
     version: u8,
     pub position: EventPosition,
     pub anchor: Option<Uuid>,
@@ -81,11 +121,9 @@ pub(super) struct Revision {
 }
 
 impl Walk {
-    pub async fn new(read: &OutlineRead<'_>, query: &Query<'_>) -> Result<Self, TaskError> {
-        let scope = format!(
-            "task-outline:{}:{}:{}",
-            read.task.tenant_id, read.task.space_id, read.task.id
-        );
+    pub async fn new(read: &CursorRead<'_>, query: &Query<'_>) -> Result<Self, TaskError> {
+        let (kind, tenant, space, id) = read.subject.scope();
+        let scope = format!("{kind}-outline:{tenant}:{space}:{id}");
         let revision_binding = cursor_binding(scope.clone(), CURSOR_VERSION, read.caller);
         let binding = cursor_binding(
             format!(
@@ -120,15 +158,11 @@ impl Walk {
             let payload = (&revision_binding.caller, &revision_binding.list, revision);
             (seal(&cipher, REVISION_PURPOSE, &payload)?, None, head)
         };
-        let changes = if let Some(base) = &base {
-            Some(Changes::read(read, base, through, after.is_some()).await?)
-        } else {
-            None
-        };
         Ok(Self {
             revision,
             after,
-            changes,
+            base,
+            through,
             binding,
             cipher,
         })
@@ -164,8 +198,28 @@ impl Walk {
 }
 
 impl Revision {
+    pub async fn validate(
+        &self,
+        read: &CursorRead<'_>,
+        through: EventPosition,
+    ) -> Result<(), TaskError> {
+        let tx = read.handle.transaction();
+        let age = read.state.now_millis()?.saturating_sub(self.issued_at);
+        if age < 0
+            || age as u128 >= read.state.settings().core.changes_kept.as_millis()
+            || self.position > through
+            || (self.position != EventPosition::START
+                && (self.anchor.is_none()
+                    || self.position < backfill_position(tx).await.map_err(anyhow::Error::from)?
+                    || outline_event_id(tx, self.position).await? != self.anchor))
+        {
+            return Err(reset());
+        }
+        Ok(())
+    }
+
     async fn issue(
-        read: &OutlineRead<'_>,
+        read: &CursorRead<'_>,
         floor: Option<DateTimeWithTimeZone>,
     ) -> Result<Self, TaskError> {
         let tx = read.handle.transaction();
@@ -175,7 +229,7 @@ impl Revision {
             position,
             anchor: outline_event_id(tx, position).await?,
             issued_at: read.state.now_millis()?,
-            parent_id: read.task.parent_id,
+            parent_id: read.subject.parent(),
             guard: Guard::read(read, floor).await?,
         })
     }
@@ -268,7 +322,7 @@ pub(super) fn number(
         .ok_or_else(|| invalid(field))
 }
 
-pub(super) fn invalid(field: &'static str) -> TaskError {
+pub(in crate::domain) fn invalid(field: &'static str) -> TaskError {
     TaskError::Validation {
         field,
         code: "invalid",

@@ -129,7 +129,11 @@ function sameWriteIntent(
         left.held === right.held
       );
     case "approve":
-      return left.kind === right.kind && left.version === right.version;
+      return (
+        left.kind === "approve" &&
+        left.version === right.version &&
+        left.preview === right.preview
+      );
     case "option":
       return (
         left.kind === "option" &&

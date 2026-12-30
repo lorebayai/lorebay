@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
-use super::change_reading::{ChangeReading, change_holds, closing};
+use super::change_reading::{ChangeReading, ReadingLine, change_holds, check_read, closing};
 use super::control_agents::RemoveAgent;
 use super::control_files::DeleteFile;
 use super::control_members::{LeaveSpace, MemberChange};
@@ -154,7 +154,8 @@ pub trait ControlOperation: Send + Sync {
 
     /// What approving would do now; none keeps the words stored at the ask. `viewer` is who would
     /// approve, or the person reading a change with no space. Asked only of a change `check` finds
-    /// ready, and takes no locks.
+    /// ready, and takes no locks. Approving asks again, and is refused when the change does more
+    /// than the approver read.
     fn reading<'a>(
         &'a self,
         _write: &'a Write<'_>,
@@ -642,6 +643,7 @@ pub(super) fn prepare_change<'a>(
     write: &'a Write<'_>,
     caller: &'a Caller,
     row: &'a space_person_request::Model,
+    read: Option<&'a str>,
 ) -> BoxFuture<'a, Result<Prepared, PersonRequestError>> {
     async move {
         let Some(control) = of(write.state().settings(), row)? else {
@@ -654,10 +656,8 @@ pub(super) fn prepare_change<'a>(
         control
             .target_rights(write, &approver, space.as_deref(), &arguments)
             .await?;
-        let subject = match control
-            .check(write.transaction(), &ControlRequest::from(row))
-            .await?
-        {
+        let request = ControlRequest::from(row);
+        let subject = match control.check(write.transaction(), &request).await? {
             Verdict::Ready(subject) => subject,
             Verdict::Refused(refusal) => return Err(refusal),
             unneeded => {
@@ -674,8 +674,9 @@ pub(super) fn prepare_change<'a>(
                 subject.as_ref().map(OwnSubject::subject),
             )
             .await??;
+        check_read((control.as_ref(), write), &approver, &request, read).await?;
         control
-            .require_fresh_sign_in(write, &approver, &ControlRequest::from(row))
+            .require_fresh_sign_in(write, &approver, &request)
             .await?;
         Ok(Prepared::Change(control, Box::new(approver)))
     }
@@ -795,13 +796,11 @@ async fn settings_reading(
         .into_iter()
         .zip(space_preview(&asked))
         .map(|(held, asked)| {
-            ApprovalValue::builder()
-                .name(asked.name)
-                .value(format!("{} → {}", held.value, asked.value))
-                .build()
+            ReadingLine::stated(asked.name, format!("{} → {}", held.value, asked.value))
         })
         .collect();
-    lines.extend(reach_line(&held, &asked, &space)?);
+    let reach = reach_line(&held, &asked, &space)?;
+    lines.extend(reach.map(|line| ReadingLine::stated(line.name, line.value)));
     Ok(Some(
         ChangeReading::builder()
             .action(change_space_prompt(&space.name))
