@@ -10,7 +10,7 @@ use super::control_operations::{
     ControlOperation, ControlRequest, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space,
     parse, row_space,
 };
-use super::knowledge::readable_entry;
+use super::knowledge::{readable_entry, resolved_display_name};
 use super::knowledge_erase::{
     EraseKnowledgePreview, confirm_name, erase_knowledge_locked, erase_preview, erased_reason,
     require_erase_owner,
@@ -160,10 +160,14 @@ impl ControlOperation for EraseKnowledge {
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
             let args = stored_arguments(row)?;
+            let space = row_space(row)?.to_string();
+            // The entry may be renamed after the ask; the reading holds the approver to today's name.
+            let current = current_preview(write.transaction(), &space, &args).await?;
+            let name = current.map_or(args.name, |(_, name, _)| name);
             erase_knowledge_locked(
                 write,
                 approver,
-                &row_space(row)?.to_string(),
+                &space,
                 EraseKnowledgeInput {
                     target: args
                         .entry
@@ -172,7 +176,7 @@ impl ControlOperation for EraseKnowledge {
                         .map_err(KnowledgeError::from)?,
                     proposal: args.proposal,
                     confirm: true,
-                    name: Some(args.name),
+                    name: Some(name),
                 },
             )
             .await?;
@@ -189,12 +193,12 @@ impl ControlOperation for EraseKnowledge {
         async move {
             let args = stored_arguments(row)?;
             let space = row_space(row)?.to_string();
-            let Some((id, preview)) = current_preview(write.transaction(), &space, &args).await?
-            else {
+            let current = current_preview(write.transaction(), &space, &args).await?;
+            let Some((id, name, preview)) = current else {
                 return Ok(None);
             };
             let reading = ChangeReading::builder()
-                .action(erase_prompt(&args.name))
+                .action(erase_prompt(&name))
                 .lines(erase_lines(id, &preview));
             Ok(Some(reading.build()))
         }
@@ -206,20 +210,22 @@ async fn current_preview(
     tx: &DatabaseTransaction,
     space: &str,
     args: &EraseArguments,
-) -> Result<Option<(Uuid, EraseKnowledgePreview)>, PersonRequestError> {
+) -> Result<Option<(Uuid, String, EraseKnowledgePreview)>, PersonRequestError> {
     if let Some(id) = args.proposal.as_deref() {
-        let Some((child, _)) = read_proposal(tx, space, id).await? else {
+        let Some((child, entry)) = read_proposal(tx, space, id).await? else {
             return Ok(None);
         };
         let preview = super::knowledge_proposal_erase::proposal_preview(tx, &child).await?;
-        return Ok(Some((child.id, preview)));
+        let name = super::knowledge_proposal_erase::proposal_name(&child, &entry);
+        return Ok(Some((child.id, name, preview)));
     }
     let reference = args.entry.clone().ok_or(KnowledgeError::NotFound)?;
     let target = KnowledgeTarget::from_reference(reference).map_err(KnowledgeError::from)?;
     let Some(entry) = find_entry(tx, space, &target).await? else {
         return Ok(None);
     };
-    Ok(Some((entry.id, erase_preview(tx, &entry).await?)))
+    let preview = erase_preview(tx, &entry).await?;
+    Ok(Some((entry.id, resolved_display_name(&entry), preview)))
 }
 
 fn erase_prompt(name: &str) -> String {
