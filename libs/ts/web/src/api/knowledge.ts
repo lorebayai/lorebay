@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker, notMe, requestDetailResolution } from "./requests";
+import {
+  asker,
+  knowledgeErasure,
+  notMe,
+  requestDetailResolution,
+} from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -44,6 +49,7 @@ const named = z.object({
 const knowledgePutBack = z.object({
   change: z.enum(["restored", "taken_back"]),
   version: z.number().int().positive(),
+  from_version: z.number().int().positive(),
   by: named,
   at: time,
   line: z.string().optional(),
@@ -102,6 +108,7 @@ const knowledgeEntry = z.object({
   moved_notice: z.string().optional(),
   id: z.string(),
   key: z.string(),
+  short_link: z.string().nullable().optional(),
   path: z.string(),
   name: z.string(),
   version: z.number().int().positive().nullable(),
@@ -128,6 +135,9 @@ const historyVersion = z.object({
   rule: z.boolean(),
   version: z.number().int().positive(),
   kind: versionKind,
+  erased: z
+    .object({ by: z.object({ name: z.string() }).optional(), at: z.string() })
+    .optional(),
   provenance: knowledgeProvenance,
   request_key: z.string().nullable(),
   not_me: notMe.nullable(),
@@ -342,6 +352,7 @@ export const proposeKnowledge = {
 
 const opList = z.array(z.object({ operation: z.string() }));
 const knowledgeProposal = z.object({
+  erased: knowledgeErasure.optional(),
   edited: z.boolean().optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),

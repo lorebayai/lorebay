@@ -6,7 +6,7 @@ use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -51,6 +51,32 @@ enum Source<'a> {
     // A work transition's event, with the names it carries.
     Transition(&'a BTreeMap<Uuid, FactName>),
 }
+
+/// Records a member withdrawing an unpicked-up suggestion.
+pub const SUGGESTION_WITHDRAWN: EventKind = EventKind {
+    name: "suggestion.withdrawn",
+    version: 1,
+};
+/// Records an agent addressing a member's suggestion.
+pub const SUGGESTION_ADDRESSED: EventKind = EventKind {
+    name: "suggestion.addressed",
+    version: 1,
+};
+/// Records an agent declining a member's suggestion.
+pub const SUGGESTION_DECLINED: EventKind = EventKind {
+    name: "suggestion.declined",
+    version: 1,
+};
+/// Records the first delivery of a member's suggestion.
+pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
+    name: "suggestion.picked_up",
+    version: 1,
+};
+/// Records a member sending a suggestion to a task's agent.
+pub const SUGGESTION_SENT: EventKind = EventKind {
+    name: "suggestion.sent",
+    version: 1,
+};
 
 /// Records goal.terms_changed.
 pub const GOAL_TERMS_CHANGED: EventKind = EventKind {
@@ -150,6 +176,16 @@ pub const GOAL_APPROVED: EventKind = EventKind {
 /// The owner declined a proposed goal.
 pub const GOAL_DECLINED: EventKind = EventKind {
     name: "goal.declined",
+    version: 1,
+};
+/// A declined ownership offer tells its offerer and the goal's current owner.
+pub const GOAL_OFFER_DECLINED: EventKind = EventKind {
+    name: "goal.offer_declined",
+    version: 1,
+};
+/// A goal is offered without transferring ownership until acceptance.
+pub const GOAL_OFFERED: EventKind = EventKind {
+    name: "goal.offered",
     version: 1,
 };
 /// A goal passed to its next eligible owner.
@@ -283,6 +319,16 @@ pub const FILE_REMOVED: EventKind = EventKind {
     name: "file.removed",
     version: 1,
 };
+/// `ReportFile`: a person reported that a link record could not be opened.
+pub const FILE_REPORTED: EventKind = EventKind {
+    name: "file.reported",
+    version: 1,
+};
+/// `WithdrawReport`: a person withdrew their broken-link report.
+pub const FILE_REPORT_WITHDRAWN: EventKind = EventKind {
+    name: "file.report_withdrawn",
+    version: 1,
+};
 /// A space lead copied a stored version of a Done task's file.
 pub const FILE_RESTORED: EventKind = EventKind {
     name: "file.restored",
@@ -318,9 +364,24 @@ pub const KNOWLEDGE_ERASED: EventKind = EventKind {
     name: "knowledge.erased",
     version: 1,
 };
+/// A direct path move or rename.
+pub const KNOWLEDGE_MOVED: EventKind = EventKind {
+    name: "knowledge.moved",
+    version: 1,
+};
 /// A new version left an open proposal that no longer applies.
 pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
+    version: 1,
+};
+/// An Owner erased the text of one Knowledge version.
+pub const KNOWLEDGE_VERSION_ERASED: EventKind = EventKind {
+    name: "knowledge.version_erased",
+    version: 1,
+};
+/// The decided proposal keeps its decision and loses its words.
+pub const KNOWLEDGE_PROPOSAL_ERASED: EventKind = EventKind {
+    name: "knowledge.proposal_erased",
     version: 1,
 };
 /// An open Knowledge proposal ended when its entry was removed.
@@ -406,6 +467,11 @@ pub const PERSON_SPACE_ROLE_CAP_CHANGED: EventKind = EventKind {
 /// Automatic membership or person departure passes an open request on, with its actual before and after assignees.
 pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
+    version: 1,
+};
+/// A person the request waits on handed it off to another eligible decider.
+pub const REQUEST_HANDED_OFF: EventKind = EventKind {
+    name: "request.handed_off",
     version: 1,
 };
 /// A relayed verdict that resolved no Result request was taken back.
@@ -546,6 +612,11 @@ pub const ACCOUNT_STOP_CHANGED: EventKind = EventKind {
     name: "account.stop_changed",
     version: 1,
 };
+/// Records that the server's operator exported a copy of an account.
+pub const ACCOUNT_EXPORTED: EventKind = EventKind {
+    name: "account.exported",
+    version: 1,
+};
 
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
@@ -597,6 +668,7 @@ const CORE_KINDS: &[EventKind] = &[
     SPEND_REPORT_ADDED,
     GOAL_UPDATE_ADDED,
     GOAL_UPDATE_MISSED,
+    GOAL_PERIOD_ENDED,
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
@@ -605,6 +677,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
+    GOAL_OFFER_DECLINED,
+    GOAL_OFFERED,
     GOAL_OWNER_CHANGED,
     GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
@@ -628,6 +702,8 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_REMOVED,
+    FILE_REPORTED,
+    FILE_REPORT_WITHDRAWN,
     FILE_RESTORED,
     FILE_STORE_ENDED,
     FILE_TEXT_ADDED,
@@ -638,11 +714,14 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_ERASED,
+    KNOWLEDGE_PROPOSAL_ERASED,
+    KNOWLEDGE_MOVED,
     KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
+    KNOWLEDGE_VERSION_ERASED,
     KNOWLEDGE_RULE_CHANGED,
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
@@ -662,11 +741,17 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_HOLD_TAKEN_BACK,
     REQUEST_OPENED,
     REQUEST_PASSED_ON,
+    REQUEST_HANDED_OFF,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SUGGESTION_ADDRESSED,
+    SUGGESTION_DECLINED,
+    SUGGESTION_PICKED_UP,
+    SUGGESTION_SENT,
+    SUGGESTION_WITHDRAWN,
     SPACE_ARCHIVED,
     SPACE_DELETED,
     SPACE_HOLD_CHANGED,
@@ -695,6 +780,7 @@ const CORE_KINDS: &[EventKind] = &[
     ACCOUNT_DELETION_STARTED,
     ACCOUNT_DELETED,
     ACCOUNT_STOP_CHANGED,
+    ACCOUNT_EXPORTED,
 ];
 const LEFT: &str = "left";
 const PERSON: &str = "person";
@@ -720,7 +806,13 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
+        WriteOperation::RecordKeyOutcome => "RecordKeyOutcome",
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
+        WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
+        WriteOperation::SuggestTask => "SuggestTask",
+        WriteOperation::WithdrawSuggestion => "WithdrawSuggestion",
+        WriteOperation::AddressSuggestion => "AddressSuggestion",
+        WriteOperation::DeclineSuggestion => "DeclineSuggestion",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -728,6 +820,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
+        WriteOperation::MakeGoalStanding => "MakeGoalStanding",
+        WriteOperation::AddGoalPeriods => "AddGoalPeriods",
         WriteOperation::ChangeGoal => "ChangeGoal",
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
@@ -737,6 +831,10 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
+        WriteOperation::AnswerGoal => "AnswerGoal",
+        WriteOperation::AcceptGoal => "AcceptGoal",
+        WriteOperation::OfferGoal => "OfferGoal",
+        WriteOperation::BlockGoal => "BlockGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
         WriteOperation::AddRound => "AddRound",
@@ -785,7 +883,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
         WriteOperation::RemoveFile => "RemoveFile",
+        WriteOperation::ReportFile => "ReportFile",
         WriteOperation::RestoreFile => "RestoreFile",
+        WriteOperation::WithdrawReport => "WithdrawReport",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
@@ -829,6 +929,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
+        WriteOperation::HandOffRequest => "HandOffRequest",
         WriteOperation::JoinOrg => "JoinOrg",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
@@ -893,19 +994,38 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::RecordKeyOutcome => None,
         WriteOperation::RecordKnowledgeReads => None,
+        WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
+        WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::WithdrawSuggestion => Some(SUGGESTION_WITHDRAWN),
+        WriteOperation::AddressSuggestion => Some(SUGGESTION_ADDRESSED),
+        WriteOperation::DeclineSuggestion => Some(SUGGESTION_DECLINED),
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::RecordStepUpOpener => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
-        WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::MakeGoalStanding
+        | WriteOperation::ChangeGoal
+        | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::AddGoalPeriods => Some(GOAL_PERIOD_ENDED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AcceptGoal => None,
+        WriteOperation::OfferGoal => Some(GOAL_OFFERED),
+        WriteOperation::AnswerGoal => Some(EventKind {
+            name: "goal.unblocked",
+            version: 1,
+        }),
+        WriteOperation::BlockGoal => Some(EventKind {
+            name: "goal.blocked",
+            version: 1,
+        }),
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::AddRound => Some(ROUND_ADDED),
@@ -948,7 +1068,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
         WriteOperation::RemoveFile => Some(FILE_REMOVED),
+        WriteOperation::ReportFile => Some(FILE_REPORTED),
         WriteOperation::RestoreFile => Some(FILE_RESTORED),
+        WriteOperation::WithdrawReport => Some(FILE_REPORT_WITHDRAWN),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
@@ -1015,6 +1137,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
             Some(REQUEST_WITHDRAWN)
         }
         WriteOperation::PassPersonRequest => Some(REQUEST_PASSED_ON),
+        WriteOperation::HandOffRequest => Some(REQUEST_HANDED_OFF),
         WriteOperation::ProposePersonalContext => None,
         WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
         WriteOperation::RegisterAgentFile => None,
@@ -1160,6 +1283,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddPin
+        | WriteOperation::MakeGoalStanding
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
@@ -1169,6 +1294,10 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
+        | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
@@ -1198,6 +1327,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ApprovePersonRequest
         | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::ApproveRequest
+        | WriteOperation::HandOffRequest
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
@@ -1221,7 +1351,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
@@ -1286,7 +1418,13 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordKnowledgeReads
+        | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::SuggestTask
+        | WriteOperation::WithdrawSuggestion
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -1382,8 +1520,10 @@ async fn complete(
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
+        | FILE_REPORTED
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
+        | GOAL_OFFER_DECLINED
         | GOAL_READY_TO_CONFIRM
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
@@ -1394,14 +1534,8 @@ async fn complete(
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(members, record.operation, kind, event)
         }
-        MEMBER_ADDED | MEMBER_REMOVED => {
-            if kind == MEMBER_ADDED
-                && changed_person(event).and_then(|person| roles.get(&person))
-                    == Some(&SpaceRole::Owner)
-            {
-                event.metadata.insert(ROLE.into(), Value::from("owner"));
-            }
-            member_moment(event, record.operation);
+        MEMBER_ADDED | MEMBER_LEFT | MEMBER_REMOVED => {
+            member_change_moment(event, kind, record.operation, roles);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -1413,28 +1547,49 @@ async fn complete(
             role_moment(roles, event, record.operation);
             Ok(())
         }
-        REQUEST_PASSED_ON => take_passed_on_request(event),
+        REQUEST_PASSED_ON | REQUEST_HANDED_OFF => take_passed_on_request(event),
         // A role change or departure passes on goals nobody chose to hand over.
-        GOAL_OWNER_CHANGED
-            if matches!(
-                event.metadata.get("cause").and_then(Value::as_str),
-                Some("role_changed" | "member_left" | "person_left" | "person_removed")
-            ) =>
-        {
-            take_owner(event)
-        }
-        PERSON_ADDED => {
-            person_moment(transaction, event).await?;
-            Ok(())
-        }
-        PERSON_REMOVED => {
-            let left = person_moment(transaction, event).await?;
-            event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
-            Ok(())
-        }
+        GOAL_OWNER_CHANGED if is_automatic_goal_transfer(event) => take_owner(event),
+        PERSON_ADDED | PERSON_REMOVED => person_change_moment(transaction, kind, event).await,
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+fn member_change_moment(
+    event: &mut Event,
+    kind: EventKind,
+    operation: WriteOperation,
+    roles: &Roles,
+) {
+    if kind == MEMBER_LEFT && operation != WriteOperation::RemovePerson {
+        return;
+    }
+    if kind == MEMBER_ADDED
+        && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
+    {
+        event.metadata.insert(ROLE.into(), Value::from("owner"));
+    }
+    member_moment(event, operation);
+}
+
+fn is_automatic_goal_transfer(event: &Event) -> bool {
+    matches!(
+        event.metadata.get("cause").and_then(Value::as_str),
+        Some("role_changed" | "member_left" | "person_left" | "person_removed")
+    )
+}
+
+async fn person_change_moment(
+    transaction: &DatabaseTransaction,
+    kind: EventKind,
+    event: &mut Event,
+) -> Result<()> {
+    let left = person_moment(transaction, event).await?;
+    if kind == PERSON_REMOVED {
+        event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
+    }
+    Ok(())
 }
 
 fn take_passed_on_request(event: &mut Event) -> Result<()> {
@@ -1582,10 +1737,10 @@ fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
     (record.kind == PERSON).then_some((event.refs.space_id?, record.id))
 }
 
-/// Makes a person member the moment's recipient; an agent member has none.
+/// Makes a person member the moment's recipient; an org departure notifies goal and request recipients.
 fn member_moment(event: &mut Event, operation: WriteOperation) {
-    // An organization departure already has its own recipient moment.
     if operation == WriteOperation::RemovePerson {
+        event.recipients = departure_recipients(&event.metadata);
         return;
     }
     event.recipients = event
@@ -1595,6 +1750,27 @@ fn member_moment(event: &mut Event, operation: WriteOperation) {
         .filter(|record| record.kind == PERSON)
         .map(|record| record.id)
         .collect();
+}
+
+fn departure_recipients(metadata: &Map<String, Value>) -> Vec<Uuid> {
+    let mut recipients = Vec::new();
+    let items = ["passed_requests", "passed_goals"]
+        .into_iter()
+        .filter_map(|key| metadata.get(key).and_then(Value::as_array))
+        .flatten();
+    for item in items {
+        let Some(id) = item
+            .get("to")
+            .and_then(Value::as_str)
+            .and_then(|text| Uuid::parse_str(text).ok())
+        else {
+            continue;
+        };
+        if !recipients.contains(&id) {
+            recipients.push(id);
+        }
+    }
+    recipients
 }
 
 /// Makes the person the moment's recipient. Answers whether the person left.
@@ -2143,5 +2319,11 @@ pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
 /// A pursued update period passed its grace time without an update.
 pub const GOAL_UPDATE_MISSED: EventKind = EventKind {
     name: "goal.update_missed",
+    version: 1,
+};
+
+/// A standing goal period settled after its due time.
+pub const GOAL_PERIOD_ENDED: EventKind = EventKind {
+    name: "goal.period_ended",
     version: 1,
 };

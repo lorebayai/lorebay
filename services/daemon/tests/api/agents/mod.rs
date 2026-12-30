@@ -889,7 +889,8 @@ fn assert_resolved_join_words(item: &Value, space: &Value, agent_name: &str) {
                 {"name": "Agent", "value": agent_name},
                 {"name": "Sponsor", "value": "alice"},
                 {"name": "Tool", "value": "Resolved Joins Tool · nothing checked this: the tool named itself"},
-            ]
+            ],
+            "server_acted": true,
         }))
     );
 }
@@ -1702,6 +1703,7 @@ async fn a_lowered_write_limit_refuses_the_next_write_with_the_wait() {
     .await;
     let detail = problem["detail"].as_str().unwrap();
     assert!(detail.contains("made 10 writes"), "{detail}");
+    assert!(detail.ends_with(" UTC."), "{detail}");
 }
 
 #[expect(

@@ -241,6 +241,29 @@ pub(super) async fn person_requests(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
+    match arguments.optional_string("view").as_deref() {
+        Some("relayed") => {
+            arguments.refuse_fields(&["status", "keyword"])?;
+            let filters = lorebay_core::WaitingRequestFilters {
+                space: arguments.optional_id("space_id"),
+                agent: arguments.optional_id("agent"),
+                kind: arguments.optional_string("kind"),
+                ..Default::default()
+            };
+            return value(
+                lorebay_core::list_relayed_decisions(state, caller, arguments.page()?, filters)
+                    .await?,
+            );
+        }
+        None | Some("all") => arguments.refuse_fields(&["agent", "kind"])?,
+        _ => {
+            return Err(ToolError::validation_field(
+                "view",
+                "invalid",
+                "Choose all or relayed.",
+            ));
+        }
+    }
     page_response(
         list_request_reads(
             state,
@@ -287,7 +310,21 @@ pub(super) async fn person_request(
             .map(|at| format!("Erased · {}", at.0.format("%b %-d"))),
         _ => None,
     };
-    let say = match erased.or(worded) {
+    let erased = erased.or_else(|| {
+        let lines = request
+            .details
+            .proposals
+            .iter()
+            .filter_map(|child| child.erased.as_ref())
+            .map(|erased| erased.words().english())
+            .collect::<Vec<_>>();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    });
+    let combined = match (worded, erased) {
+        (Some(words), Some(erased)) => Some(format!("{words}\n{erased}")),
+        (words, erased) => words.or(erased),
+    };
+    let say = match combined {
         Some(say) => Some(say),
         None => question_words(state, caller, &request).await?,
     };
@@ -300,40 +337,20 @@ pub(super) async fn revise(
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
     let request_id = arguments.string("request_id")?;
-    let proposal_id = arguments.id("proposal_id")?;
-    let path = arguments.optional_string("path");
-    let name = arguments.display_name_change();
-    let summary = arguments.optional_string("summary");
-    let content = arguments.optional_string("content");
-    let rule = arguments.optional_bool("rule")?;
-    let changes = if path.is_none()
-        && name == lorebay_core::DisplayNameChange::Keep
-        && summary.is_none()
-        && content.is_none()
-        && rule.is_none()
-    {
-        None
-    } else {
-        Some(KnowledgeChanges::new(path, name, summary, content, rule)?)
-    };
+    let proposal_id = arguments.optional_id("proposal_id").unwrap_or_default();
+    let revision = revision_input(arguments, &proposal_id)?;
     let call = arguments.write_call(
         caller,
         WriteOperation::RevisePersonRequest,
         CallTarget::Object(TargetKind::Request, &request_id),
     );
     let written = write_once(state, call, async |write| {
-        let written = revise_person_request_by_id(
-            write,
-            caller,
-            &request_id,
-            PersonRequestRevision {
-                proposal_id: proposal_id.clone(),
-                changes,
-                rationale: arguments.optional_string("rationale"),
-            },
-        )
-        .await?;
-        let id = record_id(&written.0.proposal_id)?;
+        let written = revise_person_request_by_id(write, caller, &request_id, revision).await?;
+        let id = record_id(if written.0.proposal_id.is_empty() {
+            &written.0.person_request.details.id
+        } else {
+            &written.0.proposal_id
+        })?;
         Ok::<_, ToolError>((written, recorded(id)))
     })
     .await?;
@@ -345,16 +362,23 @@ pub(super) async fn revise(
         // The write's record holds no outdated mark, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
-            let (request, space) =
-                read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
+            let (request, space) = if proposal_id.is_empty() {
+                lorebay_core::read_person_request_by_id(state, caller, &id.to_string()).await?
+            } else {
+                let (request, space) =
+                    read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
+                (request, Some(space))
+            };
             let (mut request, space) = match present_person_request(state, caller, request).await? {
                 RequestRead::Full(request) => (
                     with_say(value(&request)?, rule_words(state.settings(), &request)),
-                    Some(space),
+                    space,
                 ),
                 notice => (value(notice)?, None),
             };
-            request["proposal_id"] = json!(id.to_string());
+            if !proposal_id.is_empty() {
+                request["proposal_id"] = json!(id.to_string());
+            }
             request_result(request, space)
         }
     }
@@ -588,6 +612,7 @@ pub(super) async fn not_me(
         quote: arguments.optional_string("quote"),
         hold: None,
         undo: None,
+        held: None,
         confirm: arguments.optional_bool("confirm")?,
         preview: arguments.optional_string_list("preview")?,
     };
@@ -661,6 +686,7 @@ async fn relay_decision(
                 reason: arguments.optional_string("reason"),
                 version,
                 quote,
+                held: None,
             };
             decline_request_in_namespace(write, caller, request, input).await?
         }
@@ -786,7 +812,7 @@ pub(super) async fn approve(
             tool_name,
             detail,
         }) => {
-            lorebay_core::record_step_up_opener(state, caller, request_id, Some(&tool_name))
+            lorebay_core::record_step_up_opener(state, caller, request_id, Some(&tool_name), None)
                 .await?;
             return Err(lorebay_core::PersonRequestError::RelayNotAllowed(detail).into());
         }
@@ -935,4 +961,33 @@ pub(super) async fn mark_up_to_date(
         "refused": result.refused,
     });
     request_result(body, None)
+}
+
+fn revision_input(
+    arguments: &Arguments,
+    proposal_id: &str,
+) -> Result<PersonRequestRevision, ToolError> {
+    let path = arguments.optional_string("path");
+    let name = arguments.display_name_change();
+    let summary = arguments.optional_string("summary");
+    let content = arguments.optional_string("content");
+    let rule = arguments.optional_bool("rule")?;
+    let rationale = arguments.optional_string("rationale");
+    let changes = if path.is_none()
+        && name == lorebay_core::DisplayNameChange::Keep
+        && summary.is_none()
+        && content.is_none()
+        && rule.is_none()
+    {
+        None
+    } else {
+        Some(KnowledgeChanges::new(path, name, summary, content, rule)?)
+    };
+    let fields = arguments.goal_revision_fields()?;
+    Ok(PersonRequestRevision {
+        goal: (proposal_id.is_empty() || !fields.is_empty()).then_some(fields),
+        proposal_id: proposal_id.to_owned(),
+        changes,
+        rationale,
+    })
 }

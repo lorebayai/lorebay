@@ -58,6 +58,7 @@ export function NewPasswordView({
 
   return (
     <AccountAuthPanel
+      align={confirm ? undefined : "center"}
       title={t("web.account.newPassword.title")}
       errors={error ?? confirm?.error}
       focusKey={focusKey}

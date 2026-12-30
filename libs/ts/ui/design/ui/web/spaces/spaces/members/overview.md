@@ -1,6 +1,6 @@
 # Members
 
-A space's people and agents, their roles, and adding people.
+A space's people and agents, their roles, waiting requests, the Display menu, and adding people or agents.
 
 Its states, in [the wireframes](wireframes.md):
 

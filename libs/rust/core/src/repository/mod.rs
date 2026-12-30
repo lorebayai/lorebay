@@ -1,3 +1,7 @@
+pub(crate) use member_suggestion::*;
+mod member_suggestion;
+pub(crate) use member_suggestion_anchor::*;
+mod member_suggestion_anchor;
 use std::collections::{BTreeMap, HashMap};
 use std::iter::from_fn;
 
@@ -62,9 +66,11 @@ pub(crate) use agent_activity::AgentActivityRepository;
 pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
-    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
-    listed_file_condition, live_version_condition, task_file_rank, visible_files_query,
+    AgentFileRepository, RankedFileListRequest, SpaceFileAfter, SpaceFileListRequest,
+    TaskFileAfter, listed_file_condition, live_version_condition, task_file_rank,
+    visible_files_query,
 };
+pub(crate) use agent_file_report::AgentFileReportRepository;
 pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};
 pub(crate) use agent_org_join::AgentOrgJoinRepository;
 pub(crate) use checkpoint::CheckpointRepository;
@@ -72,7 +78,7 @@ pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize,
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
-    PublishedFolderEntryRow, folded_entry_name,
+    KnowledgeSearchRow, PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_mark::KnowledgeMarkRepository;
 pub(crate) use knowledge_read::{KnowledgeReadRepository, ReadKey};
@@ -124,6 +130,7 @@ pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod render_job;
 pub(crate) use render_job::RenderJobRepository;
 mod agent_file;
+mod agent_file_report;
 pub(crate) mod agent_file_version;
 mod checkpoint;
 mod comment;
@@ -178,7 +185,7 @@ mod tenant_slug;
 
 mod request_assignment;
 mod request_hold;
-pub(crate) use request_hold::{RequestHoldRepository, ResolvedPick};
+pub(crate) use request_hold::{RequestHoldRepository, ResolvedPick, held_void_scope};
 mod request_rotation;
 pub(crate) use request_assignment::RequestAssignmentRepository;
 pub(crate) use request_rotation::RequestRotationRepository;
@@ -378,3 +385,10 @@ pub(crate) use goal_update::GoalUpdateRepository;
 
 mod goal_update_result;
 pub(crate) use goal_update_result::GoalUpdateResultRepository;
+
+mod trim_plan;
+mod trim_plan_version;
+mod trim_run;
+pub(crate) use trim_plan::TrimPlanRepository;
+pub(crate) use trim_plan_version::TrimPlanVersionRepository;
+pub(crate) use trim_run::TrimRunRepository;

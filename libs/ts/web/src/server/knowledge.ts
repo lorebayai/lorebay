@@ -120,7 +120,7 @@ function ensureFolderPath(
         id: segment,
         slug: segment,
         name: isLeaf && displayName ? displayName : deriveFolderName(segment),
-        hue: folderHue(segment),
+        hue: current === root ? folderHue(segment) : current.hue,
         entries: [],
         folders: [],
       };
@@ -255,8 +255,9 @@ export function projectEntry(
   return {
     id: entry.id,
     key: entry.key,
-    slug,
+    shortLink: entry.short_link ?? undefined,
     version: entry.version ?? undefined,
+    slug,
     canonicalPath: segments.slice(0, -1),
     changedAt: entry.provenance?.put_back?.at ?? entry.provenance?.at,
     name: entry.name,
@@ -267,9 +268,14 @@ export function projectEntry(
     changeWaiting: entry.state === "change_waiting",
     linkedFrom: entry.linked_from,
     flags: entry.flags,
-    canMark: entry.can_mark,
     reviewBy: entry.review_date,
+    canMark: entry.can_mark,
     agentReads: entry.agent_reads,
+    flag: entry.flags?.some(({ flag }) => flag === "broken_link")
+      ? "broken-links"
+      : entry.flags?.some(({ flag }) => flag === "review_date_passed")
+        ? "review-due"
+        : undefined,
     brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
       ?.count,
     markedUpToDate:
@@ -390,7 +396,11 @@ function entryCredit(
     putBack: put_back
       ? {
           ...(put_back.change === "taken_back"
-            ? { change: put_back.change, version: put_back.version }
+            ? {
+                change: put_back.change,
+                version: put_back.version,
+                fromVersion: put_back.from_version,
+              }
             : { change: put_back.change }),
           name: put_back.by.name,
           former: put_back.by.former,
@@ -497,6 +507,14 @@ function mapHistoryVersion(
   reads: ReadonlyMap<number, VersionRead>,
   deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
+  if (item.erased) {
+    return {
+      n: item.version,
+      person: item.erased.by?.name ?? "",
+      date: formats(locale, timeZone).date(item.erased.at, Date.now()),
+      kind: "erased",
+    };
+  }
   const fetched = reads.get(item.version);
   const { at, approved_by, put_back, written_by } = item.provenance;
   const takenBack = item.taken_back
@@ -653,16 +671,22 @@ async function resolveEntryAddress(
       const chosenItem =
         (requestedVersion !== undefined
           ? sorted.find((item) => item.version === requestedVersion)
-          : undefined) ?? sorted[0];
+          : undefined) ??
+        sorted.find((item) => item.version === current.version) ??
+        sorted[0];
       const chosenIdx = chosenItem ? sorted.indexOf(chosenItem) : -1;
       const priorItem =
         chosenIdx >= 0
-          ? sorted.slice(chosenIdx + 1).find((item) => item.kind !== "deletion")
+          ? sorted
+              .slice(chosenIdx + 1)
+              .find((item) => item.kind !== "deletion" && !item.erased)
           : undefined;
 
       const toFetch = [
-        chosenItem?.kind === "content" ? chosenItem.version : undefined,
-        priorItem?.version,
+        chosenItem?.kind === "content" && !chosenItem.erased
+          ? chosenItem.version
+          : undefined,
+        !chosenItem?.erased ? priorItem?.version : undefined,
       ].filter((version): version is number => version !== undefined);
       const uniqueVersions = [...new Set(toFetch)];
       const readEntries = await Promise.all(
@@ -731,9 +755,7 @@ async function resolveEntryAddress(
       call(readKnowledge, { ...scope, entry: entryPath, r: requestedVersion }),
       call(readKnowledge, { ...scope, entry: entryPath }),
     ]);
-    const moved =
-      requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
-      latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
+    const moved = latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
     if (moved && !isPageRead(await headers())) {
       return movedRedirect(latestEntry);
     }
@@ -765,7 +787,9 @@ async function resolveEntryAddress(
       projectEntry(
         t,
         locale,
-        viewing === latest ? latestEntry : requestedEntry,
+        viewing === latest
+          ? latestEntry
+          : { ...requestedEntry, path: latestEntry.path },
         timeZone,
       ),
     );

@@ -231,27 +231,19 @@ pub async fn create_tenant(
     if let Some(caller) = caller {
         caller.person()?;
     }
-    let now = now_millis()?;
-    let repository = TenantRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let model = space_tenant::Model {
-        id: require_stored_id(&input.id)?,
-        name: input.details.name,
-        slug: input.details.slug.0,
-        creator_person_id: input
-            .creator_person_id
-            .as_deref()
-            .map(require_stored_id)
-            .transpose()?,
-        created_at: stored_time(now)?,
-        deleted_at: None,
-    };
+    if input.kind == TenantKind::Org {
+        let limit = write.state().settings().core.texts.name;
+        crate::check_length(&input.details.name, limit).map_err(TenantInputError::NameTooLong)?;
+    }
+    let model = build_tenant_model(&input, now_millis()?)?;
     TenantSlugRepository::builder()
         .connection(write.transaction())
         .build()
         .lock(&model.slug)
         .await?;
+    let repository = TenantRepository::builder()
+        .connection(write.transaction())
+        .build();
     if repository.insert(model.clone().into_active_model()).await? == 0 {
         return Err(TenantError::IdTaken);
     }
@@ -271,6 +263,21 @@ pub async fn create_tenant(
         creation_metadata(input.creator_account_id, input.kind),
     );
     Ok(model.into())
+}
+
+fn build_tenant_model(input: &NewTenant, now: i64) -> Result<space_tenant::Model, TenantError> {
+    Ok(space_tenant::Model {
+        id: require_stored_id(&input.id)?,
+        name: input.details.name.clone(),
+        slug: input.details.slug.0.clone(),
+        creator_person_id: input
+            .creator_person_id
+            .as_deref()
+            .map(require_stored_id)
+            .transpose()?,
+        created_at: stored_time(now)?,
+        deleted_at: None,
+    })
 }
 
 /// The server authorizes changes to the given tenant; no caller means no actor.
@@ -298,6 +305,14 @@ pub async fn change_tenant(
         .await?
         .ok_or(TenantError::NotFound)?;
     refuse_erased_tenant(write.transaction(), tenant_id).await?;
+    if kind == TenantKind::Org {
+        crate::check_changed(
+            &input.name,
+            Some(&tenant.name),
+            write.state().settings().core.texts.name,
+        )
+        .map_err(TenantInputError::NameTooLong)?;
+    }
     if tenant.name == input.name && tenant.slug == input.slug.0 {
         write.finish_without_record();
         return Ok(tenant.into());
@@ -683,6 +698,7 @@ pub async fn taken_tenant_slugs(
 /// A suggestion is free at this read's snapshot and is not reserved.
 ///
 /// `kind` is the kind of the namespace that wants the slug, not of the one that holds it.
+/// Pass `Settings::new_name_tries` as `batch`.
 pub async fn tenant_slug_availability(
     transaction: &DatabaseTransaction,
     slug: &TenantSlug,

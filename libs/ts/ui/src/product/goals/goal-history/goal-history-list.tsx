@@ -11,7 +11,7 @@ import {
 } from "../../files/file-thumbnail";
 import { Icon } from "../../../icon";
 import { InlineOverflow } from "../../../styles/inline-overflow";
-import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { ArrowUpRight, ChevronDown, CircleCheck, CircleX } from "lucide-react";
 import { useId, type ReactNode, type Ref } from "react";
 import css from "./goal-history-list.module.css";
 
@@ -40,6 +40,7 @@ export type GoalHistoryChapter = {
   summary: string;
   actor: ChapterActor;
   result?: { label: string; preview: FileThumbnailPreview };
+  hasFailure?: boolean;
   href: string;
   events: readonly ChapterEvent[];
 };
@@ -88,29 +89,40 @@ function Chapter({
             onSelect(selected ? undefined : chapter.id);
           }}
         />
-        <span className={css.byline}>
-          <span className={css.date}>{chapter.dates}</span>
-          <Actor actor={chapter.actor} />
-        </span>
+        <Icon
+          icon={chapter.hasFailure ? CircleX : CircleCheck}
+          className={chapter.hasFailure ? css.failIcon : css.doneIcon}
+        />
         <span className={css.headline} id={id + "-words"}>
           <InlineOverflow as="span" className={css.chapterQuote}>
             <q id={id}>{chapter.title}</q>
           </InlineOverflow>
-          <span className={css.chapterNote}>{chapter.summary}</span>
         </span>
-        {chapter.result && (
-          <span
-            className={css.cover}
-            role="img"
-            aria-label={chapter.result.label}
-          >
-            <FileThumbnail preview={chapter.result.preview} fit="wide" />
+        {chapter.hasFailure && (
+          <span className={css.failedLabel}>
+            {t("ui.goalCards.goalHistory.failed")}
           </span>
         )}
+        <span className={css.date}>{chapter.dates}</span>
         <Icon icon={ChevronDown} className={css.chevron} />
       </div>
 
       <div className={css.events} id={id + "-events"} hidden={!selected}>
+        <div className={css.chapterMeta}>
+          <Actor actor={chapter.actor} />
+          {chapter.summary && (
+            <span className={css.chapterNote}>{chapter.summary}</span>
+          )}
+          {chapter.result && (
+            <span
+              className={css.cover}
+              role="img"
+              aria-label={chapter.result.label}
+            >
+              <FileThumbnail preview={chapter.result.preview} fit="wide" />
+            </span>
+          )}
+        </div>
         <div className={css.eventHeader}>
           <h3>{t("ui.goalCards.goalHistory.keyEvents")}</h3>
           <Button

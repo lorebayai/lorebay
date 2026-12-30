@@ -207,6 +207,7 @@ export const scenes = {
     status: "returned",
     word: "Returned",
     why: "Elena Ortiz needs evidence for answer 9",
+    settledAge: "10 min",
     facts: [
       goal,
       {
@@ -232,7 +233,7 @@ export const scenes = {
       prompt: {
         button: "Copy a prompt for Harbor",
         text: `Take the next attempt on T-19: ${taskShortLink("T-19")}`,
-        hint: "Paste it in your Claude chat. Harbor gets Elena’s words with it.",
+        hint: "Paste it in your Harbor chat. Harbor gets Elena’s words with it.",
       },
     },
   },
@@ -325,6 +326,7 @@ export const scenes = {
     status: "failed",
     word: "Failed",
     why: "Ended on Nov 24",
+    settledAge: "1 day",
     facts: [
       {
         id: "started",
@@ -345,11 +347,11 @@ export const scenes = {
       age: "1 day",
       title: "Share the deck, then start again",
       short: "Harbor needs the deck",
-      act: "Retry",
+      act: "Copy prompt",
       prompt: {
-        button: "Copy a prompt to retry",
+        button: "Copy prompt",
         text: "",
-        hint: "Paste it in your Claude chat.",
+        hint: "Paste it in your Harbor chat.",
       },
     },
     comments: 0,

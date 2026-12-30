@@ -1,5 +1,6 @@
 import { useTranslations } from "#translator";
 import { resultReadKey } from "../../requests/read-first-keys";
+import { unreadResultPart } from "./result-read";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { Button } from "@lorebay/ui/button";
@@ -152,7 +153,10 @@ export function Verdict({
               <TaskReviewActions
                 key={view.resultEditorKey}
                 keptAs={`${scene.id}:${String(version)}`}
-                textKey={resultReadKey(view.spaceId, scene.id, version)}
+                textKey={
+                  unreadResultPart(view, version)?.key ??
+                  resultReadKey(view.spaceId, scene.id, version)
+                }
                 editorKeys={{
                   changes: view.resultEditorKey,
                   decline: view.resultEditorKey,
@@ -273,18 +277,27 @@ export function Controls({
   ask,
   onLeave,
   inline,
+  initialDeclining,
 }: {
   view: TaskView;
   ask: Ask;
   onLeave?: () => void;
   inline?: boolean;
+  initialDeclining?: boolean;
 }) {
   if (ask.kind === "verdict")
     return <Verdict view={view} onLeave={onLeave} inline={inline} />;
   if (ask.kind === "prompt") return <Prompt view={view} ask={ask} />;
   if (ask.kind === "approval")
-    return <ApprovalControls view={view} ask={ask} />;
-  return <TaskQuestionControls view={view} ask={ask} />;
+    return (
+      <ApprovalControls
+        view={view}
+        ask={ask}
+        initialDeclining={initialDeclining}
+        onCancelDecline={initialDeclining ? onLeave : undefined}
+      />
+    );
+  return <TaskQuestionControls view={view} ask={ask} onCloseSheet={onLeave} />;
 }
 
 function Receipt({ view }: { view: TaskView }) {

@@ -65,10 +65,10 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, DeliverableTombstone, GoalCheckRepository,
-    GoalFindingRepository, GoalRepository, MemberRepository, PersonRepository, RESULT_BATCH,
-    RenderJobRepository, SpaceRepository, TaskRepository, TaskResultDeliverableRepository,
-    TenantRepository, active_space_holds,
+    AgentFileReportRepository, AgentFileRepository, AgentFileVersionRepository,
+    DeliverableTombstone, GoalCheckRepository, GoalFindingRepository, GoalRepository,
+    MemberRepository, PersonRepository, RESULT_BATCH, RenderJobRepository, SpaceRepository,
+    TaskRepository, TaskResultDeliverableRepository, TenantRepository, active_space_holds,
 };
 use crate::{
     ActorChannel, AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError,
@@ -1194,7 +1194,7 @@ async fn poll_office_extract_once(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -2486,7 +2486,12 @@ async fn purge_file_parents(
         by_tenant.entry(key.owner.0).or_default().push(key.file);
     }
     let findings = GoalFindingRepository::builder().connection(tx).build();
+    let reports = AgentFileReportRepository::builder().connection(tx).build();
     for (tenant, file_ids) in by_tenant {
+        reports
+            .delete_for_files(tenant, &file_ids)
+            .await
+            .map_err(storage_db)?;
         findings
             .clear_evidence_files(tenant, &file_ids)
             .await
@@ -2781,7 +2786,7 @@ async fn read_report_store(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -2822,7 +2827,7 @@ async fn read_store(
             store_target(at.as_ref(), store),
             async |handle| {
                 checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     at.as_ref(),
                     store,
@@ -2925,7 +2930,7 @@ async fn check_goal_store(
     let handle = access.handle();
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(handle.transaction(), &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((None, parent, row))
@@ -2972,7 +2977,7 @@ async fn check_task_store(
     let completing = matches!(check, StoreCheck::Complete);
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(tx, &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((task, parent, row))
@@ -3428,6 +3433,7 @@ pub(super) async fn end_scan_refusal(
     }
     if (ended_now || row.refused_at.is_some())
         && let Some(storage_key) = row.storage_key.as_deref()
+        && may_delete_upload(state, &row).await?
         && let Err(error) = streams.blobs.delete(storage_key).await
     {
         tracing::warn!(%error, "ended store deletion failed");
@@ -3547,11 +3553,29 @@ async fn end_oversized(
         return Err(AgentFileError::StoreEnded);
     }
     if let Some(storage_key) = row.storage_key.as_deref()
+        && may_delete_upload(state, &row).await?
         && let Err(error) = streams.blobs.delete(storage_key).await
     {
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(AgentFileError::LargerThanDeclared)
+}
+
+async fn may_delete_upload(
+    state: &LibraryState,
+    row: &version::Model,
+) -> Result<bool, AgentFileError> {
+    let window = state.restore_window().await?;
+    let Some(keep_until) = window.keep_until else {
+        return Ok(true);
+    };
+    if state.read_time() >= keep_until.to_utc() {
+        return Ok(true);
+    }
+    // Keep objects for uploads begun before release until the retention window passes.
+    Ok(window
+        .released_at
+        .is_some_and(|released| row.created_at.is_some_and(|at| at > released)))
 }
 
 async fn finish_object(streams: &FileStreams, row: &version::Model) -> Result<(), AgentFileError> {
@@ -4306,47 +4330,77 @@ pub(super) async fn refresh_current_version(
     tx: &DatabaseTransaction,
     file: Uuid,
 ) -> Result<(), DbErr> {
-    let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    let current = match versions.latest_live_version(file).await? {
-        Some((id, _)) => versions.by_id(id, false).await?,
-        None => None,
-    };
     let files = AgentFileRepository::builder().connection(tx).build();
     let parent = files
         .by_id(file)
         .await?
         .ok_or_else(|| DbErr::Type("Missing file".into()))?;
-    let current = match current {
-        Some(row) => Some(restore_current_version_state(tx, &versions, &parent, row).await?),
-        None => None,
-    };
-    let mut active = parent.into_active_model();
-    active.agent_id = Set(current
-        .as_ref()
-        .and_then(|row| row.agent_id.or(row.restored_agent_id)));
-    active.summary = Set(current.as_ref().and_then(|row| row.summary.clone()));
-    active.role = Set(current.as_ref().and_then(|row| row.role.clone()));
-    active.completed_at = Set(current.and_then(|row| row.completed_at));
-    files.update(active).await?;
+    refresh_current_versions(tx, &[parent]).await
+}
+
+pub(super) async fn refresh_current_versions(
+    tx: &DatabaseTransaction,
+    parents: &[file::Model],
+) -> Result<(), DbErr> {
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    let mut current = versions.latest_live_for_files(parents).await?;
+    let task_ids: Vec<_> = current
+        .values()
+        .filter(|row| row.state.as_deref() == Some(FileVersionState::Superseded.as_str()))
+        .filter_map(|row| row.task_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let tasks: BTreeMap<_, _> = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&task_ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, task))
+        .collect();
+    let files = AgentFileRepository::builder().connection(tx).build();
+    // Kept versions have different state and parent fields, so their updates remain individual.
+    for parent in parents {
+        let row = match current.remove(&parent.id) {
+            Some(row) => Some(restore_current_version_state(&versions, parent, row, &tasks).await?),
+            None => None,
+        };
+        let agent_id = row
+            .as_ref()
+            .and_then(|row| row.agent_id.or(row.restored_agent_id));
+        let summary = row.as_ref().and_then(|row| row.summary.clone());
+        let role = row.as_ref().and_then(|row| row.role.clone());
+        let completed_at = row.and_then(|row| row.completed_at);
+        if parent.agent_id == agent_id
+            && parent.summary == summary
+            && parent.role == role
+            && parent.completed_at == completed_at
+        {
+            continue;
+        }
+        let mut active = parent.clone().into_active_model();
+        active.agent_id = Set(agent_id);
+        active.summary = Set(summary);
+        active.role = Set(role);
+        active.completed_at = Set(completed_at);
+        files.update(active).await?;
+    }
     Ok(())
 }
 
 async fn restore_current_version_state(
-    tx: &DatabaseTransaction,
     versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
     parent: &file::Model,
     row: version::Model,
+    tasks: &BTreeMap<Uuid, space_task::Model>,
 ) -> Result<version::Model, DbErr> {
     if row.state.as_deref() != Some(FileVersionState::Superseded.as_str()) {
         return Ok(row);
     }
     let state = match parent.task_id {
         Some(task_id) => {
-            let task = TaskRepository::builder()
-                .connection(tx)
-                .build()
-                .by_id(&task_id.to_string())
-                .await?;
+            let task = tasks.get(&task_id);
             if task.is_some_and(|task| task.state == super::TaskState::Done.as_str()) {
                 FileVersionState::Final
             } else {

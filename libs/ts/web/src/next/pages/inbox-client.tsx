@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { z } from "zod";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import type { InboxAgent } from "../../api/notifications";
@@ -31,7 +32,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import { routePath } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
 import { isAgentJoinRequest } from "../../tables/request-name";
 import type { FrameData } from "../../server/frame";
 import {
@@ -58,6 +59,7 @@ import type { NotificationGroup } from "../../slots";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { usePageRoutes } from "../../shell/page-routes";
 import {
+  basedRouteHref,
   routeIsVisible,
   type RouteNavigation,
 } from "../../shell/route-navigation";
@@ -76,6 +78,7 @@ import {
 import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
 import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
+  type ClosedQuestion,
   type DecisionDetails,
   type HeldPick,
   type Outcome,
@@ -109,6 +112,7 @@ import { GoalConfirmationView } from "../../views/spaces/requests/waiting-on-you
 import {
   activityTime,
   asRequestAddress,
+  canReverseRelayed,
   canReverseUpdate,
   decisionActions,
   exactDecision,
@@ -117,6 +121,7 @@ import {
   operationVerb,
   questionReceiptTrail,
   readFocus,
+  relayedDecisionActivity,
   requestRowActivity,
   requestView,
   resolutionOutcome,
@@ -127,19 +132,17 @@ import {
   type SettledProposals,
 } from "./inbox-projection";
 import { answerResult, useHeldNotes } from "./request-held";
+import { handOffHistoryEntry, movedReasonForRequest } from "./request-move";
 import { networkResult } from "./network-result";
-import { refreshErrorCodes } from "./request-decision";
+import {
+  closedCardFor,
+  closedQuestionReason,
+  refreshErrorCodes,
+} from "./request-decision";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
 const empty = {};
-const handOffReasonKeys = {
-  role_changed: "web.catchUp.inbox.reasonRoleChanged",
-  member_removed: "web.catchUp.inbox.reasonMemberRemoved",
-  member_left: "web.catchUp.inbox.reasonMemberLeft",
-  person_removed: "web.catchUp.inbox.reasonPersonRemoved",
-  person_left: "web.catchUp.inbox.reasonPersonLeft",
-} as const;
 type Older = "idle" | "loading" | "error" | "done";
 type ClientText =
   | {
@@ -183,8 +186,9 @@ function showText(t: Translate, text: ClientText): string {
   return [primary, ...fields].join(" ");
 }
 
+type ClientProblem = ClientText & { intent?: InboxIntent["kind"] };
 type ClientReceipt = Omit<InboxWriteReceipt, "message"> & {
-  message: ClientText;
+  message: ClientProblem;
 };
 
 type SelectedRecord = { position: InboxSelection; source: InboxItem };
@@ -203,7 +207,9 @@ function subscribePhone(notify: () => void) {
 }
 
 function itemId(item: InboxItem) {
-  return "row" in item ? item.row.id : item.update.id;
+  if ("row" in item) return item.row.id;
+  if ("update" in item) return item.update.id;
+  return item.relayed.id;
 }
 
 function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
@@ -213,7 +219,13 @@ function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
         ...(data.waiting?.items ?? []),
         ...(data.waiting?.also_decide ?? []),
         ...(data.waiting?.resolved ?? []),
-      ].map((row) => ({ row }));
+      ]
+        .map((row): InboxItem => ({ row }))
+        .concat(
+          (data.relayed?.items ?? []).map((relayed): InboxItem => ({
+            relayed,
+          })),
+        );
 }
 
 function addressedRecord(
@@ -236,7 +248,7 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source && source.row.state === "resolved"
+            : "row" in source && source.row.state !== "open"
               ? "resolved"
               : "queue",
       },
@@ -280,6 +292,22 @@ function appendNewWork(base: InboxData, page: InboxPageData): InboxData {
       ...(base.newWork ?? []),
       ...(page.newWork ?? []).filter(({ id }) => !ids.has(id)),
     ],
+  };
+}
+
+function appendRelayed(base: InboxData, page: InboxPageData): InboxData {
+  const existing = base.relayed?.items ?? [];
+  const ids = new Set(existing.map(({ id }) => id));
+  const incoming = page.relayed;
+  if (!incoming) return base;
+  return {
+    ...base,
+    readAt: page.readAt,
+    relayedCursor: page.relayedCursor,
+    relayed: {
+      ...incoming,
+      items: [...existing, ...incoming.items.filter(({ id }) => !ids.has(id))],
+    },
   };
 }
 
@@ -330,6 +358,7 @@ function requestRowsOf(source: {
 }
 
 type HoldRecord = {
+  id?: string;
   state: "held" | "expired";
   requestId: string;
   deadline: string;
@@ -362,6 +391,7 @@ const nmHold = (
   const nm = heldNotMe(v);
   return (
     nm && {
+      id: nm.hold.id,
       state: "held",
       requestId: nm.request.id,
       deadline: nm.hold.deadline,
@@ -379,6 +409,7 @@ const rowHold = (
 ): HoldRecord | undefined =>
   r.state === "open" && r.hold?.kind === "pick" && r.hold.state === "held"
     ? {
+        id: r.hold.id,
         state: "held",
         requestId: r.id,
         deadline: r.hold.deadline,
@@ -396,15 +427,20 @@ const detailHold = (
   d &&
   (d.kind === "request"
     ? rowHold(d.row, at, focus)
-    : nmHold(d.update.not_me, d.update.space, focus, at));
+    : d.kind === "relayed"
+      ? nmHold(d.item.not_me, d.item.space, focus, at)
+      : nmHold(d.update.not_me, d.update.space, focus, at));
 function syncHolds(
   base: HoldMap,
-  src: Parameters<typeof requestRowsOf>[0],
+  src: Parameters<typeof requestRowsOf>[0] & {
+    relayed?: InboxData["relayed"];
+  },
   at: number,
   replace: boolean,
   gen?: number,
 ): HoldMap {
   const rows = requestRowsOf(src);
+  const relayed = src.relayed?.items ?? [];
   const named = new Set<string>();
   const next: Record<string, HoldMap[string]> = replace ? {} : { ...base };
   let changed = false;
@@ -417,6 +453,8 @@ function syncHolds(
     if (!prior) changed = true;
   };
   for (const r of rows) put(rowHold(r, at));
+  for (const r of relayed)
+    put(nmHold(r.not_me, r.space, readFocus({ relayed: r }), at));
   for (const item of src.items)
     if ("update" in item)
       put(nmHold(item.update.not_me, item.update.space, readFocus(item), at));
@@ -425,13 +463,25 @@ function syncHolds(
     for (const [k, e] of Object.entries(base)) {
       if (named.has(k)) continue;
       // Once an Undo is forgotten, the record read while the answer was held looks stale.
+      const relayedVoided =
+        e.state === "held" &&
+        e.target !== undefined &&
+        relayed.some(
+          (r) =>
+            r.not_me?.state === "voided" &&
+            r.not_me.operation === "not_me_request" &&
+            e.target?.operation === "not_me_request" &&
+            r.not_me.request.id === e.target.request.id &&
+            r.not_me.decision === e.target.decision,
+        );
       if (
         e.state === "undone" ||
         (e.state === "held" &&
           e.acceptedAt !== undefined &&
           (gen === undefined || gen <= e.acceptedAt) &&
           !(e.target
-            ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided"
+            ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided" ||
+              relayedVoided
             : isPickEnded(byId.get(e.requestId), e.deadline)))
       )
         next[k] = e;
@@ -470,6 +520,10 @@ function sameReversal(left: NotMe, right: NotMe) {
 }
 
 function decidedOn(item: InboxItem) {
+  if ("relayed" in item) {
+    const { id, space, not_me } = item.relayed;
+    return [id, space.id, not_me?.state, heldNotMe(not_me)?.hold.deadline];
+  }
   if (!("row" in item)) return [item.update.id];
   const { id, state, space, target, hold, decisions, resolution } = item.row;
   // A held or taken-back answer leaves the choices as they were.
@@ -535,6 +589,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
       return (
         right.kind === left.kind &&
         left.phase === right.phase &&
+        left.held === right.held &&
         sameReversal(left.target, right.target) &&
         samePayload(left.preview, right.preview)
       );
@@ -545,6 +600,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
         left.targetId === right.targetId &&
         Boolean(left.undo) === Boolean(right.undo) &&
         left.deadline === right.deadline &&
+        left.held === right.held &&
         samePayload(left.bound, right.bound) &&
         samePayload(left.fields, right.fields)
       );
@@ -608,10 +664,12 @@ export function InboxClient({
   spacesComplete,
   displayTimeZone,
   filters,
+  initialAgent,
   permissions,
   webBase,
   addressed,
   linked,
+  linkedClosed,
   actions,
   inboxBanner,
   lostAccess,
@@ -627,10 +685,12 @@ export function InboxClient({
   spacesComplete: boolean;
   displayTimeZone: string;
   filters: InboxFilters;
+  initialAgent?: InboxAgent;
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
   linked?: InboxRequest;
+  linkedClosed?: "stale" | "withdrawn";
   inboxBanner?: ReactNode;
   lostAccess?: { message?: string };
   /** The server's line under the Connect your AI card. */
@@ -670,7 +730,12 @@ export function InboxClient({
   const [selection, select] = useState(() =>
     addressedRecord(data, filters.tab, addressed, linked),
   );
+  const [leftClosedAddress, setLeftClosedAddress] = useState<string>();
   const [focus, setFocus] = useState<FocusState>();
+  const [closedCard, setClosedCard] = useState<
+    ClosedQuestion & { id: string }
+  >();
+  const answeredHere = useRef(new Set<string>());
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -682,14 +747,15 @@ export function InboxClient({
   );
   const [listReadAt, setListReadAt] = useState(() => Date.now());
   const heldNotes = useHeldNotes();
-  const [errorRows, setErrors] = useState<Readonly<Record<string, ClientText>>>(
-    {},
-  );
+  const [errorRows, setErrors] = useState<
+    Readonly<Record<string, ClientProblem>>
+  >({});
   const [readError, setReadError] = useState<ClientText>();
   const [loading, setLoading] = useState(false);
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
   const [newOlder, setNewOlder] = useState<Older>("idle");
   const [alsoOlder, setAlsoOlder] = useState<Older>("idle");
+  const [relayedOlder, setRelayedOlder] = useState<Older>("idle");
   const [failedWrites, setFailedWrites] = useState<
     { accepted: Accepted; detail: ClientText }[]
   >([]);
@@ -699,8 +765,10 @@ export function InboxClient({
   const [goalConsent, setGoalConsent] = useState<GoalConsent>();
   const [sendingPreview, setSendingPreview] = useState(false);
   const [receipt, setReceipt] = useState<ClientReceipt>();
-  const [agentChoices, setAgentChoices] = useState(
-    () => new Map<string, InboxAgent>(),
+  const [agentChoices, setAgentChoices] = useState(() =>
+    initialAgent
+      ? new Map<string, InboxAgent>([[initialAgent.id, initialAgent]])
+      : new Map<string, InboxAgent>(),
   );
   const [readOverrides, setReadOverrides] = useState<Record<string, boolean>>(
     {},
@@ -719,6 +787,7 @@ export function InboxClient({
   const waitingRows = waiting?.items ?? [];
   const also = waiting?.also_decide ?? [];
   const resolved = waiting?.resolved ?? [];
+  const relayedItems = current.relayed?.items ?? [];
   const allRows = current.items;
   const rows = useMemo(
     () => windowItems(current, query.tab),
@@ -728,17 +797,29 @@ export function InboxClient({
   const matched = currentWindow
     ? rows.find((item) => itemId(item) === selection?.position.id)
     : undefined;
-  const selected =
-    matched ??
-    selection?.source ??
-    (windowState.matches
-      ? query.tab === "waiting"
-        ? rows.find((item) => "row" in item && item.row.state === "open")
-        : rows[0]
-      : undefined);
+  const showLinkedNotice =
+    linkedClosed !== undefined && leftClosedAddress !== addressed;
+  const selected = showLinkedNotice
+    ? undefined
+    : (matched ??
+      selection?.source ??
+      (windowState.matches
+        ? query.tab === "waiting"
+          ? query.resolvedFilter === "relayed"
+            ? (rows.find((item) => "relayed" in item) ??
+              rows.find((item) => "row" in item && item.row.state === "open"))
+            : rows.find((item) => "row" in item && item.row.state === "open")
+          : rows[0]
+        : undefined));
   const selectedId = selected ? itemId(selected) : undefined;
-  const selectedSpace =
-    selected && "row" in selected ? selected.row.space : null;
+  const isClosedCard = closedCard !== undefined && closedCard.id === selectedId;
+  const selectedSpace = selected
+    ? "row" in selected
+      ? selected.row.space
+      : "relayed" in selected
+        ? selected.relayed.space
+        : null
+    : null;
   const lostSelectedSpace =
     selectedSpace !== null &&
     (!permissions.has("read_content") ||
@@ -746,8 +827,29 @@ export function InboxClient({
         !frame.spaces.some(({ id }) => id === selectedSpace.id)));
   if (
     lostSelectedSpace &&
-    focus?.detail.kind === "request" &&
-    focus.detail.row.id === selectedId
+    selected &&
+    "row" in selected &&
+    selected.row.kind === "question" &&
+    (selected.row.state === "open" || isClosedCard) &&
+    (closedCard?.id !== selected.row.id || closedCard.reason !== "no-access")
+  ) {
+    if (selection?.position.id !== selected.row.id)
+      select({
+        position: {
+          id: selected.row.id,
+          section: query.tab === "all" ? "all" : "queue",
+        },
+        source: selected,
+      });
+    setClosedCard(closedCardFor(selected.row.id, "no-access"));
+    setFailedWrites((previous) =>
+      previous.filter((item) => item.accepted.row !== selected.row.id),
+    );
+  }
+  if (
+    lostSelectedSpace &&
+    ((focus?.detail.kind === "request" && focus.detail.row.id === selectedId) ||
+      (focus?.detail.kind === "relayed" && focus.detail.item.id === selectedId))
   )
     setFocus(undefined);
   // The loaded record stays through a reload, so a press isn't lost; the server refuses an old version.
@@ -760,10 +862,13 @@ export function InboxClient({
       ? focus.detail
       : undefined;
   const listHeld = heldNotMe(
-    selected &&
-      ("row" in selected
+    selected
+      ? "row" in selected
         ? selected.row.resolution?.not_me
-        : selected.update.not_me),
+        : "relayed" in selected
+          ? selected.relayed.not_me
+          : selected.update.not_me
+      : undefined,
   );
   const cachedHold = detailHold(cachedDetail, undefined, 0);
   const stale =
@@ -822,7 +927,7 @@ export function InboxClient({
     if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
   });
 
-  const evictRecord = useEffectEvent((id: string) => {
+  function evictRow(id: string, keepSelection = false) {
     const window = latest.current;
     const { items, waiting } = window.data;
     const other = (row: InboxRequest) => row.id !== id;
@@ -836,12 +941,43 @@ export function InboxClient({
           ...waiting,
           items: waiting.items.filter(other),
           also_decide: waiting.also_decide.filter(other),
+          resolved: waiting.resolved.filter(other),
         },
       },
     });
-    select((before) => (before?.position.id === id ? undefined : before));
+    if (!keepSelection)
+      select((before) => (before?.position.id === id ? undefined : before));
     if (windowRead.current === "refresh") void refresh(window.filters);
-  });
+  }
+  const evictRecord = useEffectEvent(evictRow);
+
+  function pinClosed(
+    item: InboxItem,
+    reason: ClosedQuestion["reason"],
+    asker?: string,
+  ) {
+    const id = itemId(item);
+    setFocusError(undefined);
+    recordError(id);
+    setReceipt((before) => (before?.row === id ? undefined : before));
+    select({
+      position: {
+        id,
+        section: latest.current.filters.tab === "all" ? "all" : "queue",
+      },
+      source: item,
+    });
+    setClosedCard(closedCardFor(id, reason, asker));
+    if (reason === "no-access") {
+      for (const entry of acceptedWrites.current)
+        if (entry.row === id) acceptedWrites.current.delete(entry);
+      setFailedWrites((previous) =>
+        previous.filter((item) => item.accepted.row !== id),
+      );
+      evictRow(id, true);
+    }
+  }
+  const pinClosedCard = useEffectEvent(pinClosed);
 
   // A closed request's record can't be read, so it closes and the list says why.
   const closeRequest = useEffectEvent((id: string) => {
@@ -862,15 +998,63 @@ export function InboxClient({
   });
 
   useEffect(() => {
-    if (!currentWindow || !selected || lostSelectedSpace) return;
+    if (closedCard?.reason !== "no-access") return;
+    for (const entry of acceptedWrites.current)
+      if (entry.row === closedCard.id) acceptedWrites.current.delete(entry);
+    evictRecord(closedCard.id, true);
+  }, [closedCard?.id, closedCard?.reason]);
+
+  useEffect(() => {
+    if (!currentWindow || !selected || lostSelectedSpace || isClosedCard)
+      return;
     let active = true;
     const generation = focusSequence.current;
+    const openedItem =
+      selection && selection.position.id === selectedId
+        ? selection.source
+        : selected;
+    const startedOpen =
+      "row" in openedItem &&
+      openedItem.row.kind === "question" &&
+      openedItem.row.state === "open";
     void networkResult(() => focusInbox(scope, readFocus(selected))).then(
       (result) => {
         if (!active || generation !== focusSequence.current) return;
         if (result.ok) {
           setFocusError(undefined);
           const now = Date.now();
+          if (
+            startedOpen &&
+            result.value.kind === "request" &&
+            result.value.row.id === itemId(selected)
+          ) {
+            const rowId = result.value.row.id;
+            const pendingOwnAnswer = [...acceptedWrites.current].some(
+              (entry) =>
+                entry.pending &&
+                entry.row === rowId &&
+                entry.intent.kind === "decision" &&
+                !entry.intent.undo &&
+                (entry.intent.operation === "answer_request" ||
+                  entry.intent.operation === "decline_request"),
+            );
+            if (
+              result.value.row.state === "withdrawn" ||
+              (result.value.row.state === "resolved" &&
+                !pendingOwnAnswer &&
+                !answeredHere.current.has(rowId) &&
+                !heldNotes.lost.has(rowId))
+            ) {
+              pinClosedCard(
+                selected,
+                result.value.row.state === "withdrawn"
+                  ? "withdrawn"
+                  : "decided",
+                result.value.row.asker.name,
+              );
+              return;
+            }
+          }
           setFocus({ source: selected, detail: result.value, receivedAt: now });
           const rec = detailHold(result.value, readFocus(selected), now);
           if (rec)
@@ -913,6 +1097,13 @@ export function InboxClient({
             closeRequest(selected.row.id);
             return;
           }
+          if ("row" in selected && selected.row.kind === "question") {
+            const reason = closedQuestionReason(result.code);
+            if (reason) {
+              pinClosedCard(selected, reason, selected.row.asker.name);
+              return;
+            }
+          }
           setFocusError({
             source: selected,
             detail: {
@@ -937,6 +1128,10 @@ export function InboxClient({
     currentWindow,
     current,
     lostSelectedSpace,
+    isClosedCard,
+    heldNotes.lost,
+    selection,
+    selectedId,
   ]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
@@ -946,6 +1141,8 @@ export function InboxClient({
     function rememberAgent(agent: InboxAgent) {
       next.set(agent.id, agent);
     }
+    if (initialAgent && !agentChoices.has(initialAgent.id))
+      rememberAgent(initialAgent);
     for (const item of current.items) {
       if ("row" in item && item.row.asker.kind === "agent")
         rememberAgent(item.row.asker);
@@ -954,11 +1151,19 @@ export function InboxClient({
     }
     for (const row of current.waiting?.items ?? [])
       if (row.asker.kind === "agent") rememberAgent(row.asker);
+    for (const item of current.relayed?.items ?? [])
+      rememberAgent({
+        id: item.relay.agent.id,
+        name: item.relay.agent.name,
+        sponsor: item.relay.sponsor,
+      });
     if (next.size) setAgentChoices(new Map([...agentChoices, ...next]));
   }
 
   function readAnswers(
-    read: Parameters<typeof requestRowsOf>[0],
+    read: Parameters<typeof requestRowsOf>[0] & {
+      relayed?: InboxData["relayed"];
+    },
     gen?: number,
   ) {
     const now = Date.now();
@@ -971,6 +1176,7 @@ export function InboxClient({
     next: InboxFilters,
     changeSource = false,
     origin = latest.current.origin,
+    relayedCursor?: string,
   ) {
     const generation = ++sequence.current;
     windowRead.current = "refresh";
@@ -982,6 +1188,7 @@ export function InboxClient({
       setOlder("idle");
       setNewOlder("idle");
       setAlsoOlder("idle");
+      setRelayedOlder("idle");
       publishWindow({
         ...latest.current,
         origin,
@@ -990,7 +1197,9 @@ export function InboxClient({
       });
     }
     setReadError(undefined);
-    const result = await networkResult(() => refreshInbox(scope, next));
+    const result = await networkResult(() =>
+      refreshInbox(scope, next, relayedCursor),
+    );
     if (generation !== sequence.current) return;
     windowRead.current = undefined;
     setLoading(false);
@@ -1004,6 +1213,7 @@ export function InboxClient({
       setOlder((before) => (before === "loading" ? "idle" : before));
       setNewOlder((before) => (before === "loading" ? "idle" : before));
       setAlsoOlder((before) => (before === "loading" ? "idle" : before));
+      setRelayedOlder((before) => (before === "loading" ? "idle" : before));
       return;
     }
     setFocusError(undefined);
@@ -1013,6 +1223,7 @@ export function InboxClient({
     setOlder(result.value.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
+    setRelayedOlder("idle");
   }
 
   const replaceOrigin = useEffectEvent(() => {
@@ -1022,23 +1233,61 @@ export function InboxClient({
     const previous = latest.current.filters;
     const newAddress = addressed && lastAddress.current !== addressed;
     lastAddress.current = addressed;
+    if (newAddress) setLeftClosedAddress(undefined);
     const wanted = {
       ...filters,
-      agent: previous.agent,
       unread: previous.unread,
     };
     const changedSelection =
       newAddress ||
       previous.tab !== wanted.tab ||
+      previous.resolvedFilter !== wanted.resolvedFilter ||
+      previous.agent !== wanted.agent ||
       previous.space !== wanted.space ||
       previous.kind !== wanted.kind ||
       previous.order !== wanted.order;
     if (changedSelection) {
+      setClosedCard(undefined);
       select(addressedRecord(data, wanted.tab, addressed, linked));
+    } else {
+      const prevItem = selectedRef.current;
+      if (
+        prevItem &&
+        "row" in prevItem &&
+        prevItem.row.kind === "question" &&
+        prevItem.row.state === "open"
+      ) {
+        const prevId = prevItem.row.id;
+        const nextRow = requestRowsOf(data).find((row) => row.id === prevId);
+        const heldNow = Object.values(holds).some(
+          (entry) =>
+            entry.state !== "undone" &&
+            !entry.target &&
+            entry.requestId === prevId,
+        );
+        if (
+          (!nextRow || nextRow.state !== "open") &&
+          !answeredHere.current.has(prevId) &&
+          !heldNotes.lost.has(prevId) &&
+          !heldNow
+        ) {
+          select((before) =>
+            before?.position.id === prevId
+              ? before
+              : {
+                  position: {
+                    id: prevId,
+                    section: wanted.tab === "all" ? "all" : "queue",
+                  },
+                  source: prevItem,
+                },
+          );
+        }
+      }
     }
     // The page an action sends back may predate a lost reply; only a new read settles one.
     const unknown = Object.values(heldNotes.notes).includes("unknown");
-    if (wanted.agent || wanted.unread || unknown) {
+    if (wanted.unread || unknown) {
       void refresh(wanted, changedSelection, data);
       return;
     }
@@ -1049,6 +1298,7 @@ export function InboxClient({
     setOlder(data.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
+    setRelayedOlder("idle");
     readAnswers(data, generation);
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
@@ -1090,7 +1340,12 @@ export function InboxClient({
     if (focusedRequest) byId.set(focusedRequest.row.id, focusedRequest.row);
     return [...byId.values()];
   }, [allRows, focusedRequest, waiting]);
-  const clockRow = focusedRequest?.row.id;
+  const focusedRelayed = detail?.kind === "relayed" ? detail : undefined;
+  const clockRow =
+    focusedRequest?.row.id ??
+    (focusedRelayed?.item.not_me?.operation === "not_me_request"
+      ? focusedRelayed.item.not_me.request.id
+      : undefined);
   const canReadSpace = (space: { id: string; slug: string } | null) =>
     space === null ||
     (permissions.has("read_content") &&
@@ -1125,19 +1380,23 @@ export function InboxClient({
       until: number;
       undo: InboxDecisionBinding;
       deadline?: string;
+      holdId?: string;
     }
   >();
   const lapsed = new Map<string, Outcome>();
   for (const row of rowRequests) {
     if (row.state !== "open") continue;
     const isFocused = focusedRequest?.row.id === row.id;
-    const serverHold =
+    const rawServerHold =
       row.hold?.kind === "pick" && row.hold.state === "held"
         ? row.hold
         : undefined;
-    const record = serverHold
-      ? holdOf(holds, row.id, serverHold.deadline)
-      : latestHold(row.id);
+    const serverRecord = rawServerHold
+      ? holdOf(holds, row.id, rawServerHold.deadline)
+      : undefined;
+    const serverHold =
+      serverRecord?.state === "undone" ? undefined : rawServerHold;
+    const record = serverHold ? serverRecord : latestHold(row.id);
     if (!record || record.state === "undone") continue;
     if (!serverHold && isPickEnded(row, record.deadline)) continue;
     const outcome: Outcome | undefined = serverHold
@@ -1157,6 +1416,7 @@ export function InboxClient({
       until: record.until,
       undo: binding,
       deadline: record.deadline,
+      holdId: record.id ?? serverHold?.id,
     });
   }
 
@@ -1263,22 +1523,118 @@ export function InboxClient({
   function changeFilters(next: InboxFilters) {
     void leaveBackStep().then(() => {
       const url = new URL(window.location.href);
+      const view =
+        next.tab === "all"
+          ? "all"
+          : next.resolvedFilter === "relayed"
+            ? "relayed"
+            : undefined;
       const keys = {
-        view: next.tab === "all" ? "all" : undefined,
+        view,
         sort: next.order === "default" ? undefined : next.order,
         kind: next.kind,
         space: next.space,
+        agent: next.agent,
       };
       for (const [key, value] of Object.entries(keys)) {
         if (value) url.searchParams.set(key, value);
         else url.searchParams.delete(key);
       }
       url.searchParams.delete("request");
-      window.history.replaceState(null, "", url);
+      url.searchParams.delete("cursor");
+      if (url.search !== window.location.search)
+        window.history.pushState(null, "", url);
+      if (showLinkedNotice) setLeftClosedAddress(addressed);
+      setClosedCard(undefined);
       select(undefined);
       void refresh(next, true);
     });
   }
+
+  const handlePopState = useEffectEvent(() => {
+    const inboxPath = new URL(
+      basedRouteHref(webBase, "inbox") ?? "/inbox",
+      window.location.origin,
+    ).pathname;
+    if (window.location.pathname !== inboxPath) return;
+    const basePrefix = inboxPath.replace(/\/inbox$/u, "");
+    const params = new URLSearchParams(window.location.search);
+    const ns = params.get("namespace");
+    if (ns && ns !== scope.namespace && ns !== scope.namespaceId) return;
+    if (linkedClosed !== undefined)
+      setLeftClosedAddress(
+        params.get("request") === addressed ? undefined : addressed,
+      );
+    const rawView = params.get("view");
+    const tab = rawView === "all" ? "all" : "waiting";
+    const resolvedFilter =
+      tab === "waiting" && rawView === "relayed" ? "relayed" : undefined;
+    const rawSort = params.get("sort");
+    const order =
+      rawSort === "oldest" ||
+      (tab === "waiting" && (rawSort === "space" || rawSort === "kind"))
+        ? rawSort
+        : "default";
+    const rawSpace = params.get("space") ?? undefined;
+    let space: string | undefined;
+    if (rawSpace) {
+      const matched = frame.spaces.find((entry) => {
+        if (entry.id === rawSpace) return true;
+        const path = new URL(entry.href, window.location.origin).pathname;
+        const stripped =
+          basePrefix && path.startsWith(basePrefix + "/")
+            ? path.slice(basePrefix.length)
+            : path;
+        const match = matchRoute(stripped, pageRoutes);
+        return match?.id === "space" && match.params.space === rawSpace;
+      });
+      if (matched) {
+        space = matched.id;
+      } else {
+        const spaceId = z.uuidv7().safeParse(rawSpace).data;
+        if (spaceId) space = spaceId;
+        else {
+          refreshPage();
+          return;
+        }
+      }
+    }
+    const rawAgent = params.get("agent") ?? undefined;
+    const agent = z.uuidv7().safeParse(rawAgent).data;
+    const kind = params.get("kind") || undefined;
+    const nextCursor =
+      resolvedFilter === "relayed"
+        ? params.get("cursor") || undefined
+        : undefined;
+    const next: InboxFilters = {
+      tab,
+      resolvedFilter,
+      order,
+      space,
+      agent,
+      kind,
+    };
+    const prev = latest.current.filters;
+    if (
+      prev.tab === next.tab &&
+      prev.resolvedFilter === next.resolvedFilter &&
+      prev.order === next.order &&
+      prev.space === next.space &&
+      prev.agent === next.agent &&
+      prev.kind === next.kind &&
+      !nextCursor
+    )
+      return;
+    setClosedCard(undefined);
+    select(undefined);
+    void refresh(next, true, latest.current.origin, nextCursor);
+  });
+  useEffect(() => {
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
 
   async function loadPage(
     cursor: InboxCursor | undefined,
@@ -1311,11 +1667,21 @@ export function InboxClient({
     setState(
       result.value.cursor ||
         result.value.newWorkCursor ||
-        result.value.alsoDecideHasMore
+        result.value.alsoDecideHasMore ||
+        result.value.relayedCursor
         ? "idle"
         : "done",
     );
     return result.value;
+  }
+
+  function loadRelayed() {
+    const cursor = latest.current.data.relayedCursor;
+    void loadPage(
+      cursor ? { tab: "relayed", cursor } : undefined,
+      setRelayedOlder,
+      appendRelayed,
+    );
   }
 
   function loadOlder() {
@@ -1349,7 +1715,7 @@ export function InboxClient({
     }
   }
 
-  function recordError(row: string, detail?: ClientText) {
+  function recordError(row: string, detail?: ClientProblem) {
     setErrors((before) =>
       detail
         ? { ...before, [row]: detail }
@@ -1456,8 +1822,29 @@ export function InboxClient({
           return false;
         }
         finishApprovalResume(key);
-        const problem: ClientText = {
+        const openRow =
+          selectedRef.current && "row" in selectedRef.current
+            ? selectedRef.current.row
+            : undefined;
+        const reason =
+          intent.kind === "decision" &&
+          !intent.undo &&
+          openRow?.id === row &&
+          openRow.kind === "question"
+            ? closedQuestionReason(response.code)
+            : undefined;
+        if (reason && openRow && selectedRef.current) {
+          acceptedWrites.current.delete(accepted);
+          setFailedWrites((previous) =>
+            previous.filter((item) => item.accepted !== accepted),
+          );
+          pinClosed(selectedRef.current, reason, openRow.asker.name);
+          void refresh(latest.current.filters);
+          return false;
+        }
+        const problem: ClientProblem = {
           kind: "refusal",
+          intent: intent.kind,
           messageKey: response.messageKey,
           detail: response.detail,
           fieldErrors:
@@ -1623,6 +2010,7 @@ export function InboxClient({
     fields: Extract<InboxIntent, { kind: "decision" }>["fields"],
     undo?: boolean,
     deadline?: string,
+    held?: string,
   ) {
     const focusedMatches = focusedRequest?.row.id === subject.id;
     const row = focusedMatches
@@ -1648,6 +2036,7 @@ export function InboxClient({
       fields,
       undo,
       deadline,
+      ...(held !== undefined && { held }),
     };
   }
 
@@ -1788,6 +2177,20 @@ export function InboxClient({
       case "answer_goal":
         fields = { answer };
         break;
+      case "not_yet_goal": {
+        const revision =
+          focusedRequest?.row.id === subject.id &&
+          focusedRequest.target?.kind === "goal"
+            ? focusedRequest.target.revision
+            : undefined;
+        const requestVersion =
+          focusedRequest?.row.id === subject.id
+            ? focusedRequest.row.target?.version
+            : undefined;
+        if (revision === undefined || requestVersion === undefined) return;
+        fields = { reason: raw, revision, requestVersion };
+        break;
+      }
       case "return_task":
         fields = {
           reason: raw,
@@ -1831,7 +2234,20 @@ export function InboxClient({
       default:
         fields = { reason: raw };
     }
-    const intent = decisionIntent(subject, binding, fields);
+    const heldForDecision =
+      (binding.operation === "answer_request" &&
+        details?.pickedOptionId === undefined) ||
+      binding.operation === "decline_request"
+        ? heldEntries.get(subject.id)?.holdId
+        : undefined;
+    const intent = decisionIntent(
+      subject,
+      binding,
+      fields,
+      undefined,
+      undefined,
+      heldForDecision,
+    );
     if (!intent) return;
     if (intent.operation === "confirm_goal") {
       const { request, bound } = intent;
@@ -1849,9 +2265,26 @@ export function InboxClient({
       }
       return;
     }
+    if (
+      !selection &&
+      selected &&
+      selectedView?.id === subject.id &&
+      focusedRequest?.row.kind === "proposal" &&
+      focusedRequest.row.target?.kind === "goal"
+    )
+      select({ position: selectedView, source: selected });
     let applied: InboxDecisionResult | undefined;
     await accept(intent, subject.id, (result) => {
       if (result.kind !== "write") return;
+      if (
+        intent.operation === "answer_request" ||
+        intent.operation === "decline_request"
+      ) {
+        answeredHere.current.add(subject.id);
+        setClosedCard((before) =>
+          before?.id === subject.id ? undefined : before,
+        );
+      }
       const { value } = result;
       if (value.outcome !== "done") {
         setReceipt({
@@ -1892,6 +2325,7 @@ export function InboxClient({
         const until = deadlineOf(hold);
         applied = { outcome, held: { until }, undo: binding };
         setHold(subject.id, hold.deadline, {
+          id: hold.id,
           state: "held",
           requestId: subject.id,
           deadline: hold.deadline,
@@ -1979,10 +2413,19 @@ export function InboxClient({
     next: Omit<Preview, "items" | "changed">,
     phase: "preview" | "confirm" | "hold" | "undo",
     items?: unknown[],
+    held?: string,
   ) {
     const { row, target, source, space } = next;
     return accept(
-      { kind: "not-me", source, target, space, phase, preview: items },
+      {
+        kind: "not-me",
+        source,
+        target,
+        space,
+        phase,
+        preview: items,
+        ...(held !== undefined && { held }),
+      },
       row,
       (result) => {
         if (result.kind === "preview" || result.kind === "preview-changed") {
@@ -2049,34 +2492,46 @@ export function InboxClient({
     ) {
       if (!scoped(subject, subject.id, listed.space?.id)) return;
       const { focus: src, target, space } = listed;
-      return reverse({ source: src, target, space, row: subject.id }, "undo");
+      return reverse(
+        { source: src, target, space, row: subject.id },
+        "undo",
+        undefined,
+        listed.id ?? target.hold.id,
+      );
     }
     const space =
-      detail?.kind === "request" ? detail.row.space : detail?.update.space;
+      detail?.kind === "request"
+        ? detail.row.space
+        : detail?.kind === "relayed"
+          ? detail.item.space
+          : detail?.update.space;
     if (
       !selected ||
       !scoped(subject, itemId(selected), space?.id) ||
       !detail?.navigation ||
       !routeIsVisible(detail.navigation, "inbox") ||
-      (detail.kind === "update" && !canReverseUpdate(detail))
+      (detail.kind === "update" && !canReverseUpdate(detail)) ||
+      (detail.kind === "relayed" && !canReverseRelayed(detail))
     )
       return;
     const currentTarget =
       detail.kind === "update"
         ? detail.update.not_me
-        : [
-            detail.row.resolution?.not_me,
-            detail.row.acknowledged?.not_me,
-            ...detail.row.hand_offs.map(({ not_me }) => not_me),
-          ].find((target) => {
-            if (!target) return false;
-            const exact = reversalBinding(target);
-            return (
-              exact.operation === binding.operation &&
-              exact.targetId === binding.targetId &&
-              exact.version === binding.version
-            );
-          });
+        : detail.kind === "relayed"
+          ? detail.item.not_me
+          : [
+              detail.row.resolution?.not_me,
+              detail.row.acknowledged?.not_me,
+              ...detail.row.hand_offs.map(({ not_me }) => not_me),
+            ].find((target) => {
+              if (!target) return false;
+              const exact = reversalBinding(target);
+              return (
+                exact.operation === binding.operation &&
+                exact.targetId === binding.targetId &&
+                exact.version === binding.version
+              );
+            });
     const active =
       undo &&
       currentTarget?.operation === "not_me_request" &&
@@ -2097,6 +2552,12 @@ export function InboxClient({
       exact.targetId !== binding.targetId
     )
       return;
+    const held =
+      undo && target.operation === "not_me_request" && target.state === "held"
+        ? active?.state === "held" && active.id
+          ? active.id
+          : target.hold.id
+        : undefined;
     return reverse(
       {
         source: readFocus(selected),
@@ -2109,6 +2570,8 @@ export function InboxClient({
         : target.operation === "not_me_request" && target.mode === "hold"
           ? "hold"
           : "preview",
+      undefined,
+      held,
     );
   }
 
@@ -2141,10 +2604,19 @@ export function InboxClient({
   }
 
   async function undo(subject: InboxSubject, binding: InboxDecisionBinding) {
-    const deadline = heldEntries.get(subject.id)?.deadline;
-    const intent = decisionIntent(subject, binding, {}, true, deadline);
+    const entry = heldEntries.get(subject.id);
+    const deadline = entry?.deadline;
+    const intent = decisionIntent(
+      subject,
+      binding,
+      {},
+      true,
+      deadline,
+      entry?.holdId,
+    );
     if (!intent) throw new Error("The held choice is unavailable");
     const ok = await accept(intent, subject.id, () => {
+      answeredHere.current.delete(subject.id);
       if (deadline) setHold(subject.id, deadline, { state: "undone" });
       void refresh(latest.current.filters);
     });
@@ -2283,6 +2755,33 @@ export function InboxClient({
       canReverse,
     );
   }
+  function showRelayed(
+    relayed: Extract<InboxItem, { relayed: unknown }>["relayed"],
+  ) {
+    const show =
+      focusedRelayed?.item.id === relayed.id ? focusedRelayed : undefined;
+    const hold = notMeHoldFor(relayed.not_me, show?.item.not_me);
+    const canReverse = show ? canReverseRelayed(show) : hold?.state === "held";
+    return applyHold(
+      relayedDecisionActivity(
+        relayed,
+        time,
+        webBase,
+        show && {
+          ...show,
+          navigation: show.navigation
+            ? withPages(show.navigation)
+            : show.navigation,
+        },
+        t,
+        reader,
+        canReverse,
+      ),
+      hold,
+      canReverse,
+    );
+  }
+  const relayedRows = relayedItems.map(showRelayed);
   const updates = allRows.map((item) =>
     "update" in item ? showUpdate(item.update) : showRequest(item.row),
   );
@@ -2311,7 +2810,7 @@ export function InboxClient({
     return showRequest(row);
   });
   for (const item of allRows)
-    if ("row" in item && item.row.state === "resolved")
+    if ("row" in item && item.row.state !== "open")
       outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
   const focusedProvenance: ProvenanceSegment[] = focusedRow
@@ -2333,44 +2832,31 @@ export function InboxClient({
         ]
       : [{ kind: "text", text: focusedRow.asker.name ?? "" }]
     : [];
+  const latestMoveIndex =
+    focusedRow &&
+    focusedRow.state === "open" &&
+    focusedRow.hand_offs.length > 0 &&
+    focusedRow.hand_offs.at(-1)?.not_me === null &&
+    movedReasonForRequest(t, true, focusedRow.hand_offs, reader) !== undefined
+      ? focusedRow.hand_offs.length - 1
+      : -1;
   const history =
     focusedRow &&
     [
-      ...focusedRow.hand_offs.map((entry) => {
-        const reason =
-          entry.reason && Object.hasOwn(handOffReasonKeys, entry.reason)
-            ? t(
-                handOffReasonKeys[
-                  entry.reason as keyof typeof handOffReasonKeys
-                ],
-              )
-            : entry.reason;
-        const from = entry.from?.name;
-        const to = entry.to?.name;
-        const text =
-          from && to && reason
-            ? t("web.catchUp.inbox.handOffChangeReason", { from, to, reason })
-            : from && to
-              ? t("web.catchUp.inbox.handOffChange", { from, to })
-              : from && reason
-                ? t("web.catchUp.inbox.handOffFromReason", { from, reason })
-                : to && reason
-                  ? t("web.catchUp.inbox.handOffToReason", { to, reason })
-                  : ([from, to, reason].find(Boolean) ?? "");
-        return {
-          at: entry.at,
-          label:
-            entry.kind === "hand_off"
-              ? t("web.catchUp.inbox.handedOff")
-              : entry.kind === "reassigned"
-                ? t("web.catchUp.inbox.reassigned")
-                : t("web.catchUp.inbox.passedOn"),
-          actor: entry.by?.name,
-          text,
-          channel: undefined,
-          target: entry.not_me,
-        };
-      }),
+      ...focusedRow.hand_offs
+        .map((entry, index) => ({ entry, index }))
+        .filter(({ index }) => index !== latestMoveIndex)
+        .map(({ entry }) => {
+          const { label, actor, text } = handOffHistoryEntry(t, entry);
+          return {
+            at: entry.at,
+            label,
+            actor,
+            text,
+            channel: undefined,
+            target: entry.not_me,
+          };
+        }),
       ...(focusedRow.acknowledged
         ? [
             {
@@ -2430,27 +2916,30 @@ export function InboxClient({
           .slice(0, 10);
       })
     : [];
-  const selectedView =
-    selection?.position ??
-    (selectedId
-      ? {
-          id: selectedId,
-          section:
-            query.tab === "all"
-              ? ("all" as const)
-              : resolved.some(({ id }) => id === selectedId)
-                ? ("resolved" as const)
-                : ("queue" as const),
-        }
-      : undefined);
+  const selectedView = showLinkedNotice
+    ? undefined
+    : (selection?.position ??
+      (selectedId
+        ? {
+            id: selectedId,
+            section:
+              query.tab === "all"
+                ? ("all" as const)
+                : resolved.some(({ id }) => id === selectedId) ||
+                    relayedItems.some(({ id }) => id === selectedId)
+                  ? ("resolved" as const)
+                  : ("queue" as const),
+          }
+        : undefined));
   const editorRow =
     focusedRow ?? (selected && "row" in selected ? selected.row : undefined);
   const editor = editorRow?.state === "open" &&
     windowState.matches &&
-    !lostSelectedSpace &&
-    !(focusError?.source === selected && focusError?.missing) &&
-    (focusedRow === undefined || focusedRequest?.canDecide) &&
-    (!editorRow.space || permissions.has("read_content")) && {
+    (isClosedCard ||
+      (!lostSelectedSpace &&
+        !(focusError?.source === selected && focusError?.missing) &&
+        (focusedRow === undefined || focusedRequest?.canDecide) &&
+        (!editorRow.space || permissions.has("read_content")))) && {
       id: editorRow.id,
       key: [
         scope.viewer,
@@ -2472,20 +2961,22 @@ export function InboxClient({
     };
   const focusedActivity =
     !matched &&
-    !lostSelectedSpace &&
+    (!lostSelectedSpace || isClosedCard) &&
     selection &&
     selected &&
     !(focusError?.source === selected && focusError.missing)
       ? "row" in selected
         ? showRequest(selected.row)
-        : showUpdate(selected.update)
+        : "relayed" in selected
+          ? showRelayed(selected.relayed)
+          : showUpdate(selected.update)
       : undefined;
   if (
     focusedActivity?.updateId &&
     !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
   )
     unread.add(focusedActivity.id);
-  if (focusedRequest?.row.state === "resolved")
+  if (focusedRequest && focusedRequest.row.state !== "open")
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [
@@ -2528,13 +3019,24 @@ export function InboxClient({
           samePayload(intent.preview, preview.items),
       )
     : undefined;
+  const closed =
+    focusedRow?.kind === "proposal" &&
+    focusedRow.target?.kind === "goal" &&
+    focusedRow.state !== "open"
+      ? focusedRow.id
+      : undefined;
   const shownErrors = Object.fromEntries(
-    Object.entries(errorRows).map(([id, text]) => [id, showText(t, text)]),
+    Object.entries(errorRows)
+      .filter(([id, text]) => id !== closed || text.intent !== "decision")
+      .map(([id, text]) => [id, showText(t, text)]),
   );
-  const shownReceipt = receipt && {
-    ...receipt,
-    message: showText(t, receipt.message),
-  };
+  const shownReceipt =
+    receipt && (receipt.row !== closed || receipt.message.intent !== "decision")
+      ? {
+          ...receipt,
+          message: showText(t, receipt.message),
+        }
+      : undefined;
   let reversalOutcome: WriteOutcome | undefined;
   if (preview && !sendingPreview) {
     const refusal = shownErrors[preview.row];
@@ -2644,7 +3146,11 @@ export function InboxClient({
   const writeRetries = failedWrites
     .filter((failure) => failure !== failedGoal && failure !== failedReversal)
     // No retry until a read says whether the answer arrived.
-    .filter(({ accepted }) => heldNotes.notes[accepted.row] !== "unknown")
+    .filter(
+      ({ accepted }) =>
+        heldNotes.notes[accepted.row] !== "unknown" &&
+        !(closedCard?.reason === "no-access" && closedCard.id === accepted.row),
+    )
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
@@ -2725,7 +3231,9 @@ export function InboxClient({
     />
   ) : null;
   const hasOpenBanner =
-    Boolean(inboxBanner) || Boolean(lostAccess && !lostClosed);
+    showLinkedNotice ||
+    Boolean(inboxBanner) ||
+    Boolean(lostAccess && !lostClosed);
   const combinedBanner =
     lostBanner && inboxBanner ? (
       <>
@@ -2753,6 +3261,7 @@ export function InboxClient({
         reader,
       )}
       inboxBanner={combinedBanner}
+      linkedClosed={showLinkedNotice ? linkedClosed : undefined}
       hasBanner={hasOpenBanner}
       joinWaitsOn={joinWaitsOn}
       emptyCardIsOffer={offer}
@@ -2795,6 +3304,25 @@ export function InboxClient({
       requests={windowState.matches ? waitingRows.map(viewRow) : []}
       alsoDecide={windowState.matches ? also.map(viewRow) : []}
       resolved={windowState.matches ? resolvedRows : []}
+      resolvedFilter={query.resolvedFilter ?? "recent"}
+      onResolvedFilterChange={(next) => {
+        changeFilters({
+          ...query,
+          tab: "waiting",
+          resolvedFilter: next === "relayed" ? "relayed" : undefined,
+        });
+      }}
+      relayed={windowState.matches ? relayedRows : []}
+      relayedTotal={windowState.matches ? current.relayed?.total : undefined}
+      relayedOlder={
+        windowState.matches &&
+        query.resolvedFilter === "relayed" &&
+        relayedItems.length > 0 &&
+        (current.relayedCursor || relayedOlder === "done")
+          ? relayedOlder
+          : undefined
+      }
+      onLoadRelayed={loadRelayed}
       updates={windowState.matches ? updates : []}
       newWork={windowState.matches ? newWorkRows : []}
       newWorkTotal={windowState.matches ? current.newWorkTotal : undefined}
@@ -2825,6 +3353,13 @@ export function InboxClient({
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}
       receipt={shownReceipt}
+      closed={closedCard}
+      onCloseClosed={(id) => {
+        setClosedCard((before) => (before?.id === id ? undefined : before));
+        select((before) => (before?.position.id === id ? undefined : before));
+        if (selectedRef.current && itemId(selectedRef.current) === id)
+          evictRow(id);
+      }}
       recordDialog={recordDialog}
       detailNavigation={
         selectedId
@@ -2893,11 +3428,12 @@ export function InboxClient({
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
       initiallyOpen={Boolean(addressed && selection)}
-      initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
+      initiallyResolved={query.resolvedFilter === "relayed"}
       older={older}
       onTabChange={(tab) => {
         changeFilters({
           tab,
+          resolvedFilter: undefined,
           order: "default",
           space: query.space,
           agent: query.agent,
@@ -2915,13 +3451,23 @@ export function InboxClient({
       onOrderChange={(order) => {
         changeFilters({ ...query, order });
       }}
+      onReset={() => {
+        changeFilters({
+          tab: query.tab,
+          resolvedFilter: query.resolvedFilter,
+          order: "default",
+        });
+      }}
+      viewerId={scope.viewer}
       onSelect={(next) => {
         const source = rows.find((item) => itemId(item) === next.id);
         if (!source) return;
+        if (showLinkedNotice) setLeftClosedAddress(addressed);
         select({ position: next, source });
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
         if (selectedId !== next.id) {
+          setClosedCard(undefined);
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);

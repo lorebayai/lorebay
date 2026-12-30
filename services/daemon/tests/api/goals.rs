@@ -24,6 +24,57 @@ fn input() -> Value {
 }
 
 #[tokio::test]
+async fn standing_goals_repeat_and_convert_through_web_api() {
+    let (server, person, agent) = setup().await;
+    let mut repeating = input();
+    repeating.as_object_mut().unwrap().remove("due");
+    repeating["period"] = json!("week");
+    let response = request(&server, &person, Method::POST, GOALS, repeating).await;
+    let status = response.status();
+    let created: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["kind"], "standing");
+    let listed = list_page(&server, &agent, GOALS, &[("view", "repeating")]).await;
+    assert_eq!(listed["items"][0]["id"], created["id"]);
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-2/make-standing"),
+        json!({"period":"day"}),
+    )
+    .await;
+    let status = response.status();
+    let converted: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{converted}");
+    assert_eq!(converted["standing"]["period"], "day");
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":converted["id"]}),
+    )
+    .await;
+    call(&server, &agent, "add_spend_report", json!({"goal_id":converted["id"], "amount":5, "unit":"usd", "basis":"estimated", "as_of":"2026-01-01T00:00:00Z", "period":1, "period_amount":5})).await;
+    let read = call(
+        &server,
+        &agent,
+        "get_goal",
+        json!({"goal_id":converted["id"]}),
+    )
+    .await;
+    assert_eq!(
+        read["spend"]["other_units"][0]["amount"].as_f64(),
+        Some(5.0)
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn goals_answer_the_same_through_web_api_and_mcp() {
     let (server, person, agent) = setup().await;
     let document: Value = server
@@ -67,9 +118,13 @@ async fn goals_answer_the_same_through_web_api_and_mcp() {
     let refused = call_error(&server, &agent, "list_goals", json!({"cursor":"invalid"})).await;
     assert_eq!(refused["errors"][0]["field"], "cursor");
     assert_eq!(refused["detail"], "Send a cursor this list returned.");
-    assert_eq!(
-        call_error(&server, &agent, "get_goal", json!({"goal_id":"G-1"})).await["code"],
-        "not_found.generic"
+    let by_key = call_error(&server, &agent, "get_goal", json!({"goal_id":"G-1"})).await;
+    assert_eq!(by_key["code"], "validation.failed");
+    assert_eq!(by_key["errors"][0]["field"], "goal_id");
+    let said = by_key["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        said.contains("a goal's key") && said.contains("list_goals"),
+        "{said}"
     );
     server.stop().await;
 }
@@ -674,6 +729,30 @@ async fn task_spend_records_once_and_requires_a_goal() {
 }
 
 #[tokio::test]
+async fn add_spend_report_takes_fraction_and_refuses_negative_amount() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let report = |amount: f64| json!({"goal_id":goal["id"], "amount":amount, "unit":"usd", "basis":"metered", "as_of":"2026-01-01T00:00:00Z"});
+    call(&server, &agent, "add_spend_report", report(12.5)).await;
+    let refused = call_error(&server, &agent, "add_spend_report", report(-1.0)).await;
+    assert_eq!(refused["errors"][0]["field"], "amount");
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["spend"]["other_units"][0]["amount"], 12.5);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_preview() {
     use base64::Engine;
     use base64::prelude::BASE64_STANDARD;
@@ -866,5 +945,150 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
     assert!(saved["terms"]["budget"].is_null());
     assert!(saved["terms"]["constraints"].is_null());
     assert!(saved["terms"]["checks"][0]["evidence_needed"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn proposal_revision_and_edit_review_reach_web_and_mcp() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = call(&server, &agent, "propose_goal_change", json!({"goal_id":list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await["id"],"version":1,"title":"Small launch","rationale":"Keep the release focused"})).await;
+    let key = &goal["waiting"][0]["request"]["key"];
+    let path = format!(
+        "/v1/namespaces/team/spaces/team/requests/{}/revisions",
+        key.as_str().unwrap()
+    );
+    refuse_unknown_proposal_fields(&server, &person, key, &path).await;
+    let revised = request(
+        &server,
+        &agent,
+        Method::POST,
+        &path,
+        json!({"title":"Partner launch"}),
+    )
+    .await;
+    let status = revised.status();
+    let revised: Value = revised.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{revised}");
+    let revised = call(
+        &server,
+        &agent,
+        "revise_request",
+        json!({"request_id":goal["waiting"][0]["request"]["id"],"due":"2099-12-30"}),
+    )
+    .await;
+    assert_eq!(&revised["key"], key);
+    let review = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/edit-review"),
+        json!({"request":key,"version":3,"due":"2099-12-29"}),
+    )
+    .await;
+    let status = review.status();
+    let review: Value = review.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review["edit_hash"].is_string());
+    server.stop().await;
+}
+
+async fn refuse_unknown_proposal_fields(server: &Server, person: &Value, key: &Value, path: &str) {
+    for (route, body) in [
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"deadline":"2099-12-30"}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"ad":{"wording":"Ask first","person":"sam"}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"add":{"wording":"Ask first","person":"sam","typo":1}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"edit":{"gate":"1","typo":1}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"deadline":"2099-12-30"}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"budget":{"amount":400,"unit":"USD","word":"typo"}}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"checks":[{"check":"C-1","wording":"Ready","evidence":"typo"}]}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"checks":[{"target":{"name":"Latency","unit":"ms","direction":"at_most","baseline":10,"target":5,"typo":1}}]}),
+        ),
+        (
+            format!("{GOALS}/G-1/changes"),
+            json!({"version":1,"rationale":"Keep scope","deadline":"2099-12-30"}),
+        ),
+        (path.to_owned(), json!({"contents":"typo"})),
+    ] {
+        let response = request(server, person, Method::POST, &route, body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{route}");
+    }
+    let waiting = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(waiting["waiting"][0]["request"]["key"], *key);
+}
+
+#[tokio::test]
+async fn ownership_offer_and_accept_change_owner_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    space_member(&server, &person, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let bob_agent = authorize_for(&server, &bob, "Partner agent").await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let offered = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/offer"),
+        json!({"to":"bob"}),
+    )
+    .await;
+    assert_eq!(offered.status(), StatusCode::OK);
+    let accepted: Value = request(
+        &server,
+        &bob,
+        Method::POST,
+        &format!("{GOALS}/G-1/accept"),
+        json!({}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_ne!(accepted["owner"]["id"], goal["owner"]["id"]);
+    call(
+        &server,
+        &bob_agent,
+        "offer_goal",
+        json!({"goal_id":goal["id"],"to":TEST_USERNAME,"quote":"Ask them to own it again"}),
+    )
+    .await;
+    let back = call(
+        &server,
+        &agent,
+        "accept_goal",
+        json!({"goal_id":goal["id"],"quote":"I will own this goal again"}),
+    )
+    .await;
+    assert_eq!(back["owner"]["id"], goal["owner"]["id"]);
     server.stop().await;
 }

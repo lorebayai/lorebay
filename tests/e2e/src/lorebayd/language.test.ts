@@ -6,14 +6,30 @@ import { personAt } from "../flows";
 import { SignInPage } from "../pages/sign-in";
 import { loginOf } from "../target";
 
-async function chooseLanguage(page: Page, choice: "" | "qaa") {
+async function chooseLanguage(
+  page: Page,
+  choice: "" | "qaa",
+  clickSave = true,
+) {
   const language = page.getByRole("combobox", {
     name: "Language",
     exact: true,
   });
   await expect(language).toBeVisible();
   await language.selectOption(choice);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  if (clickSave) {
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+  }
+}
+
+async function chooseLanguageMenu(page: Page, choice: "" | "qaa") {
+  const trigger = page.getByRole("button", {
+    name: /^Language:/,
+  });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const label = choice === "qaa" ? "[qaa] English" : "Automatic";
+  await page.getByRole("menuitemradio", { name: label, exact: true }).click();
 }
 
 test("web/settings/language: Save from a phone without scripts and use Automatic again", async ({
@@ -74,7 +90,7 @@ test("web/settings/language: Redraw another tab and keep its Profile draft", asy
   await name.fill(draft);
 
   await page.goto(at(web, "settings/appearance").href);
-  await chooseLanguage(page, "qaa");
+  await chooseLanguage(page, "qaa", false);
   await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
   await expect(profile.locator("html")).toHaveAttribute("lang", "qaa");
   await expect(
@@ -115,10 +131,10 @@ test("web/settings/language: Pick a language before signing in and keep a typed 
   await page.goto(signInUrl);
   const login = page.getByLabel(/^(Username or email|Email)$/);
   await login.fill("draft-login");
-  await chooseLanguage(page, "qaa");
+  await chooseLanguageMenu(page, "qaa");
   await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
   await expect(login).toHaveValue("draft-login");
-  await chooseLanguage(page, "");
+  await chooseLanguageMenu(page, "");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(login).toHaveValue("draft-login");
 });

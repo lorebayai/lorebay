@@ -83,6 +83,8 @@ pub async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
 pub fn without_reader_hints(mut task: Value) -> Value {
     let fields = task.as_object_mut().unwrap();
     fields.remove("hears_next_chat");
+    fields.remove("agent_active");
+    fields.remove("sponsor_can_rework");
     fields.remove("offering");
     task
 }
@@ -517,7 +519,8 @@ fn assert_checkpoint_schema_fields(schemas: &Value) {
     ] {
         let schema = &schemas[name];
         let optional = match name {
-            "AgentCheckpointPreviewResponse" | "CheckpointAddedResponse" => 1,
+            "AgentCheckpointPreviewResponse" => 1,
+            "CheckpointAddedResponse" => 2,
             "CheckpointResponse" => 3,
             _ => 0,
         };

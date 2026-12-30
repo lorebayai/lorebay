@@ -114,7 +114,7 @@ impl ControlOperation for AddPersonOperation {
         write: &'a Write<'_>,
         ask: ResolveAsk<'a>,
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
-        self.resolve_ask(write.transaction(), ask).boxed()
+        self.resolve_ask(write, ask).boxed()
     }
 
     fn lock<'a>(
@@ -187,9 +187,10 @@ impl AddPersonOperation {
 
     async fn resolve_ask(
         &self,
-        tx: &DatabaseTransaction,
+        write: &Write<'_>,
         ask: ResolveAsk<'_>,
     ) -> Result<ResolvedAsk, PersonRequestError> {
+        let tx = write.transaction();
         let AskedPerson {
             mut name,
             id,
@@ -215,6 +216,10 @@ impl AddPersonOperation {
         )
         .await
         .map_err(add_error)?;
+        if matches!(found, ResolvedTarget::New { .. }) {
+            super::profile::validate_name(&name, write.state().settings().core.texts.name)
+                .map_err(|error| add_error(error.into()))?;
+        }
         Ok(resolved_ask(name, found, removed)?)
     }
 

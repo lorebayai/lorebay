@@ -6,6 +6,15 @@
   --radio-card-width: 100%;
 }
 
+.changesOverlay {
+  display: contents;
+}
+
+.changesDialog {
+  --dialog-width: var(--sheet-read-width);
+  --dialog-padding: var(--space-lg);
+}
+
 .sheet[data-variant="question"] {
   grid-template-rows: auto auto minmax(0, 1fr);
 }
@@ -209,6 +218,10 @@
   gap: var(--space-xs);
 }
 
+.footerActions[data-changes] > button {
+  flex: 1 1 0;
+}
+
 .blockedReason {
   margin: 0;
   color: var(--color-on-surface-muted);
@@ -243,4 +256,42 @@
 .body[data-phone] .staleActions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+}
+
+.phoneChangesForm {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.phoneChangesForm > .authority {
+  text-wrap: balance;
+}
+
+.phoneChangesTextarea {
+  min-block-size: 132px;
+  font: var(--type-body-lg);
+}
+
+.phoneChangesButtons {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.phoneChangesButtons > button {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+}
+
+.phoneChangesMoreTrigger {
+  min-block-size: var(--space-target-touch);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-button);
+}
+
+.phoneChangesMoreBody {
+  display: grid;
+  gap: var(--space-sm);
+  padding-block-start: var(--space-xs);
+  min-inline-size: 0;
 }

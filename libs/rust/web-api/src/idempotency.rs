@@ -1,11 +1,69 @@
 use std::time::SystemTime;
 
-use lorebay_core::{Caller, Space};
+use lorebay_core::{Caller, LibraryState, Space, record_write_refusal};
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::problems::ApiProblem;
+
+const RECORDED_REFUSALS: &[&str] = &[
+    "agent.not_waiting",
+    "goal.change_stale",
+    "goal.check_changed",
+    "goal.decider_not_allowed",
+    "goal.not_pursuer",
+    "goal.not_ready",
+    "goal.offer_not_allowed",
+    "goal.state_invalid",
+    "goal.version_changed",
+    "knowledge.path_taken",
+    "knowledge.proposal_changed",
+    "knowledge.proposal_out_of_date",
+    "knowledge.proposal_stale",
+    "knowledge.rules_limit_reached",
+    "request.already_decided",
+    "request.already_stale",
+    "request.already_withdrawn",
+    "request.held_changed",
+    "request.not_decider",
+    "request.version_changed",
+    "task.state_invalid",
+];
+
+/// Returns the HTTP status to record if a decision refusal is terminal, or `None` if retryable.
+pub(crate) fn recorded_refusal_status(problem: &ApiProblem) -> Option<u16> {
+    let code = problem.problem().code;
+    (problem.records_refusal() || RECORDED_REFUSALS.contains(&code.code)).then_some(code.status)
+}
+
+/// Returns the HTTP status to record for a refusal code when it is a terminal decision refusal.
+pub(crate) fn recorded_refusal_code_status(code: &str, status: u16) -> Option<u16> {
+    RECORDED_REFUSALS.contains(&code).then_some(status)
+}
+
+/// Records a decision refusal for a person's key so a later outcome ask reports `refused`.
+/// Errors are logged and never replace the caller's original refusal.
+pub(crate) async fn keep_refusal(
+    state: &LibraryState,
+    caller: &Caller,
+    keyed: Option<&KeyedWrite>,
+    problem: &ApiProblem,
+) {
+    if caller.is_agent() {
+        return;
+    }
+    let Some(keyed) = keyed else {
+        return;
+    };
+    let Some(status) = recorded_refusal_status(problem) else {
+        return;
+    };
+    if let Err(error) = record_write_refusal(state, keyed, status).await {
+        let code = problem.problem().code.code;
+        tracing::warn!(%error, code, "could not record decision refusal");
+    }
+}
 
 pub(crate) fn keyed_write(
     caller: &Caller,

@@ -9,9 +9,9 @@ use lorebay_core::{
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_INTERNAL, SERVER_TIMEOUT,
-    server_timeout, validation_failed,
+    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED,
+    IDEMPOTENCY_NOT_RECORDED, IdempotencyError, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse,
+    SERVER_INTERNAL, SERVER_TIMEOUT, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, InvalidFieldDocument, PreviewItem, Problem};
@@ -38,6 +38,7 @@ pub(super) struct ToolError {
 #[builder(field_defaults(setter(into)))]
 struct ToolErrorContext {
     preview: Option<Vec<PreviewItem>>,
+    retry_at: Option<lorebay_http::ApiTime>,
 }
 
 impl ToolError {
@@ -81,7 +82,10 @@ impl ToolError {
                 suggestion: error.suggestion.clone().map(String::into_boxed_str),
                 notice: error.notice.clone().map(String::into_boxed_str),
                 reason: error.reason.clone().map(String::into_boxed_str),
-                context: Box::new(ToolErrorContext { preview: None }),
+                context: Box::new(ToolErrorContext {
+                    preview: None,
+                    retry_at: None,
+                }),
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
@@ -130,6 +134,9 @@ impl ToolError {
             }
             lorebay_core::TargetKind::Request => {
                 "This request doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::Suggestion => {
+                "This suggestion doesn't exist or you don't have access."
             }
             lorebay_core::TargetKind::Task => "This task doesn't exist or you don't have access.",
         };
@@ -185,7 +192,10 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            context: Box::new(ToolErrorContext { preview: None }),
+            context: Box::new(ToolErrorContext {
+                preview: None,
+                retry_at: None,
+            }),
         }
     }
 
@@ -225,6 +235,9 @@ impl ToolError {
         if let Some(reason) = self.reason {
             value["reason"] = json!(reason);
         }
+        if let Some(retry_at) = self.context.retry_at {
+            value["retry_at"] = json!(retry_at);
+        }
         if let Some(preview) = self.context.preview {
             let preview: Vec<_> = preview.iter().map(PreviewItem::english).collect();
             value["preview"] = json!(preview);
@@ -241,7 +254,10 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            context: Box::new(ToolErrorContext { preview: None }),
+            context: Box::new(ToolErrorContext {
+                preview: None,
+                retry_at: None,
+            }),
         }
     }
 
@@ -261,6 +277,7 @@ impl ToolError {
             notice: None,
             reason: problem.reason,
             context: Box::new(ToolErrorContext {
+                retry_at: None,
                 preview: problem.preview,
             }),
         }
@@ -355,6 +372,7 @@ impl From<IdempotencyError> for ToolError {
             IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
             IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
             IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+            IdempotencyError::NotRecorded => IDEMPOTENCY_NOT_RECORDED,
             IdempotencyError::Database(_) | IdempotencyError::TooManyItems => {
                 return Self::unexpected(&error);
             }
@@ -612,6 +630,7 @@ fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
         "verified_item.not_found" => "verified item",
         "knowledge.not_found" => "knowledge entry",
         "person_request.not_found" => "request",
+        "suggestion.not_found" => "suggestion",
         "agent_file.not_found" => "file",
         "person.not_found" => "person",
         _ => return error.to_string(),
@@ -727,5 +746,24 @@ impl From<lorebay_core::GoalError> for ToolError {
         error
             .problem()
             .map_or_else(|| Self::unexpected(&error), Self::from_problem)
+    }
+}
+
+impl From<lorebay_core::SuggestionError> for ToolError {
+    fn from(error: lorebay_core::SuggestionError) -> Self {
+        use lorebay_core::SuggestionError;
+        match error {
+            SuggestionError::Access(TaskAccessError::Space(
+                error @ SpaceAccessError::Held { .. },
+            )) => Self::from_space_access(&error),
+            SuggestionError::Task(error) => error.into(),
+            SuggestionError::Caller(error) => Self::from_caller(&error),
+            error @ SuggestionError::TooMany { retry_at, .. } => {
+                let mut failure = Self::from_operation(error.code(), &error);
+                failure.context.retry_at = Some(retry_at);
+                failure
+            }
+            error => Self::from_operation(error.code(), &error),
+        }
     }
 }

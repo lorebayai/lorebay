@@ -1,10 +1,12 @@
 import type { Discovery } from "@lorebay/web/api";
 import type { Page } from "@playwright/test";
 
+import { at } from "../address";
 import { expect, test, type Session } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  expectInboxUnreleased,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -15,9 +17,11 @@ import {
   toolWrite,
 } from "../flows";
 import type { Agent } from "../mcp";
+import { InboxPage } from "../pages/inbox";
 import type { Org, Person, Target } from "../target";
 
 interface Goal {
+  readonly title: string;
   readonly terms: { readonly checks: readonly { readonly id: string }[] };
   readonly id: string;
   readonly key: string;
@@ -74,6 +78,113 @@ async function setupGoalSpace({
   };
   return { org, person, session, agent, space, inSpace, show, passed };
 }
+
+test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inbox", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { org, session, agent, space, inSpace, show } = ctx;
+  const web = org.web ?? discovery.bases.web;
+  const tab = session.page;
+  if (!test.needs("surface.inbox")) {
+    await expectInboxUnreleased(tab, web, org.slug);
+    return;
+  }
+  const goal = cliRecord<Goal>(
+    await session.cli.run(
+      "goal",
+      "set",
+      "--outcome",
+      "Launch the partner program",
+      "--check",
+      "The program is live",
+      "--due",
+      "2099-12-31",
+      ...inSpace,
+    ),
+  );
+  const propose = async (title: string, version = 1) => {
+    const proposed = toolRecord<Goal>(
+      await toolWrite(agent, "propose_goal_change", {
+        goal_id: goal.id,
+        version,
+        title,
+        rationale: "Give the launch a clearer name",
+      }),
+    );
+    const request = proposed.waiting[0]?.request;
+    if (!request) throw new Error("Expected a goal change request");
+    return request.key;
+  };
+  const inbox = new InboxPage(tab, web);
+  const pane = tab.getByLabel("Selected record");
+  const declined = await propose("Partner program pilot");
+  await inbox.open(org.slug, "waiting");
+  await inbox.select(goal.title);
+  await expect(
+    pane.getByRole("region", { name: "Proposed goal change" }),
+  ).toContainText(
+    /Give the launch a clearer name[\s\S]*Title: Launch the partner program → Partner program pilot/u,
+  );
+  await inbox.decide("Decline");
+  await pane
+    .getByRole("textbox", { name: "Why decline?" })
+    .fill("This launch is for all partners.");
+  await inbox.decide("Decline");
+  await expect(pane.getByText(/\bdeclined\b/iu).first()).toBeVisible();
+  expect(
+    cliRecord(await session.cli.run("request", "show", declined, ...inSpace)),
+  ).toMatchObject({ resolution: { decision: "decline_goal" } });
+  expect((await show(goal.key)).title).toBe(goal.title);
+
+  const approved = await propose("Partner program rollout");
+  await tab.goto(
+    at(web, `${org.slug}/${space.slug}/requests/${approved}`).href,
+  );
+  await expect(
+    pane.getByText(`Title: ${goal.title} → Partner program rollout`),
+  ).toBeVisible();
+  await inbox.revealAndDecide("Approve");
+  await expect(pane.getByText(/\bapproved\b/iu).first()).toBeVisible();
+  expect((await show(goal.key)).title).toBe("Partner program rollout");
+
+  await propose("Partner program expansion", 2);
+  await inbox.open(org.slug, "waiting");
+  await expect(
+    pane.getByText(/Title:.*Partner program expansion/u),
+  ).toBeVisible();
+  cliRecord(
+    await session.cli.run(
+      "goal",
+      "change",
+      goal.key,
+      "--due",
+      "2099-12-25",
+      ...inSpace,
+    ),
+  );
+  await inbox.revealAndDecide("Approve");
+  await expect(
+    pane.getByText(`Out of date · ${goal.key} is at terms v3`, {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(pane.getByText("On the web", { exact: true })).toHaveCount(0);
+  await expect(
+    pane.getByRole("button", { name: /Approve|Decline/u }),
+  ).toHaveCount(0);
+});
 
 test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on another", async ({
   target,
@@ -263,13 +374,13 @@ test("core/spaces/goals: Confirm a goal on claimed passes through the step-up pa
       .getByRole("checkbox", { name: "Pass this check" })
       .check();
     await session.page
-      .getByRole("button", { name: "Confirm achieved", exact: true })
+      .getByRole("button", { name: "Confirm", exact: true })
       .click();
     await session.page
       .getByLabel("Password", { exact: true })
       .fill(ctx.person.password);
     await session.page
-      .getByRole("button", { name: "Confirm achieved", exact: true })
+      .getByRole("button", { name: "Confirm", exact: true })
       .click();
     await expect(
       session.page.getByText("Goal confirmed achieved"),

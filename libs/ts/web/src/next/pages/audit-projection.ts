@@ -5,14 +5,15 @@ import {
   allowedRouteHref,
   type RouteNavigation,
 } from "../../shell/route-navigation";
+import { auditAction } from "../../views/people/audit-log/audit-words";
 import type {
   AuditActorRecord,
   AuditEvent,
   AuditPerson,
+  AuditSpace,
   AuditTarget,
 } from "../../views/people/audit-log/model";
 import { memberHref } from "../../views/people/members/model";
-import { auditAction } from "./audit-words";
 
 function namedPerson({
   id,
@@ -55,7 +56,18 @@ function projectActor(
       };
     case "lorebay":
       return { kind: "lorebay" };
+    case "operator":
+      return { kind: "operator", name: actor.name, reason: actor.reason };
   }
+}
+
+function projectSpace(space: AuditItem["space"]): AuditSpace | undefined {
+  if (!space) return undefined;
+  return {
+    id: space.id,
+    ...(space.slug ? { slug: space.slug } : {}),
+    ...(space.name ? { name: space.name } : {}),
+  };
 }
 
 function projectTarget(
@@ -73,10 +85,8 @@ function projectTarget(
     people: ReadonlyMap<string, Person>;
   },
 ): AuditTarget | undefined {
-  if (item.kind === "audit_log.exported") {
-    return { kind: "object", label: t("web.audit.projection.csv") };
-  }
-  const { target, space } = item;
+  if (item.kind === "audit_log.exported") return undefined;
+  const { target } = item;
   if (!target) return undefined;
 
   const nav: RouteNavigation = {
@@ -101,29 +111,33 @@ function projectTarget(
     };
   }
 
-  const key = target.key || undefined;
-  const name = target.name || undefined;
-  const label =
-    key && name
-      ? t("web.audit.projection.keyAndName", {
-          key: `\u2068${key}\u2069`,
-          name: `\u2068${name}\u2069`,
-        })
-      : (name ??
-        key ??
-        (target.kind === "account" ? target.id : undefined) ??
-        (target.kind === "agent"
-          ? t("web.audit.projection.removedAgent")
-          : space?.name || undefined));
-  if (!label) return undefined;
-
   const href = target.short_link
     ? allowedRouteHref(webBase, nav, target.short_link)
     : undefined;
+  if (target.kind === "agent") {
+    return {
+      kind: "agent",
+      agent: {
+        id: target.id,
+        name: target.name ?? t("web.audit.projection.removedAgent"),
+        ...(target.vendor?.name ? { harness: target.vendor.name } : {}),
+      },
+      ...(href ? { href } : {}),
+    };
+  }
+
+  const key = target.key || undefined;
+  const name = target.name || undefined;
+  const label = name ?? (target.kind === "account" ? target.id : undefined);
+  if (!label && !key && !href) return undefined;
+
   return {
     kind: "object",
-    label,
-    harness: target.vendor?.name,
+    id: target.id,
+    ...(key ? { key } : {}),
+    ...(name ? { name } : {}),
+    ...(label ? { label } : {}),
+    ...(target.vendor?.name ? { harness: target.vendor.name } : {}),
     ...(href ? { href } : {}),
   };
 }
@@ -138,6 +152,7 @@ export function auditEvent(
     people: ReadonlyMap<string, Person>;
   },
 ): AuditEvent {
+  const space = projectSpace(item.space);
   return {
     event_id: item.event_id,
     occurred_at: item.occurred_at,
@@ -145,5 +160,6 @@ export function auditEvent(
     actor: projectActor(t, item.actor),
     action: auditAction(t, item.kind),
     target: projectTarget(t, item, context),
+    ...(space ? { space } : {}),
   };
 }

@@ -13,6 +13,7 @@ import {
 } from "@lorebay/ui/read-first";
 import { Card } from "@lorebay/ui/card";
 import { FocusedPage } from "@lorebay/ui/focused-page";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Logo } from "@lorebay/ui/logo";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
@@ -156,28 +157,46 @@ export function Frame({
   title,
   heading,
   headingId,
+  subtitle,
   status,
   back,
   who,
+  topActions,
   closing,
+  inFrame = false,
+  hideHeader = false,
+  className,
   children,
 }: {
   title: string;
   heading?: RefObject<HTMLHeadingElement | null>;
   headingId?: string;
+  subtitle?: ReactNode;
   status?: string | false;
   back?: ReactNode;
   /** Who asks, above the title. */
   who?: ReactNode;
+  /** Trailing action in the phone header when framed. */
+  topActions?: ReactNode;
   closing?: ReactNode;
+  /** Draws the card inside the app frame, centered in the free height. */
+  inFrame?: boolean;
+  /** Omits the back link and wordmark bar above the card. */
+  hideHeader?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <FocusedPage
-      fullScreen
+      className={className}
+      fullScreen={!inFrame}
+      align={inFrame ? "center" : undefined}
       appearance="sheet"
-      brand={<Logo />}
-      back={back}
+      data-phone-header={inFrame ? "" : undefined}
+      data-phone-no-dock={inFrame ? "" : undefined}
+      data-phone-bleed={inFrame ? "" : undefined}
+      brand={hideHeader ? undefined : inFrame ? topActions : <Logo size="lg" />}
+      back={hideHeader ? undefined : back}
       trust={who}
       title={
         <h1
@@ -189,6 +208,7 @@ export function Frame({
           {isolateValues(title)}
         </h1>
       }
+      description={subtitle}
       footer={closing}
       status={status}
     >
@@ -201,11 +221,13 @@ export function BackLink({
   href,
   onNavigate,
   task,
+  iconOnly = false,
 }: {
   href?: string;
   onNavigate?: (href: string) => void;
   /** A task's own pane goes back to the task, not to the Inbox. */
   task?: { label: string; onBack: () => void };
+  iconOnly?: boolean;
 }) {
   const t = useTranslations();
   const look = {
@@ -221,6 +243,18 @@ export function BackLink({
       </Button>
     );
   if (!href) return null;
+  if (iconOnly)
+    return (
+      <IconButton
+        icon={ArrowLeft}
+        label={t("web.requestReview.shared.backToInbox")}
+        size="sm"
+        onClick={() => {
+          if (onNavigate) onNavigate(href);
+          else window.location.assign(href);
+        }}
+      />
+    );
   return (
     <Button
       {...look}
@@ -456,6 +490,8 @@ function DecisionScreen({
       ? claimedChecks(subject.preview).length - passes.length
       : 0;
   const [refusal, setRefusal] = useState(false);
+  const agentGone =
+    subject.kind === "result" && subject.result.task.agent_active === false;
   const title = receipt
     ? submitted
       ? subject.title
@@ -463,20 +499,26 @@ function DecisionScreen({
     : form === "decline" && "declineTitle" in subject
       ? subject.declineTitle
       : form === "changes" && subject.kind === "result"
-        ? subject.changesTitle
+        ? agentGone
+          ? t("web.stepUpView.stepUpView.goneChangesTitle")
+          : subject.changesTitle
         : subject.title;
   const consequence =
     form === "changes"
-      ? t.rich("web.stepUpView.stepUpView.changesConsequence", {
-          name: request.asker.name,
-          bdi: (chunks) => <bdi>{chunks}</bdi>,
-        })
+      ? agentGone
+        ? undefined
+        : t.rich("web.stepUpView.stepUpView.changesConsequence", {
+            name: request.asker.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })
       : form === "decline" && subject.kind === "result"
         ? t("web.stepUpView.stepUpView.declineResultConsequence")
         : form ||
             (subject.kind === "goal" && subject.preview.effects.length > 0)
           ? undefined
-          : isolateValues(subject.consequence);
+          : agentGone
+            ? t("web.stepUpView.stepUpView.closesResult")
+            : isolateValues(subject.consequence);
 
   const focusOnOpen = !!onBackToTask;
   useLayoutEffect(() => {
@@ -662,7 +704,8 @@ function DecisionScreen({
           <TextEnd textKey={readKey} />
           {subject.kind === "result" ? (
             <ResultVerdictActions
-              asker={request.asker.name}
+              asker={subject.result.task.agent.name}
+              agentGone={agentGone}
               phone={phone}
               actionSize="page-action"
               footer={SheetActions}
@@ -960,6 +1003,7 @@ function RelayScreen({
                       bareName={relay.agent.bareName}
                       harness={relay.agent.harness}
                       tone={relay.agent.tone}
+                      badge="corner"
                     />
                   ),
                 })}

@@ -1,12 +1,28 @@
-.message {
-  color: var(--color-on-surface);
+.page [data-slot="focused-page-brand"] img {
+  block-size: 34px;
+  inline-size: auto;
 }
 
-.create {
-  display: grid;
-  place-items: center;
+.page button,
+.page a[data-variant="primary"],
+.page [data-slot="select-trigger"] {
+  font: var(--type-label-button-touch);
+}
+
+@container (width <= 640px) {
+  .page.page[data-bare][data-full-screen] [data-slot="focused-page-layout"] {
+    padding-inline: max(20px, env(safe-area-inset-left))
+      max(20px, env(safe-area-inset-right));
+  }
+}
+
+.message {
+  color: var(--color-on-surface-muted);
+}
+
+.create.create {
+  inline-size: 100%;
   min-block-size: var(--space-2xl);
-  text-align: center;
 }
 
 .loading {

@@ -10,36 +10,37 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
-    agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
-    space_goal_plan, space_goal_pursuit, space_knowledge_proposal, space_person_request,
-    space_request_assignment, space_request_hold, space_request_relay, space_task,
-    space_task_result, space_task_verdict,
+    agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_agent_file,
+    space_goal, space_goal_plan, space_goal_pursuit, space_knowledge_proposal,
+    space_member_suggestion, space_person_request, space_request_assignment, space_request_hold,
+    space_request_relay, space_task, space_task_result, space_task_verdict,
 };
-use crate::operation::{ArrivalRoute, OperationHandle};
+use crate::operation::{ArrivalRoute, OperationHandle, object_refs};
 use crate::repository::{
-    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalCheckRepository,
-    GoalFindingRepository, GoalPlanRepository, GoalPursuitRepository, GoalRepository,
-    KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
-    RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
-    SpaceSlugRepository, TaskRepository, TaskResultRepository, TaskVerdictRepository,
-    WaitingAccess, WaitingRequestRepository, unique_uuids,
+    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, AgentFileReportRepository,
+    AgentFileRepository, GoalCheckRepository, GoalFindingRepository, GoalPlanRepository,
+    GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository, MemberRepository,
+    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    RequestRelayRepository, SpaceSlugRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
     ActorChannel, CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState,
-    PluginSuggestion, RequestAudience, ServerWordsInput, TaskPluginOfferRequest, Write,
+    PluginSuggestion, RequestAudience, ServerWordsInput, TargetKind, TaskPluginOfferRequest, Write,
     read_roles_in_spaces,
 };
 
 use super::agent_departure::SPACE_ARCHIVED_REASON;
+use super::agent_file_stores::file_scopes;
 use super::agent_names::{agent_names, agent_names_for_caller};
 use super::agent_only;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
 use super::goals::named_agents;
-use super::live::readable_live_tasks;
+use super::live::{ReadRecord, readable_live_tasks, readable_records};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::person_requests::is_approved_archive;
@@ -47,12 +48,13 @@ use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
     format_goal_not_yet, format_goal_ready, format_goal_reopened, format_goal_returned,
-    format_handoff, format_not_in_plan, format_plan_result, format_pursuit_released,
-    format_readable_request, format_sent_back, format_taken_back, format_unreadable_request,
-    format_upstream_canceled, format_withdrawal,
+    format_handoff, format_link_reported, format_not_in_plan, format_plan_result,
+    format_pursuit_released, format_readable_request, format_sent_back, format_taken_back,
+    format_unreadable_request, format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
+use super::space_files::FileVisibility;
 use super::space_news::{NewsMark, NewsMoment, answer_space_news};
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson, SpaceNews};
 
@@ -74,6 +76,9 @@ pub struct ArrivalItem {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -340,6 +345,24 @@ impl NewArrival {
         }
     }
 
+    pub(super) fn goal_answered(
+        pursuit: (Uuid, Uuid),
+        (pursuit_id, request): (Uuid, Uuid),
+        actor: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            request_id: Some(request),
+            ..Self::pursuit_notice(
+                "goal_answered",
+                pursuit,
+                (pursuit_id, None),
+                actor,
+                created_at,
+            )
+        }
+    }
+
     /// Tells the pursuing agent of a Not yet, keeping a goal-backed reason with the notice.
     pub(super) fn goal_not_yet(
         pursuit: (Uuid, Uuid),
@@ -429,6 +452,30 @@ impl NewArrival {
             actor_person_id: Some(actor_person_id),
             not_yet_reason: None,
             captured_target: target_session,
+            version: None,
+            created_at,
+        }
+    }
+
+    /// Tells the recording agent once that a person cannot open a link record.
+    pub(super) fn link_reported(
+        (space_id, agent_id): (Uuid, Uuid),
+        task_id: Uuid,
+        file_id: Uuid,
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "link_reported",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: Some(file_id),
+            actor_person_id: Some(actor_person_id),
+            not_yet_reason: None,
+            captured_target: None,
             version: None,
             created_at,
         }
@@ -725,10 +772,16 @@ struct ArrivalContext {
     readable_waiting_spaces: HashSet<Uuid>,
 }
 
+#[derive(Default)]
 struct LoadedLookups {
+    suggestions: HashMap<Uuid, space_member_suggestion::Model>,
+    suggestion_reads: HashMap<Uuid, super::Suggestion>,
     names: HashMap<String, String>,
     space_slugs: HashMap<Uuid, String>,
     tasks: HashMap<Uuid, space_task::Model>,
+    files: HashMap<Uuid, space_agent_file::Model>,
+    active_reports: HashSet<(Uuid, Uuid)>,
+    readable_files: HashSet<Uuid>,
     goals: HashMap<Uuid, space_goal::Model>,
     plans: HashMap<Uuid, space_goal_plan::Model>,
     pursuits: HashMap<Uuid, space_goal_pursuit::Model>,
@@ -816,7 +869,7 @@ async fn read_arrivals_on(
     delivery: ArrivalDelivery,
     (agent_id, person_id): (Uuid, Uuid),
 ) -> Result<(Vec<ArrivalItem>, AckModel, i64), PersonRequestError> {
-    write.begin_server_operation()?;
+    write.begin_side_write(caller, crate::WriteOperation::RecordSuggestionPickup)?;
     super::space_access::check_active_person(write.handle(), caller).await?;
     allow_arrivals_call(state, write.transaction(), caller).await?;
     open_session_cursor(write, caller).await?;
@@ -828,8 +881,16 @@ async fn read_arrivals_on(
         .connection(write.transaction())
         .build();
     let mut ack = required_ack(&repo, key).await?;
+    let audience = state.request_audience(write.transaction(), caller).await?;
     if let ArrivalDelivery::Seen(Some(id)) = delivery {
-        ack = acknowledge_session(&repo, key, (person_id, id), ack, now).await?;
+        ack = acknowledge_session(
+            &repo,
+            key,
+            (person_id, id),
+            ack,
+            (now, audience == RequestAudience::SharedChannel),
+        )
+        .await?;
     }
     // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
     let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
@@ -839,10 +900,13 @@ async fn read_arrivals_on(
             .await?,
     );
     let named_seq = omit_start_named(&mut rows, ack.start_named.as_ref(), delivery)?;
-    let rendered = render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
+    let rendered = render_rows(state, write, caller, (agent_id, person_id), rows).await?;
     if matches!(delivery, ArrivalDelivery::Ordinary)
         && let Some(seq) = rendered.max_seq.max(named_seq)
     {
+        let repo = AgentArrivalRepository::builder()
+            .connection(write.transaction())
+            .build();
         ack = repo.advance_ack(ack, seq, now).await?;
         repo.acknowledge_ids(key, &rendered.acknowledge_ids).await?;
     }
@@ -950,7 +1014,7 @@ async fn acknowledge_session(
     key: AckSessionKey<'_>,
     (person, id): (Uuid, Uuid),
     ack: AckModel,
-    now: DateTimeWithTimeZone,
+    (now, skip_suggestions): (DateTimeWithTimeZone, bool),
 ) -> Result<AckModel, DbErr> {
     let Some(seen) = repo.resolve_seen(key, person, id).await? else {
         return Ok(ack);
@@ -958,7 +1022,8 @@ async fn acknowledge_session(
     if seen.seq <= ack.seen_seq && !repo.is_pending_archive(key, id).await? {
         return Ok(ack);
     }
-    repo.acknowledge_upto(key, (ack.seen_seq, seen.seq)).await?;
+    repo.acknowledge_upto(key, (ack.seen_seq, seen.seq), skip_suggestions)
+        .await?;
     let ack = repo.advance_ack(ack, seen.seq, now).await?;
     Ok(ack)
 }
@@ -987,7 +1052,7 @@ async fn allow_arrivals_call(
 
 async fn render_rows(
     state: &LibraryState,
-    handle: OperationHandle<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     (agent_id, person_id): (Uuid, Uuid),
     rows: Vec<agent_arrival::Model>,
@@ -999,9 +1064,11 @@ async fn render_rows(
             acknowledge_ids: Vec::new(),
         });
     }
+    let handle = write.handle();
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
     let mut lookups = load_lookups(state, handle, caller, &context, &rows).await?;
     lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
+    lookups.readable_files = load_readable_files(state, handle, caller, &lookups.files).await?;
     hide_unreadable_duplicates(state, handle, caller, &mut lookups).await?;
     let filtered = filter_rows(&context, &lookups, rows);
     if filtered.is_empty() {
@@ -1019,6 +1086,7 @@ async fn render_rows(
     )
     .await?;
     let zone = state.reader_zone(handle.transaction(), caller).await?;
+    load_suggestion_reads((state, caller), write, (&context, &mut lookups), &filtered).await?;
     assemble_items(state.settings(), &context, &lookups, filtered, zone)
 }
 
@@ -1058,6 +1126,7 @@ async fn readable_links(
             "acceptance" | "cancellation" | "not_in_plan" | "plan_result" | "return"
             | "upstream_canceled" => [row.task_id, row.source_id],
             "not_me" if row.request_id.is_none() => [row.task_id, None],
+            "link_reported" => [row.task_id, None],
             _ => [None, None],
         })
         .flatten()
@@ -1230,6 +1299,7 @@ async fn load_lookups(
     let tenant = require_stored_id(&caller.tenant_id)?;
     let mut requests = load_requests(tx, rows).await?;
     let mut tasks = load_tasks(tx, rows, &requests).await?;
+    let (files, active_reports) = load_link_reported_files(tx, tenant, rows).await?;
     let verdicts = load_sent_back(tx, (tenant, context.agent_id), rows, &mut tasks).await?;
     let result_headlines = load_plan_result_headlines(tx, rows).await?;
     let pursuits = load_pursuits(tx, rows).await?;
@@ -1241,10 +1311,7 @@ async fn load_lookups(
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_relays(tx, tenant, rows, &requests, &proposals).await?;
-    let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
-    let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
-    let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
-    let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
+    let (agents, plan_agents) = load_arrival_agents(tx, caller, &relays, &plans).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs =
         load_space_slugs((tx, &caller.tenant_id), context, rows, (&requests, &tasks)).await?;
@@ -1257,9 +1324,12 @@ async fn load_lookups(
     )
     .await?;
     Ok(LoadedLookups {
+        suggestions: load_suggestion_rows(tx, rows).await?,
         names,
         space_slugs,
         tasks,
+        files,
+        active_reports,
         goals,
         plans,
         pursuits,
@@ -1276,9 +1346,21 @@ async fn load_lookups(
         plan_agents,
         expired_picks,
         pending_approvals,
-        projected_requests: HashMap::new(),
-        readable_links: HashSet::new(),
+        ..Default::default()
     })
+}
+
+async fn load_arrival_agents(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    relays: &HashMap<Uuid, space_request_relay::Model>,
+    plans: &HashMap<Uuid, space_goal_plan::Model>,
+) -> Result<(HashMap<Uuid, String>, HashMap<Uuid, String>), PersonRequestError> {
+    let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
+    let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
+    let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
+    let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
+    Ok((agents, plan_agents))
 }
 
 async fn load_duplicate_entries(
@@ -1399,6 +1481,7 @@ fn is_goal_notice(kind: &str) -> bool {
             | "goal_reopened"
             | "goal_dropped"
             | "goal_not_yet"
+            | "goal_answered"
             | "goal_ready"
             | "pursuit_released"
     )
@@ -1841,9 +1924,13 @@ async fn load_people_names(
     }
     for assignment in assignments.values() {
         ids.extend(
-            [assignment.from_person_id, assignment.to_person_id]
-                .into_iter()
-                .flatten(),
+            [
+                assignment.from_person_id,
+                assignment.to_person_id,
+                assignment.by_person_id,
+            ]
+            .into_iter()
+            .flatten(),
         );
     }
     for list in proposals.values() {
@@ -1927,10 +2014,12 @@ fn row_reaches_caller(
         return false;
     }
     match row.kind.as_str() {
+        "suggestion" => suggestion_reaches_caller(context, lookups, row),
         "handoff" => handoff_reaches_caller(lookups, row),
         "not_me" if row.request_id.is_none() => task_reaches_agent(lookups, row),
         "answer" | "not_me" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
+        "link_reported" => link_report_reaches_caller(lookups, row),
         "plan_result" => reads_task(lookups, row.task_id),
         "not_in_plan" => {
             reads_task(lookups, row.task_id)
@@ -1948,6 +2037,17 @@ fn row_reaches_caller(
         "decline" => has_verdict(lookups, row),
         _ => false,
     }
+}
+
+fn link_report_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    reads_task(lookups, row.task_id)
+        && row
+            .source_id
+            .zip(row.actor_person_id)
+            .is_some_and(|(file_id, person_id)| {
+                lookups.readable_files.contains(&file_id)
+                    && lookups.active_reports.contains(&(file_id, person_id))
+            })
 }
 
 fn has_verdict(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
@@ -2075,18 +2175,20 @@ fn is_hold_expired(req: &space_person_request::Model, expired_picks: &HashSet<Uu
     req.host_kind.is_none() && expired_picks.contains(&req.id)
 }
 
-fn assemble_items(
-    settings: &LibrarySettings,
-    context: &ArrivalContext,
-    lookups: &LoadedLookups,
-    filtered: Vec<agent_arrival::Model>,
+fn arrival_lookups<'a>(
+    settings: &'a LibrarySettings,
+    context: &'a ArrivalContext,
+    lookups: &'a LoadedLookups,
     zone: TimeZone,
-) -> Result<RenderedArrivals, PersonRequestError> {
-    let format_lookups = ArrivalLookups {
+) -> ArrivalLookups<'a> {
+    ArrivalLookups {
         settings,
+        suggestions: &lookups.suggestion_reads,
+        suggestion_rows: &lookups.suggestions,
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
+        files: &lookups.files,
         goals: &lookups.goals,
         plans: &lookups.plans,
         pursuits: &lookups.pursuits,
@@ -2105,7 +2207,17 @@ fn assemble_items(
         audience: context.audience,
         concealed: context.concealed,
         zone,
-    };
+    }
+}
+
+fn assemble_items(
+    settings: &LibrarySettings,
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    filtered: Vec<agent_arrival::Model>,
+    zone: TimeZone,
+) -> Result<RenderedArrivals, PersonRequestError> {
+    let format_lookups = arrival_lookups(settings, context, lookups, zone);
     let mut unreadable_count = 0_u64;
     let mut last_unreadable: Option<agent_arrival::Model> = None;
     let mut ordered: Vec<(i64, ArrivalItem)> = Vec::new();
@@ -2121,10 +2233,7 @@ fn assemble_items(
             continue;
         }
         if let Some(item) = render_agent_row(&row, &format_lookups)? {
-            if row.route == "session"
-                || is_archive_cancellation(&row)
-                || is_archive_answer(&row, lookups)
-            {
+            if should_acknowledge_row(&row, context, lookups) {
                 acknowledge_ids.push(row.id);
             }
             ordered.push((row.seq, item));
@@ -2141,6 +2250,21 @@ fn assemble_items(
         max_seq,
         acknowledge_ids,
     })
+}
+
+fn should_acknowledge_row(
+    row: &agent_arrival::Model,
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+) -> bool {
+    // Concealed shared-channel suggestions advance seen_seq but stay unacknowledged so a personal session can still pick them up.
+    if row.kind == "suggestion" && context.audience == RequestAudience::SharedChannel {
+        return false;
+    }
+    row.route == "session"
+        || row.kind == "link_reported"
+        || is_archive_cancellation(row)
+        || is_archive_answer(row, lookups)
 }
 
 fn render_request_row(
@@ -2172,11 +2296,15 @@ fn render_agent_row(
     lookups: &ArrivalLookups<'_>,
 ) -> Result<Option<ArrivalItem>, PersonRequestError> {
     match row.kind.as_str() {
+        "suggestion" => Ok(super::request_arrivals_format::format_suggestion(
+            row, lookups,
+        )),
         "handoff" => format_handoff(row, lookups),
         "answer" => Ok(format_answer(row, lookups)),
         "withdrawal" => Ok(format_withdrawal(row, lookups)),
         "not_me" => Ok(format_taken_back(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
+        "link_reported" => Ok(format_link_reported(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "plan_result" => Ok(format_plan_result(row, lookups)),
         "not_in_plan" => Ok(format_not_in_plan(row, lookups)),
@@ -2188,11 +2316,98 @@ fn render_agent_row(
         "goal_reopened" => Ok(format_goal_reopened(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
+        "goal_answered" => Ok(super::request_arrivals_format::format_goal_notice(
+            row,
+            lookups,
+            "goal_answered",
+        )),
         "goal_ready" => Ok(format_goal_ready(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
         "return" | "decline" => Ok(format_sent_back(row, lookups)),
         _ => Ok(None),
     }
+}
+
+async fn load_link_reported_files(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    rows: &[agent_arrival::Model],
+) -> Result<
+    (
+        HashMap<Uuid, space_agent_file::Model>,
+        HashSet<(Uuid, Uuid)>,
+    ),
+    PersonRequestError,
+> {
+    let file_ids = unique_uuids(
+        &rows
+            .iter()
+            .filter(|row| row.kind == "link_reported")
+            .filter_map(|row| row.source_id)
+            .collect::<Vec<_>>(),
+    );
+    if file_ids.is_empty() {
+        return Ok((HashMap::new(), HashSet::new()));
+    }
+    let loaded: Vec<_> = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&file_ids)
+        .await?
+        .into_iter()
+        .filter(|file| file.tenant_id == tenant_id && file.link_address.is_some())
+        .collect();
+    let scopes: HashSet<_> = loaded
+        .iter()
+        .flat_map(|file| file_scopes(file.tenant_id, file))
+        .collect();
+    let covered = FileVisibility::load_covered(tx, scopes).await?;
+    let files: HashMap<Uuid, space_agent_file::Model> = loaded
+        .into_iter()
+        .filter(|file| FileVisibility::tombstone_at(file, None, &covered).is_none())
+        .map(|file| (file.id, file))
+        .collect();
+    let live_ids: Vec<Uuid> = files.keys().copied().collect();
+    if live_ids.is_empty() {
+        return Ok((files, HashSet::new()));
+    }
+    let active_reports = AgentFileReportRepository::builder()
+        .connection(tx)
+        .build()
+        .for_files(tenant_id, &live_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.file_id, row.person_id))
+        .collect();
+    Ok((files, active_reports))
+}
+
+async fn load_readable_files(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    files: &HashMap<Uuid, space_agent_file::Model>,
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    if files.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let records = files
+        .values()
+        .map(|file| ReadRecord {
+            tenant_id: file.tenant_id,
+            space_id: file.space_id,
+            id: file.id,
+            target_id: file.id.to_string(),
+        })
+        .collect();
+    Ok(readable_records(
+        state,
+        handle.transaction(),
+        Some(caller),
+        ("get_file", TargetKind::File),
+        records,
+    )
+    .await?)
 }
 
 fn parse_arrival_id(raw: &str) -> Option<Uuid> {
@@ -2259,4 +2474,112 @@ pub(crate) fn arrival_active_model(
         acknowledged: Set(false),
         created_at: Set(item.created_at),
     }
+}
+
+async fn load_suggestion_reads(
+    (state, caller): (&LibraryState, &Caller),
+    write: &mut Write<'_>,
+    (context, lookups): (&ArrivalContext, &mut LoadedLookups),
+    rows: &[agent_arrival::Model],
+) -> Result<(), PersonRequestError> {
+    if context.audience == RequestAudience::SharedChannel {
+        return Ok(());
+    }
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "suggestion")
+        .filter_map(|row| row.source_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let now = stored_time(write.now_millis()?)?;
+    let picked = crate::repository::MemberSuggestionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pick_up(&ids, now, require_stored_id(caller.agent()?)?)
+        .await?;
+    let mut picked_map: HashMap<Uuid, space_member_suggestion::Model> =
+        HashMap::with_capacity(picked.len());
+    for row in picked {
+        write.record(
+            crate::WriteOperation::RecordSuggestionPickup,
+            &caller.tenant_id,
+            vec![object_refs("suggestion", row.id, Some(row.space_id))],
+        );
+        picked_map.insert(row.id, row);
+    }
+    let delivered: Vec<_> = ids
+        .iter()
+        .filter_map(|id| {
+            picked_map.get(id).cloned().or_else(|| {
+                lookups
+                    .suggestions
+                    .get(id)
+                    .filter(|row| row.picked_up_at.is_some())
+                    .cloned()
+            })
+        })
+        .collect();
+    let task_ids: BTreeSet<_> = delivered.iter().map(|row| row.task_id).collect();
+    let tasks: Vec<_> = task_ids
+        .iter()
+        .filter_map(|id| lookups.tasks.get(id))
+        .collect();
+    let reads = super::suggestions::hydrate_suggestions(
+        state,
+        write.transaction(),
+        caller,
+        &tasks,
+        delivered,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    lookups.suggestion_reads.extend(
+        reads
+            .into_iter()
+            .filter_map(|read| stored_id(&read.id).map(|id| (id, read))),
+    );
+    Ok(())
+}
+
+async fn load_suggestion_rows(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, space_member_suggestion::Model>, DbErr> {
+    let suggestion_ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "suggestion")
+        .filter_map(|row| row.source_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let suggestions = crate::repository::MemberSuggestionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&suggestion_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    Ok(suggestions)
+}
+
+fn suggestion_reaches_caller(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    row: &agent_arrival::Model,
+) -> bool {
+    row.source_id
+        .and_then(|id| lookups.suggestions.get(&id))
+        .is_some_and(|suggestion| {
+            suggestion.picked_up_at.is_some()
+                || (suggestion.withdrawn_at.is_none()
+                    && row
+                        .task_id
+                        .and_then(|id| lookups.tasks.get(&id))
+                        .is_some_and(|task| {
+                            matches!(task.state.as_str(), "working" | "waiting")
+                                && task.holder == Some(context.agent_id)
+                        }))
+        })
 }

@@ -7,6 +7,8 @@ export interface WebSettings {
     readonly largeRows: number;
     readonly auditRows: number;
     readonly spacesAtOnce: number;
+    readonly searchAfter: number;
+    readonly recentVisits: number;
   };
   readonly live: {
     readonly reconnectFirstMs: number;
@@ -41,6 +43,8 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     largeRows: 50,
     auditRows: 100,
     spacesAtOnce: 8,
+    searchAfter: 20,
+    recentVisits: 5,
   }),
   live: Object.freeze({
     reconnectFirstMs: 1_000,

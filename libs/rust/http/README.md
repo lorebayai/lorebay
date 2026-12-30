@@ -7,8 +7,10 @@ operations by path and method, repairs local references, and drops unreachable
 components. `without_exit_codes`, or `omit_exit_codes` on one method, leaves
 `exit_code` out of the problems of routes only the web calls. Hosts use
 `idempotency_layer` to read idempotency headers and `claim_write` to record or
-replay committed writes. `serve` takes `ConnectionLimits`: open connections,
-health-only places, and request-head deadlines. `admit_requests` counts until
+replay committed writes. `serve` takes a `ListenerKind` and `ConnectionLimits`:
+open connections, health-only places, request-head deadlines and `accept_retry`.
+`observe_requests` logs request summaries and records HTTP metrics; `mark_route`
+preserves matched templates on responses. `admit_requests` counts until
 the answer begins; `count_open_answers` until its last byte. Each refuses
 `server.timeout` past the number or a client share. Reserve health-only places
 only with `count_open_answers`, and merge health routes outside both layers.
@@ -28,7 +30,7 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/http:format libs/rust/http:lint libs/rust/http:build \
-  libs/rust/http:integration libs/rust/http:integration-postgres
+  libs/rust/http:test libs/rust/http:integration libs/rust/http:integration-postgres
 moon run root:generate-entities-http
 moon run root:entities-check-http
 ```
@@ -38,7 +40,5 @@ check this crate's entities.
 
 ## Configuration
 
-| Key | Default | Description |
-| --- | --- | --- |
-| `http.trusted_proxies` | None | A list or comma-separated value of IP addresses and CIDR networks. By default, no forwarded hop names the client. |
-| `http.accept_language_entries` | `10` | How many `Accept-Language` entries a request is read to, 1 to 100. |
+See [HTTP](../../../docs/configuration.md#http) in the configuration reference
+for `http.trusted_proxies` and `http.accept_language_entries`.

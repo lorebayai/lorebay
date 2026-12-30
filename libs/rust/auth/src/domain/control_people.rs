@@ -23,8 +23,8 @@ use super::access::tenant_kind;
 use super::control_operations::{gone, invalid_arguments, stored};
 use super::people_admin::{
     OrgPersonChange, PeopleError, PersonRemovalPreview, WriteMode, approved_person_change,
-    approved_person_removal, check_removal_source, lock_person_control, person_control_preview,
-    refuse_deleting_role_target, removal_fresh_ask, validate_person_name,
+    approved_person_removal, check_removal_source, checked_person_details, lock_person_control,
+    person_control_preview, refuse_deleting_role_target, removal_fresh_ask, validate_person_name,
 };
 use super::stored::require_stored_id;
 use crate::problem::{name_or_role_message, org_role_field_message};
@@ -172,7 +172,7 @@ impl ControlOperation for PersonOperation {
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
         async move {
             let (person, stored) = self
-                .resolve_person(write.transaction(), ask.approver, ask.arguments)
+                .resolve_person(write, ask.approver, ask.arguments)
                 .await?;
             let arguments = serde_json::to_value(&stored).map_err(anyhow::Error::from)?;
             let request = ControlRequest::builder()
@@ -458,6 +458,7 @@ fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
         preview.access_line().english(),
     )];
     values.extend(removal_owner_values(&preview.departure));
+    values.extend(removal_goal_values(&preview.departure));
     values.extend(removal_work_values(&preview.departure));
     values.extend(removal_request_values(&preview.departure));
     if preview.cli_sign_ins > 0 {
@@ -625,6 +626,46 @@ fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> 
     values
 }
 
+fn removal_goal_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
+    let mut values = Vec::<ApprovalValue>::new();
+    for goal in &preview.passing_goals {
+        let name = message!(
+            messages,
+            "person-remove-passing-goal-label",
+            space = MessageValue::Text(goal.space_name.clone())
+        )
+        .english();
+        let line_value = message!(
+            messages,
+            "person-remove-passing-goal-value",
+            key = MessageValue::Text(goal.key.clone()),
+            title = MessageValue::Text(goal.title.clone()),
+            name = MessageValue::Text(goal.recipient.name.clone()),
+            username = MessageValue::Text(goal.recipient.username.clone())
+        )
+        .english();
+        if let Some(line) = values.iter_mut().find(|line| line.name == name) {
+            line.value.push_str("; ");
+            line.value.push_str(&line_value);
+        } else {
+            values.push(value(name, line_value));
+        }
+    }
+    if let Some(private) = &preview.private_goals {
+        values.push(value(
+            message!(messages, "person-remove-private-goals-label").english(),
+            message!(
+                messages,
+                "person-remove-private-goals-value",
+                goals = approval_count(private.goals),
+                spaces = approval_count(private.spaces)
+            )
+            .english(),
+        ));
+    }
+    values
+}
+
 fn private_owner_text(spaces: u64, yours: u64) -> String {
     let mut lines = Vec::new();
     if yours > 0 {
@@ -715,10 +756,11 @@ impl PersonOperation {
 
     async fn resolve_person(
         &self,
-        tx: &DatabaseTransaction,
+        write: &Write<'_>,
         approver: &Caller,
         arguments: Map<String, Value>,
     ) -> Result<(Person, StoredPerson), PersonRequestError> {
+        let tx = write.transaction();
         let (reference, name, role) = if self.mode == WriteMode::Remove {
             let input: AskedRemoval =
                 serde_json::from_value(Value::Object(arguments)).map_err(invalid_arguments)?;
@@ -736,6 +778,7 @@ impl PersonOperation {
         };
         if self.mode != WriteMode::Remove {
             stored.change()?;
+            checked_person_details(write, &person, stored.name.clone()).map_err(org_error)?;
         }
         Ok((person, stored))
     }

@@ -11,7 +11,7 @@ export const liveViewChoice = z.object({
 export type LiveViewChoice = z.output<typeof liveViewChoice>;
 
 export const DEFAULT_LIVE_VIEW_CHOICE: LiveViewChoice = {
-  view: "canvas",
+  view: "outline",
   twin_order: "newest",
   zoom: "chapters",
 };

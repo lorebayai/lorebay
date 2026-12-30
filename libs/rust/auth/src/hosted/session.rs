@@ -4,6 +4,7 @@ use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
+use lorebay_storage::restore_released_at;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -14,6 +15,9 @@ use uuid::Uuid;
 
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
+use crate::domain::operator::{
+    has_unmarked_waiting_act_in, mark_waiting_acts_used_in, record_act_use,
+};
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{
@@ -108,6 +112,7 @@ pub(crate) async fn start_hosted_session(
         .await?
         .ok_or(HostedSessionError::Unauthorized)?;
     let now = DateTime::<Utc>::from(state.clock.now());
+    refuse_before_release(state, token.signed_in_at).await?;
     let (Some(session_key), Some(method)) = (&token.session_key, &token.method) else {
         return Err(HostedSessionError::SessionEnded);
     };
@@ -122,7 +127,30 @@ pub(crate) async fn start_hosted_session(
     {
         return Ok(recorded);
     }
+    let session_key = session_key.clone();
+    let method = method.clone();
+    finish_first_use(state, token, (session_key, method, now), (device, input)).await
+}
 
+// Refuse pre-release outside sign-ins before looking up or creating any account.
+async fn refuse_before_release(
+    state: &AuthState,
+    signed_in_at: Option<DateTime<Utc>>,
+) -> Result<(), HostedSessionError> {
+    if let Some(released_at) = restore_released_at(state.database.connection()).await?
+        && signed_in_at.is_none_or(|at| at <= released_at.to_utc())
+    {
+        return Err(HostedSessionError::SessionEnded);
+    }
+    Ok(())
+}
+
+async fn finish_first_use(
+    state: &AuthState,
+    token: OutsideToken,
+    (session_key, method, now): (String, String, DateTime<Utc>),
+    (device, input): (&DeviceHeaders<'_>, HostedSessionInput<'_>),
+) -> Result<HostedSession, HostedSessionError> {
     let Some(signed_in_at) = first_use_time(&state.settings, token.signed_in_at, now)? else {
         return Err(HostedSessionError::SessionEnded);
     };
@@ -131,10 +159,9 @@ pub(crate) async fn start_hosted_session(
         .recovery_expires_at
         .map(|deadline| recovery_proof(state, &token, deadline, now))
         .transpose()?;
-    let session_key = session_key.clone();
     let method = recovery
         .as_ref()
-        .map_or_else(|| method.clone(), |_| RECOVERY_METHOD.to_owned());
+        .map_or(method, |_| RECOVERY_METHOD.to_owned());
     let outside = OutsideAccount::builder()
         .issuer(token.issuer)
         .subject(token.subject)
@@ -236,20 +263,42 @@ async fn find_recorded_session(
         .build()
         .by_pair(issuer, subject)
         .await?;
-    let recorded = if let Some(identity) = identity {
+    let (recorded, needs_close_use) = if let Some(identity) = identity {
         refuse_inactive_account(&transaction, identity.account_id)
             .await
             .map_err(InboundError::from)?;
         let used = (now, state.settings.browser_idle);
-        recorded_session(&transaction, identity.account_id, session_key, used).await?
+        let found = recorded_session(&transaction, identity.account_id, session_key, used).await?;
+        let needs_use = if found.is_some() {
+            has_unmarked_waiting_act_in(&transaction, identity.account_id).await?
+        } else {
+            false
+        };
+        (
+            found.map(|session| (identity.account_id, session)),
+            needs_use,
+        )
     } else {
         refuse_deleted_identity(&transaction, issuer, subject)
             .await
             .map_err(InboundError::from)?;
-        None
+        (None, false)
     };
     transaction.commit().await?;
-    Ok(recorded)
+    let Some((account_id, session)) = recorded else {
+        return Ok(None);
+    };
+    if needs_close_use {
+        record_act_use(
+            &state.database,
+            account_id,
+            state.clock.now(),
+            state.org_objectors.as_ref(),
+        )
+        .await
+        .map_err(InboundError::from)?;
+    }
+    Ok(Some(session))
 }
 
 async fn recorded_session(
@@ -302,6 +351,13 @@ async fn prepare_hosted_session(
     )
     .await?
     {
+        mark_waiting_acts_used_in(
+            transaction,
+            account.id,
+            state.clock.now(),
+            state.org_objectors.as_ref(),
+        )
+        .await?;
         return Ok(PreparedWrite::empty(recorded));
     }
     if account
@@ -365,6 +421,13 @@ async fn record_first_use(
         .occurred_at(sign_in.now)
         .build();
     append_account_event(&state.library, transaction, event).await?;
+    mark_waiting_acts_used_in(
+        transaction,
+        account_id,
+        state.clock.now(),
+        state.org_objectors.as_ref(),
+    )
+    .await?;
 
     let record = account_scoped_record(WriteOperation::CreateSession, account_id, "session", id);
     let created = HostedSession::builder()

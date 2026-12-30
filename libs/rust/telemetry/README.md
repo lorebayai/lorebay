@@ -14,12 +14,8 @@ moon run libs/rust/telemetry:format libs/rust/telemetry:lint libs/rust/telemetry
 
 ## Configuration
 
-| Key | Default | Description |
-| --- | --- | --- |
-| `telemetry.log_filter` | `info` | Tracing filter directives for logs and exported spans. |
-| `telemetry.log_format` | `json` | Use `json` or `text` for stdout logs. |
-| `telemetry.otlp_endpoint` | None | Collector base URL. Export is disabled when absent. |
-| `telemetry.export_every` | `10s` | Time between exports, `1s` to `3650d`. |
+See [Telemetry](../../../docs/configuration.md#telemetry) in the configuration
+reference for `telemetry.*` keys, defaults and ranges.
 
 ## Invariants
 

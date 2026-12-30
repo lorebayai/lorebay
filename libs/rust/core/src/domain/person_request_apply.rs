@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 
+use futures_util::FutureExt;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
@@ -27,8 +28,8 @@ use crate::{ActorChannel, CallTarget, Caller, CallerError, TextSanitizer, Write,
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
-    SpaceWriteLock, append_version, apply_changes, clean_changes, ensure_path_available, latest,
-    next_version, readable_entries,
+    SpaceWriteLock, append_version, apply_changes, check_changes_length, clean_changes,
+    ensure_path_available, latest, next_version, readable_entries,
 };
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
@@ -40,7 +41,7 @@ use super::people::people_names;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_request_list::proposal_difference_for;
-use super::person_request_revise::refresh_reserved_entry;
+use super::person_request_revise::{proposal_snapshot, refresh_reserved_entry};
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, person_request_result_mode};
 use super::pins::remove_entry_pins;
@@ -54,8 +55,8 @@ use super::space_access::{
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
 use super::{
-    ApprovalEdit, KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestPerson,
-    PersonRequestRejection, SpaceAccessError, agent_only,
+    ApprovalEdit, DisplayNameChange, KnowledgeChanges, PersonRequest, PersonRequestError,
+    PersonRequestPerson, PersonRequestRejection, SpaceAccessError, agent_only,
 };
 use crate::repository::KnowledgeProposalRevisionRepository;
 use sea_orm::{ActiveModelTrait, EntityTrait};
@@ -82,6 +83,8 @@ pub enum ApprovePersonRequestOutcome {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StepUpWait {
+    #[builder(default = None)]
+    pub review: Option<Box<super::goals::EditReview>>,
     pub waiting_on: String,
     pub request_id: Option<String>,
     #[builder(default = None)]
@@ -232,7 +235,7 @@ fn clean_approval_edit(
     let number = parent.number.ok_or(PersonRequestError::NotFound)?;
     let mut sanitizer = TextSanitizer::new();
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
-    let cleaned = clean_changes(edit.into_changes(), &mut sanitizer, &location)?;
+    let cleaned = clean_changes(edit.into_changes(), &mut sanitizer, &location, None)?;
     Ok((Some(cleaned), sanitizer.into_removals()))
 }
 
@@ -857,7 +860,7 @@ async fn proposal_needs_rules_lock(
 }
 
 /// The batch and its proposal, read before any lock names what to lock.
-async fn observed_rows(
+pub(super) async fn observed_rows(
     write: &Write<'_>,
     space: Uuid,
     item: ItemRef<'_>,
@@ -881,7 +884,7 @@ async fn observed_rows(
 
 /// Locks the task of every batch this write may settle, before any entry, and names the other
 /// batches on the entry that a delete or a taken-back approval sweeps.
-async fn lock_batch_tasks(
+pub(super) async fn lock_batch_tasks(
     write: &Write<'_>,
     operation: WriteOperation,
     (observed, child): (&person_request::Model, &proposal::Model),
@@ -929,7 +932,7 @@ async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, Pers
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .held_void_parent_ids_for_entry(entry)
+            .held_void_parent_ids_for_entry(entry, None)
             .await?,
     );
     Ok(batches)
@@ -957,7 +960,7 @@ async fn settle_batches(
     Ok(())
 }
 
-async fn reload_proposal(
+pub(super) async fn reload_proposal(
     write: &Write<'_>,
     id: Uuid,
 ) -> Result<proposal::Model, PersonRequestError> {
@@ -969,7 +972,10 @@ async fn reload_proposal(
         .ok_or(PersonRequestError::NotFound)
 }
 
-async fn reload_entry(write: &Write<'_>, id: Uuid) -> Result<entry::Model, PersonRequestError> {
+pub(super) async fn reload_entry(
+    write: &Write<'_>,
+    id: Uuid,
+) -> Result<entry::Model, PersonRequestError> {
     KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1168,10 +1174,12 @@ async fn apply_person_request(
     caller: &Caller,
     person_request: &proposal::Model,
     entry: entry::Model,
-    before: &EntrySnapshot,
+    (before, rules_limit): (&EntrySnapshot, u64),
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
-        return apply_create(transaction, caller, person_request).await;
+        return apply_create(transaction, caller, person_request)
+            .boxed()
+            .await;
     }
     if person_request.action == "delete" {
         return apply_delete(
@@ -1180,6 +1188,7 @@ async fn apply_person_request(
             entry,
             &person_request.request_id.to_string(),
         )
+        .boxed()
         .await;
     }
     if person_request.action != "change" {
@@ -1204,8 +1213,10 @@ async fn apply_person_request(
             Some(&person_request.request_id.to_string()),
             None,
             before.content.as_deref(),
+            rules_limit,
         ),
     )
+    .boxed()
     .await?)
 }
 
@@ -1310,7 +1321,7 @@ async fn lock_create_slot(
             });
         }
     }
-    let number = next_version(entry.latest_version)?;
+    let number = next_version(transaction, entry.id).await?;
     Ok((entry, number))
 }
 
@@ -1397,7 +1408,7 @@ async fn apply_delete(
     person_request: &str,
 ) -> Result<entry::Model, PersonRequestError> {
     if entry.deleted_at.is_some() {
-        return Ok(entry);
+        return Err(PersonRequestError::ProposalStale);
     }
     let entry =
         super::knowledge::append_removal(transaction, caller, entry, (Some(person_request), None))
@@ -1439,7 +1450,7 @@ async fn prepare_bound_target(
     caller: &Caller,
     (parent, stored, entry): (&person_request::Model, &proposal::Model, &entry::Model),
     (hash, edit): (&str, Option<&KnowledgeChanges>),
-) -> Result<(proposal::Model, bool, String), PersonRequestError> {
+) -> Result<(proposal::Model, bool, String, proposal::Model), PersonRequestError> {
     if stored.action != "create" && !entry_matches_base(entry, stored) {
         return Err(PersonRequestError::Outdated {
             written_for: stored.base_version,
@@ -1475,13 +1486,13 @@ async fn prepare_bound_target(
     )
     .await?;
     let mut target = match edit {
-        Some(changes) => held_edit::lay_over(base_row, changes),
-        None => base_row,
+        Some(changes) => held_edit::lay_over(base_row.clone(), changes),
+        None => base_row.clone(),
     };
     let changed = !held_edit::effective_fields_equal(&target, stored, base.as_ref());
     target.edited = changed;
     let target_hash = proposal_hash(&target, entry, base.as_ref())?;
-    Ok((target, changed, target_hash))
+    Ok((target, changed, target_hash, base_row))
 }
 
 async fn apply_bound_proposal(
@@ -1491,13 +1502,13 @@ async fn apply_bound_proposal(
     entry: entry::Model,
     (hash, edit, edit_removed): (&str, Option<&KnowledgeChanges>, Vec<String>),
 ) -> Result<BoundProposalApply, PersonRequestError> {
-    let (target, changed, target_hash) =
+    let (target, changed, target_hash, reviewed) =
         prepare_bound_target(write, caller, (parent, &stored, &entry), (hash, edit)).await?;
     if let Some(click_wait) = needs_click {
         let wait = hold_after_click(
             write,
             caller,
-            (&stored, &target, &entry),
+            (&stored, &target, &entry, &reviewed),
             (click_wait, changed, edit_removed),
         )
         .await?;
@@ -1508,7 +1519,7 @@ async fn apply_bound_proposal(
         if let Some(wait) = wait_for_rule_step_up(
             write,
             caller,
-            (parent, &stored, &target, &entry),
+            (parent, &stored, &target, &entry, &reviewed),
             (&target_hash, edit.is_some(), changed, edit_removed),
         )
         .await?
@@ -1518,7 +1529,7 @@ async fn apply_bound_proposal(
         spent_step_up = true;
     }
     let (target, entry) = if changed {
-        commit_edited_target(write, caller, (&stored, target), entry).await?
+        commit_edited_target(write, caller, (&stored, target, &reviewed), entry).await?
     } else {
         (stored, entry)
     };
@@ -1540,7 +1551,12 @@ async fn apply_bound_proposal(
 async fn hold_after_click(
     write: &mut Write<'_>,
     caller: &Caller,
-    (stored, target, entry): (&proposal::Model, &proposal::Model, &entry::Model),
+    (stored, target, entry, reviewed): (
+        &proposal::Model,
+        &proposal::Model,
+        &entry::Model,
+        &proposal::Model,
+    ),
     (mut wait, changed, edit_removed): (StepUpWait, bool, Vec<String>),
 ) -> Result<StepUpWait, PersonRequestError> {
     if !is_rule_change(entry, stored) {
@@ -1555,7 +1571,7 @@ async fn hold_after_click(
     if wait.destination.is_none() {
         return Err(PersonRequestError::NoApprovalPage(wait.detail));
     }
-    hold_or_clear_edit(write, caller, (stored, target, entry), changed).await?;
+    hold_or_clear_edit(write, caller, (stored, target, entry, reviewed), changed).await?;
     wait.proposal_id = Some(stored.id.to_string());
     wait.removed = edit_removed;
     write.finish_without_record();
@@ -1570,7 +1586,16 @@ async fn apply_target_and_effects(
 ) -> Result<(entry::Model, bool), PersonRequestError> {
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_person_request(write.transaction(), caller, target, entry, &before).await?;
+    let rules_limit = write.state().settings().core.texts.rules as u64;
+    let entry = apply_person_request(
+        write.transaction(),
+        caller,
+        target,
+        entry,
+        (&before, rules_limit),
+    )
+    .boxed()
+    .await?;
     finish_applied_side_effects(
         write,
         caller,
@@ -1578,6 +1603,7 @@ async fn apply_target_and_effects(
         (&entry, &before),
         before_rule,
     )
+    .boxed()
     .await?;
     Ok((entry, before_rule))
 }
@@ -1591,11 +1617,12 @@ fn entry_matches_base(entry: &entry::Model, stored: &proposal::Model) -> bool {
 async fn wait_for_rule_step_up(
     write: &mut Write<'_>,
     caller: &Caller,
-    (parent, stored, target, entry): (
+    (parent, stored, target, entry, reviewed): (
         &person_request::Model,
         &proposal::Model,
         &proposal::Model,
         &entry::Model,
+        &proposal::Model,
     ),
     (target_hash, has_edit, changed, edit_removed): (&str, bool, bool, Vec<String>),
 ) -> Result<Option<StepUpWait>, PersonRequestError> {
@@ -1609,18 +1636,18 @@ async fn wait_for_rule_step_up(
     wait.proposal_id = Some(stored.id.to_string());
     wait.removed = edit_removed;
     if has_edit {
-        hold_or_clear_edit(write, caller, (stored, target, entry), changed).await?;
+        hold_or_clear_edit(write, caller, (stored, target, entry, reviewed), changed).await?;
     }
     Ok(Some(wait))
 }
 
 async fn commit_edited_target(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
-    (stored, target): (&proposal::Model, proposal::Model),
+    (stored, target, reviewed): (&proposal::Model, proposal::Model, &proposal::Model),
     entry: entry::Model,
 ) -> Result<(proposal::Model, entry::Model), PersonRequestError> {
-    let target = save_edited_target(write, caller, (stored, target), &entry).await?;
+    let target = save_edited_target(write, caller, (stored, target, reviewed), &entry).await?;
     if target.action != "create" {
         return Ok((target, entry));
     }
@@ -1656,13 +1683,37 @@ async fn match_proposal_hash(
 }
 
 async fn check_edit_limits(
-    tx: &DatabaseTransaction,
-    target: &proposal::Model,
+    write: &Write<'_>,
+    (reviewed, target): (&proposal::Model, &proposal::Model),
     entry: &entry::Model,
 ) -> Result<(), PersonRequestError> {
+    let tx = write.transaction();
+    let texts = &write.state().settings().core.texts;
+    let before = proposal_snapshot(tx, reviewed, entry).await?;
+    let changes = KnowledgeChanges {
+        path: target.new_path.clone(),
+        display_name: if target.clear_display_name {
+            DisplayNameChange::Clear
+        } else {
+            target
+                .new_display_name
+                .clone()
+                .map_or(DisplayNameChange::Keep, DisplayNameChange::Set)
+        },
+        summary: target.new_summary.clone(),
+        content: target.new_content.clone(),
+        rule: None,
+    };
+    check_changes_length(&changes, Some(&before), texts)?;
     if target.action == "change" {
-        check_proposal_rules_limit(tx, entry, target.new_rule, target.new_content.as_deref())
-            .await?;
+        check_proposal_rules_limit(
+            tx,
+            entry,
+            target.new_rule,
+            target.new_content.as_deref(),
+            texts.rules as u64,
+        )
+        .await?;
     }
     if let Some(next_path) = target.new_path.as_deref() {
         ensure_path_available(
@@ -1679,7 +1730,12 @@ async fn check_edit_limits(
 async fn hold_or_clear_edit(
     write: &Write<'_>,
     caller: &Caller,
-    (stored, target, entry): (&proposal::Model, &proposal::Model, &entry::Model),
+    (stored, target, entry, reviewed): (
+        &proposal::Model,
+        &proposal::Model,
+        &entry::Model,
+        &proposal::Model,
+    ),
     changed: bool,
 ) -> Result<(), PersonRequestError> {
     let caller_id = require_stored_id(&caller.person_id)?;
@@ -1687,7 +1743,7 @@ async fn hold_or_clear_edit(
         .connection(write.transaction())
         .build();
     if changed {
-        check_edit_limits(write.transaction(), target, entry).await?;
+        check_edit_limits(write, (reviewed, target), entry).await?;
         let mut model = stored.clone().into_active_model();
         model.held_edit = Set(Some(held_edit::encode(target)?));
         model.held_edit_by = Set(Some(caller_id));
@@ -1702,12 +1758,13 @@ async fn hold_or_clear_edit(
 }
 
 async fn save_edited_target(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
-    (stored, mut target): (&proposal::Model, proposal::Model),
+    (stored, mut target, reviewed): (&proposal::Model, proposal::Model, &proposal::Model),
     entry: &entry::Model,
 ) -> Result<proposal::Model, PersonRequestError> {
-    check_edit_limits(write.transaction(), &target, entry).await?;
+    check_edit_limits(write, (reviewed, &target), entry).await?;
+    write.mark_mutated();
     KnowledgeProposalRevisionRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1754,6 +1811,7 @@ async fn finish_applied_side_effects(
             (entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((model.id, parent.id)),
         )
+        .boxed()
         .await?;
     } else {
         rebase_open_proposals(
@@ -1763,6 +1821,7 @@ async fn finish_applied_side_effects(
             (entry, before),
             Some(model.id),
         )
+        .boxed()
         .await?;
     }
     Ok(())
@@ -1791,6 +1850,7 @@ async fn try_spend_rule_step_up(
         )
         .await?
     {
+        write.mark_mutated();
         return Ok(None);
     }
     let waiting_on =
@@ -1821,6 +1881,7 @@ async fn try_spend_rule_step_up(
     };
     write.finish_without_record();
     Ok(Some(StepUpWait {
+        review: None,
         waiting_on,
         request_id: Some(parent.id.to_string()),
         proposal_id: None,
@@ -1906,7 +1967,7 @@ async fn lock_knowledge_entries(
 }
 
 /// Locks the entries, then the observed batch and the entry's other `batches`.
-async fn lock_proposal_parent(
+pub(super) async fn lock_proposal_parent(
     write: &Write<'_>,
     tenant_id: Uuid,
     (observed, child_observed): (&person_request::Model, &proposal::Model),

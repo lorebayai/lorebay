@@ -2,6 +2,6 @@ export { Reading, EntryMenu } from "./reading";
 export type {
   ReadingProps,
   ReadingLink,
-  ReadingFlagSummary,
-  ReadingRelayedMarkNotice,
+  ReadingDetailRow,
+  ReadingFixAction,
 } from "./reading";

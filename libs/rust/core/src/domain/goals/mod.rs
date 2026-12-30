@@ -19,6 +19,7 @@ pub use bearings::{
     GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
     get_goal_done_condition,
 };
+pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
@@ -33,6 +34,7 @@ pub(crate) use departure::{
     goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals, preview_passing_goals_with_targets,
 };
+pub use edit_review::{EditReview, GoalEditReviewInput, GoalEdits, review_goal_edits};
 pub use findings::{
     GoalFileCommit, add_finding, goal_check_id, read_finding, read_finding_or_store,
     start_finding_file,
@@ -43,11 +45,13 @@ pub(in crate::domain) use findings::{
 };
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
-pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
+pub(in crate::domain) use not_me::not_me_goal;
 pub(in crate::domain) use not_me_change::{
     not_me_goal_change, record_reopened_stale, reopen_goal_change,
 };
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
+pub(in crate::domain) use offer::not_me_offer;
+pub use offer::{GoalAccept, GoalOffer, accept_goal, offer_goal};
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
 };
@@ -58,17 +62,20 @@ pub use propose::{
     TextInputPart, propose_goal,
 };
 pub(crate) use propose_change::authorize_change_proposal_repeat;
-pub use propose_change::{ProposedGoalChange, ProposedGoalCheckChange, propose_goal_change};
+pub use propose_change::{
+    ProposedGoalChange, ProposedGoalCheckChange, ProposedGoalFields, propose_goal_change,
+};
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
-pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
+pub(in crate::domain) use pursuit::{refresh_goals, refresh_request_goals, refresh_task_goals};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
+pub(in crate::domain) use requests::reopen as reopen_goal_request;
 pub use rounds::{add_round, read_round};
-pub(super) use spend::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE};
+pub(super) use spend::AMOUNT_PRECISION;
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
-pub(in crate::domain) use spend::{SpendSource, record_task_spend};
+pub(in crate::domain) use spend::{SpendSource, finish_task_spend, record_task_spend};
 pub use spend_words::amount as spend_amount;
 pub use verifying::join_goal;
 pub(super) use words::{
@@ -79,11 +86,14 @@ pub use write::set_goal;
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries_with_updates;
+pub(in crate::domain) use revise::revise as revise_goal_request;
 
 mod bearings;
+mod block;
 mod change;
 mod chapters;
 mod history;
+mod offer;
 pub use history::{
     GoalChapterEvent, GoalChapterHeading, GoalHistory, GoalHistoryChapter, GoalHistoryInput,
     get_goal_history,
@@ -96,10 +106,13 @@ mod decide;
 mod departure;
 mod difference;
 mod draft_serde;
+mod edit_review;
 mod findings;
 mod finish;
 mod health;
+mod health_inputs;
 mod health_job;
+mod health_reads;
 mod input;
 mod not_me;
 mod not_me_change;
@@ -113,8 +126,14 @@ mod propose;
 mod propose_change;
 mod pursuit;
 mod read;
+mod requests;
 mod reversing;
+mod revise;
 mod rounds;
+mod standing_reads;
+pub use standing_reads::{GoalStanding, GoalStandingPeriod};
+mod standing;
+pub use standing::{GoalStandingInput, make_goal_standing};
 mod spend;
 mod spend_words;
 mod update_reads;
@@ -957,10 +976,10 @@ pub struct GoalSpend {
     pub other_units: Vec<GoalSpendWords>,
     /// The attributed figures underlying the reported spending.
     pub figures: Vec<GoalSpendFigure>,
-    /// Whether the figures cover all spending, or null when unknown.
+    /// Whether the pursuer and agents on older Working tasks have fresh budget-unit reports; null without a budget.
     #[schema(required = true)]
     pub coverage: Option<bool>,
-    /// Agents whose spending reports have stopped, with their last figures.
+    /// Agents missing from coverage who previously reported in the budget unit, with their last figures.
     pub stopped: Vec<GoalStoppedSpend>,
     /// The stated spending bounds and how to stop, or null.
     #[schema(required = true)]
@@ -1058,6 +1077,8 @@ pub struct GoalWaiting {
     pub waits_on: PersonRef,
     /// When this pursuit or wait began, in RFC 3339 UTC.
     pub since: ApiTime,
+    /// What the person needs to supply for a blocked goal; null for other kinds.
+    pub needs: Option<String>,
 }
 
 /// A request identity.
@@ -1118,6 +1139,7 @@ pub struct GoalPassedOn {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalProposed {
+    pub versions: Vec<i64>,
     pub by: GoalProposedBy,
     pub at: ApiTime,
     pub words: String,
@@ -1173,6 +1195,8 @@ pub struct Goal {
     pub next_update_due: Option<ApiTime>,
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
+    /// Period results and pace for a standing goal; null on finite goals.
+    pub standing: Option<GoalStanding>,
     /// The proposal while the goal has not started, or null.
     pub proposed: Option<RequestRead<GoalProposed>>,
     /// Requests or tasks currently waiting on people.
@@ -1224,6 +1248,8 @@ pub struct GoalSummary {
     pub checks_passed: String,
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
+    /// Period results and pace for a standing goal; null on finite goals.
+    pub standing: Option<GoalStanding>,
     /// The agent holding the pursuit, or null while nobody pursues the goal.
     #[schema(required = true)]
     pub pursuer: Option<GoalPursuer>,
@@ -1354,10 +1380,13 @@ pub struct GoalPage {
     pub can_set: bool,
 }
 
-/// Terms for setting a finite goal.
+/// Terms for setting a finite or standing goal.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewGoal {
+    /// A repeating day, week, two_weeks or month; the deadline must then be empty.
+    #[builder(default = None)]
+    pub period: Option<String>,
     /// The person's title, at most 200 characters.
     pub title: String,
     /// The outcome the person wants to achieve, at most 2,000 characters.
@@ -1367,7 +1396,7 @@ pub struct NewGoal {
     pub constraints: Option<String>,
     /// The checks in their terms order.
     pub checks: Vec<NewGoalCheck>,
-    /// The deadline in YYYY-MM-DD, judged against today in UTC.
+    /// The deadline in YYYY-MM-DD, or empty when a repeating period is supplied.
     pub due: String,
     /// The update interval; weekly when omitted at creation.
     #[schema(required = true)]
@@ -1377,6 +1406,9 @@ pub struct NewGoal {
     pub budget: Option<NewGoalBudget>,
     /// Ask-first conditions and their deciding people.
     pub gates: Vec<NewGoalGate>,
+    /// A non-Viewer person invited to own the goal; the caller owns it until acceptance.
+    #[builder(default = None)]
+    pub offer_to: Option<String>,
 }
 
 /// One check when setting a goal.
@@ -1403,6 +1435,7 @@ pub struct NewGoalCheck {
 /// A measured target in the requested unit.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalTarget {
     /// The current display name, or the name of the measured quantity.
     pub name: String,
@@ -1420,8 +1453,9 @@ pub struct NewGoalTarget {
 }
 
 /// A budget amount and optional words.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalBudget {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
@@ -1433,8 +1467,9 @@ pub struct NewGoalBudget {
 }
 
 /// Words for a gate and its deciding person.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalGate {
     /// The words describing what this check or gate requires.
     pub wording: String,
@@ -1613,6 +1648,8 @@ pub enum GoalError {
     /// The person's own decision over a channel that isn't their browser; nothing was recorded.
     #[error("{}", .0.detail.english())]
     NeedsClick(Box<StepUpWait>),
+    #[error("{}", .0.english())]
+    NotDecider(Message),
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", .0.english())]
@@ -1623,6 +1660,8 @@ pub enum GoalError {
     NotReady(Message),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
+    #[error("{}", .0.english())]
+    OfferNotAllowed(Message),
     #[error("{}", self.message().english())]
     PlanChanged {
         goal: String,
@@ -1651,6 +1690,12 @@ pub enum GoalError {
     RequestStale(Message),
     #[error("{}", .0.english())]
     RequestWithdrawn(Message),
+    #[error("{}", self.message().english())]
+    RevisionChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
     #[error("{}", .0.english())]
     RoleHeld(Message),
     #[error("{}", .0.english())]
@@ -1728,6 +1773,8 @@ impl GoalError {
             | Self::Pursued(detail)
             | Self::RelayNotAllowed(detail)
             | Self::StepUpRelay { detail, .. }
+            | Self::NotDecider(detail)
+            | Self::OfferNotAllowed(detail)
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)
@@ -1761,6 +1808,11 @@ impl GoalError {
                 current,
                 given,
             } => proposal_version_changed_msg(goal, *current, *given),
+            Self::RevisionChanged {
+                goal,
+                current,
+                given,
+            } => revision_changed_msg(goal, *current, *given),
             Self::VersionChanged {
                 goal,
                 current,
@@ -1828,15 +1880,20 @@ pub struct GoalChanges {
 }
 
 /// An edit to a current check, or a new check without a reference.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalCheckChange {
     /// A current check key or ID; omission adds a check.
     pub check: Option<String>,
     /// The replacement check words.
     pub wording: Option<String>,
     /// Omission preserves evidence wording; inner None clears it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "lorebay_http::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub evidence_needed: Option<Option<String>>,
     /// The replacement evaluation kind.
     pub kind: Option<GoalCheckKind>,
@@ -1847,8 +1904,9 @@ pub struct GoalCheckChange {
 }
 
 /// Gate changes resolved against the current terms before applying them.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateChanges {
     /// A gate to append.
     pub add: Option<NewGoalGate>,
@@ -1859,8 +1917,9 @@ pub struct GoalGateChanges {
 }
 
 /// An edit to one current ask-first gate.
-#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateEdit {
     /// The gate ID or current one-based position.
     pub gate: String,
@@ -1878,6 +1937,10 @@ pub struct GoalDrop {
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,
+    /// The goal revision the caller read; a goal changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub revision: Option<i64>,
 }
 
 fn not_target_msg(check: i64) -> Message {
@@ -1912,6 +1975,16 @@ fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
     message!(
         messages,
         "goal-version-changed",
+        goal = MessageValue::Text(goal.to_owned()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
+}
+
+fn revision_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-revision-changed",
         goal = MessageValue::Text(goal.to_owned()),
         current = MessageValue::Count(current),
         given = MessageValue::Count(given)
@@ -1997,4 +2070,17 @@ fn drop_preview_msg(goal: &str) -> Message {
         "core-validation-failed-goal-drop-preview",
         goal = MessageValue::Text(goal.into())
     )
+}
+
+impl GoalChanges {
+    pub(super) fn has_changes(&self) -> bool {
+        self.title.is_some()
+            || self.outcome.is_some()
+            || self.constraints.is_some()
+            || self.due.is_some()
+            || self.cadence.is_some()
+            || self.budget.is_some()
+            || !self.checks.is_empty()
+            || !self.remove.is_empty()
+    }
 }

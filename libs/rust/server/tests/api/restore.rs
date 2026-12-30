@@ -251,3 +251,246 @@ async fn connect(fixture: &Fixture) -> Database {
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     Database::connect(&options).await.unwrap()
 }
+
+#[tokio::test]
+async fn restore_release_rejects_wrong_hold_id_and_finishes_after_interruption() {
+    use lorebay_storage::restore_released_at;
+    use uuid::Uuid;
+
+    let (fixture, database, hold_id) = prepare_held_server().await;
+    let session_id = seed_restore_session(&database).await;
+    let wrong = Uuid::now_v7().to_string();
+    assert!(
+        run_restore_cmd(&fixture, &["release", &wrong])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        current_restore(&database).await.unwrap().unwrap().id,
+        hold_id
+    );
+    assert_eq!(session_end_reason(&database, session_id).await, None);
+
+    interrupt_release(&database, hold_id).await;
+    assert!(current_restore(&database).await.unwrap().is_some());
+    assert_eq!(session_end_reason(&database, session_id).await, None);
+    let router = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
+    assert_eq!(
+        router.oneshot(discovery()).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    let id_text = hold_id.to_string();
+    run_restore_cmd(&fixture, &["release", &id_text])
+        .await
+        .unwrap();
+    assert!(current_restore(&database).await.unwrap().is_none());
+    let released_at = restore_released_at(database.connection()).await.unwrap();
+    assert!(released_at.is_some());
+    assert_eq!(
+        session_end_reason(&database, session_id).await.as_deref(),
+        Some("restored")
+    );
+    run_restore_cmd(&fixture, &["release", &id_text])
+        .await
+        .unwrap();
+    assert_eq!(
+        restore_released_at(database.connection()).await.unwrap(),
+        released_at
+    );
+    assert_accepting_requests(&fixture).await;
+    database.connection().clone().close().await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn restore_release_refreshes_stale_hold_and_publishes_next_mark() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let marks = fixture.directory.path().join("blobs/lorebay/marks");
+    fs::create_dir_all(&marks).unwrap();
+    let database = connect(&fixture).await;
+    set_sequence(&database, 4).await;
+    run_restore_cmd(&fixture, &["hold"]).await.unwrap();
+    let stale_id = current_restore(&database).await.unwrap().unwrap().id;
+    fs::write(marks.join("00000000000000000009"), []).unwrap();
+    let stale_text = stale_id.to_string();
+    assert!(
+        run_restore_cmd(&fixture, &["release", &stale_text])
+            .await
+            .is_err()
+    );
+    let refreshed_id = current_restore(&database).await.unwrap().unwrap().id;
+    assert_ne!(refreshed_id, stale_id);
+    let refreshed_text = refreshed_id.to_string();
+    run_restore_cmd(&fixture, &["release", &refreshed_text])
+        .await
+        .unwrap();
+    assert!(marks.join("00000000000000000010").exists());
+    assert_accepting_requests(&fixture).await;
+    database.connection().clone().close().await.unwrap();
+    fixture.close().await;
+}
+
+async fn interrupt_release(database: &Database, hold_id: uuid::Uuid) {
+    use lorebay_storage::begin_release;
+    use std::time::{Duration, SystemTime};
+    begin_release(
+        database,
+        hold_id,
+        None,
+        (SystemTime::now(), Duration::from_secs(35 * 86_400)),
+        None,
+    )
+    .await
+    .unwrap();
+}
+
+async fn set_sequence(database: &Database, seq: i64) {
+    database
+        .write(async |tx| {
+            tx.execute(
+                Query::update()
+                    .table(Alias::new("restore_state"))
+                    .value(Alias::new("seq"), seq),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+async fn prepare_held_server() -> (Fixture, Database, uuid::Uuid) {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let marks = fixture.directory.path().join("blobs/lorebay/marks");
+    fs::create_dir_all(&marks).unwrap();
+    advance_sequence(&fixture).await;
+    fs::write(marks.join("00000000000000000001"), []).unwrap();
+    run_restore_cmd(&fixture, &["hold"]).await.unwrap();
+    let database = connect(&fixture).await;
+    let hold_id = current_restore(&database).await.unwrap().unwrap().id;
+    (fixture, database, hold_id)
+}
+
+async fn run_restore_cmd(fixture: &Fixture, args: &[&str]) -> anyhow::Result<()> {
+    let mut full = vec!["lorebayd", "restore"];
+    full.extend_from_slice(args);
+    let command = ServerCommand::try_parse_from(full).unwrap();
+    Server::builder(fixture.config.clone())
+        .command(command)
+        .run()
+        .await
+}
+
+async fn seed_restore_session(database: &Database) -> uuid::Uuid {
+    use chrono::Utc;
+    use uuid::Uuid;
+    let now = Utc::now().fixed_offset();
+    let (account, session_id) = (insert_restore_account(database, now).await, Uuid::now_v7());
+    database
+        .write(async |tx| {
+            tx.execute(
+                Query::insert()
+                    .into_table(Alias::new("session"))
+                    .columns(
+                        [
+                            "id",
+                            "account_id",
+                            "method",
+                            "device_hash",
+                            "new_device",
+                            "signed_in_at",
+                            "last_used_at",
+                        ]
+                        .map(Alias::new),
+                    )
+                    .values_panic([
+                        session_id.into(),
+                        account.into(),
+                        "password".into(),
+                        "dev".into(),
+                        false.into(),
+                        now.into(),
+                        now.into(),
+                    ]),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    session_id
+}
+
+async fn insert_restore_account(
+    database: &Database,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> uuid::Uuid {
+    use uuid::Uuid;
+    let (account, tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    database
+        .write(async |tx| {
+            tx.execute(
+                Query::insert()
+                    .into_table(Alias::new("space_tenant"))
+                    .columns(["id", "name", "slug", "created_at"].map(Alias::new))
+                    .values_panic([
+                        tenant.into(),
+                        "Restore".into(),
+                        "restore".into(),
+                        now.into(),
+                    ]),
+            )
+            .await?;
+            tx.execute(
+                Query::insert()
+                    .into_table(Alias::new("account"))
+                    .columns(
+                        [
+                            "id",
+                            "namespace_tenant_id",
+                            "name",
+                            "time_zone",
+                            "signed_in_before",
+                            "display_revision",
+                            "created_at",
+                            "updated_at",
+                        ]
+                        .map(Alias::new),
+                    )
+                    .values_panic([
+                        account.into(),
+                        tenant.into(),
+                        "Alice".into(),
+                        "UTC".into(),
+                        true.into(),
+                        0_i64.into(),
+                        now.into(),
+                        now.into(),
+                    ]),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    account
+}
+
+async fn session_end_reason(database: &Database, session_id: uuid::Uuid) -> Option<String> {
+    database
+        .connection()
+        .query_one(
+            Query::select()
+                .column(Alias::new("end_reason"))
+                .from(Alias::new("session"))
+                .and_where(Expr::col(Alias::new("id")).eq(session_id)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+}

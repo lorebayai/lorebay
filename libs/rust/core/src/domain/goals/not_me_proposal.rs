@@ -109,12 +109,12 @@ pub(super) async fn lock_goal_for_not_me(
     let space_id = observed.space_id.ok_or(PersonRequestError::NotFound)?;
     lock_request_space(write, caller, &space_id.to_string(), WRITE_ROLES).await?;
     let goal_id = observed.goal_id.ok_or(PersonRequestError::NotFound)?;
-    let goal = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_in_space(space_id, &goal_id.to_string())
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
+    let goal = super::finish::lock_ending_goal(write, space_id, &goal_id.to_string())
+        .await
+        .map_err(|error| match error {
+            GoalError::Access(SpaceAccessError::StalePlan) => PersonRequestError::StalePlan,
+            other => anyhow::Error::from(other).into(),
+        })?;
     super::periods::hold_after_close(write, &[goal.id]).await?;
     let tasks = if recorded.operation == "approve_goal" {
         lock_open_with_descendants(write, goal_id)
@@ -200,6 +200,12 @@ async fn apply(
         }
         apply_due_void(&mut after, goal.owner_person_id);
         after.target_version += 1;
+        let draft = super::change::draft(write.transaction(), &goal)
+            .await
+            .map_err(anyhow::Error::from)?;
+        super::revise::store(write, caller, (&goal, &after), (Some(&draft), None, ""))
+            .await
+            .map_err(anyhow::Error::from)?;
         PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()

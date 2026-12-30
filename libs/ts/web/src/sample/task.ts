@@ -10,6 +10,7 @@ import type {
   PlannedContent,
 } from "../views/spaces/tasks/task-page/views";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
+import type { EarlierVerdict } from "../views/spaces/tasks/task-page/use-task";
 import type { Scene, TaskActor } from "../views/spaces/tasks/task-page/model";
 import {
   confidence,
@@ -37,6 +38,7 @@ import {
   type FileState,
 } from "./task-files";
 import { taskAddress, taskShortLink } from "./task-address";
+import { requiredFixture } from "./required-fixture";
 import { servedContent, servedScenes, servedSample } from "./task-served";
 import { withTools } from "./task-tools";
 import { goalAddress, notInForceGoal } from "./space-goals";
@@ -86,7 +88,12 @@ const returning = {
 };
 
 function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
-  const { target, payee, amount, approvalPeriod } = request;
+  const { target } = request;
+  const term = (name: string) =>
+    request.approval?.values.find((row) => row.name === name)?.value;
+  const payee = request.payee ?? term("Payee");
+  const amount = request.amount ?? term("Amount");
+  const approvalPeriod = request.approvalPeriod ?? term("Period");
   const goal = target.objectKey;
   if (!payee || !amount || !approvalPeriod || !goal)
     throw new Error("Missing terms for task approval fixture");
@@ -230,6 +237,16 @@ const baseVariants = {
   "files-person-added": scenes.delivered,
   "files-returned": returning,
   "returned-other": { ...returning, viewer: "Elena Ortiz", ask: undefined },
+  "returned-agent-gone": {
+    ...returning,
+    viewer: "Elena Ortiz",
+    agentGone: true,
+    nextAttemptPrompt: `${returning.ask.prompt.text} Reason: ${secondReturn.words}`,
+    ask: undefined,
+  },
+  "changes-agent-gone": { ...scenes.review, agentGone: true },
+  "compact-verdict": scenes.review,
+  "compact-verdict-gone": { ...scenes.review, agentGone: true },
   "ask-for-review": scenes.delivered,
   "panel-working": scenes.working,
   "working-steps": {
@@ -277,7 +294,6 @@ const baseVariants = {
     verdictChannel: "in chat, relayed by Lark (ChatGPT)",
     verdictRelayBy: "Elena Ortiz",
     verdictRelayQuote: "Link the plan sheet from answer 9 first.",
-    verdictRelayAttribution: "relayed by Lark, which made T-47",
     ask: undefined,
   },
   suggest: scenes.working,
@@ -299,9 +315,93 @@ const baseVariants = {
     facts: [{ id: "agent", label: "Agent", value: "Quill", who: "Quill" }],
   },
 } satisfies Record<string, Scene>;
+const relayScene = baseVariants["relayed-verdict"];
+const relayPerson = world.people.find(({ id }) => id === "elena");
+const otherReader = world.people.find(({ id }) => id === "miles") ?? world.me;
+const takenBackBy = {
+  id: relayPerson?.id ?? "elena",
+  name: relayPerson?.name ?? world.me.name,
+};
+const acceptedRelay = {
+  id: "relayed-acceptance",
+  version: 2,
+  sequence: 1,
+  review: "accepted",
+  words: "Accepted",
+  who: takenBackBy.name,
+  when: "Nov 25",
+  channel: relayScene.verdictChannel,
+  relayQuote: "The updated answers are ready for the support team.",
+} as const satisfies EarlierVerdict;
+const returnedRelay = {
+  ...acceptedRelay,
+  id: relayScene.standingVerdictId,
+  sequence: 2,
+  review: "changes_requested",
+  words: "Returned",
+  relayQuote: relayScene.verdictRelayQuote,
+} as const satisfies EarlierVerdict;
+const reviewRequest = requiredFixture(
+  requests.find(
+    ({ kind, target }) => kind === "Review" && target.section === "tasks",
+  ),
+  "a result review",
+).id;
+export const replacedTaskReview = {
+  request: "R-57",
+  nextRequest: reviewRequest,
+};
+const clearVerdict = `Makes ${relayScene.key}'s v2 unreviewed again`;
+export function takenBackRelay(item: EarlierVerdict): EarlierVerdict {
+  return {
+    ...item,
+    words: `${item.words} · taken back by ${takenBackBy.name} (Not me)`,
+    voidedBy: takenBackBy,
+  };
+}
+export const relayedVerdicts = {
+  acceptance: acceptedRelay,
+  returned: returnedRelay,
+  preview: {
+    acceptance: [clearVerdict],
+    earlier: [
+      `Leaves ${relayScene.key}'s v2 returned by ${takenBackBy.name} (review revision 2)`,
+      `Keeps ${reviewRequest} resolved`,
+    ],
+    returned: [
+      clearVerdict,
+      `Reopens ${reviewRequest} waiting on ${takenBackBy.name}`,
+    ],
+    returnedWithAcceptance: [
+      `Leaves ${relayScene.key}'s v2 accepted by ${takenBackBy.name} (review revision 1)`,
+      `Keeps ${reviewRequest} resolved`,
+    ],
+  },
+};
+
 const variants: Partial<Record<string, Scene>> = {
   ...baseVariants,
   ...servedScenes,
+};
+variants["relayed-acceptance"] = {
+  ...relayScene,
+  status: "accepted",
+  word: "Accepted",
+  tone: "ok",
+  why: acceptedRelay.words,
+  standingVerdictId: acceptedRelay.id,
+  verdictRelayQuote: acceptedRelay.relayQuote,
+};
+variants["relayed-verdict-pair"] = relayScene;
+variants["relayed-verdict-reader"] = {
+  ...relayScene,
+  status: "to review",
+  word: "To review",
+  tone: "wait",
+  why: "Waiting for review",
+  viewer: otherReader.name,
+  statusBy: undefined,
+  standingVerdictId: undefined,
 };
 variants.subtasks = scenes.working;
 variants["sub-task"] = {
@@ -1091,7 +1191,7 @@ function baseTaskSample(
             version: 2,
             attempt: 2,
             kind: "saved" as const,
-            review: "to review",
+            review: state.startsWith("relayed-") ? scene.word : "to review",
             date: "Nov 24",
           },
           {
@@ -1143,9 +1243,6 @@ function baseTaskSample(
     shortLink: taskShortLink(scene.key),
     stale: state === "stale" && !versionSeen,
     stepUp: state === "gate-step-up",
-    canTakeBackVerdict: state === "relayed-verdict",
-    takeBackVerdictId:
-      state === "relayed-verdict" ? "verdict-relayed-standing" : undefined,
     historyLocations:
       scene.kind === "result" && !noFiles
         ? {
@@ -1187,8 +1284,11 @@ function baseTaskSample(
     initialCheck: state === "check" ? "V-2" : undefined,
     verdict:
       state === "accepted" || fileState === "accepted" ? "accepted" : undefined,
+    verdictReason: returned ? secondReturn.words : undefined,
     dialog:
-      state === "changes" || state === "accepted-actions"
+      state === "changes" ||
+      state === "changes-agent-gone" ||
+      state === "accepted-actions"
         ? "changes"
         : state === "decline"
           ? "declined"
@@ -1277,31 +1377,34 @@ function baseTaskSample(
     earlierVerdicts:
       empty || delivered || fileState === "none"
         ? []
-        : state === "relayed-verdict"
-          ? [
-              {
-                ...firstReturn,
-                id: "verdict-relayed-voided",
-                sequence: 2,
-                who: secondReturn.who,
-                at: "2026-11-20T13:02:00+01:00",
-                when: "Nov 20",
-                review: "changes_requested" as const,
-                words: `returned v${String(firstReturn.version)} by ${secondReturn.who} · taken back by ${secondReturn.who} (Not me)`,
-                channel: "in chat, relayed by Lark (ChatGPT)",
-                relayBy: secondReturn.who,
-                relayQuote: "Hold off until answer 9 links the sheet.",
-                relayAttribution: "relayed by Lark, which made T-47",
-                voidedBy: {
-                  id: "019ba8d1-c480-7c12-82c9-001970990001",
-                  name: secondReturn.who,
-                },
-              },
-              firstReturn,
-            ]
-          : returned
-            ? [secondReturn, firstReturn]
-            : [firstReturn],
+        : state === "relayed-verdict-reader"
+          ? [returnedRelay, acceptedRelay].map(takenBackRelay)
+          : state === "relayed-verdict-pair"
+            ? [acceptedRelay]
+            : state === "relayed-verdict"
+              ? [
+                  {
+                    ...firstReturn,
+                    id: "verdict-relayed-voided",
+                    sequence: 2,
+                    who: secondReturn.who,
+                    at: "2026-11-20T13:02:00+01:00",
+                    when: "Nov 20",
+                    review: "changes_requested" as const,
+                    words: `returned v${String(firstReturn.version)} by ${secondReturn.who} · taken back by ${secondReturn.who} (Not me)`,
+                    channel: relayScene.verdictChannel,
+                    relayBy: secondReturn.who,
+                    relayQuote: "Hold off until answer 9 links the sheet.",
+                    voidedBy: {
+                      id: "019ba8d1-c480-7c12-82c9-001970990001",
+                      name: secondReturn.who,
+                    },
+                  },
+                  firstReturn,
+                ]
+              : returned
+                ? [secondReturn, firstReturn]
+                : [firstReturn],
     reading:
       noFiles || delivered
         ? undefined

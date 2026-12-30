@@ -5,7 +5,8 @@ use chrono::{DateTime, FixedOffset};
 use jiff::tz::TimeZone;
 use lorebay_core::{
     AccountCall, CallerError, PersonDetails, PersonError, Tenant, TenantDetails, TenantError,
-    TenantKind, TenantSlug, WriteOperation, change_tenant, lock_tenant_for_rename, tenants_by_id,
+    TenantKind, TenantSlug, WriteOperation, change_tenant, check_changed, check_length,
+    lock_tenant_for_rename, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use lorebay_messages::{Message, message};
@@ -198,8 +199,6 @@ pub(crate) async fn read_profile(
     })
 }
 
-pub(crate) const MAX_NAME_CHARS: usize = 100;
-
 async fn write_profile_change(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -211,7 +210,13 @@ async fn write_profile_change(
     let accounts = AccountRepository::builder().connection(transaction).build();
     let time_zone = resolve_time_zone(change.time_zone.as_deref(), &account.time_zone)?;
     if let Some(ref name) = change.name {
-        validate_name(name)?;
+        validate_name_form(name)?;
+        check_changed(
+            name,
+            Some(&account.name),
+            state.library.settings().core.texts.name,
+        )
+        .map_err(PersonError::NameTooLong)?;
     }
     let unconfirmed = account.username_confirmed_at.is_none();
     let accepting = change.confirm_username && unconfirmed;
@@ -311,11 +316,14 @@ async fn schedule_propagation(
     Ok(())
 }
 
-pub(crate) fn validate_name(name: &str) -> Result<(), PersonError> {
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(PersonError::InvalidName);
-    }
+pub(crate) fn validate_name_form(name: &str) -> Result<(), PersonError> {
     PersonDetails::new(name.to_owned(), name.to_owned())?;
+    Ok(())
+}
+
+pub(crate) fn validate_name(name: &str, limit: usize) -> Result<(), PersonError> {
+    validate_name_form(name)?;
+    check_length(name, limit).map_err(PersonError::NameTooLong)?;
     Ok(())
 }
 
@@ -394,6 +402,7 @@ fn profile_change_model(
         kind: AccountChangeKind::Profile.to_value(),
         revision: 1,
         finished_tenant_id: None,
+        operator_act_id: None,
         release_slug,
         created_at: now,
         updated_at: now,

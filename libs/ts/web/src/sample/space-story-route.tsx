@@ -93,7 +93,6 @@ import type { Folder } from "../views/spaces/knowledge/library/model";
 import type { TaskLiveScene } from "../views/spaces/outlines/task-live-view/model";
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import type { HomeSpaceWidget } from "../views/home/home-page/home-page-view";
-import { requestHref } from "../views/spaces/requests/request";
 import { Rows } from "@lorebay/ui/widget-content";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { Button } from "@lorebay/ui/button";
@@ -213,7 +212,6 @@ import type { AgentStoryRecord } from "./agent-view-story";
 import type { SpaceData } from "./space-settings-story";
 import { rosterFixtures } from "./space-members";
 import { addressedGoal } from "./space-goals";
-import { hasGoalMapSample } from "./goal-map";
 import {
   cards,
   hasUnseenChanges,
@@ -271,8 +269,8 @@ const FileDetail = lazy(() =>
   })),
 );
 const Files = lazy(() =>
-  import("./space-files-story").then(({ PinnedSpaceFilesStory }) => ({
-    default: PinnedSpaceFilesStory,
+  import("./files-list-story").then(({ FilesListStory }) => ({
+    default: FilesListStory,
   })),
 );
 const File = lazy(() =>
@@ -3876,27 +3874,6 @@ function SpaceStoryRouteBody({
     const queue: LinkedHome["queue"] = {
       requests: namespaceScope ? [] : pending,
       pending: new Set(namespaceScope ? [] : pending.map(({ id }) => id)),
-      receipts: Object.fromEntries(
-        inbox.flatMap((request) => {
-          const held = heldPicks[request.id];
-          return held
-            ? [
-                [
-                  request.id,
-                  {
-                    id: `${request.id}:${String(held.until)}`,
-                    text: "Answered " + held.outcome.answer,
-                    onUndo: ({ namespaceId }) => {
-                      if (namespaceId !== sharedFrame.namespace.id)
-                        return false;
-                      return updateRequest(request).kind === "undone";
-                    },
-                  },
-                ],
-              ]
-            : [];
-        }),
-      ),
       onAnswer: (request, answer, _hold, optionId, scope) => {
         if (scope.namespaceId !== sharedFrame.namespace.id) return false;
         const result = updateRequest(
@@ -3905,20 +3882,6 @@ function SpaceStoryRouteBody({
           { pickedOptionId: optionId },
         );
         return result.kind === "held" || result.kind === "settled";
-      },
-      openReview: (request) => {
-        if (!inboxCanDecide(request) || !request.target.href) return;
-        if (request.kind === "Review" && request.target.section === "tasks") {
-          if (request.submittedVersion === undefined) return;
-          navigate(
-            (request.target.href ?? request.target.spaceId) +
-              "?view=review&v=" +
-              String(request.submittedVersion),
-          );
-        } else {
-          const target = requestHref(request);
-          if (target) navigate(target);
-        }
       },
     };
     const home = currentHomeRecords(
@@ -4564,11 +4527,6 @@ function SpaceStoryRouteBody({
         catalogue.some(
           ({ filename, task }) => fileHref(filename, task) === canonicalPath,
         );
-      const fileSelection = {
-        library: url.searchParams.get("view") === "all" ? "page" : undefined,
-        task: url.searchParams.get("task") ?? undefined,
-        query: url.searchParams.get("q") ?? undefined,
-      };
       const registeredLink = addressedPath
         ? session.fileSession.links[
             storyLinkHref(
@@ -4605,14 +4563,11 @@ function SpaceStoryRouteBody({
           <Files
             key={href}
             phone={phone}
-            recordAddress={
-              addressedPath
-                ? { href: canonicalAddress, onBack: back }
-                : undefined
+            state={noticeState === "offline" ? "search-failed" : "grid"}
+            initialTask={
+              new URL(href, "http://sample.invalid").searchParams.get("task") ??
+              undefined
             }
-            selection={fileSelection}
-            state={noticeState}
-            spaceContext={spaceContext}
           />
         );
     } else if (
@@ -4753,8 +4708,7 @@ function SpaceStoryRouteBody({
     } else if (section === "tasks" && !id) {
       const mode = url.searchParams.get("view");
       const goalKey = url.searchParams.get("goal");
-      const mapGoal =
-        mode === "map" && hasGoalMapSample(space, goalKey) ? goalKey : null;
+      const mapGoal = mode === "map" ? goalKey : null;
       const historyEntry = storyHistory();
       const previous =
         !searchVisit && historyEntry?.sampleDestination === href

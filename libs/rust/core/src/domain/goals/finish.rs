@@ -1,5 +1,7 @@
 use crate::domain::space_access::AuthorizedSpace;
+use crate::repository::unique_uuids;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::once;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -8,7 +10,10 @@ use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
+use super::change::{
+    draft, goal_key, lock_owned_goal, next_version, require_revision as require_goal_revision,
+    require_state,
+};
 use super::confirmation::{self, Touched};
 use super::health;
 use super::pursuit::{
@@ -86,6 +91,7 @@ pub async fn drop_goal(
     let (authorized, row) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::DropGoal).await?;
     require_state(write, &row).await?;
+    require_goal_revision(&row, input.revision)?;
     super::input::clean_line(
         &mut input.reason,
         "reason",
@@ -182,8 +188,18 @@ pub(super) async fn end_goal(
     (ending, open): (Ending, Vec<space_task::Model>),
 ) -> Result<space_goal::Model, GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
-    let now = super::periods::close_time(write, row, health::now(write)?).await?;
+    let clock_now = health::now(write)?;
+    if row.kind == "standing" {
+        let rest = super::requests::rest_until(write.transaction(), &[row.id], clock_now)
+            .await?
+            .remove(&row.id);
+        while super::periods::advance(write, row, clock_now, rest).await? {
+            super::updates::capture_elapsed_period(write, row, clock_now).await?;
+        }
+    }
+    let now = super::periods::close_time(write, row, clock_now).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
+    super::requests::close_for_ended_goal(write, caller, &updated).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {
         let metadata = match ending {
             Ending::Dropped(_) => [("recipients".into(), json!([row.owner_person_id]))].into(),
@@ -242,6 +258,7 @@ async fn update_ended_goal(
         row,
         &mut active,
         health::Derived {
+            ready: false,
             fallback: None,
             rules: Vec::new(),
             due_at: period_due,
@@ -416,6 +433,13 @@ async fn cancel_planned_tasks(
             now_ms,
         )?;
     }
+    let other_goals = unique_uuids(
+        &below
+            .iter()
+            .filter_map(|t| t.goal_id)
+            .filter(|id| Some(*id) != planned[0].goal_id)
+            .collect::<Vec<_>>(),
+    );
     let ended_at = planned[0].ended_at.unwrap_or(planned[0].state_changed_at);
     finish_canceled_task(
         write,
@@ -426,6 +450,7 @@ async fn cancel_planned_tasks(
     )
     .await
     .map_err(GoalError::Internal)?;
+    super::pursuit::refresh_goals(write, &other_goals).await?;
     Ok(())
 }
 
@@ -487,7 +512,7 @@ pub(super) async fn reopen_locked(
         .lock_open_under_goal(row.id)
         .await?;
     super::change_proposal::lock_requests(write, row.id, None).await?;
-    let mut draft = draft(write, &row).await?;
+    let mut draft = draft(write.transaction(), &row).await?;
     next_version(write, caller, &row, &mut draft).await?;
     let now = health::now(write)?;
     let mut facts = row.clone();
@@ -562,4 +587,52 @@ async fn notify_reopened(
         (Some(updated.terms_version), now),
     )
     .await
+}
+
+pub(super) async fn lock_ending_goal(
+    write: &Write<'_>,
+    space: Uuid,
+    reference: &str,
+) -> Result<space_goal::Model, GoalError> {
+    let tx = write.transaction();
+    let repo = GoalRepository::builder().connection(tx).build();
+    let observed = repo
+        .by_space_and_number(space, reference)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let direct = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .open_under_goal(observed.id)
+        .await?;
+    let roots: Vec<_> = direct
+        .iter()
+        .filter(|t| t.state == "planned")
+        .map(|t| t.id)
+        .collect();
+    let descendants = open_descendant_ids(tx, &roots).await?;
+    let descendants = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&descendants)
+        .await?;
+    let ids = unique_uuids(
+        &once(observed.id)
+            .chain(descendants.iter().filter_map(|t| t.goal_id))
+            .collect::<Vec<_>>(),
+    );
+    let goals = repo.lock_by_ids(&ids).await?;
+    let goal = goals
+        .into_iter()
+        .find(|g| g.id == observed.id)
+        .ok_or(GoalError::NotFound)?;
+    let tasks = lock_open_with_descendants(write, goal.id).await?;
+    if tasks
+        .iter()
+        .any(|t| t.goal_id.is_some_and(|id| !ids.contains(&id)))
+    {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok(goal)
 }

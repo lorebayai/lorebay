@@ -72,6 +72,8 @@ pub(crate) struct Envelope<'a> {
     pub(crate) subject: &'a Message,
     /// The one-click address of a category's email.
     pub(crate) unsubscribe: Option<Url>,
+    /// Optional `Reply-To` header value.
+    pub(crate) reply_to: Option<String>,
 }
 
 /// What the footer of a request or reminder email states of why it was sent.
@@ -240,6 +242,7 @@ pub(crate) fn render_email(
         text,
         html,
         unsubscribe: envelope.unsubscribe,
+        reply_to: envelope.reply_to,
         inline_images: vec![LOGO],
     })
 }

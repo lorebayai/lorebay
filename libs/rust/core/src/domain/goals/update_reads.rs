@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use jiff::{Timestamp, tz::TimeZone};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
@@ -31,6 +31,7 @@ pub(in crate::domain) struct UpdateReads {
     pub updates: HashMap<Uuid, space_goal_update::Model>,
     terms: HashMap<Uuid, space_goal_terms::Model>,
     reset_times: HashMap<Uuid, DateTime<FixedOffset>>,
+    standing_first: HashMap<Uuid, i64>,
     zones: HashMap<Uuid, String>,
 }
 
@@ -78,7 +79,13 @@ pub(in crate::domain) async fn load(
     } else {
         HashMap::new()
     };
+    let standing_first = periods::standing_clocks(tx, &ids, state.read_time())
+        .await?
+        .into_iter()
+        .map(|(id, c)| (id, c.first_number))
+        .collect();
     Ok(UpdateReads {
+        standing_first,
         zones,
         periods,
         updates,
@@ -88,6 +95,15 @@ pub(in crate::domain) async fn load(
 }
 
 impl UpdateReads {
+    pub(super) fn active_rows(&self, row: &space_goal::Model) -> &[space_goal_period::Model] {
+        let rows = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let start = self
+            .standing_first
+            .get(&row.id)
+            .map_or(0, |first| rows.partition_point(|p| p.number < *first));
+        &rows[start..]
+    }
+
     pub(super) fn age(&self, goal: Uuid, now: DateTime<Utc>) -> Option<String> {
         self.updates
             .get(&goal)
@@ -95,7 +111,7 @@ impl UpdateReads {
     }
 
     pub(super) fn missing(&self, row: &space_goal::Model) -> bool {
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let period = periods::active_periods(periods, row.active_since.with_timezone(&Utc))
             .into_iter()
             .rev()
@@ -118,7 +134,7 @@ impl UpdateReads {
         if !pursued || row.state != "active" {
             return Ok(None);
         }
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         if let Some(period) = active.iter().copied().find(|p| p.outcome.is_none()) {
             return Ok(Some(period.due_at));
@@ -144,7 +160,7 @@ impl UpdateReads {
         (mut health, preserved): (GoalHealth, Option<String>),
         now: DateTime<Utc>,
     ) -> Result<GoalHealth, GoalError> {
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         let first = active.first().map(|p| p.due_at);
         let ready = first.is_some_and(|due| due <= now);
@@ -164,7 +180,7 @@ impl UpdateReads {
             )
             .english()
         });
-        if !has_reason_rule(row) {
+        if !has_reason_rule(row, ready) {
             health.reason = match stated {
                 Some(update) if row.health.as_deref() == Some(update.health.as_str()) => {
                     health.stated.clone().unwrap_or_default()
@@ -193,7 +209,11 @@ impl UpdateReads {
                 ),
             };
         }
-        health.history = history(periods);
+        health.history = history(
+            self.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
+            now,
+            self.standing_first.get(&row.id).copied(),
+        );
         if let Some(reason) = preserved {
             health.reason = reason;
         }
@@ -201,9 +221,14 @@ impl UpdateReads {
     }
 }
 
-fn history(periods: &[space_goal_period::Model]) -> Vec<GoalHealthPeriod> {
+fn history(
+    periods: &[space_goal_period::Model],
+    now: DateTime<Utc>,
+    standing_first: Option<i64>,
+) -> Vec<GoalHealthPeriod> {
     periods
         .iter()
+        .filter(|p| standing_first.is_none() || p.due_at <= now)
         .filter(|p| p.ended_at.is_none_or(|end| end >= p.starts_at))
         .filter_map(|period| {
             Some(GoalHealthPeriod {
@@ -215,15 +240,11 @@ fn history(periods: &[space_goal_period::Model]) -> Vec<GoalHealthPeriod> {
         .collect()
 }
 
-fn has_reason_rule(row: &space_goal::Model) -> bool {
+fn has_reason_rule(row: &space_goal::Model, ready: bool) -> bool {
     row.health_rules
         .as_ref()
         .and_then(|v| serde_json::from_value::<Vec<health::HealthRule>>(v.clone()).ok())
-        .is_some_and(|rules| {
-            rules
-                .iter()
-                .any(|r| Some(r.health().as_str()) == row.health.as_deref())
-        })
+        .is_some_and(|rules| health::reason_rule(&rules, row.health.as_deref(), ready).is_some())
 }
 
 fn period_words(period: &space_goal_period::Model) -> String {
@@ -309,6 +330,77 @@ pub(super) async fn latest(
     }))
 }
 
+/// Retains the finite health before conversion resets findings and spending to a standing period.
+pub(super) async fn capture_conversion(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    let reads = load(write.transaction(), write.state(), from_ref(row)).await?;
+    let ids = reads
+        .periods
+        .get(&row.id)
+        .into_iter()
+        .flatten()
+        .filter(|p| {
+            p.starts_at <= now
+                && p.ended_at.is_some_and(|end| end <= now)
+                && p.health_reason.is_none()
+        })
+        .map(|p| p.id)
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let inputs =
+        super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row))
+            .await?;
+    let reset_at = reads.reset_times.get(&row.id).copied();
+    let reason = capture_reason(
+        write,
+        row,
+        &reads,
+        &CaptureContext {
+            inputs: &inputs,
+            now,
+            period: None,
+            update: reads.updates.get(&row.id),
+            reset_at,
+        },
+    )
+    .await?;
+    GoalPeriodRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update_many(
+            &ids,
+            space_goal_period::ActiveModel {
+                health: Set(row.health.clone()),
+                health_reason: Set(Some(reason)),
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(())
+}
+
+struct SnapshotCapture<'a> {
+    row: space_goal::Model,
+    now: DateTime<Utc>,
+    inputs: super::health_inputs::RuleInputs,
+    period: Option<&'a space_goal_period::Model>,
+    update: Option<space_goal_update::Model>,
+    reset_at: Option<DateTime<FixedOffset>>,
+}
+
+struct CaptureContext<'a> {
+    inputs: &'a super::health_inputs::RuleInputs,
+    now: DateTime<Utc>,
+    period: Option<&'a space_goal_period::Model>,
+    update: Option<&'a space_goal_update::Model>,
+    reset_at: Option<DateTime<FixedOffset>>,
+}
+
 pub(super) async fn capture(
     write: &Write<'_>,
     row: &space_goal::Model,
@@ -322,9 +414,17 @@ pub(super) async fn capture(
     if let Some(period) = periods.iter().find(|p| {
         p.health_reason.is_none() && p.ended_at.is_some_and(|end| end <= now) && p.due_at <= now
     }) {
+        let cap = capture_snapshot(write, row, period, &reads, now).await?;
         let mut active = period.clone().into_active_model();
-        active.health = Set(row.health.clone());
-        active.health_reason = Set(Some(capture_reason(write, row, &reads).await?));
+        active.health = Set(cap.row.health.clone());
+        let ctx = CaptureContext {
+            inputs: &cap.inputs,
+            now: cap.now,
+            period: cap.period,
+            update: cap.update.as_ref(),
+            reset_at: cap.reset_at,
+        };
+        active.health_reason = Set(Some(capture_reason(write, &cap.row, &reads, &ctx).await?));
         GoalPeriodRepository::builder()
             .connection(write.transaction())
             .build()
@@ -332,6 +432,66 @@ pub(super) async fn capture(
             .await?;
     }
     Ok(())
+}
+
+async fn capture_snapshot<'a>(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    period: &'a space_goal_period::Model,
+    reads: &UpdateReads,
+    now: DateTime<Utc>,
+) -> Result<SnapshotCapture<'a>, GoalError> {
+    let mut snapshot = row.clone();
+    if row.kind != "standing" {
+        let inputs = super::health_inputs::RuleInputs::load(
+            (write.transaction(), write.state()),
+            from_ref(row),
+        )
+        .await?;
+        return Ok(SnapshotCapture {
+            row: snapshot,
+            now,
+            inputs,
+            period: None,
+            update: reads.updates.get(&row.id).cloned(),
+            reset_at: reads.reset_times.get(&row.id).copied(),
+        });
+    }
+    let at = period.due_at.to_utc();
+    snapshot.state = period
+        .finish_state
+        .clone()
+        .unwrap_or_else(|| "active".into());
+    snapshot.terms_version =
+        periods::terms_version_at(write.transaction(), row, period.due_at).await?;
+    if let Some(since) = reads
+        .periods
+        .get(&row.id)
+        .and_then(|rows| periods::run_active_since(rows, period))
+    {
+        snapshot.active_since = since;
+    }
+    let loaded = health::load_facts_at(write, &snapshot, period).await?;
+    let latest = super::pursuit::latest_at(write.transaction(), &[row.id], at)
+        .await?
+        .pop();
+    let derived = loaded.derive(
+        &snapshot,
+        latest.as_ref(),
+        (at, write.task_settings().stalled_after),
+    )?;
+    snapshot.health = derived.health();
+    snapshot.health_rules = derived.rules_json();
+    let reset_at = loaded.reset_at(row.id);
+    let update = loaded.update(row.id).cloned();
+    Ok(SnapshotCapture {
+        row: snapshot,
+        now: at,
+        inputs: loaded.inputs,
+        period: Some(period),
+        update,
+        reset_at,
+    })
 }
 
 pub(in crate::domain) async fn missed_update_notes(
@@ -412,16 +572,12 @@ async fn capture_reason(
     write: &Write<'_>,
     row: &space_goal::Model,
     reads: &UpdateReads,
+    ctx: &CaptureContext<'_>,
 ) -> Result<String, GoalError> {
     if row.state != "active" {
-        return Ok(message!(
-            messages,
-            "goal-health-ended",
-            state = MessageValue::Text(row.state.clone())
-        )
-        .english());
+        let state = MessageValue::Text(row.state.clone());
+        return Ok(message!(messages, "goal-health-ended", state = state).english());
     }
-    let terms = reads.terms.get(&row.id).ok_or(GoalError::NotFound)?;
     let rules: Vec<health::HealthRule> = row
         .health_rules
         .clone()
@@ -429,62 +585,72 @@ async fn capture_reason(
         .transpose()
         .map_err(anyhow::Error::from)?
         .unwrap_or_default();
-    if let Some(rule) = rules
-        .iter()
-        .find(|r| Some(r.health().as_str()) == row.health.as_deref())
-    {
-        if matches!(rule, health::HealthRule::OverBudget) {
-            return budget_reason(write, row, terms).await;
+    let contexts = super::health_reads::load(
+        (write.transaction(), write.state(), None),
+        from_ref(row),
+        ctx.inputs,
+        ctx.now,
+    )
+    .await?;
+    let context = contexts
+        .get(&row.id)
+        .ok_or_else(|| anyhow::anyhow!("Missing snapshot health words"))?;
+    if let Some(index) = context.reason_index(&rules, row) {
+        if matches!(rules[index], health::HealthRule::Blocked) {
+            return capture_block_reason(write, row, ctx.now, ctx.period.is_some()).await;
         }
-        let deadline = terms
-            .deadline
-            .as_deref()
-            .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
-        return Ok(rule.reason(
-            deadline,
-            write.state().read_time().date_naive(),
-            &super::change::goal_key(row),
-        ));
+        return Ok(context.reason(&rules[index]));
     }
-    let pursuit = super::pursuit::latest_row(write, row.id)
+    let pursuit = super::pursuit::latest_at(write.transaction(), &[row.id], ctx.now)
         .await?
+        .pop()
         .filter(|p| p.ended_at.is_none());
-    if let Some(update) = reads.updates.get(&row.id).filter(|u| {
-        pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id)
-            && u.stopped_reason.is_none()
-            && health::update_is_current(u, reads.reset_times.get(&row.id).copied())
+    if let Some(update) = ctx.update.filter(|u| {
+        health::update_matches_pursuit(u, pursuit.as_ref(), (ctx.now, ctx.period.is_some()))
+            && health::update_is_current(u, ctx.reset_at)
     }) {
         return snapshot_statement(write, row, update).await;
     }
-    if let Some(due) = reads.next_due(row, write.state().read_time(), pursuit.is_some())? {
-        return Ok(message!(
-            messages,
-            "goal-health-update-due",
-            date = MessageValue::Text(reads.due_day(row, due)?)
-        )
-        .english());
+    if pursuit.is_some() {
+        let day = match ctx.period {
+            Some(period) => date_in_zone(period.due_at, &period.zone)?,
+            None => match reads.next_due(row, write.state().read_time(), true)? {
+                Some(due) => reads.due_day(row, due)?,
+                None => return Ok(message!(messages, "goal-health-no-agent").english()),
+            },
+        };
+        let date = MessageValue::Text(day);
+        return Ok(message!(messages, "goal-health-update-due", date = date).english());
     }
     Ok(message!(messages, "goal-health-no-agent").english())
 }
 
-async fn budget_reason(
+async fn capture_block_reason(
     write: &Write<'_>,
     row: &space_goal::Model,
-    terms: &space_goal_terms::Model,
+    at: DateTime<Utc>,
+    historical: bool,
 ) -> Result<String, GoalError> {
-    let (Some(budget), Some(unit)) = (terms.budget_amount, terms.budget_unit.as_ref()) else {
-        return Ok(String::new());
-    };
-    let totals = crate::repository::GoalSpendReportRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .totals(row.tenant_id, &[row.id])
-        .await?;
-    let total = totals
-        .into_iter()
-        .find(|(_, key, _)| key == &unit.to_lowercase())
-        .map_or(0.0, |(_, _, total)| total);
-    Ok(super::spend_words::over_budget_words(total, budget, unit))
+    if historical {
+        return super::requests::block_reason_at(write.transaction(), row, at).await;
+    }
+    let now = super::health::now(write)?;
+    let waits = super::requests::waiting(
+        write.transaction(),
+        &row.tenant_id.to_string(),
+        from_ref(row),
+        now,
+    )
+    .await?;
+    let block = waits
+        .get(&row.id)
+        .and_then(|waits| waits.iter().find(|wait| wait.kind == "blocked_goal"))
+        .ok_or(GoalError::NotFound)?;
+    Ok(super::requests::block_waiting_words(
+        block.waits_on.name.clone(),
+        block.needs.clone().unwrap_or_default(),
+        (now - block.since.0).num_days().max(0),
+    ))
 }
 
 pub(super) fn date_in_zone(at: DateTime<FixedOffset>, zone: &str) -> Result<String, GoalError> {
@@ -493,7 +659,7 @@ pub(super) fn date_in_zone(at: DateTime<FixedOffset>, zone: &str) -> Result<Stri
         .to_zoned_datetime(TimeZone::get(zone).map_err(anyhow::Error::from)?);
     let offset = FixedOffset::east_opt(zoned.offset().seconds())
         .ok_or_else(|| anyhow::anyhow!("Invalid stored goal zone offset"))?;
-    Ok(format_month_day(at.with_timezone(&offset)))
+    Ok(at.with_timezone(&offset).format("%b %-d").to_string())
 }
 
 impl UpdateReads {
@@ -502,7 +668,7 @@ impl UpdateReads {
         row: &space_goal::Model,
         due: DateTime<FixedOffset>,
     ) -> Result<String, GoalError> {
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let period = periods::active_periods(periods, row.active_since.with_timezone(&Utc))
             .into_iter()
             .find(|p| p.outcome.is_none());

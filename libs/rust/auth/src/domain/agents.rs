@@ -7,9 +7,9 @@ use std::time::{Duration, SystemTime};
 use chrono::DateTime;
 
 use lorebay_core::{
-    AGENT_NAME_MAX_CHARS, AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest,
-    AgentListItemFacts, AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError,
-    JOIN_PROMPT_TOOLS, Page, PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
+    AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
+    AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError, JOIN_PROMPT_TOOLS, Page,
+    PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
     ResolvedAgentRequestsFacts, ServerWordsInput, SpaceRole, TenantError, VENDORS, VendorSpec,
     WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
     load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
@@ -681,6 +681,31 @@ pub async fn agent_hears_next_chat(
         .live_for_agent(ids, unix_millis(now)?)
         .await?;
     Ok(!sign_ins.is_empty() && sign_ins.iter().all(is_personal_tool))
+}
+
+pub(crate) async fn agent_has_live_sign_in(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    agent: Uuid,
+    now: SystemTime,
+) -> anyhow::Result<bool> {
+    let rows = AgentRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(tenant, from_ref(&agent))
+        .await?;
+    let Some(row) = rows.first().filter(|row| row.disconnected_at.is_none()) else {
+        return Ok(false);
+    };
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(tx)
+        .build()
+        .live_for_agent(
+            (tenant, row.account_id, row.sponsor_person_id, agent),
+            unix_millis(now)?,
+        )
+        .await?;
+    Ok(sign_ins.iter().any(|row| row.refresh_token_hash.is_some()))
 }
 
 /// Reads live tool identities without updating activity or storing a tool preference.
@@ -1561,17 +1586,18 @@ pub(crate) async fn read_agent_prompt(
 ) -> Result<AgentPromptResponse, AgentError> {
     let library_caller = caller.library_caller();
     let mut chosen_kind = None;
+    let name_limit = state.library.settings().core.texts.name;
     let prompt = read_agent_prompt_transaction(&state.library, &library_caller, async |tx| {
         let person = caller.person()?;
         let nul = message!(messages, "auth-validation-failed-agent-reference-nul");
         reject_nul_input("agent", agent_ref, nul)?;
-        let parsed = parse_prompt_query(query)?;
+        let parsed = parse_prompt_query(query, name_limit)?;
         chosen_kind = Some(parsed.kind);
         let tenant = require_stored_id(&person.tenant_id)?;
         let sponsor_id = require_stored_id(&person.person_id)?;
         let row = resolve_agent_target(tx, (tenant, sponsor_id), (agent_ref, None), false).await?;
         let name_taken = match parsed.name.as_deref() {
-            Some(new_name) => check_prompt_name(tx, &row, new_name).await?,
+            Some(new_name) => check_prompt_name(tx, &row, new_name, name_limit).await?,
             None => false,
         };
         Ok::<_, AgentError>(
@@ -1595,12 +1621,14 @@ async fn check_prompt_name(
     tx: &DatabaseTransaction,
     row: &agent::Model,
     new_name: &str,
+    name_limit: usize,
 ) -> Result<bool, AgentError> {
     let owner = (row.tenant_id, row.sponsor_person_id);
     // An agent in no space is told that before its new name is compared with anyone's.
     if new_name != row.name
         && agent_has_space(tx, owner, row.id).await?
-        && let Some(detail) = check_new_agent_name(tx, owner, new_name, &row.vendor_name).await?
+        && let Some(detail) =
+            check_new_agent_name(tx, owner, new_name, &row.vendor_name, name_limit).await?
     {
         return Err(AgentError::InvalidInput {
             field: "name",
@@ -1628,6 +1656,7 @@ struct ParsedPromptQuery {
 
 fn parse_prompt_query(
     query: Result<Vec<(String, String)>, ()>,
+    name_limit: usize,
 ) -> Result<ParsedPromptQuery, AgentError> {
     let pairs = query.map_err(|()| AgentError::InvalidInput {
         field: "kind",
@@ -1678,7 +1707,7 @@ fn parse_prompt_query(
             if names.len() > 1 {
                 return Err(single_value_input("name"));
             }
-            Some(parse_prompt_name(names.into_iter().next())?)
+            Some(parse_prompt_name(names.into_iter().next(), name_limit)?)
         }
         _ => None,
     };
@@ -1711,7 +1740,7 @@ fn parse_prompt_task(raw_task: Option<String>) -> Result<String, AgentError> {
     Ok(task)
 }
 
-fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
+fn parse_prompt_name(raw_name: Option<String>, name_limit: usize) -> Result<String, AgentError> {
     let name = raw_name.ok_or_else(|| AgentError::InvalidInput {
         field: "name",
         code: "required",
@@ -1726,15 +1755,16 @@ fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
             detail: message!(messages, "auth-validation-failed-prompt-name-required"),
         });
     }
-    match validate_agent_name(&name) {
+    match validate_agent_name(&name, name_limit) {
         Ok(()) => Ok(name),
-        Err(AuthorizationError::AgentNameTooLong) => Err(AgentError::InvalidInput {
+        Err(AuthorizationError::AgentNameTooLong(over)) => Err(AgentError::InvalidInput {
             field: "name",
             code: "too_long",
             detail: message!(
                 messages,
                 "auth-validation-failed-prompt-name-too-long",
-                max = MessageValue::Count(i64::try_from(AGENT_NAME_MAX_CHARS).unwrap_or(i64::MAX))
+                actual = MessageValue::Count(i64::try_from(over.actual).unwrap_or(i64::MAX)),
+                max = MessageValue::Count(i64::try_from(over.limit).unwrap_or(i64::MAX))
             ),
         }),
         Err(_) => Err(AgentError::InvalidInput {

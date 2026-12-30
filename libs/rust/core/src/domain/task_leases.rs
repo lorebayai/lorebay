@@ -1,3 +1,4 @@
+use crate::repository::unique_uuids;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::replace;
 use std::slice::from_ref;
@@ -9,7 +10,8 @@ use lorebay_messages::{Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, Set,
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
+    Set,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -207,6 +209,8 @@ pub async fn cancel_task(
         (TASK_CANCELED, &before_state),
         now,
     )?;
+    let mut affected = descendants.clone();
+    affected.push(row.clone());
     let at = (now, row.ended_at.unwrap_or(stored_time(now)?));
     finish_canceled_task(
         write,
@@ -216,6 +220,7 @@ pub async fn cancel_task(
         at,
     )
     .await?;
+    super::goals::refresh_task_goals(write, &affected).await?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
 }
 
@@ -495,7 +500,7 @@ pub(super) async fn put_down(
         let error = TaskAccessError::Waiting {
             requests: String::new(),
         };
-        let context = (write.transaction(), Some(write.state()));
+        let context = (write.state(), write.transaction());
         return Err(display_error(context, caller, row, error).await?.into());
     }
     let lapsed = current_claim(write, row, now)
@@ -506,7 +511,7 @@ pub(super) async fn put_down(
         !caller.is_agent() && lapsed && Some(row.person_id) == stored_id(caller.person_id());
     if !own && !by_hand {
         let error = TaskAccessError::NotHolder(Message::default());
-        let context = (write.transaction(), Some(write.state()));
+        let context = (write.state(), write.transaction());
         return Err(display_error(context, caller, row, error).await?.into());
     }
     let before = current_flags(write, row, now).await?;
@@ -856,7 +861,7 @@ pub async fn change_lapsed_claims(
     write.begin_task_time(WriteOperation::ChangeLapsedClaims)?;
     let (observed, cursor) = next_lapse_candidate(write, after).await?;
     if let Some(observed) = observed
-        && let Some((mut row, goal, parent)) =
+        && let Some((mut row, goal, parent, locked_goals)) =
             lock_worker_task(write, &observed, WorkerTaskLock::WithParents).await?
     {
         let now = write.now_millis()?;
@@ -880,6 +885,13 @@ pub async fn change_lapsed_claims(
             } else {
                 Vec::new()
             };
+            if descendants
+                .iter()
+                .any(|t| t.goal_id.is_some_and(|id| !locked_goals.contains(&id)))
+            {
+                write.finish_without_record();
+                return Ok(cursor);
+            }
             reconcile_wait(write, &mut row, now).await?;
             if let Some(claim) = current_claim(write, &row, now).await?
                 && lapse_due(&row, claim, observed)
@@ -976,6 +988,8 @@ async fn apply_lapse(
         Option<String>,
     ),
 ) -> anyhow::Result<()> {
+    let mut affected = descendants.clone();
+    affected.push(row.clone());
     let tenant = task_tenant(write, &row).await?;
     if row.claim_lapsed_at.is_none() {
         let before = current_flags_at(
@@ -1024,6 +1038,7 @@ async fn apply_lapse(
             .update(write.transaction())
             .await?;
     }
+    super::goals::refresh_task_goals(write, &affected).await?;
     Ok(())
 }
 
@@ -1041,9 +1056,9 @@ pub async fn change_quiet_flags(
         write.finish_without_record();
         return Ok(None);
     };
-    let Some((mut row, _, _)) = lock_worker_task(write, &observed, WorkerTaskLock::TaskOnly)
+    let Some((mut row, _, _, _)) = lock_worker_task(write, &observed, WorkerTaskLock::TaskOnly)
         .await?
-        .filter(|(row, _, _)| matches!(row.state.as_str(), "working" | "waiting"))
+        .filter(|(row, _, _, _)| matches!(row.state.as_str(), "working" | "waiting"))
     else {
         write.finish_without_record();
         return Ok(Some(observed.id));
@@ -1098,21 +1113,34 @@ async fn lock_worker_task(
     write: &Write<'_>,
     observed: &task::Model,
     scope: WorkerTaskLock,
-) -> anyhow::Result<Option<(task::Model, Option<space_goal::Model>, Option<task::Model>)>> {
+) -> anyhow::Result<
+    Option<(
+        task::Model,
+        Option<space_goal::Model>,
+        Option<task::Model>,
+        Vec<Uuid>,
+    )>,
+> {
     if !lock_live_job_tenant(write.transaction(), observed.tenant_id).await? {
         return Ok(None);
     }
-    let with_parents = scope == WorkerTaskLock::WithParents && observed.planner_person_id.is_some();
-    let goal = if with_parents && let Some(goal_id) = observed.goal_id {
-        GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .share_by_id(goal_id)
-            .await?
+    let with_parents = scope == WorkerTaskLock::WithParents;
+    let locked_goals = if with_parents {
+        let Some(goals) = lock_worker_goals(write, observed).await? else {
+            return Ok(None);
+        };
+        goals
     } else {
-        None
+        Vec::new()
     };
-    let parent = if with_parents && let Some(parent_id) = observed.parent_id {
+    let goal = locked_goals
+        .iter()
+        .find(|g| Some(g.id) == observed.goal_id)
+        .cloned();
+    let parent = if with_parents
+        && observed.planner_person_id.is_some()
+        && let Some(parent_id) = observed.parent_id
+    {
         TaskRepository::builder()
             .connection(write.transaction())
             .build()
@@ -1137,7 +1165,12 @@ async fn lock_worker_task(
     if !super::space_state::open_job_space(write, row.space_id).await? {
         return Ok(None);
     }
-    Ok(Some((row, goal, parent)))
+    Ok(Some((
+        row,
+        goal,
+        parent,
+        locked_goals.into_iter().map(|g| g.id).collect(),
+    )))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1815,6 +1848,36 @@ pub(super) fn suspend_claim(row: &mut task::Model) {
 enum LeaseRenewal {
     HolderWrite,
     LeaseOnly,
+}
+
+async fn lock_worker_goals(
+    write: &Write<'_>,
+    observed: &task::Model,
+) -> Result<Option<Vec<space_goal::Model>>, DbErr> {
+    let tx = write.transaction();
+    let descendants = if observed.planner_person_id.is_some() {
+        open_descendant_ids(tx, &[observed.id]).await?
+    } else {
+        Vec::new()
+    };
+    let tasks = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&descendants)
+        .await?;
+    let ids = unique_uuids(
+        &observed
+            .goal_id
+            .into_iter()
+            .chain(tasks.iter().filter_map(|t| t.goal_id))
+            .collect::<Vec<_>>(),
+    );
+    let goals = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .try_lock_by_ids(&ids)
+        .await?;
+    Ok((goals.len() == ids.len()).then_some(goals))
 }
 
 #[cfg(test)]

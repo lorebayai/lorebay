@@ -129,7 +129,9 @@ export function CancelTaskDialog({
       finalFocus={() => {
         const root = focusRoot.current;
         const opener = root?.querySelector<HTMLElement>("[data-cancel-task]");
-        const status = root?.querySelector<HTMLElement>("[data-task-status]");
+        const status =
+          root?.querySelector<HTMLElement>("[data-task-status]") ??
+          root?.querySelector<HTMLElement>("[data-task-heading]");
         if (status && !opener) return status;
         return origin.current instanceof HTMLElement &&
           origin.current.isConnected &&
@@ -180,6 +182,7 @@ export function CancelTaskDialog({
         </div>
       }
       reasonFilled={Boolean(trimmedReason)}
+      keepOnOutsidePress={reason.length > 0}
       blockedLabel={t("web.tasks.cancelTask.addReason")}
       cancelLabel={t("web.tasks.cancelTask.keep")}
       confirmLabel={confirmLabel}
@@ -266,16 +269,85 @@ export function StopPromptDialog({
   );
 }
 
+export function TaskPromptDialog({
+  lifecycle,
+  phone,
+  title,
+  hint,
+  text,
+  copyLabel,
+  onClose,
+  finalFocus,
+}: {
+  lifecycle: OverlayLifecycle;
+  phone: boolean;
+  title: string;
+  hint: string;
+  text: string;
+  copyLabel: string;
+  onClose: () => void;
+  finalFocus?: () => HTMLElement | null;
+}) {
+  const t = useTranslations();
+  const prompt = useRef<HTMLParagraphElement>(null);
+  return (
+    <Dialog
+      presentation={phone ? "sheet" : "dialog"}
+      open={lifecycle.open}
+      onOpenChangeComplete={lifecycle.onOpenChangeComplete}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        inert={!lifecycle.open}
+        finalFocus={finalFocus}
+        className={css.dialog}
+        data-phone={phone || undefined}
+      >
+        <div className={css.form}>
+          <div className={css.body}>
+            <DialogTitle className={css.title}>{title}</DialogTitle>
+            <DialogDescription className={css.description}>
+              {hint}
+            </DialogDescription>
+            <p className={css.promptText} ref={prompt}>
+              {text}
+            </p>
+          </div>
+          <DialogFooter className={css.actions}>
+            <CopyButton
+              text={text}
+              label={copyLabel}
+              selectionRef={prompt}
+              copiedLabel={t("web.tasks.taskPage.copied")}
+              size={phone ? "touch" : "lg"}
+            />
+          </DialogFooter>
+        </div>
+        <DialogClose className={css.close} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function SponsorQuestionAction({
   label,
   receipt,
+  ellipsis = true,
+  variant = "ghost",
   ...button
-}: ButtonProps & { label: string; receipt?: string }) {
+}: ButtonProps & {
+  label: string;
+  receipt?: string;
+  ellipsis?: boolean;
+}) {
   return (
     <>
       {button.onClick && (
-        <Button variant="ghost" aria-haspopup="dialog" {...button}>
-          {label}…
+        <Button variant={variant} aria-haspopup="dialog" {...button}>
+          {ellipsis ? `${label}…` : label}
         </Button>
       )}
       {receipt && <small role="status">{receipt}</small>}

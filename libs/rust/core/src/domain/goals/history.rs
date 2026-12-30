@@ -63,8 +63,9 @@ pub struct GoalChapterHeading {
     pub due_at: ApiTime,
     pub ended_at: Option<ApiTime>,
     pub plan_change: String,
-    /// The latest reports known at this chapter's close, totaled by unit.
+    /// Per-period spending on a standing goal, or figures known at a finite chapter's close.
     pub spend: Vec<GoalAmount>,
+    pub has_failure: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -121,13 +122,15 @@ pub async fn get_goal_history(
                 .then(|| rows.last())
                 .flatten()
                 .map(|c| encode_keyset(&binding, SortKey::Text(c.number.to_string()), goal.id));
-            let records = Records::load(tx, (&goal, terms), &rows).await?;
+            let records = Records::load(tx, (&goal, terms), &rows, state.read_time()).await?;
             let names = Names::load(tx, &goal, (&records, &rows)).await?;
+            let words = super::read::request_words((state, tx), caller).await?;
+            let catalogs = &state.settings().catalogs;
             let items = rows
                 .iter()
                 .map(|chapter| {
                     let heading = heading(chapter, &records)?;
-                    let events = records.events(chapter, &goal, &names);
+                    let events = records.events(chapter, &goal, &names, (catalogs, words.as_ref()));
                     Ok(GoalHistoryChapter { heading, events })
                 })
                 .collect::<Result<_, GoalError>>()?;
@@ -225,7 +228,27 @@ async fn load_chapters(
         .person_time_zone(tx, goal.tenant_id, goal.owner_person_id)
         .await?
         .unwrap_or_else(|| "UTC".into());
-    let chapters = chapters(goal, &periods, current, &zone)?;
+    let standing_first = terms
+        .iter()
+        .filter(|t| t.period.is_some())
+        .min_by_key(|t| t.version)
+        .and_then(|t| {
+            periods.iter().find(|p| {
+                if t.version == 1 {
+                    p.starts_at >= t.made_at
+                } else {
+                    p.starts_at > t.made_at
+                }
+            })
+        })
+        .map(|p| p.number);
+    let chapters = chapters(
+        goal,
+        &periods,
+        current,
+        &zone,
+        (state.read_time(), standing_first),
+    )?;
     Ok((chapters, terms))
 }
 
@@ -266,6 +289,7 @@ fn heading(chapter: &Chapter, records: &Records) -> Result<GoalChapterHeading, G
         ended_at: chapter.end.map(api_time),
         plan_change: records.plan_change(chapter),
         spend: records.spend(chapter),
+        has_failure: records.has_failure(chapter),
     })
 }
 

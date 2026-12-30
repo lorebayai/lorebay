@@ -4,9 +4,19 @@ The Entry page screen's text wireframes, one state per heading. [Knowledge scree
 
 ## Entry page
 
-Under the summary, the Byline shows the approver, or the writer of a version written directly. Details holds aggregate agent reads when returned, the review date (with set/clear for Owners and Admins), who wrote the version and for whom, who approved it and how, who marked it up to date (including `relayed by` and `Not me` for the recorded person), and the owner/admin explanation for an own-party Contributor. A way of approving that isn't known is left out.
-
-Returned flags appear on one line under the Byline with the most severe reason in words and additional flags behind `+N more` (a waiting change combines its count with the waiting line and review link so it is announced once). Overdue review dates draw neutral gray and show `Mark up to date` only while the flag asks for it and `can_mark` is true; otherwise `Mark up to date` sits in `⋯`. An own-party Contributor sees why they may not mark it up to date in Details and on an overdue line without a dead button. A relayed mark offers a quiet one-line notice with `Not me` for the recorded person.
+The Byline names the approver, the writer of a version written directly,
+or who restored it. While a change waits, a band in the folder's tint sits
+above the Byline. Below the Byline, at most one line asks the reader to act:
+broken links first (`Edit the links`), otherwise an overdue review date
+(`Is this still right?` with `Edit` and `Still right` when allowed). Contents
+opens above the body on a narrow pane. Links, Versions and Details follow the
+body. At a pane width of 1000px or more, these controls move beside the text,
+with Contents and Links already open. Details holds label-and-value rows for
+the summary, review date (set or change for Owners and Admins), available
+aggregate read counts (omitted at zero), provenance including who marked the
+entry up to date (with `Not me` for a relayed mark), an own-party Contributor
+note, and version/key metadata. On a phone the entry's back button returns to
+its folder.
 
 Stories in Storybook
 
@@ -26,10 +36,10 @@ Stories in Storybook
 
 ## A change waiting on the entry
 
-The line above the entry says a change is waiting for review. Someone who may
-approve one gets Review, which opens the entry with the request, or Review when
-several wait. Whoever sent it, or whose agent did, gets See your change. Anyone
-else, a Viewer always, gets the line alone.
+A band in the folder's tint above the Byline says a change is waiting for
+review. Someone who may approve one gets Review at its end, which opens the
+entry with the request, or Review when several wait. Anyone else, the sender
+included, gets the words alone.
 
 Stories in Storybook
 
@@ -57,3 +67,11 @@ Stories in Storybook
 - Erase an entry for good · phone
 - Erase a version
 - Erase Proposal
+
+## Remove dialog closes when entry changes
+
+A new version closes the confirmation and leaves a warning by the entry with its name and new version. The notice says if the entry is gone, access to remove it changed, or the reply to a submitted removal could not be confirmed.
+
+## Remove dialog closes when entry changes on a phone
+
+The confirmation sheet closes and the same warning appears on the entry view.

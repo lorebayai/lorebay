@@ -226,7 +226,7 @@ function InlineField({
                   key={option}
                   label={label}
                   checked={value.includes(option)}
-                  disabled={count === 0}
+                  disabled={count === 0 && !value.includes(option)}
                   closeOnSelect={false}
                   onCheckedChange={(checked) => {
                     onChange(option, checked);

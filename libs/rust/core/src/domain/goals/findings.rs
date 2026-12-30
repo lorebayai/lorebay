@@ -84,7 +84,7 @@ pub async fn add_finding(
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, &row, pursuer).await?;
-    let draft = draft(write, &row).await?;
+    let draft = draft(write.transaction(), &row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -236,7 +236,7 @@ fn validate_finding<'a>(
         item.input.evidence,
         item.input.note,
         item.has_file,
-        limits.reason,
+        limits,
     )?;
     Ok(ValidatedFinding {
         check: item.check,
@@ -254,6 +254,7 @@ fn validate_finding<'a>(
 struct FindingWriteContext {
     person_id: Uuid,
     now: chrono::DateTime<chrono::FixedOffset>,
+    from: Option<chrono::DateTime<chrono::FixedOffset>>,
     pursuit_independent: bool,
     served_checks: HashSet<Uuid>,
     absent: HashMap<Uuid, super::check_state::Absence>,
@@ -267,7 +268,11 @@ async fn load_write_context(
     validated: &[ValidatedFinding<'_>],
 ) -> Result<FindingWriteContext, GoalError> {
     let person_id = require_stored_id(caller.person_id())?;
+    let bounds =
+        super::periods::finding_bounds(write.transaction(), &[row.id], health::now(write)?).await?;
+    let from = bounds.get(&row.id).map(|(from, _)| *from);
     let now = health::now(write)?.fixed_offset();
+    let now = from.map_or(now, |from| from.max(now));
     let pursuit_independent = independent(write, caller, row.id).await?;
     let served_checks = if pursuit_independent && let Some(agent) = caller.agent_id() {
         let pairs: Vec<_> = validated
@@ -298,7 +303,7 @@ async fn load_write_context(
     let latest_rows = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_by_wording(row.id)
+        .latest_by_wording(row.id, None)
         .await?;
     let mut latest_by_check: HashMap<Uuid, space_goal_finding::Model> = HashMap::new();
     for existing in latest_rows {
@@ -314,6 +319,7 @@ async fn load_write_context(
     Ok(FindingWriteContext {
         person_id,
         now,
+        from,
         pursuit_independent,
         served_checks,
         absent,
@@ -365,7 +371,10 @@ fn build_finding_row(
     };
     let last = context.latest_by_check.get(&finding.check_id).cloned();
     finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
-    let previous = last.filter(|last| last.wording_version == finding.wording_version);
+    let previous = last.filter(|last| {
+        last.wording_version == finding.wording_version
+            && context.from.is_none_or(|from| last.created_at >= from)
+    });
     advance(previous.as_ref(), &mut finding);
     let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
     context
@@ -781,7 +790,7 @@ fn evidence(
     link: Option<String>,
     note: Option<String>,
     has_file: bool,
-    limit: usize,
+    limits: &crate::TextSettings,
 ) -> Result<(Option<String>, Option<String>), GoalError> {
     if caller.is_agent() && has_file {
         #[expect(
@@ -801,13 +810,19 @@ fn evidence(
     }
     let link = link
         .map(|link| {
-            LinkAddress::try_from(link)
-                .map(String::from)
-                .map_err(|error| invalid("evidence", error.message()))
+            let parsed = LinkAddress::try_from(link)
+                .map_err(|error| invalid("evidence", error.message()))?;
+            crate::check_bytes(parsed.as_str(), limits.link_address).map_err(|over| {
+                invalid(
+                    "evidence",
+                    super::super::AgentFileTextError::TooManyBytes(over).message(),
+                )
+            })?;
+            Ok::<_, GoalError>(String::from(parsed))
         })
         .transpose()?;
     let note = note
-        .map(|mut note| clean(&mut note, "note", limit).map(|()| note))
+        .map(|mut note| clean(&mut note, "note", limits.reason).map(|()| note))
         .transpose()?;
     if !caller.is_agent() && link.is_none() && note.is_none() && !has_file {
         return Err(invalid(
@@ -1374,7 +1389,7 @@ async fn validate_attach_start(
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, row, pursuer).await?;
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1856,7 +1871,7 @@ async fn check_goal_commit_ready(
     call: &StoredAttachCall,
 ) -> Result<space_goal_term_check::Model, GoalError> {
     require_state(write, row).await?;
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let worded = draft
         .checks
         .into_iter()

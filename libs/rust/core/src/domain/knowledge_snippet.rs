@@ -7,10 +7,29 @@ use crate::fold_letters;
 
 /// The passage of `content` around `word`, already folded, with `…` where text is left out.
 pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> Option<String> {
-    let line = content
-        .lines()
-        .find(|line| fold_letters(line).contains(word))?;
-    let span = source_span(line, word).unwrap_or(0..0);
+    matching_snippet_by(content, characters, |folded| {
+        folded.find(word).map(|at| at..at + word.len())
+    })
+}
+
+/// The passage of `content` around the first span `find_match` picks.
+pub(super) fn matching_snippet_by(
+    content: &str,
+    characters: usize,
+    find_match: impl Fn(&str) -> Option<Range<usize>>,
+) -> Option<String> {
+    let line = content.lines().find(|line| {
+        let folded = fold_letters(line);
+        find_match(&folded).is_some()
+    })?;
+    let (folded, pieces) = fold_with_pieces(line);
+    let span = find_match(&folded)?;
+    if span.start >= span.end {
+        return None;
+    }
+    let first = pieces.iter().rfind(|(start, _)| *start <= span.start)?;
+    let last = pieces.iter().rfind(|(start, _)| *start < span.end)?;
+    let span = first.1.start..last.1.end;
     let before = line[..span.start].chars().count();
     let length = line[span].chars().count();
     // A long match leaves less room, or none, for the words before it.
@@ -23,8 +42,8 @@ pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> 
     Some(format!("{start}{}{end}", taken.trim()))
 }
 
-/// The bytes of `line` that fold to `word`; folding lengthens some letters and shortens others.
-fn source_span(line: &str, word: &str) -> Option<Range<usize>> {
+/// Folds `line` alongside the byte spans in `line` that each folded piece came from.
+fn fold_with_pieces(line: &str) -> (String, Vec<(usize, Range<usize>)>) {
     let ends = line
         .char_indices()
         .skip(1)
@@ -39,10 +58,7 @@ fn source_span(line: &str, word: &str) -> Option<Range<usize>> {
         folded.push_str(&fold_letters(&line[from..to]));
         from = to;
     }
-    let at = folded.find(word)?;
-    let first = pieces.iter().rfind(|(start, _)| *start <= at)?;
-    let last = pieces.iter().rfind(|(start, _)| *start < at + word.len())?;
-    Some(first.1.start..last.1.end)
+    (folded, pieces)
 }
 
 // A mark, or a Hangul vowel or final, composes with what precedes it, so the two fold together.

@@ -20,14 +20,16 @@ pub(super) mod messages {
              review-required = Review in progress.\n\
              ref-hold = Agent waits for host verification.\n\
              ref-approve = Approve\n\
-             ref-decline = Decline\n",
+             ref-decline = Decline\n\
+             ref-step-fresh-vendor = Confirm approving { $target } from { $device }? Code { $code }\n",
         ),
         File::new(
             "qaa",
             "reference",
             "ref-gone = «This item is gone.»\n    .title = «Gone»\n\
              review-required = «Review in progress.»\n\
-             ref-hold = «Agent waits for host verification.»\n",
+             ref-hold = «Agent waits for host verification.»\n\
+             ref-step-fresh-vendor = «Confirm approving { $target } from { $device }? Code { $code }»\n",
         ),
     ];
     pub static MESSAGES: Catalog = Catalog::new(FILES);

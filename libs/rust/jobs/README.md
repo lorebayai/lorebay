@@ -16,7 +16,7 @@ jobs. `every` ticks immediately and then at a positive interval until
 the job stops, skipping missed ticks; `every_after` waits one interval first.
 Pass retention rules and `Arc<dyn Clock>` to `jobs` to register the leased
 `RetentionJob`, which deletes expired rows in batches, children first.
-Add the crate's `migrations()` to create `job_lease` and `job_cursor`.
+Add the crate's `migrations()` to create `job_lease`.
 
 ## Usage
 
@@ -35,9 +35,8 @@ check this crate's entities. The Postgres scenarios use Docker.
 
 ## Configuration
 
-| Key | Default | Values |
-| --- | --- | --- |
-| `jobs.leases` | `in_process` | `in_process` holds leases within one process. `postgres` uses advisory locks shared by every participating process on the same database. |
+See [Database and processes](../../../docs/configuration.md#database-and-processes)
+for `jobs.leases`.
 
 Hosts construct `InProcessLeases::default()` for the in-process adapter and
 share it across runners in the same process. For `postgres`, the Host passes

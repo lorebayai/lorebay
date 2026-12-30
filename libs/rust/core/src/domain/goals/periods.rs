@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::{IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{GoalError, health};
@@ -71,13 +73,21 @@ pub(super) async fn open(
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
 ) -> Result<(), GoalError> {
+    open_at(write, row, terms, row.active_since.with_timezone(&Utc)).await
+}
+
+pub(super) async fn open_at(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    terms: &space_goal_terms::Model,
+    starts: DateTime<Utc>,
+) -> Result<(), GoalError> {
     let previous = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build()
         .for_goals(&[row.id])
         .await?;
     let zone = owner_zone(write, row).await?;
-    let starts = row.active_since.with_timezone(&Utc);
     let date = Timestamp::from_millisecond(starts.timestamp_millis())
         .map_err(anyhow::Error::from)?
         .to_zoned_datetime(zone.clone())
@@ -131,6 +141,7 @@ async fn insert(
             zone: Set(zone.iana_name().unwrap_or("UTC").to_owned()),
             due_day: Set(due_day),
             outcome: Set(None),
+            result: Set(None),
             ended_at: Set(None),
             finish_state: Set(None),
             finished_by_person_id: Set(None),
@@ -146,6 +157,20 @@ pub(super) fn pursued_at(pursuits: &[space_goal_pursuit::Model], at: DateTime<Ut
     pursuits
         .iter()
         .any(|p| p.started_at <= at && p.ended_at.is_none_or(|end| end > at))
+}
+
+pub(super) fn run_active_since(
+    periods: &[space_goal_period::Model],
+    period: &space_goal_period::Model,
+) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    let upto = periods
+        .partition_point(|p| p.number <= period.number)
+        .min(periods.len());
+    let start = periods[..upto]
+        .iter()
+        .rposition(|p| p.number < period.number && p.outcome.as_deref() == Some("ended"))
+        .map_or(0, |index| index + 1);
+    periods[start..upto].first().map(|p| p.starts_at)
 }
 
 pub(super) fn active_periods(
@@ -167,15 +192,12 @@ pub(super) async fn advance(
     write: &mut Write<'_>,
     row: &space_goal::Model,
     now: DateTime<Utc>,
+    rest_until: Option<DateTime<Utc>>,
 ) -> Result<bool, GoalError> {
     if row.state != "active" {
         return Ok(false);
     }
-    let periods = GoalPeriodRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .for_goals(&[row.id])
-        .await?;
+    let periods = health_rows(write.transaction(), &[row.id], now).await?;
     let active = active_periods(&periods, row.active_since.with_timezone(&Utc));
     let pursuits = GoalPursuitRepository::builder()
         .connection(write.transaction())
@@ -185,16 +207,26 @@ pub(super) async fn advance(
     let Some(last) = active.last().copied() else {
         return Ok(false);
     };
-    let missing = active
-        .iter()
-        .copied()
-        .find(|p| p.outcome.is_none() && p.missing_at <= now);
+    if row.kind == "standing"
+        && let Some(period) = active.iter().find(|p| {
+            p.outcome.as_deref() == Some("closed") && p.result.is_none() && p.due_at <= now
+        })
+    {
+        finish_result(write, row, period).await?;
+        return Ok(true);
+    }
+    let missing = active.iter().copied().find(|p| {
+        p.outcome.is_none() && p.missing_at <= now && rest_until.is_none_or(|until| now >= until)
+    });
     if let Some(period) = missing.filter(|p| last.due_at > p.missing_at || last.due_at > now) {
         return mark_missing(write, row, period, &pursuits, now).await;
     }
     if last.due_at <= now {
         if last.outcome.is_none() && !pursued_at(&pursuits, last.due_at.with_timezone(&Utc)) {
             settle(write, last, "skipped", last.due_at.with_timezone(&Utc)).await?;
+            let mut settled = last.clone();
+            settled.outcome = Some("skipped".into());
+            finish_result(write, row, &settled).await?;
         }
         insert_next(write, row, last).await?;
         return Ok(true);
@@ -220,7 +252,12 @@ async fn mark_missing(
         period.missing_at.with_timezone(&Utc),
     )
     .await?;
+    let mut settled = period.clone();
+    settled.outcome = Some(if missing { "missing" } else { "skipped" }.into());
+    finish_result(write, row, &settled).await?;
     if missing {
+        let number =
+            report_number(write.transaction(), row.id, period, health::now(write)?).await?;
         write.record_kind_metadata(
             write
                 .current_operation()
@@ -229,7 +266,7 @@ async fn mark_missing(
             &row.tenant_id.to_string(),
             (
                 vec![object_refs("goal", row.id, Some(row.space_id))],
-                [("period".into(), serde_json::json!(period.number))].into(),
+                [("period".into(), serde_json::json!(number))].into(),
             ),
         );
     }
@@ -255,18 +292,28 @@ pub(super) async fn settle(
 
 pub(super) fn next_boundary(
     periods: &[space_goal_period::Model],
-    active_since: DateTime<Utc>,
+    row: &space_goal::Model,
+    rest_until: Option<DateTime<Utc>>,
 ) -> Option<DateTime<Utc>> {
-    let active = active_periods(periods, active_since);
+    let active = active_periods(periods, row.active_since.with_timezone(&Utc));
     active
         .last()
         .map(|p| p.due_at.with_timezone(&Utc))
         .into_iter()
+        .chain(active.iter().filter(|p| p.outcome.is_none()).map(|p| {
+            p.missing_at
+                .with_timezone(&Utc)
+                .max(rest_until.unwrap_or(p.missing_at.with_timezone(&Utc)))
+        }))
         .chain(
             active
                 .iter()
-                .filter(|p| p.outcome.is_none())
-                .map(|p| p.missing_at.with_timezone(&Utc)),
+                .filter(|p| {
+                    row.kind == "standing"
+                        && p.result.is_none()
+                        && p.outcome.as_deref() == Some("closed")
+                })
+                .map(|p| p.due_at.with_timezone(&Utc)),
         )
         .min()
 }
@@ -277,10 +324,10 @@ pub(super) async fn end(
     (ending, person): (&super::finish::Ending, Uuid),
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, GoalError> {
+    let periods = ending_periods(write, row).await?;
     let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build();
-    let periods = ending_periods(write, row).await?;
     let returned_reason = matches!(ending, super::finish::Ending::ReturnedToProposed).then(|| {
         message!(
             messages,
@@ -481,4 +528,229 @@ async fn ending_periods(
         periods.push(next);
     }
     Ok(periods)
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct StandingClock {
+    pub period: String,
+    pub first_number: i64,
+    pub current: space_goal_period::Model,
+    pub rows: Vec<space_goal_period::Model>,
+}
+
+impl StandingClock {
+    pub fn number(&self, period: &space_goal_period::Model) -> i64 {
+        period.number - self.first_number + 1
+    }
+}
+
+pub(super) async fn standing_clocks(
+    tx: &DatabaseTransaction,
+    goals: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, StandingClock>, DbErr> {
+    let terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .standing_starts(goals)
+        .await?;
+    if terms.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let periods = GoalPeriodRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(goals)
+        .await?;
+    let mut clocks = HashMap::new();
+    for terms in terms {
+        if clocks.contains_key(&terms.goal_id) {
+            continue;
+        }
+        if let Some(clock) = standing_clock(&terms, &periods, now)? {
+            clocks.insert(terms.goal_id, clock);
+        }
+    }
+    Ok(clocks)
+}
+
+pub(super) async fn finding_bounds(
+    tx: &DatabaseTransaction,
+    goals: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, (DateTime<chrono::FixedOffset>, DateTime<chrono::FixedOffset>)>, DbErr> {
+    Ok(standing_clocks(tx, goals, now)
+        .await?
+        .into_iter()
+        .map(|(id, c)| (id, (c.current.starts_at, c.current.due_at)))
+        .collect())
+}
+
+pub(super) async fn finish_result(
+    write: &mut Write<'_>,
+    row: &space_goal::Model,
+    period: &space_goal_period::Model,
+) -> Result<(), GoalError> {
+    let now = health::now(write)?;
+    if row.kind != "standing" || period.result.is_some() || period.due_at > now {
+        return Ok(());
+    }
+    let clocks = standing_clocks(write.transaction(), &[row.id], now).await?;
+    let Some(clock) = clocks
+        .get(&row.id)
+        .filter(|c| period.number >= c.first_number)
+    else {
+        return Ok(());
+    };
+    let Some(result) = period_result(write, row, period).await? else {
+        return Ok(());
+    };
+    let mut active = period.clone().into_active_model();
+    active.result = Set(Some(result.into()));
+    GoalPeriodRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?;
+    let number = clock.number(period);
+    write.record_kind_metadata(
+        crate::WriteOperation::AddGoalPeriods,
+        crate::GOAL_PERIOD_ENDED,
+        &row.tenant_id.to_string(),
+        (
+            vec![object_refs("goal", row.id, Some(row.space_id))],
+            [
+                ("period".into(), serde_json::json!(number)),
+                ("result".into(), serde_json::json!(result)),
+            ]
+            .into(),
+        ),
+    );
+    Ok(())
+}
+
+fn standing_clock(
+    terms: &space_goal_terms::Model,
+    periods: &[space_goal_period::Model],
+    now: DateTime<Utc>,
+) -> Result<Option<StandingClock>, DbErr> {
+    let rows: Vec<_> = periods
+        .iter()
+        .filter(|p| {
+            p.goal_id == terms.goal_id
+                && if terms.version == 1 {
+                    p.starts_at >= terms.made_at
+                } else {
+                    p.starts_at > terms.made_at
+                }
+        })
+        .cloned()
+        .collect();
+    let (Some(first), Some(last)) = (
+        rows.first(),
+        rows.iter()
+            .rev()
+            .find(|p| p.starts_at <= now)
+            .or_else(|| rows.first()),
+    ) else {
+        return Ok(None);
+    };
+    let mut current = last.clone();
+    while current.due_at < now && current.outcome.as_deref() != Some("ended") {
+        current.starts_at = current.due_at + chrono::Duration::milliseconds(1);
+        current.due_at = next_due_at(
+            &current,
+            &terms.cadence,
+            TimeZone::get(&current.zone).map_err(|e| DbErr::Custom(e.to_string()))?,
+        )
+        .map_err(|e| DbErr::Custom(e.to_string()))?;
+        current.number += 1;
+        current.id = Uuid::nil();
+        current.outcome = None;
+        current.result = None;
+    }
+    Ok(Some(StandingClock {
+        period: terms.period.clone().unwrap_or_default(),
+        first_number: first.number,
+        current,
+        rows,
+    }))
+}
+
+pub(super) async fn terms_version_at(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    at: DateTime<chrono::FixedOffset>,
+) -> Result<i64, DbErr> {
+    let terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .history_through(row.tenant_id, row.id, Some(at))
+        .await?;
+    Ok(terms
+        .iter()
+        .max_by_key(|t| t.version)
+        .map_or(row.terms_version, |t| t.version))
+}
+
+async fn period_result(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    period: &space_goal_period::Model,
+) -> Result<Option<&'static str>, GoalError> {
+    Ok(match period.outcome.as_deref() {
+        Some("closed") => {
+            let version = terms_version_at(write.transaction(), row, period.due_at).await?;
+            let checks = crate::repository::GoalTermCheckRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .at_version(row.id, version)
+                .await?;
+            let bounds = HashMap::from([(row.id, (period.starts_at, period.due_at))]);
+            let states = crate::repository::GoalFindingRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .states_at(&[(row.id, version)], &bounds)
+                .await?;
+            if states.iter().filter(|s| s.state == "passed").count() == checks.len() {
+                Some("held")
+            } else {
+                Some("failed")
+            }
+        }
+        Some("missing" | "skipped") => Some("update_missing"),
+        _ => None,
+    })
+}
+
+pub(super) async fn health_rows(
+    tx: &DatabaseTransaction,
+    goals: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<Vec<space_goal_period::Model>, DbErr> {
+    let mut rows = GoalPeriodRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(goals)
+        .await?;
+    let clocks = standing_clocks(tx, goals, now).await?;
+    rows.retain(|p| {
+        clocks
+            .get(&p.goal_id)
+            .is_none_or(|c| p.number >= c.first_number)
+    });
+    Ok(rows)
+}
+
+pub(super) async fn report_number(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+    period: &space_goal_period::Model,
+    now: DateTime<Utc>,
+) -> Result<i64, DbErr> {
+    Ok(standing_clocks(tx, &[goal], now)
+        .await?
+        .get(&goal)
+        .map_or(period.number, |c| c.number(period)))
 }

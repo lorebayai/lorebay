@@ -1,30 +1,28 @@
 import { useLocale, useTranslations } from "#translator";
-import { Button } from "@lorebay/ui/button";
 import { useFormats } from "@lorebay/ui/format";
-import type { Translate } from "@lorebay/ui/messages";
+import {
+  markdownLinks,
+  resolveMarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import {
   Reading,
-  type ReadingFlagSummary,
-  type ReadingRelayedMarkNotice,
+  type ReadingDetailRow,
+  type ReadingFixAction,
 } from "@lorebay/ui/reading";
-import { Clock, GitPullRequest, TriangleAlert } from "lucide-react";
-import type { KnowledgeFlag } from "../../../../api/knowledge";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import {
   availableMarkNotMe,
-  compareNames,
   displayCalendarDate,
   displayDate,
   entryFlag,
   knowledgeBacklinks,
   knowledgeLinks,
-  listedEntries,
   provenanceFor,
   type Entry,
   type Folder,
   type Waiting,
 } from "./model";
-import styles from "./knowledge-view.module.css";
 
 export interface ChangeLink {
   label: string;
@@ -32,65 +30,15 @@ export interface ChangeLink {
   open: () => void;
 }
 
-function readingFlagText(
-  t: Translate,
-  flag: KnowledgeFlag,
-  locale: string,
-  reviewDate?: string,
-): {
-  word: string;
-  tone: ReadingFlagSummary["tone"];
-  icon: ReadingFlagSummary["icon"];
-} {
-  switch (flag.flag) {
-    case "change_waiting":
-      return {
-        word: t("web.library.reading.flagReasonWaiting", {
-          count: flag.count ?? 1,
-        }),
-        tone: "info",
-        icon: GitPullRequest,
-      };
-    case "broken_link":
-      return {
-        word: t("web.library.reading.flagReasonBroken", {
-          count: flag.count ?? 1,
-        }),
-        tone: "risk",
-        icon: TriangleAlert,
-      };
-    case "review_date_passed":
-      if (reviewDate) {
-        return {
-          word: t("web.library.reading.flagReasonReviewDatePassedOn", {
-            date: displayCalendarDate(locale, reviewDate),
-          }),
-          tone: "neutral",
-          icon: Clock,
-        };
-      }
-      return {
-        word: flag.label || t("web.library.reading.flagReasonReviewDatePassed"),
-        tone: "neutral",
-        icon: Clock,
-      };
-    default:
-      return {
-        word: flag.label || flag.flag,
-        tone: "neutral",
-        icon: Clock,
-      };
-  }
-}
-
 export function KnowledgeReading({
   entry,
+  hue,
   root,
-  folder,
   all,
   phone,
   activity,
   canFix,
+  canEdit = false,
   canWrite = false,
   liveEntry = true,
   role,
@@ -109,14 +57,16 @@ export function KnowledgeReading({
   spaceName,
   provenanceOpen,
   changeLink,
+  versionCount,
 }: {
   entry: Entry;
+  hue: Folder["hue"];
   root: Folder;
-  folder: Folder;
   all: readonly Entry[];
   phone: boolean;
   activity: boolean;
   canFix: boolean;
+  canEdit?: boolean;
   canWrite?: boolean;
   liveEntry?: boolean;
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
@@ -135,30 +85,27 @@ export function KnowledgeReading({
   spaceName?: string;
   provenanceOpen?: boolean;
   changeLink?: ChangeLink;
+  versionCount?: number;
 }) {
   const locale = useLocale();
   const t = useTranslations();
   const format = useFormats();
   if (entry.removed) {
     return (
-      <section className={styles.removed}>
-        <p>
-          {t.rich("web.library.reading.removedBy", {
-            name: entry.removed.name,
-            date: displayDate(locale, entry.removed.date),
-            person: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
-        <Button
-          variant="secondary"
-          size={phone ? "touch" : "lg"}
-          onClick={() => {
-            onAction("/history");
-          }}
-        >
-          {t("web.library.reading.history")}
-        </Button>
-      </section>
+      <AddressStateView
+        state="removed"
+        phone={phone}
+        headingLevel={2}
+        title={entry.name}
+        hideTitle
+        actor={entry.removed.name}
+        date={displayDate(locale, entry.removed.date)}
+        primaryLabel={t("web.library.reading.openKnowledge")}
+        primaryHref={baseHref}
+        onDetails={() => {
+          onAction("/history");
+        }}
+      />
     );
   }
   const entries = all.filter(({ proposed, removed }) => !removed && !proposed);
@@ -178,16 +125,20 @@ export function KnowledgeReading({
   const backlinks = knowledgeBacklinks(entry, entries, format.compare).map(
     ({ id, name }) => ({ entryId: id, name }),
   );
-  const outgoing = (entry.linksTo ?? []).map(({ name, entryId }) => ({
+  const inferred = [...markdownLinks(entry.body)].flatMap(
+    ({ name, target }) => {
+      if (!target.startsWith("entry:")) return [];
+      const link = resolveMarkdownEntryLink(
+        markdown,
+        target.slice("entry:".length),
+      );
+      return [{ name, entryId: link && byHref.get(link.href) }];
+    },
+  );
+  const outgoing = (entry.linksTo ?? inferred).map(({ name, entryId }) => ({
     name,
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
   }));
-  const siblings = listedEntries(folder, false).sort((a, b) =>
-    compareNames(a, b, format.compare),
-  );
-  const index = siblings.findIndex(({ id }) => id === entry.id);
-  const neighbor = (item?: Entry) =>
-    item && { entryId: item.id, name: item.name };
   const approved = entry.approver;
   const isLive = liveEntry && !entry.proposed && !entry.removed;
   const canMarkNow = isLive && canWrite && entry.canMark === true;
@@ -210,93 +161,80 @@ export function KnowledgeReading({
           count: waitingFlag.count ?? 1,
         })
       : undefined;
-  const displayFlags =
-    showChangeWaiting && serverFlags
-      ? serverFlags.filter(({ flag }) => flag !== "change_waiting")
-      : serverFlags;
-  const hasReviewDatePassed = Boolean(
-    displayFlags?.some(({ flag }) => flag === "review_date_passed"),
-  );
-  const flagsSummary: ReadingFlagSummary | undefined =
-    displayFlags && displayFlags.length > 0
-      ? (() => {
-          const [primary, ...extra] = displayFlags;
-          if (!primary) return undefined;
-          const mapped = readingFlagText(t, primary, locale, entry.reviewBy);
-          const extraTexts = extra.map(
-            (item) => readingFlagText(t, item, locale, entry.reviewBy).word,
-          );
-          return {
-            word: mapped.word,
-            tone: mapped.tone,
-            icon: mapped.icon,
-            additional: extraTexts.length > 0 ? extraTexts : undefined,
-            additionalLabel:
-              extraTexts.length > 0
-                ? t("web.library.reading.flagMoreCount", {
-                    count: extraTexts.length,
-                  })
-                : undefined,
-            note:
-              hasReviewDatePassed && showOwnPartyNote
-                ? t("web.library.reading.ownPartyRefusal")
-                : undefined,
-            action:
-              hasReviewDatePassed && canMarkNow && onMarkUpToDate
-                ? {
-                    label: t("web.library.reading.markUpToDate"),
-                    disabled: markPending,
-                    onClick: () => {
-                      onMarkUpToDate(entry);
-                    },
-                  }
-                : undefined,
-          };
-        })()
-      : undefined;
+  const hasWaitingPrimary = Boolean(showChangeWaiting && changeLink);
 
-  const flag =
-    !serverFlags &&
-    activity &&
-    entryFlag({ ...entry, linksTo: outgoing }, asOf);
-  const broken = outgoing.filter(({ entryId }) => !entryId).length;
-  const fix = flag
-    ? {
-        text:
-          flag === "broken-links"
-            ? t("web.library.reading.linksBroken", { count: broken })
-            : t("web.library.reading.reviewDatePassed", {
-                hasDate: entry.reviewBy ? "yes" : "no",
-                date: entry.reviewBy
-                  ? displayDate(locale, entry.reviewBy).replaceAll(
-                      " ",
-                      "\u00a0",
-                    )
-                  : "",
-              }),
-        action:
-          flag === "broken-links"
-            ? t("web.library.reading.fixLinks")
-            : t("web.library.reading.markUpToDate"),
-        onFix: canFix
-          ? () => {
-              onFix({ ...entry, flag });
-            }
-          : undefined,
+  const serverBroken = serverFlags?.find(({ flag }) => flag === "broken_link");
+  const serverReviewDue = Boolean(
+    serverFlags?.some(({ flag }) => flag === "review_date_passed"),
+  );
+  const fallbackFlag = serverFlags
+    ? undefined
+    : entryFlag({ ...entry, linksTo: outgoing }, asOf);
+  const hasBrokenLinks =
+    Boolean(serverBroken) || fallbackFlag === "broken-links";
+  const hasReviewDue =
+    !hasBrokenLinks && (serverReviewDue || fallbackFlag === "review-due");
+  const broken =
+    serverBroken?.count ??
+    entry.brokenLinkCount ??
+    outgoing.filter(({ entryId }) => !entryId).length;
+
+  let fix:
+    | {
+        text: string;
+        actions?: readonly ReadingFixAction[];
       }
-    : undefined;
-  const relayedMarkNotice: ReadingRelayedMarkNotice | undefined =
-    notMeMark && onNotMeMark && entry.markedUpToDate?.relayedBy
-      ? {
-          text: t("web.library.reading.relayedMarkNotice", {
-            agent: `\u2068${entry.markedUpToDate.relayedBy.name}\u2069`,
-          }),
-          actionLabel: t("web.library.reading.notMe"),
-          onAction: () => {
-            onNotMeMark(entry, notMeMark);
-          },
-        }
-      : undefined;
+    | undefined;
+  if (hasBrokenLinks) {
+    fix = {
+      text: t("web.library.reading.linksBroken", { count: broken }),
+      actions: canFix
+        ? [
+            {
+              label: t("web.library.reading.fixLinks"),
+              variant: hasWaitingPrimary ? "secondary" : "primary",
+              onClick: () => {
+                onFix({ ...entry, flag: "broken-links" });
+              },
+            },
+          ]
+        : undefined,
+    };
+  } else if (hasReviewDue) {
+    const actions: ReadingFixAction[] = [];
+    if (canEdit && canWrite && isLive) {
+      actions.push({
+        label: t("web.library.reading.editEntry"),
+        variant: "secondary",
+        onClick: () => {
+          onAction("/edit");
+        },
+      });
+    }
+    if (canMarkNow && onMarkUpToDate) {
+      actions.push({
+        label: t("web.library.reading.markUpToDate"),
+        variant: hasWaitingPrimary ? "secondary" : "primary",
+        disabled: markPending,
+        onClick: () => {
+          onMarkUpToDate(entry);
+        },
+      });
+    } else if (!canMarkNow && !showOwnPartyNote && canFix && !canEdit) {
+      actions.push({
+        label: t("web.library.reading.markUpToDate"),
+        variant: hasWaitingPrimary ? "secondary" : "primary",
+        onClick: () => {
+          onFix({ ...entry, flag: "review-due" });
+        },
+      });
+    }
+    fix = {
+      text: t("web.library.reading.isStillRight"),
+      actions: actions.length > 0 ? actions : undefined,
+    };
+  }
+
   const summary =
     entry.proposed && entry.summary === entry.body ? undefined : entry.summary;
   const attachment = attachmentHref ? entry.attachment : undefined;
@@ -304,7 +242,7 @@ export function KnowledgeReading({
     ? entry.putBack.change === "taken_back"
       ? t("web.library.reading.versionInForceAgain", {
           person: `\u2068${entry.putBack.name}\u2069`,
-          version: entry.putBack.version - 1,
+          version: entry.putBack.fromVersion,
           takenBack: entry.putBack.version,
         })
       : t("web.library.reading.restoredBy", {
@@ -326,44 +264,52 @@ export function KnowledgeReading({
         }
       : row,
   );
-  const reviewDateDetail =
-    entry.reviewBy || canSetReviewDate
-      ? {
-          label: t("web.library.reading.setReviewDate"),
-          value: entry.reviewBy
-            ? displayCalendarDate(locale, entry.reviewBy, true)
-            : undefined,
-          emptyLabel: t("web.library.reading.noReviewDate"),
-          action:
-            canSetReviewDate && onReviewDate
-              ? {
-                  label: t("web.library.reading.setReviewDate"),
-                  onClick: () => {
-                    onReviewDate(entry);
-                  },
-                }
-              : undefined,
-        }
-      : undefined;
-  const bylineActivity =
-    entry.agentReads && !entry.proposed
-      ? {
-          totalReads: entry.agentReads.reads,
-          days: entry.agentReads.days,
-          readsInTasks: entry.agentReads.tasks,
-        }
-      : activity && !entry.proposed
-        ? {
-            counts: entry.dailyReads,
-            readsInTasks: entry.readsInTasks,
-            onOpen: () => {
-              onAction("/entry-reads");
-            },
-          }
-        : undefined;
+  const detailRows: ReadingDetailRow[] = [];
+  if (entry.reviewBy || canSetReviewDate) {
+    detailRows.push({
+      label: t("web.library.reading.reviewDateLabel"),
+      value: entry.reviewBy
+        ? displayCalendarDate(locale, entry.reviewBy, true)
+        : t("web.library.reading.noReviewDate"),
+      action:
+        canSetReviewDate && onReviewDate
+          ? {
+              label: entry.reviewBy
+                ? t("web.library.reading.changeReviewDate")
+                : t("web.library.reading.setReviewDateAction"),
+              onClick: () => {
+                onReviewDate(entry);
+              },
+            }
+          : undefined,
+    });
+  }
+  if (entry.agentReads && entry.agentReads.reads > 0) {
+    detailRows.push({
+      label: t("web.library.reading.agentReadsLabel"),
+      value: t("web.library.reading.agentReadsValue", {
+        reads: entry.agentReads.reads,
+        tasks: entry.agentReads.tasks,
+        days: entry.agentReads.days,
+      }),
+    });
+  }
+  if (entry.version !== undefined) {
+    detailRows.push({
+      label: t("web.library.reading.versionLabel"),
+      value: format.number(entry.version),
+    });
+  }
+  if (entry.key) {
+    detailRows.push({
+      label: t("web.library.reading.keyLabel"),
+      value: <bdi>{entry.key}</bdi>,
+    });
+  }
   return (
     <Reading
       id={entry.id}
+      hue={hue}
       summary={summary}
       body={entry.body}
       attachments={
@@ -382,23 +328,47 @@ export function KnowledgeReading({
       }
       phone={phone}
       byline={{
+        author: entry.writtenBy && {
+          ...entry.writtenBy,
+          date: displayDate(
+            locale,
+            entry.writtenBy.isoDate ?? entry.writtenBy.date,
+          ),
+        },
         approver: approved && {
           ...approved,
           date: displayDate(locale, approved.isoDate ?? approved.date),
         },
         putBack,
         provenance: provenanceRows,
-        reviewDate: reviewDateDetail,
-        detailsNote: showOwnPartyNote
-          ? t("web.library.reading.ownPartyRefusal")
-          : undefined,
         defaultProvenanceOpen: provenanceOpen,
-        activity: bylineActivity,
+        activity:
+          activity && !entry.proposed
+            ? {
+                counts: entry.dailyReads,
+                readsInTasks: entry.readsInTasks,
+                onOpen: () => {
+                  onAction("/entry-reads");
+                },
+              }
+            : undefined,
         proposer:
           entry.proposed && waiting?.actor
             ? { ...waiting, actor: waiting.actor }
             : undefined,
       }}
+      versionCount={versionCount}
+      onVersions={
+        entry.proposed
+          ? undefined
+          : () => {
+              onAction("/history");
+            }
+      }
+      detailRows={detailRows.length > 0 ? detailRows : undefined}
+      detailsNote={
+        showOwnPartyNote ? t("web.library.reading.ownPartyRefusal") : undefined
+      }
       entries={markdown}
       rule={entry.rule && !entry.proposed}
       spaceName={spaceName}
@@ -407,14 +377,10 @@ export function KnowledgeReading({
       changeLink={
         changeLink && { label: changeLink.label, href: changeLink.href }
       }
-      relayedMarkNotice={relayedMarkNotice}
-      flags={flagsSummary}
       fix={fix}
       outgoing={outgoing}
       backlinks={backlinks}
       brokenLinkCount={entry.brokenLinkCount}
-      previous={index > 0 ? neighbor(siblings[index - 1]) : undefined}
-      next={index >= 0 ? neighbor(siblings[index + 1]) : undefined}
       onEntry={onEntry}
       onAddress={(href) => {
         if (changeLink && href === changeLink.href) {

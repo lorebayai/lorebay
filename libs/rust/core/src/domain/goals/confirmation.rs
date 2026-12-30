@@ -447,6 +447,7 @@ pub(super) fn view(
                     .map(|number| format_key(KeyKind::Request, number))
                     .unwrap_or_default(),
             },
+            needs: None,
             kind: request_wire_kind(request).into(),
             waits_on: words::person(names, request.waits_on.unwrap_or(goal.owner_person_id))?,
             since: words::api_time(request.created_at),
@@ -772,7 +773,7 @@ async fn is_standing_setter(
     Ok(GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?
         .iter()
         .any(|latest| {
@@ -1091,7 +1092,7 @@ pub(super) async fn not_yet_stands(
     let findings = GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal)
+        .latest_by_wording(goal, None)
         .await?;
     Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
@@ -1181,6 +1182,14 @@ async fn open_request(
     (checks, revision): (&[StandingCheck], i64),
 ) -> Result<(), GoalError> {
     let row = new_request(write, caller, goal, (checks, revision)).await?;
+    open(write, caller, row).await
+}
+
+pub(super) async fn open(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: space_person_request::Model,
+) -> Result<(), GoalError> {
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1188,7 +1197,7 @@ async fn open_request(
         .await?;
     let arrival = NewArrival::request(
         row.space_id,
-        goal.owner_person_id,
+        row.waits_on.ok_or(GoalError::NotFound)?,
         row.id,
         None,
         row.created_at,

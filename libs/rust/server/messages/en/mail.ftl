@@ -37,6 +37,14 @@ server-existing-account-action = Sign in
 server-email-change-subject = Confirm your new email for Lorebay
 server-email-change-body = Someone asked to use this address for a Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email.
 
+server-account-export-subject = The server's operator exported a copy of your Lorebay account
+server-account-export-body = The operator gave this reason for the export: { $reason }
+server-account-export-action = Open Lorebay
+
+server-account-close-subject = The server's operator started closing your Lorebay account
+server-account-close-body = The operator gave this reason: { $reason }. Your account will close after { $wait } unless you reply to this email or sign in before then.
+server-account-close-action = Open Lorebay
+
 # Changed goals and work outside goals in a summary email.
 server-digest-goals-more = +{ $count } more in { $space }
 server-digest-goals-outside = { $space }: { $done ->
@@ -80,3 +88,8 @@ server-digest-goals-health = { $health ->
     [update_missing] Update missing
    *[other] New
     }
+
+server-org-owner-subject = Ownership of { $org }
+server-org-owner-target-body = The server's operator will add you to { $org } as an admin after { $wait }. Reason: { $reason }. Reply to this email if you object.
+server-org-owner-admin-body = The server's operator will give { $org } a new admin after { $wait }. Reason: { $reason }. Signing in or using your session stops this act. Reply to this email if you object.
+server-org-owner-done-body = The server's operator gave { $org } a new admin. Reason: { $reason }.

@@ -65,7 +65,7 @@ gets a quarter of the server's connections and requests; the trusted gateway
 has no share, so one client can crowd out others. nginx buffers non-upload
 bodies and bounds clients by its worker connections. Services restart unless
 stopped; `up --wait` waits for health (`ps`); nginx follows `lorebayd` DNS. Use
-the env/file flags for `logs`, `restart`, `down` (keeps data). Follow the [database restore procedure](../README.md#restore-a-database) to start from a backup.
+the env/file flags for `logs`, `restart`, `down` (keeps data). Follow the [database restore procedure](../restore.md) to start from a backup.
 Only nginx serves HTTPS. Logs omit query strings, preview tokens and loopback `GET /readyz`.
 Replace certs with:
 ```bash
@@ -84,7 +84,7 @@ All supplied paths are absolute; every bind refuses a missing source.
 | Env key | Value |
 | --- | --- |
 | `HASH_KEY`, `PREVIEWS_GRANT_KEY` | Required 64 lowercase hex characters each: generate once with `openssl rand -hex 32`, share across processes and keep with backups |
-| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default `team` and `Our organization` |
+| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default [`team` and `Our organization`](../../docs/configuration.md#org-and-people) |
 | `ACTIONS_KEY` | Web process's Server Actions key; generate with `openssl rand -base64 32` |
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |
 | `DATA_DIRECTORY` | Existing private local directory, writable by UID 65532 |
@@ -97,4 +97,4 @@ All supplied paths are absolute; every bind refuses a missing source.
 nginx forwards IPs and limits callers; one app budget is raised. Custom API prefixes
 update the upload location and device map. Change the
 subnet in `compose.yml` and `lorebayd.json` together. nginx's 9 MiB limit fits
-8 MiB parts; run `nginx -t`, reload, then `moon run deploy:check`. [Keys](../../services/daemon/README.md#configuration).
+[8 MiB parts](../../docs/configuration.md#files); run `nginx -t`, reload, then `moon run deploy:check`. [Keys](../../docs/configuration.md).

@@ -5,6 +5,7 @@ import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { requestAddress } from "@lorebay/ui/widget-content";
 import {
   Activity,
   Coins,
@@ -28,6 +29,7 @@ import { FrameContext } from "../../shell/frame-context";
 import { HoldMove } from "../layouts/moved-address";
 import {
   allowedRouteHref,
+  basedRouteHref,
   followRouteLink,
   routeIsVisible,
   type RouteNavigation,
@@ -42,9 +44,10 @@ import {
   type SpaceOverviewViewProps,
 } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import { overviewWidgetCode, type OverviewSource } from "../../widgets";
+import { addSpaceWidgetToHomeAction } from "../actions/home";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
-import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
+import { drawnWidget, pageWidgets } from "./overview-layout";
 import { UnpinList } from "./unpin-list";
 import type { ConnectCheck, InitialJoin } from "./use-join-control";
 import { useLayoutEditor } from "./use-layout-editor";
@@ -52,7 +55,7 @@ import { usePhone } from "./use-phone";
 import { useSetupCard } from "./use-setup-card";
 import { useSources } from "./use-sources";
 
-const feedRows = { S: 3, M: 5, L: 8, phone: 3 };
+const feedRows = { S: 3, M: 3, L: 3, phone: 3 };
 // The span the Deadlines widget draws.
 const deadlineDays = 28;
 
@@ -94,7 +97,7 @@ export type OverviewClientProps = {
   requestOpen?: boolean;
 };
 
-type Panel = "waiting" | "deadlines" | "pinned";
+type Panel = "waiting" | "deadlines" | "pinned" | "spend" | "returned";
 
 const verbLabelKeys = {
   answer: "web.spaceOverview.client.toAnswer",
@@ -158,7 +161,6 @@ function waitingBody(
       ),
     ),
     shortcuts: false,
-    hasReceipt: false,
   };
 }
 
@@ -266,7 +268,6 @@ function atWorkData(
     ),
     viewer,
     atLeast: tasks && !tasks.complete,
-    counts: tasks?.counts,
     orders: ["group" as const],
   };
 }
@@ -279,6 +280,13 @@ export function OverviewClient(props: OverviewClientProps) {
   const frame = useContext(FrameContext);
   const phone = usePhone();
   const [panel, setPanel] = useState<Panel>();
+  const [receipt, setReceipt] = useState<string>();
+  const [addedToHome, setAddedToHome] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [addingToHome, setAddingToHome] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // A request can open without `onNavigate`, from search or history.
   if (props.requestOpen && panel) setPanel(undefined);
   const navigation: RouteNavigation = {
@@ -314,8 +322,15 @@ export function OverviewClient(props: OverviewClientProps) {
   const read = editor.editing
     ? editor.draftKinds.flatMap((view) => overviewWidgetCode(view) ?? [])
     : editor.saved.widgets.map(({ kind }) => kind);
-  // The card's waiting line and its panel need requests, whatever the layout holds.
-  if (getStarted.setup || panel === "waiting") read.push("waiting_on_people");
+  // The waiting line and its panel need requests whenever released, whatever the layout holds.
+  if (
+    getStarted.setup ||
+    panel === "waiting" ||
+    navigation.released.has("space_pages")
+  )
+    read.push("waiting_on_people");
+  // Failed tasks are shown on every Overview where the reader can view tasks.
+  if (routeIsVisible(navigation, "tasks")) read.push("at_work_now");
   // The editor's Unpin list needs pins, whatever the draft layout holds.
   if (editor.editing && navigation.released.has("pins")) read.push("pinned");
   const readAt = new URL(
@@ -382,6 +397,75 @@ export function OverviewClient(props: OverviewClientProps) {
   });
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
+  const leadWaiting = own[0];
+  const inboxBase = allowedRouteHref(
+    webBase,
+    navigation,
+    basedRouteHref(webBase, "inbox"),
+    "inbox",
+    { selectNamespace: true },
+  );
+  const leadInboxHref =
+    leadWaiting && inboxBase
+      ? requestAddress({
+          id: leadWaiting.request.id,
+          target: { href: inboxBase },
+        })
+      : undefined;
+  const makeAddToHome = (
+    homeCode: "latest_results" | "since_you_looked" | "feed",
+    title: string,
+  ) => {
+    if (
+      props.readOnly ||
+      !navigation.released.has("home") ||
+      addedToHome.has(homeCode) ||
+      addingToHome.has(homeCode)
+    )
+      return undefined;
+    return () => {
+      setAddingToHome((prev) => new Set([...prev, homeCode]));
+      void addSpaceWidgetToHomeAction({
+        namespace: props.namespaceId,
+        kind: homeCode,
+        from_space: space.id,
+      })
+        .then((result) => {
+          if (result.ok) {
+            setAddedToHome((prev) => new Set([...prev, homeCode]));
+            setReceipt(
+              result.alreadyExists
+                ? t("web.spaceOverview.overview.alreadyOnHome", {
+                    widget: title,
+                  })
+                : t("web.spaceOverview.overview.addedToHome", {
+                    widget: title,
+                  }),
+            );
+          } else {
+            setReceipt(
+              t("web.spaceOverview.overview.addToHomeFailed", {
+                widget: title,
+              }),
+            );
+          }
+        })
+        .catch(() => {
+          setReceipt(
+            t("web.spaceOverview.overview.addToHomeFailed", {
+              widget: title,
+            }),
+          );
+        })
+        .finally(() => {
+          setAddingToHome((prev) => {
+            const next = new Set(prev);
+            next.delete(homeCode);
+            return next;
+          });
+        });
+    };
+  };
   const only = own.length === 1 ? own[0] : undefined;
   const onlyHref =
     only && peopleRequestHref(webBase, navigation, only.request, only.href);
@@ -395,6 +479,28 @@ export function OverviewClient(props: OverviewClientProps) {
           },
         }
     : undefined;
+  const waitingCardVisible = editor.saved.widgets.some(
+    ({ kind }) => kind === "waiting_on_people",
+  );
+  const tasksCardVisible = editor.saved.widgets.some(
+    ({ kind }) => kind === "at_work_now",
+  );
+  const unansweredFailed =
+    (unanswered.waiting === "failed" && !waitingCardVisible) ||
+    (unanswered.tasks === "failed" && !tasksCardVisible);
+  const unansweredNotice = unansweredFailed ? (
+    <OutcomeLine outcome={{ kind: "failed" }} onRetry={refresh} />
+  ) : undefined;
+  const failedHref =
+    answers.tasks && answers.tasks.failedCount > 0
+      ? allowedRouteHref(
+          webBase,
+          navigation,
+          `${routePath("tasks", params)}?state=failed`,
+          "tasks",
+          { spaceId: space.id, params },
+        )
+      : undefined;
   const format = useFormats();
   const deadlines = deadlinesBody(t, waiting, props, format);
   const atWork = atWorkData(answers.tasks, answers.members ?? [], props);
@@ -415,6 +521,7 @@ export function OverviewClient(props: OverviewClientProps) {
         day: today,
         spaces: [{ id: space.id, name: space.name, href: "" }],
         create: routePath("goals", params),
+        listHref: routePath("goals", params),
       },
       empty: !goals.length,
     }),
@@ -436,26 +543,32 @@ export function OverviewClient(props: OverviewClientProps) {
           seeAllLabel: t("web.spaceOverview.client.seeAllTasks"),
         },
       },
-      empty: false,
+      empty: !atWork.records.length && !atWork.presence.length,
     }),
-    results: widget(["results"], {
-      title: t("web.spaceOverview.client.latestResults"),
-      icon: Folder,
-      content: {
-        type: "results",
-        data: {
-          results: answers.results?.rows ?? [],
-          atLeast: answers.results && !answers.results.complete,
-          today,
-          arrivals: false,
-          readerId: viewer.id,
-          spaceId: space.id,
-          orders: ["newest-delivered", "for-me-first"],
-          seeAll: { href: routePath("files", params) },
+    results: {
+      ...widget(["results"], {
+        title: t("web.spaceOverview.client.latestResults"),
+        icon: Folder,
+        content: {
+          type: "results",
+          data: {
+            results: answers.results?.rows ?? [],
+            atLeast: answers.results && !answers.results.complete,
+            today,
+            arrivals: false,
+            readerId: viewer.id,
+            spaceId: space.id,
+            orders: ["newest-delivered", "for-me-first"],
+            seeAll: { href: routePath("files", params) },
+          },
         },
-      },
-      empty: false,
-    }),
+        empty: !(answers.results?.rows.length ?? 0),
+      }),
+      addToHome: makeAddToHome(
+        "latest_results",
+        t("web.spaceOverview.client.latestResults"),
+      ),
+    },
     returned: widget(["returned"], {
       title: t("web.spaceOverview.client.returnedAndFailed"),
       icon: Undo2,
@@ -467,6 +580,7 @@ export function OverviewClient(props: OverviewClientProps) {
         },
       },
       empty: !returned.length,
+      panel: returned.length ? "returned" : undefined,
     }),
     spend: widget(["spend"], {
       title: t("web.spaceOverview.client.agentSpend"),
@@ -476,39 +590,57 @@ export function OverviewClient(props: OverviewClientProps) {
         data: {
           days: spend.days,
           records: spendRecords,
-          seeAll: { href: routePath("goals", params) },
+          seeAll: spendRecords.length
+            ? {
+                onClick: () => {
+                  setPanel("spend");
+                },
+              }
+            : undefined,
         },
       },
       empty: !spendRecords.length,
+      panel: spendRecords.length ? "spend" : undefined,
     }),
-    changes: widget(["seen"], {
-      title: t("web.spaceOverview.client.sinceYouLooked"),
-      icon: History,
-      content: {
-        type: "since",
-        data: {
-          space,
-          changes: answers.seen
-            ? [{ id: space.id, name: space.name, counts: answers.seen }]
-            : [],
-          orders: [],
+    changes: {
+      ...widget(["seen"], {
+        title: t("web.spaceOverview.client.sinceYouLooked"),
+        icon: History,
+        content: {
+          type: "since",
+          data: {
+            space,
+            changes: answers.seen
+              ? [{ id: space.id, name: space.name, counts: answers.seen }]
+              : [],
+            orders: [],
+            seeAll: seeFeed,
+          },
+        },
+        empty:
+          !answers.seen ||
+          Object.values(answers.seen).every((count) => count === 0),
+      }),
+      addToHome: makeAddToHome(
+        "since_you_looked",
+        t("web.spaceOverview.client.sinceYouLooked"),
+      ),
+    },
+    feed: {
+      ...widget(["feed"], {
+        title: t("web.spaceOverview.client.feed"),
+        icon: Newspaper,
+        content: {
+          type: "rows",
+          empty: t("web.spaceOverview.client.nothingHappenedYet"),
+          rows: feed,
+          limit: feedRows[phone ? "phone" : feedSize],
           seeAll: seeFeed,
         },
-      },
-      empty: false,
-    }),
-    feed: widget(["feed"], {
-      title: t("web.spaceOverview.client.feed"),
-      icon: Newspaper,
-      content: {
-        type: "rows",
-        empty: t("web.spaceOverview.client.nothingHappenedYet"),
-        rows: feed,
-        limit: feedRows[phone ? "phone" : feedSize],
-        seeAll: seeFeed,
-      },
-      empty: !feed.length,
-    }),
+        empty: !feed.length,
+      }),
+      addToHome: makeAddToHome("feed", t("web.spaceOverview.client.feed")),
+    },
     deadlines: widget(["waiting"], {
       title: t("web.spaceOverview.client.deadlines"),
       icon: Hourglass,
@@ -533,7 +665,7 @@ export function OverviewClient(props: OverviewClientProps) {
             : undefined,
         },
       },
-      empty: false,
+      empty: !pins.length,
       panel: pins.length ? "pinned" : undefined,
     }),
   };
@@ -619,6 +751,7 @@ export function OverviewClient(props: OverviewClientProps) {
         onDismissSetup={getStarted.dismiss}
         webBase={webBase}
         namespace={namespace}
+        namespaceId={props.namespaceId}
         spaceId={space.id}
         spaceSlug={space.slug}
         spaceRole={space.role}
@@ -654,8 +787,43 @@ export function OverviewClient(props: OverviewClientProps) {
         spaceBanner={props.spaceBanner}
         setupCardLine={props.setupCardLine}
         waitingLine={waitingLine}
+        waiting={
+          leadWaiting
+            ? {
+                request: leadWaiting.request,
+                href:
+                  leadInboxHref ??
+                  peopleRequestHref(
+                    webBase,
+                    navigation,
+                    leadWaiting.request,
+                    leadWaiting.href,
+                  ),
+                inboxHref: leadInboxHref,
+                actor: {
+                  name:
+                    leadWaiting.request.askerLabel ?? leadWaiting.request.asker,
+                  bareName: leadWaiting.request.asker,
+                  harness: leadWaiting.request.askerHarness,
+                  isAgent: Boolean(leadWaiting.request.askerId),
+                  tone: leadWaiting.request.askerId
+                    ? spaceActor(leadWaiting.request.asker).tone
+                    : undefined,
+                },
+              }
+            : undefined
+        }
+        failedTasks={
+          answers.tasks && answers.tasks.failedCount > 0 && failedHref
+            ? {
+                count: answers.tasks.failedCount,
+                href: failedHref,
+              }
+            : undefined
+        }
+        unansweredNotice={unansweredNotice}
+        receipt={receipt}
         layout={editor.layout(unpinList)}
-        controls={overviewControls}
         widgets={widgets}
         record={record}
         onCloseRecord={() => {

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { vendor } from "./decision-review";
 import type { Endpoint } from "./endpoint";
-import { fileAdderSchema, fileStateSchema } from "./files";
+import { fileAdderSchema, fileStateSchema, linkReportsSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
 import {
   decisionChannel,
@@ -15,14 +15,11 @@ import {
 const scope = z.object({ namespace: z.string(), space: z.string() });
 
 export const taskGroupNames = [
-  "waiting_on_people",
-  "to_review",
-  "failed_or_quiet",
-  "returned",
+  "waiting_on_you",
+  "needs_a_look",
   "working",
   "planned",
   "done",
-  "canceled",
 ] as const;
 export const taskStates = [
   "planned",
@@ -79,6 +76,25 @@ const taskWaitingRequest = z.object({
   asked_at: z.string(),
 });
 
+const verdictNotMe = z
+  .discriminatedUnion("operation", [
+    z.object({
+      operation: z.literal("not_me_request"),
+      request: z.object({ id: z.uuidv7() }),
+    }),
+    z.object({
+      operation: z.literal("not_me_task"),
+      task: z.object({ task_id: taskId }),
+    }),
+  ])
+  .and(
+    z.object({
+      state: z.enum(["available", "voided"]),
+      mode: z.literal("preview"),
+      decision: z.uuidv7(),
+    }),
+  );
+
 export const taskVerdict = z.object({
   id: z.string(),
   sequence: z.number().int(),
@@ -94,6 +110,7 @@ export const taskVerdict = z.object({
   decline_reason: z.enum(taskDeclineReasons).nullable(),
   decline_of: parentTask.nullable(),
   relay: requestRelay.nullable().optional(),
+  not_me: verdictNotMe.nullish(),
   voided_by: z
     .object({ id: z.string(), name: z.string() })
     .nullable()
@@ -108,7 +125,9 @@ const taskGoal = z.object({
   title: z.string(),
 });
 
-const sponsor = z.object({ id: z.string(), name: z.string() }).optional();
+const sponsor = z
+  .object({ id: z.string(), name: z.string(), former: z.boolean().optional() })
+  .optional();
 
 const taskSummaryFields = {
   short_link: z.string().nullish(),
@@ -127,9 +146,10 @@ const taskSummaryFields = {
   state_reason_code: z.string().nullable().optional(),
   state_reason_values: z.record(z.string(), z.unknown()).nullable().optional(),
   state_changed_at: z.string(),
-  group: z.enum(taskGroupNames).nullable(),
+  group: z.string().nullable(),
   person: z.string(),
   person_id: z.string(),
+  person_former: z.boolean().optional(),
   agent_id: z.string().nullable(),
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
@@ -155,6 +175,12 @@ export const taskSummary = z.object(taskSummaryFields);
 
 export type TaskSummary = z.output<typeof taskSummary>;
 
+export const webTaskSummary = taskSummary.extend({
+  group: z.enum(taskGroupNames).nullable(),
+});
+
+export type WebTaskSummary = z.output<typeof webTaskSummary>;
+
 export const sponsorQuestionTask = taskSummary.pick({
   task_id: true,
   person_id: true,
@@ -170,6 +196,7 @@ const taskGroup = z.object({
   group: z.enum(taskGroupNames),
   count: z.number().int().nonnegative(),
   next_cursor: z.string().nullable(),
+  has_failed: z.boolean().optional(),
 });
 
 export const taskListPrompt = z.discriminatedUnion("kind", [
@@ -196,6 +223,7 @@ export const listTasks = {
     group: z.enum(taskGroupNames).optional(),
     agent: z.string().optional(),
     person: z.string().optional(),
+    goal: z.string().optional(),
     state: z.enum(taskStates).optional(),
     own: z.boolean().optional(),
     keyword: z.string().optional(),
@@ -204,7 +232,15 @@ export const listTasks = {
     cursor: z.string().optional(),
   }),
   answer: z.object({
-    items: z.array(taskSummary),
+    space: z
+      .object({
+        id: z.string(),
+        slug: z.string(),
+        name: z.string(),
+      })
+      .nullable()
+      .optional(),
+    items: z.array(webTaskSummary),
     next_cursor: z.string().nullable(),
     groups: z.array(taskGroup).optional(),
     prompt: taskListPrompt.optional(),
@@ -268,6 +304,7 @@ const resultLink = z.object({
   audience: z.unknown().optional(),
   recorded_for_person_id: z.string(),
   recorded_for_name: z.string(),
+  reports: linkReportsSchema,
 });
 
 const resultDeliverableFile = z.object({
@@ -466,7 +503,6 @@ const taskDetail = z.object({
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
   person_id: z.string(),
-  person_former: z.boolean().optional(),
   holder_id: z.string().nullable(),
   holder: z.string().nullable(),
   planner_agent_id: z.string().nullable(),
@@ -484,6 +520,8 @@ const taskDetail = z.object({
     .nullable()
     .optional(),
   hears_next_chat: z.literal(true).optional(),
+  agent_active: z.boolean().optional(),
+  sponsor_can_rework: z.boolean().optional(),
   return_reason: z.string().nullable(),
   return_tag: z.enum(taskReturnTags).nullable(),
   failure: taskFailure.nullable().optional(),
@@ -677,6 +715,23 @@ const verdictTaskResponse = z.object({
 });
 
 export type VerdictTaskResult = z.output<typeof verdictTaskResponse>;
+
+export const notMeTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
+  input: taskPath.extend({
+    decision: z.uuidv7(),
+    confirm: z.literal(true).optional(),
+    preview: z.array(z.string()).optional(),
+  }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    task_id: taskId,
+    decision: z.uuidv7(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const acceptTask = {
   method: "POST",

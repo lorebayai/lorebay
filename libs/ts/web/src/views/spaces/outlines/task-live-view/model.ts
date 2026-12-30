@@ -65,6 +65,7 @@ export interface TaskLiveChapter {
   body?: string;
   /** Records the server holds, when fewer are loaded. */
   count?: number;
+  failed?: boolean;
   state?: "loading" | "unavailable" | { retry: () => void };
 }
 
@@ -97,6 +98,7 @@ export interface TaskLiveQuestion {
   why: string;
   meanwhile: string;
   fallback?: string;
+  fallbackBy?: string;
   chat: boolean;
   chatHint?: string;
   options: readonly { id: string; label: string; recommended?: boolean }[];
@@ -246,6 +248,7 @@ export interface TaskLiveScene {
   attempt: number;
   version?: number;
   steps?: { done: number; total: number };
+  next?: string;
   tested: readonly Tested[];
   chapters: readonly TaskLiveChapter[];
   files: readonly TaskLiveFile[];
@@ -328,6 +331,12 @@ export interface TaskLiveViewProps extends SceneNavigation {
   };
   /** Added to the copied live address, such as the open chapter. */
   linkQuery?: string;
+  quietPrompt?: string;
+  askSponsor?: {
+    label: string;
+    onClick: (trigger: HTMLElement) => void;
+    receipt?: string;
+  };
   outlineOrder?: "newest" | "oldest";
   onOutlineOrderChange?: (order: "newest" | "oldest") => void;
   onViewChange?: (change: {

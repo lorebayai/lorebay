@@ -1478,8 +1478,10 @@ async fn lock_ask_task_and_goal(
         GoalRepository::builder()
             .connection(tx)
             .build()
-            .share_by_id(goal_id)
+            .lock_by_ids(&[goal_id])
             .await?
+            .into_iter()
+            .next()
     } else {
         None
     };
@@ -1566,28 +1568,20 @@ async fn eligible_people_detail(
     }
     let ids: Vec<String> = eligible.iter().map(ToString::to_string).collect();
     let names = people_names(transaction, tenant_id, &ids).await?;
-    let mut entries: Vec<(String, String)> = ids
+    let entries: Vec<(String, String)> = ids
         .into_iter()
         .filter_map(|id| names.get(&id).cloned().map(|name| (name, id)))
         .collect();
     if entries.is_empty() {
         return Ok(unlisted);
     }
-    entries.sort_unstable();
-    let total = entries.len();
-    let listed: Vec<String> = entries
-        .into_iter()
-        .take(MAX_LISTED_PEOPLE)
-        .map(|(name, id)| format!("{name} ({id})"))
-        .collect();
-    let people = MessageValue::Text(listed.join(", "));
-    Ok(if total > MAX_LISTED_PEOPLE {
+    let (people, remaining) = format_listed_people(entries);
+    Ok(if let Some(count) = remaining {
         message!(
             messages,
             "core-validation-failed-recipient-more",
             people = people,
-            count =
-                MessageValue::Count(i64::try_from(total - MAX_LISTED_PEOPLE).unwrap_or(i64::MAX))
+            count = MessageValue::Count(count)
         )
     } else {
         message!(
@@ -1596,6 +1590,22 @@ async fn eligible_people_detail(
             people = people
         )
     })
+}
+
+/// Formats up to `MAX_LISTED_PEOPLE` `(name, id)` pairs and returns any overflow count.
+pub(super) fn format_listed_people(
+    mut entries: Vec<(String, String)>,
+) -> (MessageValue, Option<i64>) {
+    entries.sort_unstable();
+    let total = entries.len();
+    let listed: Vec<String> = entries
+        .into_iter()
+        .take(MAX_LISTED_PEOPLE)
+        .map(|(name, id)| format!("{name} ({id})"))
+        .collect();
+    let remaining = (total > MAX_LISTED_PEOPLE)
+        .then(|| i64::try_from(total - MAX_LISTED_PEOPLE).unwrap_or(i64::MAX));
+    (MessageValue::Text(listed.join(", ")), remaining)
 }
 
 /// Takes the space's next request number and a new request's link token.
@@ -1788,6 +1798,9 @@ async fn persist_ask(
         &mut request,
     )
     .await?;
+    if row.from_task_id.is_some() {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
+    }
     Ok(AskedRequest {
         request,
         say,

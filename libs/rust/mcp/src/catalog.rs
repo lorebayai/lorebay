@@ -6,9 +6,8 @@ use serde_json::{Value, json};
 
 use lorebay_config::format_duration;
 use lorebay_core::{
-    AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS, CallOperation, CallTarget,
-    FileSettings, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LibrarySettings, TargetKind,
-    TaskGroup, TextSettings, WriteOperation,
+    AGENT_FILE_NAME_MAX_BYTES, CallOperation, CallTarget, FileSettings, KEYWORD_MAX_CHARACTERS,
+    LibrarySettings, TargetKind, TaskGroup, TextSettings, WriteOperation,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
@@ -23,18 +22,22 @@ mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToolName {
+    AcceptGoal,
     AcceptTask,
     AddCheckpoint,
     AddFinding,
     AddGoalUpdate,
     AddRound,
     AddSpendReport,
+    AddressSuggestion,
+    AnswerGoal,
     AnswerRequest,
     ApproveGoal,
     ApproveKnowledge,
     AskApproval,
     AskQuestion,
     BindGoal,
+    BlockGoal,
     CancelTask,
     ChangeTask,
     ClaimTask,
@@ -43,6 +46,7 @@ pub(crate) enum ToolName {
     DeclineGoal,
     DeclineKnowledge,
     DeclineRequest,
+    DeclineSuggestion,
     DeclineTask,
     FinishTask,
     GetAgentFileUrl,
@@ -75,6 +79,7 @@ pub(crate) enum ToolName {
     NotMeRequest,
     NotMeTask,
     NotYetGoal,
+    OfferGoal,
     OfferTask,
     ProposeGoal,
     ProposeGoalChange,
@@ -88,10 +93,12 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    SuggestTask,
     UpToDateKnowledge,
     UploadAgentFile,
     VerifyTask,
     WithdrawRequest,
+    WithdrawSuggestion,
 }
 
 impl ToolName {
@@ -103,6 +110,7 @@ impl ToolName {
         match self {
             Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
+            Self::AddressSuggestion => "address_suggestion",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
             Self::AddGoalUpdate => "add_goal_update",
@@ -125,7 +133,12 @@ impl ToolName {
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
+            Self::DeclineSuggestion => "decline_suggestion",
             Self::NotMeRequest => "not_me_request",
+            Self::AnswerGoal => "answer_goal",
+            Self::AcceptGoal => "accept_goal",
+            Self::OfferGoal => "offer_goal",
+            Self::BlockGoal => "block_goal",
             Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
             Self::OfferTask => "offer_task",
@@ -167,9 +180,11 @@ impl ToolName {
             Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
+            Self::SuggestTask => "suggest_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
+            Self::WithdrawSuggestion => "withdraw_suggestion",
         }
     }
 }
@@ -218,6 +233,10 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AcceptGoal
+        | ToolName::OfferGoal
+        | ToolName::AnswerGoal
+        | ToolName::BlockGoal
         | ToolName::NotYetGoal
         | ToolName::ProposeGoalChange
         | ToolName::PursueGoal
@@ -226,6 +245,9 @@ pub(crate) fn tool_target(
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
         }
         ToolName::ListGoals => {
+            Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
+        }
+        ToolName::ListPersonRequests if arg("view").as_deref() == Some("relayed") => {
             Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
         }
         ToolName::ApproveKnowledge
@@ -251,6 +273,7 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
             .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
         ToolName::AcceptTask
+        | ToolName::SuggestTask
         | ToolName::AddCheckpoint
         | ToolName::CancelTask
         | ToolName::ChangeTask
@@ -282,6 +305,11 @@ pub(crate) fn tool_target(
         | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
         }
+        ToolName::WithdrawSuggestion
+        | ToolName::AddressSuggestion
+        | ToolName::DeclineSuggestion => {
+            arg("suggestion_id").map(|id| OwnedCallTarget::Object(TargetKind::Suggestion, id))
+        }
         ToolName::ListPeople
         | ToolName::ListSpaces
         | ToolName::ListArrivals
@@ -305,14 +333,15 @@ pub(crate) fn space_target(
     if arguments.is_some_and(|map| map.contains_key("space_id")) {
         return Ok(None);
     }
+    if name == ToolName::ListPersonRequests
+        && tool_argument(arguments, "view").as_deref() == Some("relayed")
+    {
+        return Ok(None);
+    }
     if name == ToolName::GetKnowledge
         && (tool_argument(arguments, "entry_id").is_some()
             || tool_argument(arguments, "path").is_none())
     {
-        return Ok(None);
-    }
-    // An approved operation changes a space, so the agent names it and none is inferred.
-    if name == ToolName::AskApproval && tool_argument(arguments, "operation").is_some() {
         return Ok(None);
     }
     let Some(operation) = space_operation(name) else {
@@ -435,6 +464,10 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
+        suggest_task(texts),
+        withdraw_suggestion(),
+        address_suggestion(),
+        decline_suggestion(texts),
         add_checkpoint(texts),
         claim_task(),
         verify_task(texts),
@@ -443,8 +476,8 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         return_task(texts),
         not_me_task(texts),
         decline_task(texts),
-        upload_agent_file(&settings.core.files),
-        link_file(settings.core.files.link_people),
+        upload_agent_file(&settings.core.files, texts),
+        link_file(settings.core.files.link_people, texts),
         list_files(),
         get_file(settings.core.files.scanned_text),
         get_agent_file_url(),
@@ -466,29 +499,32 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::answer_request(texts),
         knowledge::decline_request(texts),
         knowledge::get_personal_context(),
-        knowledge::set_personal_context(),
-        knowledge::propose_personal_context(),
+        knowledge::set_personal_context(texts),
+        knowledge::propose_personal_context(texts),
         list_arrivals(),
-        get_link(),
+        get_link(texts),
     ]);
     tools
 }
 
-fn get_link() -> (ToolName, Tool) {
+fn count_words(count: usize) -> String {
+    MessageValue::Number(i64::try_from(count).unwrap_or(i64::MAX))
+        .render(&Locale::ENGLISH)
+        .unwrap_or_else(|| count.to_string())
+}
+
+fn get_link(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::GetLink,
         "Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. Takes link (a short link or a web address of this server naming a space, goal, task, request, file or Knowledge entry). An unknown link, one for another organization, one you may not read, or a hand-off link answers not_found.generic.",
-        json!({"link":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"A Lorebay short link or web address on this server."}}),
+        json!({"link":{"type":"string", "minLength":1, "maxLength":texts.link_address, "description":"A Lorebay short link or web address on this server."}}),
         &["link"],
         true,
     )
 }
 
 fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
-    let preview = i64::try_from(checkpoint_preview).unwrap_or(i64::MAX);
-    let preview = MessageValue::Number(preview)
-        .render(&Locale::ENGLISH)
-        .unwrap_or_else(|| checkpoint_preview.to_string());
+    let preview = count_words(checkpoint_preview);
     tool(
         ToolName::GetTask,
         format!(
@@ -568,7 +604,7 @@ fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddCheckpoint,
         format!(
-            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
             note = texts.note
         ),
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
@@ -583,7 +619,7 @@ fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
+        "Claim a planned task or take the next attempt on a returned done task. Repeating your own claim may move the holding session and renew the lease. Only the agents of the person who took a planned task may claim it. Other agents receive task.taken. For a returned task, only the original sponsor's agents can claim it while that sponsor can write in the space. Other agents receive task.other_sponsor. If the original sponsor can no longer write there, an agent whose sponsor can write there may take the next attempt. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
         json!({"task_id":{"type":"string"}, "take_over":{"type":"boolean","default":false}}),
         &["task_id"],
         false,
@@ -684,7 +720,7 @@ pub(crate) fn size_words(bytes: u64) -> String {
         .unwrap_or_else(|| bytes.to_string())
 }
 
-fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
+fn upload_agent_file(files: &FileSettings, texts: &TextSettings) -> (ToolName, Tool) {
     let inline = size_words(files.inline_upload);
     let largest = size_words(files.largest_file);
     let part = size_words(files.part_size);
@@ -702,7 +738,7 @@ fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
-            "description":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS},
+            "description":{"type":"string", "minLength":1, "maxLength":texts.summary},
             "size":{"type":"integer", "minimum":0, "description":"The file's exact bytes. Only without content."},
             "role":{"type":"string", "enum":["requested", "supporting"], "default":"requested"},
             "text":{"type":"string", "description":"A text rendition of an image."},
@@ -715,20 +751,20 @@ fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
     )
 }
 
-fn link_file(most_people: usize) -> (ToolName, Tool) {
+fn link_file(most_people: usize, texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::LinkFile,
         "Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent.",
         json!({
             "task_id":{"type":"string"},
-            "address":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"External http or https URL (never fetched or unfurled; must not contain a secret or surrounding whitespace)."},
-            "source":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
-            "source_kind":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
-            "title":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
-            "summary":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS},
+            "address":{"type":"string", "minLength":1, "maxLength":texts.link_address, "description":"External http or https URL (never fetched or unfurled; must not contain a secret or surrounding whitespace)."},
+            "source":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
+            "source_kind":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
+            "title":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
+            "summary":{"type":"string", "minLength":1, "maxLength":texts.summary},
             "role":{"type":"string", "enum":["produced", "used", "evidence"]},
-            "version":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Version identifier (such as a commit or revision), or \"live\" if this link follows the latest."},
-            "status":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
+            "version":{"type":"string", "minLength":1, "maxLength":texts.link_detail, "description":"Version identifier (such as a commit or revision), or \"live\" if this link follows the latest."},
+            "status":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
             "status_at":{"type":"string", "format":"date-time", "description":"RFC 3339 timestamp for the external status."},
             "audience":{
                 "type":"object",
@@ -845,7 +881,7 @@ fn verify_task(texts: &TextSettings) -> (ToolName, Tool) {
             "task_id":{"type":"string"},
             "item":{"type":"string", "minLength":1, "description":"Verified item key (such as V-1) or ID."},
             "pass":{"type":"boolean"},
-            "evidence":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
+            "evidence":{"type":"string", "minLength":1, "maxLength":texts.link_address, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
             "note":{"type":"string", "minLength":1, "maxLength":texts.note},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version; defaults to the latest version."}
         }),
@@ -1075,5 +1111,51 @@ fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) 
         task_list_properties(),
         &[],
         true,
+    )
+}
+
+fn suggest_task(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::SuggestTask,
+        format!(
+            "Relay your person's suggestion to the agent holding a Working or Waiting task. This is information from that person, never an order or Approval. Words take 1 to {} characters. Optional on records belong to that task and take their own revision numbers; omit revision for current. Use record IDs, including task_id, never keys. Returns the suggestion, author, anchors and dated Sent receipt.",
+            texts.suggestion
+        ),
+        json!({"task_id":{"type":"string"},"words":{"type":"string","minLength":1,"maxLength":texts.suggestion},"on":{"type":"array","items":{"type":"object","properties":{"record":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["record"],"additionalProperties":false}}}),
+        &["task_id", "words"],
+        false,
+    )
+}
+
+fn withdraw_suggestion() -> (ToolName, Tool) {
+    tool(
+        ToolName::WithdrawSuggestion,
+        "Withdraw an unpicked-up suggestion sent by you or your person, by suggestion_id. Refused with suggestion.already_picked_up after pickup. Returns outcome done and the suggestion with its Withdrawn receipt.",
+        json!({"suggestion_id":{"type":"string","format":"uuid"}}),
+        &["suggestion_id"],
+        false,
+    )
+}
+
+fn address_suggestion() -> (ToolName, Tool) {
+    tool(
+        ToolName::AddressSuggestion,
+        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt.",
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"by":{"type":"string","format":"uuid"}}),
+        &["suggestion_id", "by"],
+        false,
+    )
+}
+
+fn decline_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::DeclineSuggestion,
+        format!(
+            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt.",
+            texts.reason
+        ),
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason}}),
+        &["suggestion_id", "reason"],
+        false,
     )
 }

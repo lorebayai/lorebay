@@ -128,7 +128,7 @@ function unique<T extends string>(values: readonly T[]): T[] {
   return [...new Set(values)];
 }
 
-function toneFor(id: string): (typeof tones)[number] {
+export function toneFor(id: string): (typeof tones)[number] {
   let hash = 0;
   for (let index = 0; index < id.length; index++) {
     hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
@@ -190,6 +190,40 @@ export function harnessFor(item: ListedAgent): string {
   return signIn
     ? harnessForSignIn(signIn)
     : item.vendor.code?.trim() || item.vendor.name;
+}
+
+export function spaceAgentStatusLabel(
+  t: Translate,
+  status:
+    | "waiting_on_you"
+    | "waiting_on"
+    | "failed"
+    | "quiet"
+    | "blocked"
+    | "working"
+    | "idle",
+  who?: string,
+): string {
+  switch (status) {
+    case "waiting_on_you":
+      return t("web.agents.myAgents.waitingOnYou");
+    case "waiting_on":
+      return who
+        ? t("web.agents.myAgents.statusWaitingOnPerson", {
+            name: `\u2068${who}\u2069`,
+          })
+        : t("web.agents.myAgents.waiting");
+    case "failed":
+      return t("web.agents.myAgents.statusFailed");
+    case "quiet":
+      return t("web.agents.myAgents.statusQuiet");
+    case "blocked":
+      return t("web.agents.myAgents.statusBlockedByTask");
+    case "working":
+      return t("web.agents.myAgents.statusWorking");
+    case "idle":
+      return t("web.agents.myAgents.statusIdle");
+  }
 }
 
 function statusDisplay(
@@ -1110,7 +1144,7 @@ function signInPostsLine(
   });
 }
 
-function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
+export function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
   const code = signIn.tool.software_id;
   if (code === "codex" || code === "claude-code") return code;
   const base = signIn.tool.name

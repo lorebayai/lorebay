@@ -1,11 +1,12 @@
 import { Button } from "@lorebay/ui/button";
 import { world } from "@lorebay/ui/story-data";
 import { useState } from "react";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { knowledgeSample } from "../../../../sample/knowledge";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { KnowledgeView } from "./knowledge-view";
-import { entriesIn, type Entry as LibraryEntry } from "./model";
+import { entriesIn, type Entry as LibraryEntry, type Folder } from "./model";
 import { sampleRouteAddress } from "../../../../sample/sample-destination";
 import {
   SpaceStoryDestination,
@@ -216,60 +217,139 @@ const baseEntry = requiredFixture(
 const relayedAgent = requiredFixture(world.agents[0], "A sample agent");
 const leadPerson = requiredFixture(world.people[0], "A sample person");
 
+function replaceEntryInFolder(
+  folder: Folder,
+  targetId: string,
+  replacement: LibraryEntry,
+): Folder {
+  return {
+    ...folder,
+    entries: folder.entries.map((item) =>
+      item.id === targetId ? replacement : item,
+    ),
+    folders: folder.folders.map((child) =>
+      replaceEntryInFolder(child, targetId, replacement),
+    ),
+  };
+}
+
+function findEntryPath(
+  folder: Folder,
+  targetId: string,
+  prefix: readonly string[] = [],
+): readonly string[] | undefined {
+  if (folder.entries.some((item) => item.id === targetId)) return prefix;
+  for (const child of folder.folders) {
+    const found = findEntryPath(child, targetId, [...prefix, child.id]);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 function entryFlagStory(
   entryOverride: Partial<LibraryEntry>,
   opts: {
     phone?: boolean;
     role?: "owner" | "admin" | "contributor" | "viewer";
     provenanceOpen?: boolean;
+    waiting?: {
+      actor: string;
+      age: string;
+      group: "you" | "also";
+      count: number;
+    };
   } = {},
 ): Story {
   const entry: LibraryEntry = { ...baseEntry, ...entryOverride };
-  const root = {
-    ...baseSample.root,
-    entries: [entry],
-    folders: [],
-  };
+  const root = replaceEntryInFolder(baseSample.root, entry.id, entry);
+  const path = findEntryPath(root, entry.id) ?? [];
+  const phone = Boolean(opts.phone);
+  const canWrite = opts.role !== "viewer";
   return {
-    globals: opts.phone
+    globals: phone
       ? { viewport: { value: "phone", isRotated: false } }
       : undefined,
     render: () => (
-      <KnowledgeView
-        navigation={sampleNavigation(
-          sharedFrame,
-          undefined,
-          opts.role !== "viewer",
-        )}
-        namespace={world.org.slug}
+      <SampleAppFrame
+        {...sharedFrame}
+        area="spaces"
+        section="knowledge"
         spaceId="crew"
-        spaceSlug="crew"
-        spaceName="Crew launch"
-        root={root}
-        location={{ path: [], entryId: entry.id }}
-        query=""
-        search={{ state: "ready", page: 1, hits: [] }}
-        phone={Boolean(opts.phone)}
-        spacePageLayout
-        canReview={opts.role !== "viewer"}
-        canEdit={opts.role !== "viewer"}
-        canFix={opts.role !== "viewer"}
-        role={opts.role ?? "owner"}
-        liveEntry
-        provenanceOpen={opts.provenanceOpen}
-        onMarkUpToDate={() => undefined}
-        onReviewDate={() => undefined}
-        onNotMeMark={() => undefined}
-        onLocation={() => undefined}
-        onQuery={() => undefined}
-        onAction={() => undefined}
-        onReview={() => undefined}
-        onHealth={() => undefined}
-        onFix={() => undefined}
-      />
+        scrollPhoneWorkspace={phone}
+        phonePage="full"
+        singleKeyShortcuts={false}
+        onSingleKeyShortcutsChange={() => undefined}
+        onNavigate={() => undefined}
+        onCreateSpace={() => undefined}
+        onSignOut={() => undefined}
+      >
+        <KnowledgeView
+          navigation={sampleNavigation(sharedFrame, undefined, canWrite)}
+          namespace={world.org.slug}
+          spaceId="crew"
+          spaceSlug="crew"
+          spaceName="Crew launch"
+          root={root}
+          location={{ path, entryId: entry.id }}
+          query=""
+          search={{ state: "ready", words: "", page: 1, hits: [] }}
+          phone={phone}
+          spacePageLayout
+          canReview={canWrite}
+          canEdit={canWrite}
+          canFix={canWrite}
+          activity={false}
+          role={opts.role ?? "owner"}
+          liveEntry
+          provenanceOpen={opts.provenanceOpen}
+          waiting={opts.waiting}
+          changeLink={
+            opts.waiting && canWrite
+              ? { label: "Review", href: "#change", open: () => undefined }
+              : undefined
+          }
+          versionCount={entry.version ?? 2}
+          onMarkUpToDate={() => undefined}
+          onReviewDate={() => undefined}
+          onNotMeMark={() => undefined}
+          onLocation={() => undefined}
+          onQuery={() => undefined}
+          onAction={() => undefined}
+          onReview={() => undefined}
+          onHealth={() => undefined}
+          onFix={() => undefined}
+        />
+      </SampleAppFrame>
     ),
   };
 }
+
+export const EntryDueForLook: Story = {
+  ...entryFlagStory({
+    reviewBy: "2026-12-01",
+    canMark: true,
+    agentReads: { reads: 18, tasks: 3, days: 14 },
+    flags: [
+      { flag: "review_date_passed", label: "Review date passed · Dec 1" },
+    ],
+  }),
+  name: "Entry due for a look",
+};
+
+export const EntryDueForLookPhone: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-01",
+      canMark: true,
+      agentReads: { reads: 18, tasks: 3, days: 14 },
+      flags: [
+        { flag: "review_date_passed", label: "Review date passed · Dec 1" },
+      ],
+    },
+    { phone: true },
+  ),
+  name: "Entry due for a look on a phone",
+};
 
 export const EntryTwoFlags: Story = {
   ...entryFlagStory({
@@ -314,6 +394,20 @@ export const EntryOwnPartyContributor: Story = {
   name: "Overdue review date · own-party Contributor",
 };
 
+export const EntryOwnPartyContributorPhone: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-01",
+      canMark: false,
+      flags: [
+        { flag: "review_date_passed", label: "Review date passed · Dec 1" },
+      ],
+    },
+    { role: "contributor", phone: true },
+  ),
+  name: "Overdue review date · own-party Contributor on a phone",
+};
+
 export const EntryReviewDateDetails: Story = {
   ...entryFlagStory(
     {
@@ -325,10 +419,49 @@ export const EntryReviewDateDetails: Story = {
         date: "Dec 1",
         note: `Relayed by ${relayedAgent.name}`,
       },
+      markedUpToDate: {
+        by: leadPerson.name,
+        date: "Dec 1",
+        relayedBy: { name: relayedAgent.name },
+        notMe: {
+          state: "available",
+          operation: "not_me_knowledge",
+          entry: { id: baseEntry.id, key: "K-24" },
+          mark: "mark-token-1",
+        },
+      },
     },
     { role: "owner", provenanceOpen: true },
   ),
   name: "Review date in Details",
+};
+
+export const EntryReviewDateDetailsPhone: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-15",
+      canMark: true,
+      agentReads: { reads: 18, tasks: 3, days: 14 },
+      markedUpToDateBy: {
+        name: leadPerson.name,
+        date: "Dec 1",
+        note: `Relayed by ${relayedAgent.name}`,
+      },
+      markedUpToDate: {
+        by: leadPerson.name,
+        date: "Dec 1",
+        relayedBy: { name: relayedAgent.name },
+        notMe: {
+          state: "available",
+          operation: "not_me_knowledge",
+          entry: { id: baseEntry.id, key: "K-24" },
+          mark: "mark-token-1",
+        },
+      },
+    },
+    { role: "owner", provenanceOpen: true, phone: true },
+  ),
+  name: "Review date in Details on a phone",
 };
 
 export const EntryRelayedMarkNotMe: Story = {
@@ -353,7 +486,39 @@ export const EntryRelayedMarkNotMe: Story = {
         },
       },
     },
-    { role: "owner" },
+    { role: "owner", provenanceOpen: true },
   ),
   name: "Relayed mark · Not me",
+};
+
+export const EntryWaitingWithCount: Story = {
+  ...entryFlagStory(
+    {
+      changeWaiting: true,
+      canMark: true,
+      flags: [{ flag: "change_waiting", count: 2, label: "2 changes waiting" }],
+    },
+    {
+      role: "owner",
+      waiting: {
+        actor: relayedAgent.name,
+        age: "2h",
+        group: "you",
+        count: 2,
+      },
+    },
+  ),
+  name: "Waiting change with count",
+};
+
+export const EntryViewerNoMark: Story = {
+  ...entryFlagStory(
+    {
+      reviewBy: "2026-12-15",
+      canMark: false,
+      flags: [],
+    },
+    { role: "viewer" },
+  ),
+  name: "Viewer · may not mark",
 };

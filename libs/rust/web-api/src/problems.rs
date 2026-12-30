@@ -8,7 +8,8 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskPassageError,
-    TaskStateError, TaskTextError, TenantError, ViewChoiceError, mark_general_role_refusal,
+    TaskStateError, TaskTextError, TenantError, ViewChoiceError, WebTaskGroupError,
+    mark_general_role_refusal,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -40,10 +41,22 @@ pub(crate) const KNOWLEDGE_CONFIRM_MISMATCH: ErrorCode = ErrorCode {
     title: "Name does not match",
     exit_code: 2,
 };
+pub(crate) const KNOWLEDGE_ENTRY_REMOVED: ErrorCode = ErrorCode {
+    code: "knowledge.entry_removed",
+    status: 409,
+    title: "Entry removed",
+    exit_code: 1,
+};
 pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,
     title: "Path taken",
+    exit_code: 1,
+};
+pub(crate) const KNOWLEDGE_PROPOSAL_OPEN: ErrorCode = ErrorCode {
+    code: "knowledge.proposal_open",
+    status: 409,
+    title: "Proposal is still open",
     exit_code: 1,
 };
 pub(crate) const KNOWLEDGE_PROPOSAL_OUT_OF_DATE: ErrorCode = ErrorCode {
@@ -149,6 +162,31 @@ pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
     title: "Task canceled",
     exit_code: 1,
 };
+pub(crate) const SUGGESTION_ALREADY_PICKED_UP: ErrorCode = ErrorCode {
+    code: "suggestion.already_picked_up",
+    status: 409,
+    title: "Suggestion already picked up",
+    exit_code: 1,
+};
+pub(crate) const SUGGESTION_NOT_RECIPIENT: ErrorCode = ErrorCode {
+    code: "suggestion.not_recipient",
+    status: 403,
+    title: "Not the suggestion's recipient",
+    exit_code: 1,
+};
+pub(crate) const SUGGESTION_STATE_INVALID: ErrorCode = ErrorCode {
+    code: "suggestion.state_invalid",
+    status: 409,
+    title: "Wrong suggestion state",
+    exit_code: 1,
+};
+pub(crate) const SUGGESTION_TOO_MANY: ErrorCode = ErrorCode {
+    code: "suggestion.too_many",
+    status: 429,
+    title: "Too many suggestions",
+    exit_code: 1,
+};
+
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,
@@ -237,21 +275,40 @@ pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
 
 /// A Web API refusal; the server's `apply_problems` layer renders it.
 #[derive(Debug)]
-pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>);
+pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>, bool);
 
 impl ApiProblem {
     pub(crate) fn hide_not_found(self) -> Self {
-        let Self(response, stale_plan, departure) = self;
+        let Self(response, stale_plan, departure, record_refusal) = self;
         let problem = response.into_problem();
         if problem.code.status == 404 {
-            Self::not_found()
+            Self(Self::not_found().0, false, None, record_refusal)
         } else {
-            Self(problem.into(), stale_plan, departure)
+            Self(problem.into(), stale_plan, departure, record_refusal)
         }
+    }
+
+    pub(crate) fn not_found_refusal() -> Self {
+        Self(Self::not_found().0, false, None, true)
+    }
+
+    pub(crate) fn records_refusal(&self) -> bool {
+        self.3
     }
 
     pub(crate) fn is_stale_plan(&self) -> bool {
         self.1
+    }
+
+    pub(crate) fn retry_smaller_batch(self, batch: &mut u64) -> Result<(), Self> {
+        let Self(response, stale_plan, departure, record_refusal) = self;
+        let problem = response.into_problem();
+        if *batch > 1 && problem.code.code == server_timeout().code.code {
+            *batch /= 2;
+            Ok(())
+        } else {
+            Err(Self(problem.into(), stale_plan, departure, record_refusal))
+        }
     }
 
     pub(crate) fn new(code: ErrorCode, detail: impl Into<Message>) -> Self {
@@ -260,6 +317,10 @@ impl ApiProblem {
 
     pub(crate) fn into_response_inner(self) -> ProblemResponse {
         self.0
+    }
+
+    pub(crate) fn problem(&self) -> &Problem {
+        self.0.problem()
     }
 
     pub(crate) fn with_departure(mut self, notice: Option<&str>) -> Self {
@@ -305,13 +366,13 @@ impl ApiProblem {
 
 impl From<Problem> for ApiProblem {
     fn from(problem: Problem) -> Self {
-        Self(problem.into(), false, None)
+        Self(problem.into(), false, None, false)
     }
 }
 
 impl From<ProblemResponse> for ApiProblem {
     fn from(problem: ProblemResponse) -> Self {
-        Self(problem, false, None)
+        Self(problem, false, None, false)
     }
 }
 
@@ -416,6 +477,7 @@ impl From<SpaceAccessError> for ApiProblem {
                 problem.into(),
                 matches!(error, SpaceAccessError::StalePlan),
                 None,
+                false,
             );
         }
         match error {
@@ -653,6 +715,12 @@ impl From<TaskGroupError> for ApiProblem {
     }
 }
 
+impl From<WebTaskGroupError> for ApiProblem {
+    fn from(error: WebTaskGroupError) -> Self {
+        Self::invalid(WebTaskGroupError::FIELD, "invalid", error.message())
+    }
+}
+
 impl From<TaskError> for ApiProblem {
     fn from(error: TaskError) -> Self {
         match error {
@@ -740,7 +808,9 @@ impl From<KnowledgeError> for ApiProblem {
         match error {
             KnowledgeError::Access(error) => error.into(),
             KnowledgeError::Caller(error) => error.into(),
+            KnowledgeError::EntryRemoved => Self::new(KNOWLEDGE_ENTRY_REMOVED, detail),
             KnowledgeError::Input(error) => error.into(),
+            KnowledgeError::ProposalOpen { .. } => Self::new(KNOWLEDGE_PROPOSAL_OPEN, detail),
             KnowledgeError::ConfirmMismatch => {
                 Self::new(KNOWLEDGE_CONFIRM_MISMATCH, error.message())
             }
@@ -820,7 +890,7 @@ impl From<PersonRequestError> for ApiProblem {
                 .unwrap_or_else(|| Self::internal(&error)),
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::AgentFile(error) => error.into(),
-            PersonRequestError::StalePlan => Self(server_timeout().into(), true, None),
+            PersonRequestError::StalePlan => Self(server_timeout().into(), true, None, false),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::Space(error) => error.into(),
@@ -842,6 +912,7 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::InvalidHash
             | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
+            PersonRequestError::AlreadyVoided => Self::not_found_refusal(),
             PersonRequestError::NotFound => Self::not_found(),
             PersonRequestError::Problem(problem) => (*problem).into(),
             PersonRequestError::Task(error) => error.into(),
@@ -856,6 +927,7 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
             REQUEST_ALREADY_DECIDED
         }
         PersonRequestError::AlreadyStale(_) => REQUEST_ALREADY_STALE,
+        PersonRequestError::HeldChanged(_) => REQUEST_HELD_CHANGED,
         PersonRequestError::Withdrawn(_) => REQUEST_ALREADY_WITHDRAWN,
         PersonRequestError::NotDecider(_) => REQUEST_NOT_DECIDER,
         PersonRequestError::RelayNotAllowed(_) => REQUEST_RELAY_NOT_ALLOWED,
@@ -904,6 +976,13 @@ const REQUEST_ALREADY_STALE: ErrorCode = ErrorCode {
     code: "request.already_stale",
     status: 409,
     title: "Request already stale",
+    exit_code: 1,
+};
+
+const REQUEST_HELD_CHANGED: ErrorCode = ErrorCode {
+    code: "request.held_changed",
+    status: 409,
+    title: "Held answer changed",
     exit_code: 1,
 };
 
@@ -1047,6 +1126,18 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
             .into(),
         )
     }));
+    if preview.requests_withdrawn > 0 {
+        items.push(PreviewItem::Record(
+            [
+                ("kind".into(), serde_json::json!("withdrawn_requests")),
+                (
+                    "count".into(),
+                    serde_json::json!(preview.requests_withdrawn),
+                ),
+            ]
+            .into(),
+        ));
+    }
     items
 }
 
@@ -1078,3 +1169,37 @@ const GOAL_DECIDER_NOT_ALLOWED: ErrorCode = ErrorCode {
     title: "Decider not allowed",
     exit_code: 1,
 };
+
+impl From<lorebay_core::SuggestionError> for ApiProblem {
+    fn from(error: lorebay_core::SuggestionError) -> Self {
+        use lorebay_core::SuggestionError;
+        match error {
+            SuggestionError::Task(error) => error.into(),
+            SuggestionError::Access(error) => error.into(),
+            SuggestionError::Caller(error) => error.into(),
+            SuggestionError::AlreadyPickedUp(detail) => {
+                Self::new(SUGGESTION_ALREADY_PICKED_UP, detail)
+            }
+            SuggestionError::NotFound => Self::not_found(),
+            SuggestionError::NotRecipient(detail) => Self::new(SUGGESTION_NOT_RECIPIENT, detail),
+            SuggestionError::StateInvalid(detail) => Self::new(SUGGESTION_STATE_INVALID, detail),
+            error @ SuggestionError::TooMany { retry_at, .. } => {
+                let mut problem = Problem::builder()
+                    .code(SUGGESTION_TOO_MANY)
+                    .detail(error.message())
+                    .build();
+                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
+                    "retry_at".into(),
+                    serde_json::json!(retry_at),
+                )])) {
+                    problem.members = members;
+                }
+                problem.into()
+            }
+            error @ SuggestionError::Unsupported => {
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
+            }
+            error => Self::internal(&error),
+        }
+    }
+}

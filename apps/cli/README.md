@@ -37,15 +37,15 @@ cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results # or: task not-me T-1 --space acme/team --decision <id>
 cargo run -p lorebay-cli -- task ask-sponsor T-1 --space acme/team --words 'Is the review still running?'
-cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
+cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # or: task start --title 'Refund letter' --space acme/team, task create --parent T-1 --title 'Check amount', task claim T-2
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
-cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
+cargo run -p lorebay-cli -- task change T-1 --title 'Refund letter v2' --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file delete F-1 --version 1 --reason 'No longer needed' --space acme/team --yes # or: file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team when released
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
 cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1 # or: pin remove F-1 --space acme/team
-cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team # or: knowledge show K-1 --space acme/team --version 1
+cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team # or: knowledge list --keyword review --space acme/team, or knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true # or: knowledge rules --space acme/team --json
 cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
@@ -80,12 +80,13 @@ Both approval commands can edit a single Knowledge creation or change with `--pa
 Approving a join opens the browser (`--no-wait` exits 5). Approvals return a browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`; agents use session keys.
 `request list`, `agent ok`, `goal list` and `feed list` cover the namespace. Request IDs need no space; `open` checks requests first.
+`request list --relayed` lists decisions agents recorded in your name, optionally narrowed by `--space` or `--agent`.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
-Downloads save in `--to`; `--replace` overwrites. `goal check --file` attaches evidence and `file remove` removes a check file. `file restore F-1 --version 1` lets a space lead copy a version of a Done task's file. `file compare F-1 v1 v2` shows line changes in text versions.
+Downloads save in `--to`; `--replace` overwrites. `goal check --file` attaches evidence and `file remove` removes a check file. `file restore F-1 --version 1` lets a space lead copy a version of a Done task's file. `file compare F-1 v1 v2` shows line changes in text versions. `file report F-1` says a link doesn't open for you and `file withdraw-report F-1` takes it back.
 Knowledge opens old paths with the current path in `moved_notice`; History shows path/title changes. `--name` sets the title; `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration

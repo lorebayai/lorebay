@@ -129,6 +129,7 @@ goal-not-pursuer =
     .title = Not the pursuer
 goal-not-pursuer-nobody = No agent is working on { $goal }.
 goal-not-pursuer-only = { $action ->
+    [blocks] { $agent } is working on { $goal }; only { $agent } blocks it.
     [updates] { $agent } is working on { $goal }; only { $agent } posts { $goal }'s updates.
     [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
    *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
@@ -189,6 +190,7 @@ request-already-decided-goal = Nothing new was recorded. { $request } was alread
     [dismissed] dismissed
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by { $decider }.
 request-already-decided-goal-former = Nothing new was recorded. { $request } was already { $answer ->
@@ -196,6 +198,7 @@ request-already-decided-goal-former = Nothing new was recorded. { $request } was
     [dismissed] dismissed
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by a former member.
 request-already-decided-goal-unnamed = Nothing new was recorded. { $request } was already { $answer ->
@@ -203,6 +206,7 @@ request-already-decided-goal-unnamed = Nothing new was recorded. { $request } wa
     [dismissed] dismissed
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by a person.
 
@@ -259,6 +263,7 @@ goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } p
 core-validation-failed-goal-proposal-clean-parts = Remove hidden text or secrets from quoted and inferred parts before proposing the goal.
 
 goal-proposal-version-changed = { $goal }'s proposal is at v{ $current } now; this decision names v{ $given }. Read { $goal } again and send version { $current }.
+goal-revision-changed = { $goal } changed since you read it; it is at revision { $current } now, not { $given }. Read { $goal } again and send revision { $current }.
 
 goal-state-invalid-proposal = { $goal } is { $state }. There isn't a goal proposal waiting to decide.
 core-validation-failed-goal-proposal-request = More than one goal request is waiting: { $requests }. Give the request ID or key you read.
@@ -313,6 +318,7 @@ goal-change-field-outcome = Outcome
 goal-change-field-constraints = Constraints
 goal-change-field-deadline = Deadline
 goal-change-field-cadence = Cadence
+goal-change-field-period = Period
 goal-change-field-budget = Budget
 goal-change-field-budget-words = Budget words
 goal-change-field-evidence = evidence
@@ -320,6 +326,9 @@ goal-change-field-kind = kind
 goal-change-field-decider = decider
 goal-change-field-target = target
 goal-change-field-gate = gate
+goal-change-part-inferred = [inferred: { $text }]
+goal-change-part-quoted = { $text } [quoted]
+goal-change-part-quoted-by = { $text } [quoted by { $by }]
 
 goal-changes-waiting = { $count } { $count ->
     [one] change waiting
@@ -370,12 +379,41 @@ goal-health-ended = { $state ->
    *[dropped] Dropped
 }
 
+core-validation-failed-goal-drop-edit = A proposed drop can't be edited. Approve it or decline it.
+goal-edited-before-approving = Edited by { $owner } before approving
+goal-health-spend-ahead = { $spent }% of budget spent, { $time }% of time gone
+goal-health-no-check-passed = No check passed at { $share }% of time
+goal-health-failed-in-row = { $count } tasks in a row failed on { $check }
+goal-health-silent-pursuer = { $agent } has written nothing for { $days } d
+goal-health-question-shared = A question waiting { $days } d
+goal-health-question-waiter = { " " }on { $person }
+goal-health-question-waiting = { $request } waiting { $days } d{ $waiter }
+goal-spend-partly-reported = { $total } · spend partly reported
+goal-spend-reports-stopped = reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
+goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
+request-withdrawn-goal-ended = { $goal } is { $state ->
+    [achieved] achieved
+    [proposed] returned to proposed
+   *[dropped] dropped
+}.
+
+goal-block-waiting = Waiting on { $person }: '{ $needs }' · { $days } d
+
 goal-history-invalid-chapter = Give a chapter this goal holds, without a cursor.
 goal-history-missing = Update missing
 goal-history-no-round = No round yet
 goal-history-round = Round { $number } · { $headline }
 goal-history-plan = Plan rev { $number } · { $reason } · { $diff }
 goal-history-plan-change = Plan changed: { $diff }
+goal-history-blocked = Blocked{ $named ->
+    [yes] { " on " }{ $person }
+   *[no] { "" }
+}: { $needs }
+goal-history-unblocked = Block answered by { $actor }: { $answer }
+goal-history-block-withdrawn = Block withdrawn{ $present ->
+    [yes] : { $reason }
+   *[no] { "" }
+}
 goal-history-check = C-{ $number } { $before ->
     [claimed_pass] claimed pass
     [failed] failed
@@ -417,3 +455,58 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+
+goal-standing-exclusive = Give a period instead of a deadline and cadence.
+goal-standing-fixed-period = A standing goal keeps its period. Drop it and set a new goal to change that period.
+goal-standing-finite-only = Only an active finite goal can be made standing.
+goal-standing-period = Give day, week, two_weeks or month.
+goal-standing-spend-period = Name a period that has begun.
+goal-standing-spend-amount = Give exactly one of period_amount and unsplit, at least zero.
+goal-standing-spend-finite = A finite goal does not take period spending.
+request-stale-goal-standing = { $goal } repeats now
+
+goal-standing-held = Held { $held } of { $total }
+goal-standing-label = { $period ->
+    [day] day { $number }
+    [week] wk { $number }
+    [month] month { $number }
+   *[other] period { $number }
+    }
+goal-standing-no-report = { $label } · no report run
+goal-standing-dates = { $label } · { $from }–{ $to }
+goal-standing-unsplit = { $amount } reported { $date } not split between { $from } and { $to }
+goal-standing-partial = spend partly reported
+goal-standing-burn = spend { $percent }% of { $period ->
+    [day] this day's
+    [week] this week's
+    [month] this month's
+   *[other] this period's
+    } pace
+
+goal-standing-result = Period ended · { $result }
+
+goal-offer-owner-only = Only the goal's owner or a space Owner or Admin may offer it.
+goal-offer-already-owner = That person already owns the goal.
+goal-offer-already-open = This goal already has an open ownership offer.
+goal-offer-viewer = A Viewer cannot accept ownership of a goal.
+goal-offer-no-version = An ownership offer takes no version.
+goal-proposal-needs-version = Give the version of the goal proposal to decline.
+goal-offer-restore-preview = Return the goal to { $person }.
+goal-offer-withdraw-preview = Withdraw the open ownership offer.
+request-withdrawn-goal-offer = The person who made this offer took it back.
+request-withdrawn-goal-offer-superseded = Another offer or a later ownership change supersedes this offer.
+request-withdrawn-goal-offer-owner = The person offered { $goal } already owns it.
+request-withdrawn-already-owns-goal = { $name } already owns the goal.
+goal-offer-cannot-withdraw = An ownership offer cannot be withdrawn as a request.
+goal-offer-words = { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-words-hidden = { $offerer } asks you to own { $goal }.
+goal-offer-withdrawn-words = { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-withdrawn-words-hidden = { $offerer } offered you ownership of { $goal }.
+goal-offer-decide-as-goal = Use the goal ownership decision to accept or decline this offer.
+goal-history-offered = { $offerer } offered ownership of the goal.
+goal-history-owner-changed = { $person } took over from { $previous }.
+goal-history-offer-declined = { $person } declined ownership of the goal.
+
+goal-offer-person-only = Only a person can own a goal.
+goal-offer-member-only = Only people in { $space } can own a goal.
+goal-offer-non-viewer = Viewers in { $space } cannot own a goal.

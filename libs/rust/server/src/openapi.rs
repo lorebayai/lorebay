@@ -335,7 +335,7 @@ fn narrow_one_of(schema: &mut RefOr<Schema>, index: usize) {
     }
 }
 
-fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+pub(crate) fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
         "/v1/namespaces/{namespace}/preview-grants"
         | "/v1/namespaces/{namespace}/preview-grants/renewals" => &["web_api", "previews"],

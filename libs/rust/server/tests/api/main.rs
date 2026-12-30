@@ -34,6 +34,7 @@ mod join_prompts;
 mod languages;
 mod namespaces;
 mod notifications;
+mod operator;
 mod org_directory;
 mod reference_host;
 mod refusals;
@@ -48,6 +49,7 @@ mod sign_in_cleanup;
 mod sign_up_links;
 mod task_list_prompt;
 mod web_proxy;
+mod web_task_list;
 mod writes;
 
 #[tokio::test]

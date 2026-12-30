@@ -52,6 +52,8 @@ pub struct SignInAdvancedConfig {
     pub step: Option<DurationText>,
     /// How old a hosted sign-in may be at its first use, `1h` to `history.advanced.ended_sessions`, at most `30d`; `24h` by default.
     pub first_sign_in: Option<DurationText>,
+    /// How long an operator account close waits after its notice is accepted before `act finish`, `7d` to `90d`; `7d` by default.
+    pub operator_wait: Option<DurationText>,
     pub provider: ProviderConfig,
     pub clock: ClockConfig,
 }
@@ -526,6 +528,14 @@ impl SignInAdvancedConfig {
         );
         group.at_most(&first, ended_sessions);
         settings.first_sign_in = first.value;
+        settings.operator_wait = group
+            .duration(
+                "operator_wait",
+                self.operator_wait.as_ref(),
+                settings.operator_wait,
+                days(7)..=days(90),
+            )
+            .value;
     }
 
     fn password_max_length(&self, group: &mut Group<'_>, settings: &mut Settings) {
@@ -945,6 +955,7 @@ fn as_bytes(length: usize) -> u64 {
 
 pub(crate) const DEFAULT_DEVICE_STARTS: u32 = 10;
 pub(crate) const DEFAULT_EMAILS_PER_ADDRESS_PER_DAY: u32 = 10;
+pub(crate) const DEFAULT_OPERATOR_WAIT: Duration = days(7);
 pub(crate) const DEFAULT_REGISTRATIONS_PER_HOUR: u32 = 200;
 pub(crate) const DEFAULT_TRIES_PER_HOUR: u32 = 10;
 pub(crate) const DEFAULT_WRONG_CODES: u32 = 10;

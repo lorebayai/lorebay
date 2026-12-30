@@ -8,7 +8,7 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const RELAY_OPERATIONS: [&str; 13] = [
+const RELAY_OPERATIONS: [&str; 16] = [
     "answer_request",
     "approve_request",
     "decline_request",
@@ -21,10 +21,13 @@ const RELAY_OPERATIONS: [&str; 13] = [
     "approve_goal",
     "decline_goal",
     "confirm_goal",
+    "answer_goal",
+    "accept_goal",
+    "offer_goal",
     "not_yet_goal",
 ];
 
-const ARRIVAL_KINDS: [&str; 21] = [
+const ARRIVAL_KINDS: [&str; 24] = [
     "handoff",
     "answer",
     "cancellation",
@@ -37,6 +40,7 @@ const ARRIVAL_KINDS: [&str; 21] = [
     "goal_reopened",
     "goal_dropped",
     "goal_achieved",
+    "goal_answered",
     "goal_not_yet",
     "goal_ready",
     "pursuit_released",
@@ -46,6 +50,8 @@ const ARRIVAL_KINDS: [&str; 21] = [
     "not_in_plan",
     "withdrawal",
     "not_me",
+    "suggestion",
+    "link_reported",
 ];
 
 #[derive(DeriveMigrationName)]
@@ -324,22 +330,32 @@ fn server_approval() -> Cond {
 }
 
 fn assignment() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceRequestAssignment::Table)
         .col(uuid(SpaceRequestAssignment::Id).primary_key())
         .col(uuid(SpaceRequestAssignment::TenantId))
         .col(uuid(SpaceRequestAssignment::RequestId))
         .col(uuid_null(SpaceRequestAssignment::FromPersonId))
         .col(uuid_null(SpaceRequestAssignment::ToPersonId))
+        .col(uuid_null(SpaceRequestAssignment::ByPersonId))
         .col(text(SpaceRequestAssignment::Cause))
+        .col(text_null(SpaceRequestAssignment::Reason))
         .col(timestamp_with_time_zone(SpaceRequestAssignment::CreatedAt))
         .check(Expr::col(SpaceRequestAssignment::Cause).is_in([
             "role_changed",
+            "goal_accepted",
             "member_removed",
             "member_left",
             "person_removed",
             "person_left",
+            "handed_off",
         ]))
+        .check((
+            "space_request_assignment_reason_check",
+            Expr::col(SpaceRequestAssignment::Reason)
+                .is_null()
+                .or(length(SpaceRequestAssignment::Reason).between(1, TEXT_CEILING)),
+        ))
         .foreign_key(&mut composite_fk(
             "space_request_assignment_tenant_id_request_id_fkey",
             SpaceRequestAssignment::Table,
@@ -350,27 +366,30 @@ fn assignment() -> TableCreateStatement {
             SpacePersonRequest::Table,
             (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
         ))
-        .foreign_key(&mut composite_fk(
+        .to_owned();
+    for (name, col) in [
+        (
             "space_request_assignment_tenant_id_from_person_id_fkey",
-            SpaceRequestAssignment::Table,
-            (
-                SpaceRequestAssignment::TenantId,
-                SpaceRequestAssignment::FromPersonId,
-            ),
-            SpacePerson::Table,
-            (SpacePerson::TenantId, SpacePerson::Id),
-        ))
-        .foreign_key(&mut composite_fk(
+            SpaceRequestAssignment::FromPersonId,
+        ),
+        (
             "space_request_assignment_tenant_id_to_person_id_fkey",
+            SpaceRequestAssignment::ToPersonId,
+        ),
+        (
+            "space_request_assignment_tenant_id_by_person_id_fkey",
+            SpaceRequestAssignment::ByPersonId,
+        ),
+    ] {
+        table.foreign_key(&mut composite_fk(
+            name,
             SpaceRequestAssignment::Table,
-            (
-                SpaceRequestAssignment::TenantId,
-                SpaceRequestAssignment::ToPersonId,
-            ),
+            (SpaceRequestAssignment::TenantId, col),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
-        ))
-        .to_owned()
+        ));
+    }
+    table
 }
 
 fn rotation() -> TableCreateStatement {
@@ -495,6 +514,35 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
             knowledge_proposal_state(),
         ));
     knowledge_proposal_held_edit_checks(table);
+    knowledge_proposal_erasure_checks(table);
+}
+
+fn knowledge_proposal_erasure_checks(table: &mut TableCreateStatement) {
+    use SpaceKnowledgeProposal as P;
+    table
+        .col(uuid_null(P::ErasedBy))
+        .col(timestamp_with_time_zone_null(P::ErasedAt));
+    table.check((
+        "space_knowledge_proposal_erasure_check",
+        Cond::any()
+            .add(
+                Cond::all()
+                    .add(Expr::col(P::ErasedBy).is_null())
+                    .add(Expr::col(P::ErasedAt).is_null()),
+            )
+            .add(
+                Cond::all()
+                    .add(Expr::col(P::ErasedBy).is_not_null())
+                    .add(Expr::col(P::ErasedAt).is_not_null())
+                    .add(Expr::col(P::Rationale).is_null())
+                    .add(Expr::col(P::NewPath).is_null())
+                    .add(Expr::col(P::NewDisplayName).is_null())
+                    .add(Expr::col(P::NewSummary).is_null())
+                    .add(Expr::col(P::NewContent).is_null())
+                    .add(Expr::col(P::NewRule).is_null())
+                    .add(Expr::col(P::ClearDisplayName).eq(false)),
+            ),
+    ));
 }
 
 fn knowledge_proposal_text_checks(table: &mut TableCreateStatement) {
@@ -642,6 +690,7 @@ fn knowledge_proposal_person_foreign_keys(table: &mut TableCreateStatement) {
 
 fn knowledge_proposal_action() -> Condition {
     Cond::any()
+        .add(Expr::col(SpaceKnowledgeProposal::ErasedAt).is_not_null())
         .add(
             Cond::all()
                 .add(Expr::col(SpaceKnowledgeProposal::Action).eq("create"))
@@ -775,28 +824,16 @@ fn knowledge_version() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeVersion::AppliedBy))
         .col(uuid_null(SpaceKnowledgeVersion::PersonRequestId))
         .col(timestamp_with_time_zone(SpaceKnowledgeVersion::CreatedAt))
+        .col(uuid_null(SpaceKnowledgeVersion::ErasedBy))
+        .col(timestamp_with_time_zone_null(
+            SpaceKnowledgeVersion::ErasedAt,
+        ))
         .index(
             Index::create()
                 .name("space_knowledge_version_knowledge_version")
                 .unique()
                 .col(SpaceKnowledgeVersion::KnowledgeId)
                 .col(SpaceKnowledgeVersion::Version),
-        )
-        .check(Expr::col(SpaceKnowledgeVersion::Kind).is_in(["content", "deletion"]))
-        .check(
-            Cond::any()
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("content"))
-                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_not_null())
-                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_not_null()),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("deletion"))
-                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_null())
-                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_null()),
-                ),
         )
         .to_owned();
     knowledge_version_foreign_keys(&mut table);
@@ -839,6 +876,41 @@ fn knowledge_version_foreign_keys(table: &mut TableCreateStatement) {
 }
 
 fn knowledge_version_checks(table: &mut TableCreateStatement) {
+    table
+        .check(Expr::col(SpaceKnowledgeVersion::Kind).is_in(["content", "deletion"]))
+        .check(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("content"))
+                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("deletion"))
+                        .add(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::Kind).eq("content"))
+                        .add(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Content).is_null())
+                        .add(Expr::col(SpaceKnowledgeVersion::Summary).is_null()),
+                ),
+        )
+        .check(
+            Expr::col(SpaceKnowledgeVersion::ErasedBy)
+                .is_null()
+                .eq(Expr::col(SpaceKnowledgeVersion::ErasedAt).is_null()),
+        );
+    knowledge_version_copy_checks(table);
+}
+
+fn knowledge_version_copy_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "space_knowledge_version_takes_back_check",
@@ -1047,11 +1119,18 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 "decline_agent",
                 "decline_request",
                 "decline_task",
+                "answer_goal",
+                "accept_goal",
                 "not_yet_goal",
                 "ok_agent",
                 "return_task",
             ]),
-        ))
+        ));
+    request_resolution_text(table);
+}
+
+fn request_resolution_text(table: &mut TableCreateStatement) {
+    table
         .col(text_null(SpacePersonRequest::ResolutionText))
         .check((
             "space_person_request_resolution_text_check",
@@ -1072,7 +1151,10 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 )
                 .add(
                     Cond::all()
-                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("not_yet_goal"))
+                        .add(
+                            Expr::col(SpacePersonRequest::ResolutionDecision)
+                                .is_in(["not_yet_goal", "answer_goal"]),
+                        )
                         .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
                 )
                 .add(
@@ -1273,7 +1355,22 @@ fn request_hold_foreign_keys(table: &mut TableCreateStatement) {
         ));
 }
 
+fn blocked_goal_check(table: &mut TableCreateStatement) {
+    table.check((
+        "space_person_request_blocked_goal_check",
+        Cond::any()
+            .add(Expr::col(SpacePersonRequest::Kind).ne("blocked_goal"))
+            .add(
+                Cond::all()
+                    .add(Expr::col(SpacePersonRequest::GoalId).is_not_null())
+                    .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
+                    .add(Expr::col(SpacePersonRequest::Blocking).eq(true)),
+            ),
+    ));
+}
+
 fn request_checks(table: &mut TableCreateStatement) {
+    blocked_goal_check(table);
     table
         .check((
             "space_person_request_cause_check",
@@ -1292,6 +1389,8 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "goal_proposal",
                 "goal_change",
                 "achievement",
+                "blocked_goal",
+                "ownership",
             ]),
         ))
         .check((
@@ -1371,6 +1470,11 @@ fn request_text_columns(table: &mut TableCreateStatement) {
 async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     for definition in [
         index(
+            "space_person_request_tenant_task",
+            SpacePersonRequest::Table,
+            [SpacePersonRequest::TenantId, SpacePersonRequest::FromTaskId],
+        ),
+        index(
             "space_person_request_from_task_id_status_idx",
             SpacePersonRequest::Table,
             [SpacePersonRequest::FromTaskId, SpacePersonRequest::Status],
@@ -1449,6 +1553,21 @@ async fn goal_request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
         )
         .to_owned();
     manager.create_index(one_pending).await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("space_person_request_ownership_goal_id_key")
+                .table(SpacePersonRequest::Table)
+                .col(SpacePersonRequest::GoalId)
+                .unique()
+                .and_where(
+                    Expr::col(SpacePersonRequest::Kind)
+                        .eq("ownership")
+                        .and(Expr::col(SpacePersonRequest::Status).eq("pending")),
+                )
+                .to_owned(),
+        )
+        .await?;
     let latest = index(
         "space_person_request_goal_id_created_at_idx",
         SpacePersonRequest::Table,
@@ -1949,6 +2068,18 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
             Relay::Table,
             [Relay::TenantId, Relay::RequestId, Relay::VoidedAt],
         ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_request_relay_tenant_person_created_idx",
+            Relay::Table,
+            [
+                Relay::TenantId,
+                Relay::PersonId,
+                Relay::CreatedAt,
+                Relay::Id,
+            ],
+        ))
         .await
 }
 
@@ -2154,7 +2285,6 @@ fn step_up_target_check() -> Cond {
             Cond::all()
                 .add(Expr::col(S::Decision).eq("approve"))
                 .add(Expr::col(S::ProposalId).is_null())
-                .add(Expr::col(S::ProposalHash).is_null())
                 .add(Expr::col(S::GoalVersion).gte(1)),
         )
 }
@@ -2192,6 +2322,7 @@ async fn create_request_opener(manager: &SchemaManager<'_>) -> Result<(), DbErr>
         .col(uuid(O::PersonId))
         .col(uuid(O::TenantId))
         .col(text_null(O::ToolName))
+        .col(json_binary_null(O::Edit))
         .col(timestamp_with_time_zone(O::SentAt))
         .primary_key(
             Index::create()
@@ -2320,6 +2451,7 @@ fn goal_request_check(table: &mut TableCreateStatement) {
         Cond::any()
             .add(Expr::col(SpacePersonRequest::Kind).is_not_in([
                 "achievement",
+                "ownership",
                 "goal_proposal",
                 "goal_change",
             ]))

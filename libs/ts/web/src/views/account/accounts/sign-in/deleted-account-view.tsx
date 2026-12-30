@@ -3,8 +3,6 @@
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
-import { useFormats } from "@lorebay/ui/format";
-import { Link } from "@lorebay/ui/link";
 import { Seal } from "@lorebay/ui/seal";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -39,7 +37,6 @@ export type DeletedAccountViewProps =
 
 export function DeletedAccountView(props: DeletedAccountViewProps) {
   const t = useTranslations();
-  const format = useFormats();
   const formId = useId();
 
   if ("onBack" in props)
@@ -63,6 +60,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
     return (
       <AccountFocused
         appearance="outcome"
+        bare
         title={
           <>
             <VisuallyHidden>{t("web.account.deleted.loading")}</VisuallyHidden>
@@ -85,21 +83,19 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
     : undefined;
   const organizations = props.state === "deleted" ? props.organizations : [];
   let message: ReactNode;
-  if (other) message = t("web.account.deleted.continueMessage");
-  else if (props.state === "signed-out")
+  if (props.state === "signed-out")
     message = t("web.account.deleted.signedOutMessage");
-  else if (organizations.length > 0)
+  else if (!other && organizations.length > 0)
     message = t.rich("web.account.deleted.staysInOrganizations", {
-      organizations: () =>
-        format.list(
-          organizations.map((name, index) => <bdi key={index}>{name}</bdi>),
-          "and",
-        ),
+      count: organizations.length,
+      organization: () => <bdi>{organizations[0]}</bdi>,
     });
 
   return (
     <AccountFocused
+      className={styles.page}
       appearance="outcome"
+      bare
       title={t(
         other ? "web.account.deleted.otherTitle" : "web.account.deleted.title",
       )}
@@ -111,7 +107,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
           : undefined
       }
       primaryAction={
-        other && (
+        other ? (
           <Button
             size="page-action"
             variant="primary"
@@ -122,31 +118,35 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
           >
             {t("web.account.deleted.continue")}
           </Button>
-        )
-      }
-      secondaryAction={
-        !other &&
-        props.signUpHref && (
-          <Link
-            className={styles.create}
-            href={props.signUpHref}
-            onClick={
-              props.onSignUp &&
-              ((event) => {
-                if (
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                )
-                  return;
-                event.preventDefault();
-                props.onSignUp?.();
-              })
-            }
-          >
-            {t("web.account.deleted.createNew")}
-          </Link>
+        ) : (
+          props.signUpHref && (
+            <Button
+              render={
+                <a
+                  href={props.signUpHref}
+                  onClick={
+                    props.onSignUp &&
+                    ((event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey
+                      )
+                        return;
+                      event.preventDefault();
+                      props.onSignUp?.();
+                    })
+                  }
+                />
+              }
+              className={styles.create}
+              size="page-action"
+              variant="primary"
+            >
+              {t("web.account.deleted.createNew")}
+            </Button>
+          )
         )
       }
     >

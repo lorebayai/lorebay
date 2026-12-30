@@ -260,6 +260,16 @@
 
 .taskChangeHint {
   margin: 0;
+  text-wrap: balance;
+}
+
+.editor[data-phone] .tagDisclosure {
+  --disclosure-height: var(--space-target-touch);
+}
+
+.editor[data-phone] .tagDisclosureTrigger {
+  font: var(--type-label-button);
+  text-align: start;
 }
 
 .fullChoice {
@@ -311,6 +321,12 @@
 
 .checks[data-single] > li > :first-child {
   margin-block-start: 0;
+}
+
+.checks[data-quiet] {
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
 }
 
 .effects {
@@ -376,13 +392,22 @@
 }
 
 @container decision-row (width < 30rem) {
-  .fill:not([data-compact], [data-measuring]) {
+  .fill:not([data-compact], [data-measuring], [data-desktop-pair]) {
     flex-direction: column;
   }
 
-  .fill:not([data-compact], [data-measuring]) > * {
+  .fill:not([data-compact], [data-measuring], [data-desktop-pair]) > * {
     inline-size: 100%;
   }
+}
+
+.fill[data-desktop-pair]:not([data-measuring]) {
+  flex-wrap: wrap;
+}
+
+.fill[data-desktop-pair]:not([data-measuring]) > * {
+  flex: 1 1 0;
+  min-inline-size: min(100%, 8rem);
 }
 
 @media (width < 640px), (pointer: coarse) {
@@ -394,7 +419,7 @@
   }
 
   @container decision-row (width < 30rem) {
-    .fill:not([data-compact], [data-measuring]) > * {
+    .fill:not([data-compact], [data-measuring], [data-desktop-pair]) > * {
       min-block-size: var(--space-2xl);
     }
   }
@@ -407,6 +432,10 @@
 .fill[data-compact]:not([data-measuring]) > * {
   flex: 1 1 0;
   min-inline-size: min(100%, 8rem);
+}
+
+.declinedCount {
+  margin-block-end: var(--space-xs);
 }
 
 .rowProgress {

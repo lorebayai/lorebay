@@ -2,7 +2,11 @@ import { isKnowledgeProposal } from "../tables/request-notice";
 import "server-only";
 
 import { agentName } from "../agent-name";
-import { erasedKnowledgeName, requestAskerName } from "../tables/request-name";
+import {
+  erasedKnowledgeName,
+  erasedProposalName,
+  requestAskerName,
+} from "../tables/request-name";
 
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
@@ -22,7 +26,9 @@ import { initials } from "../views/people/members/model";
 import { channelWords } from "../views/spaces/requests/goal-outcome";
 import {
   deriveFolderName,
+  entriesIn,
   folderPathLabel,
+  syntheticRulesFolderId,
   type Folder,
   type Waiting,
 } from "../views/spaces/knowledge/library/model";
@@ -366,6 +372,7 @@ function proposalTitle(t: Translate, req: SpaceRequest): string {
   if (req.proposals.length > 1)
     return t("web.knowledge.proposedChanges", { count: req.proposals.length });
   const first = req.proposals[0];
+  if (first?.erased) return erasedProposalName(t, first.erased);
   return (
     (first?.action === "create" && first.status === "pending"
       ? first.proposed_title
@@ -411,6 +418,7 @@ function waitingBar(
   const [last] = first.left;
   return {
     group,
+    request: req.key ?? req.id,
     count,
     age: ageAndHours(locale, oldest, nowMs).age,
     ...(count === 1 && last
@@ -432,6 +440,80 @@ function waitingBar(
     ...(group === "also" && onePerson && req.waits_on
       ? { waitsOn: req.waits_on.name }
       : {}),
+  };
+}
+
+function reviewIndex(
+  root: Folder,
+  rows: readonly SpaceRequest[],
+  standing: SpaceStanding,
+  viewerPersonId: string | undefined,
+) {
+  const entries = new Map(entriesIn(root).map((entry) => [entry.id, entry]));
+  const seen = new Set<string>();
+  const byFolder = new Map<string, Set<string>>();
+  const byEntry = new Map<string, number>();
+  const key = (path: readonly string[]) =>
+    JSON.stringify(path.map((part) => part.toLowerCase()));
+  const open = rows.flatMap((row) => {
+    const readable = readableRequest(row, standing, viewerPersonId);
+    if (!readable || readerGroup(row, viewerPersonId) === "agents") return [];
+    const proposals = readable.proposals.filter((proposal) => {
+      if (
+        seen.has(proposal.id) ||
+        proposal.status !== "pending" ||
+        proposal.outdated ||
+        !canApproveProposal(proposal)
+      )
+        return false;
+      seen.add(proposal.id);
+      const entry = entries.get(proposal.target.id);
+      if (entry) byEntry.set(entry.id, (byEntry.get(entry.id) ?? 0) + 1);
+      const paths = [];
+      if (proposal.action !== "create")
+        paths.push(
+          entry?.canonicalPath ??
+            parentSegments(proposal.base_path ?? proposal.target.path),
+        );
+      if (proposal.new_path || proposal.action === "create")
+        paths.push(parentSegments(proposal.new_path ?? proposal.target.path));
+      if (entry?.rule || proposal.new_rule === true)
+        paths.push([syntheticRulesFolderId]);
+      for (const path of paths) {
+        for (let length = 0; length <= path.length; length++) {
+          const id = key(path.slice(0, length));
+          const proposals = byFolder.get(id) ?? new Set<string>();
+          proposals.add(proposal.id);
+          byFolder.set(id, proposals);
+        }
+      }
+      return true;
+    });
+    return proposals.length ? [{ ...readable, proposals }] : [];
+  });
+  function project(folder: Folder, path: readonly string[]): Folder {
+    return {
+      ...folder,
+      reviewCount: byFolder.get(key(path))?.size ?? 0,
+      entries: folder.entries.map((entry) => ({
+        ...entry,
+        waitingChanges: byEntry.get(entry.id) ?? 0,
+      })),
+      folders: folder.folders.map((child) =>
+        project(child, [...path, child.id]),
+      ),
+    };
+  }
+  return {
+    project: (tree: Folder) => project(tree, []),
+    rows: (path: readonly string[]) => {
+      if (!path.length) return open;
+      const scoped = byFolder.get(key(path));
+      return open.flatMap((row) => {
+        const proposals = row.proposals.filter(({ id }) => scoped?.has(id));
+        return proposals.length ? [{ ...row, proposals }] : [];
+      });
+    },
   };
 }
 
@@ -464,7 +546,7 @@ async function readPendingChanges(namespace: string, space: string) {
   return pending.filter(isKnowledgeRequest);
 }
 
-/** The entry's pending count and where its waiting line can take this reader. */
+/** The entry's pending count and, for a reader who may review it, where its waiting band goes. */
 export async function readWayToChange({
   namespace,
   space,
@@ -488,10 +570,7 @@ export async function readWayToChange({
   const approvable = open.filter((row) =>
     row.proposals.some((p) => hereWaiting(p) && canApproveProposal(p)),
   );
-  const shown = approvable.length
-    ? approvable
-    : open.filter((row) => whoseChange(row, viewerPersonId));
-  const [first] = shown;
+  const [first] = approvable;
   const t = await getTranslations();
   const seenAuthors = new Map<string, string>();
   for (const row of open) {
@@ -522,8 +601,7 @@ export async function readWayToChange({
     ),
     authors,
     link: first && {
-      approves: approvable.length > 0,
-      ...(opensRequest && shown.length === 1
+      ...(opensRequest && approvable.length === 1
         ? { request: first.key ?? first.id }
         : {}),
     },
@@ -570,6 +648,7 @@ export async function readKnowledgeReviewData({
   viewerPersonId,
   focusRequestKey,
   includeAllOpen,
+  folderPath = [],
   stepUpReleased = false,
 }: {
   namespace: string;
@@ -580,12 +659,20 @@ export async function readKnowledgeReviewData({
   viewerPersonId?: string;
   focusRequestKey?: string;
   includeAllOpen: boolean;
+  folderPath?: readonly string[];
   stepUpReleased?: boolean;
 }): Promise<KnowledgeReviewData> {
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const proposalRows = await readPendingChanges(namespace, space);
   const nowMs = Date.now();
-  const waiting = waitingBar(t, locale, proposalRows, viewerPersonId, nowMs);
+  const index = reviewIndex(root, proposalRows, standing, viewerPersonId);
+  const waiting = waitingBar(
+    t,
+    locale,
+    index.rows(folderPath),
+    viewerPersonId,
+    nowMs,
+  );
   const theirs = proposalRows.filter(
     (row) => !whoseChange(row, viewerPersonId),
   );
@@ -645,9 +732,15 @@ export async function readKnowledgeReviewData({
     const key = `${entry}:${String(r ?? "")}`;
     let read = entryReads.get(key);
     if (!read) {
-      read = safeGet(() =>
-        call(readKnowledge, { namespace, space, entry, ...(r ? { r } : {}) }),
-      );
+      read = safeGet(async () => {
+        const value = await call(readKnowledge, {
+          namespace,
+          space,
+          entry,
+          ...(r ? { r } : {}),
+        });
+        return value.not_kept_notice ? undefined : value;
+      });
       entryReads.set(key, read);
     }
     return read;
@@ -659,7 +752,7 @@ export async function readKnowledgeReviewData({
     detailed.flatMap((req) =>
       req.proposals.map(async (p) => {
         const entry = entryRefOf(p);
-        if (p.action === "create" || !entry) return;
+        if (p.erased || p.action === "create" || !entry) return;
         const live = await readEntry(entry);
         if (live) liveEntries.set(entry, live);
         baseEntries.set(
@@ -737,6 +830,40 @@ export async function readKnowledgeReviewData({
         approves: canApproveProposal(item),
       });
     const changes: ReviewChange[] = req.proposals.map((item) => {
+      if (item.erased) {
+        const decision = mapDecision(t, locale, item, req, timeZone, nowMs);
+        if (decision) decisions[item.id] = decision;
+        return {
+          id: item.id,
+          takenBackBy: item.taken_back_by,
+          entryId: item.target.id,
+          kind: item.action === "create" ? "new" : "edit",
+          title: erasedProposalName(t, item.erased),
+          before: "",
+          after: "",
+          placement: "",
+          effects: [],
+          ...(item.status === "stale" ? { stale: true } : {}),
+          ...(!withdrawn && item.status === "withdrawn"
+            ? {
+                withdrawn: mapWithdrawal(
+                  t,
+                  locale,
+                  req,
+                  timeZone,
+                  nowMs,
+                  viewerPersonId,
+                  item,
+                ),
+              }
+            : {}),
+          erasure: {
+            name: item.erased.by?.name,
+            date: formats(locale, timeZone).date(item.erased.at, nowMs),
+            isoDate: item.erased.at,
+          },
+        };
+      }
       const baseEntry = baseEntries.get(baseKeyOf(item));
       const baseContent = baseEntry?.content ?? "";
       const bodyChanged =
@@ -935,6 +1062,9 @@ export async function readKnowledgeReviewData({
         ? { adminDecides: true }
         : {}),
       changes,
+      ...(changes.length === 1 && changes[0]?.erasure
+        ? { erasure: changes[0].erasure }
+        : {}),
       ...(req.proposals.length === 0 && req.words?.erased_at
         ? { erasedAt: req.words.erased_at }
         : {}),
@@ -947,7 +1077,7 @@ export async function readKnowledgeReviewData({
   const own = ownOpen(proposalRows, viewerPersonId);
   return {
     ...(own ? { own } : {}),
-    root: nextRoot,
+    root: index.project(nextRoot),
     proposals,
     decisions,
     otherWaits,

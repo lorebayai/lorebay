@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 pub use jobs::*;
 pub use journal::{
-    journal_entry, reapply_journal, unjournaled_entries_for_tenant, unjournaled_entry_for_scope,
+    journal_entry, reapply_journal, record_replay_erasures, unjournaled_entries_for_tenant,
+    unjournaled_entry_for_scope,
 };
 pub use orphans::*;
 pub use purge_rows::{queue_erased_bytes, record_bytes, record_bytes_many, take_bytes};
@@ -32,7 +33,7 @@ mod purge_rows;
 mod registry;
 mod tombstones;
 
-const BYTES: &str = "bytes";
+pub(crate) const BYTES: &str = "bytes";
 const LOCATION: &str = "location";
 
 /// Each registered part's replay input, keyed by its purge function's name; IDs only, never text.

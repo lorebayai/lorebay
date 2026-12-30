@@ -8,12 +8,13 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, PersonTimeZones,
-    RequestAnswer, SpaceRole, TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput,
-    TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
-    add_checkpoint, add_person, add_space_member, answer_request, ask_question, cancel_task,
+    RemovalConfirmation, RequestAnswer, ReturnTaskInput, SpaceRole, SpaceRoleCapInput,
+    TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError,
+    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint,
+    add_person, add_space_member, answer_request, ask_question, cancel_task, change_space_role_cap,
     change_task, claim_task, create_space_as_owner, delete_task, finish_task, plan_task,
-    read_task_results, renew_task_claim,
+    read_task_results, remove_space_member, renew_task_claim, return_task,
 };
 use sea_orm::sea_query::{Alias, Asterisk, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -23,9 +24,140 @@ use uuid::Uuid;
 use super::add_space_admin;
 use super::declined_duplicates::refused_state;
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, change_space_member_role, new_task, next_pid, target,
+    Fixture, Gates, Pause, SPACE, change_space_member_role, new_task, next_pid, page, target,
     wait_for_database_lock_waiters, with_postgres, with_sqlite,
 };
+
+#[tokio::test]
+async fn claim_returned_task_preserves_result_after_sponsor_removal() {
+    with_sqlite(async |fixture, _| claim_after_sponsor_removal(fixture).await).await;
+    with_postgres(claim_after_sponsor_removal).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "claim outcome and attribution assertions"
+)]
+async fn claim_after_sponsor_removal(fixture: &Fixture) {
+    let (task, sponsor) = returned_by_other_sponsor(fixture).await;
+    let state = &fixture.state;
+    remove_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        "sam",
+        RemovalConfirmation::Confirmed,
+    )
+    .await
+    .unwrap();
+    let claimed = state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+        .await
+        .unwrap();
+    assert_eq!(claimed.task.state, TaskState::Working);
+    assert_eq!(claimed.task.attempt, 2);
+    assert_eq!(claimed.task.person_id, fixture.person.person_id);
+    assert_eq!(
+        claimed.task.agent_id.as_deref(),
+        Some(fixture.agent.agent().unwrap())
+    );
+    assert_eq!(
+        claimed.task.return_reason.as_deref(),
+        Some("Add the source")
+    );
+    let versions = read_task_results(state, &fixture.person, SPACE, &task.key, page())
+        .await
+        .unwrap();
+    let result = &versions.items[0];
+    assert_eq!(result.version, 1);
+    assert_eq!(result.person_id, sponsor.person_id);
+    assert_eq!(result.person, "Sam");
+    assert_eq!(result.agent_id, sponsor.agent().unwrap());
+    assert_eq!(result.agent_name, "Research agent");
+    let other = fixture.agent_named(&fixture.person, "Second agent").await;
+    let held = state
+        .run_write(async |write| claim_task(write, &other, target(&task)).await)
+        .await
+        .unwrap_err();
+    assert_eq!(held.code(), "task.held");
+}
+
+#[tokio::test]
+async fn claim_returned_task_considers_sponsors_current_write_access() {
+    with_sqlite(async |fixture, _| claim_after_role_change(fixture).await).await;
+    with_postgres(claim_after_role_change).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "role-cap and claim outcome assertions")]
+async fn claim_after_role_change(fixture: &Fixture) {
+    let (task, sponsor) = returned_by_other_sponsor(fixture).await;
+    let state = &fixture.state;
+    let owner = &fixture.person;
+    for cap in [Some(SpaceRole::Viewer), None, Some(SpaceRole::Viewer)] {
+        let input = SpaceRoleCapInput::new(cap, "Limit writing during review").unwrap();
+        state
+            .run_write(async |write| {
+                change_space_role_cap(
+                    write,
+                    &owner.tenant_id,
+                    TenantKind::Org,
+                    sponsor.person_id(),
+                    input,
+                    true,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        if cap.is_none() {
+            let refused = state
+                .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), "task.other_sponsor");
+        }
+    }
+    let refused = state
+        .run_write(async |write| claim_task(write, &sponsor, target(&task)).await)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "access.role_not_allowed");
+    let claimed = state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+        .await
+        .unwrap();
+    assert_eq!(claimed.task.person_id, owner.person_id);
+}
+
+#[expect(clippy::unwrap_used, reason = "returned-task scenario fixture")]
+async fn returned_by_other_sponsor(fixture: &Fixture) -> (CreatedTask, Caller) {
+    fixture.space().await;
+    let person_id = add_space_admin(fixture, "sam", "Sam").await;
+    let agent = fixture
+        .agent_named(
+            &Caller {
+                person_id,
+                ..fixture.person.clone()
+            },
+            "Research agent",
+        )
+        .await;
+    let state = &fixture.state;
+    let task = new_task(state, &agent, "Read the report").await;
+    state
+        .run_write(async |write| finish_task(write, &agent, target(&task), super::ended()).await)
+        .await
+        .unwrap();
+    let input = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Add the source".to_owned()).unwrap())
+        .build();
+    state
+        .run_write(async |write| return_task(write, &fixture.person, target(&task), input).await)
+        .await
+        .unwrap();
+    (task, agent)
+}
 
 #[tokio::test]
 async fn claim_task_refuses_second_agent_after_planned_task_is_claimed() {
@@ -89,11 +221,13 @@ async fn claim_task_renews_holder_and_refuses_takeover() {
 async fn claim_records(fixture: &super::helpers::Fixture) {
     use super::helpers::Records;
     fixture.space().await;
-    let task = fixture.task("Holder records").await;
     let records = Records::default();
-    let clock = Arc::new(StepClock(Mutex::new(SystemTime::now())));
+    let id = Uuid::now_v7();
+    let held_at = DateTime::parse_from_rfc3339("2026-12-04T09:02:00Z").unwrap();
+    let clock = Arc::new(StepClock::at(SystemTime::from(held_at)));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
+        person_time_zones: Some(Arc::new(BerlinSponsor(id))),
         task_timers: Some(lorebay_core::TaskSettings {
             claim_lease: Duration::from_secs(10),
             lapse: Duration::from_secs(30),
@@ -104,16 +238,18 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         records: Some(records.clone()),
         ..Gates::default()
     });
-    let mut before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    let task = new_task(&state, &fixture.agent, "Holder records").await;
+    let mut before = serde_json::to_value(read_at(&state, &fixture.person, &task).await).unwrap();
+    clock.advance(1);
     state
         .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
         .await
         .unwrap();
-    let renewed = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    let renewed = serde_json::to_value(read_at(&state, &fixture.person, &task).await).unwrap();
     assert_ne!(before["claim"], renewed["claim"]);
     before["claim"] = renewed["claim"].clone();
     assert_eq!(renewed, before);
-    let id = uuid::Uuid::now_v7().to_string();
+    let id = id.to_string();
     fixture
         .state
         .run_write(async |write| {
@@ -161,9 +297,15 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         let detail = refused.to_string();
         assert!(detail.contains(&task.key));
         assert!(detail.contains("research since"));
+        let expected_clock = if same_sponsor {
+            "9:02 AM UTC"
+        } else {
+            "10:02 AM GMT+1"
+        };
+        assert!(detail.contains(expected_clock), "{detail}");
     }
     assert_eq!(
-        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
+        serde_json::to_value(read_at(&state, &fixture.person, &task).await).unwrap(),
         before
     );
     lease_lifecycle(fixture, &state, &clock, &task, &other).await;
@@ -614,11 +756,12 @@ async fn lease_lifecycle(
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.claim_lapsed");
+    assert!(refused.to_string().contains("GMT+1"), "{refused}");
     state
         .run_write(async |w| claim_task(w, &fixture.agent, target(&planned)).await)
         .await
         .unwrap();
-    assert_planned_finish_recipients(fixture, (&planned, &planned_failed, other)).await;
+    assert_planned_finish_recipients((fixture, state), (&planned, &planned_failed, other)).await;
 }
 
 #[tokio::test]
@@ -719,10 +862,9 @@ async fn assert_lapsed_cascade(fixture: &Fixture) {
     reason = "scenario assertions verify planned finish recipient filtering"
 )]
 async fn assert_planned_finish_recipients(
-    fixture: &Fixture,
+    (fixture, state): (&Fixture, &lorebay_core::LibraryState),
     (planned, planned_failed, other): (&CreatedTask, &CreatedTask, &Caller),
 ) {
-    let state = &fixture.state;
     let done_input = TaskFinishInput::builder()
         .ending(TaskEnding::Done)
         .result(Some(
@@ -1680,7 +1822,7 @@ async fn canceled_task_refusal_uses_the_agents_sponsor_zone() {
     with_sqlite(async |fixture, _| assert_canceled_time(fixture).await).await;
 }
 
-struct BerlinSponsor(Uuid);
+pub(super) struct BerlinSponsor(pub(super) Uuid);
 
 impl PersonTimeZones for BerlinSponsor {
     fn time_zones<'a>(

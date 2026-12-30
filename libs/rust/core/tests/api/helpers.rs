@@ -982,6 +982,7 @@ pub struct TestCallerResolver {
     relays: Mutex<HashMap<String, lorebay_core::RelaySignIn>>,
     access: Mutex<HashMap<String, PersonalContextAccess>>,
     agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
+    vendor_marks: Mutex<HashMap<(uuid::Uuid, uuid::Uuid), lorebay_core::AgentVendorMark>>,
     sponsored: Mutex<HashMap<SponsoredKey, Vec<SponsoredEntry>>>,
     pub deleting: Vec<uuid::Uuid>,
 }
@@ -1000,6 +1001,18 @@ impl TestCallerResolver {
 
     pub fn set_agent_writer(&self, agent_id: uuid::Uuid, writer: PersonalContextAgentWriter) {
         self.agents.lock().unwrap().insert(agent_id, writer);
+    }
+
+    pub fn set_vendor_mark(
+        &self,
+        tenant_id: uuid::Uuid,
+        agent_id: uuid::Uuid,
+        mark: lorebay_core::AgentVendorMark,
+    ) {
+        self.vendor_marks
+            .lock()
+            .unwrap()
+            .insert((tenant_id, agent_id), mark);
     }
 
     pub fn add_sponsored_agent(
@@ -1049,6 +1062,23 @@ impl CallerResolver for TestCallerResolver {
         Box::pin(async move { Ok(result) })
     }
 
+    fn request_audience_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<lorebay_core::RequestAudience>> {
+        Box::pin(async move {
+            let sign_in = self
+                .relay_sign_in_in_transaction(transaction, caller)
+                .await?;
+            Ok(if sign_in.is_some_and(|sign_in| sign_in.unattended) {
+                lorebay_core::RequestAudience::SharedChannel
+            } else {
+                lorebay_core::RequestAudience::Direct
+            })
+        })
+    }
+
     fn personal_context_access_in_transaction<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -1075,6 +1105,21 @@ impl CallerResolver for TestCallerResolver {
     ) -> BoxFuture<'a, Result<Option<PersonalContextAgentWriter>>> {
         let writer = self.agents.lock().unwrap().get(&agent_id).cloned();
         Box::pin(async move { Ok(writer) })
+    }
+
+    fn agent_vendor_marks_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+        agent_ids: &'a [uuid::Uuid],
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<HashMap<uuid::Uuid, lorebay_core::AgentVendorMark>>> {
+        let marks = self.vendor_marks.lock().unwrap();
+        let found = agent_ids
+            .iter()
+            .filter_map(|id| marks.get(&(tenant_id, *id)).cloned().map(|m| (*id, m)))
+            .collect();
+        Box::pin(async move { Ok(found) })
     }
 
     fn pending_account_deletion_people_in_transaction<'a>(
@@ -1574,7 +1619,10 @@ fn test_erasure_registry() -> ErasureRegistry {
                 lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
             ),
             record_deletion_purge_functions(Arc::new(AllowAll)),
-            lorebay_core::knowledge_erasure_purge_functions(),
+            lorebay_core::knowledge_erasure_purge_functions(
+                lorebay_core::TextSettings::default().rules as u64,
+            ),
+            lorebay_core::trim_purge_functions(),
             lorebay_core::space_rows_purge_functions(),
         ]
         .concat(),

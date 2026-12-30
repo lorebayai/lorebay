@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -25,7 +25,6 @@ const meta = {
     navigation: sampleNavigation(sharedFrame, fn()),
     onRetryOnline: fn(),
     onReload: fn(),
-    onOpenConfirm: fn(),
     onCloseConfirm: fn(),
     onPasswordChange: fn(),
     onApprove: fn(),
@@ -92,6 +91,13 @@ export const OneChangePhone: Story = {
   args: { phone: true },
 };
 
+const decliningCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    mode: "declining",
+  },
+};
+
 export const PasswordStep: Story = {
   args: { cards: passwordCard },
 };
@@ -99,6 +105,15 @@ export const PasswordStep: Story = {
 export const PasswordStepPhone: Story = {
   globals: phoneViewport,
   args: { cards: passwordCard, phone: true },
+};
+
+export const Declining: Story = {
+  args: { cards: decliningCard },
+};
+
+export const DecliningPhone: Story = {
+  globals: phoneViewport,
+  args: { cards: decliningCard, phone: true },
 };
 
 export const HandbookChange: Story = {
@@ -234,6 +249,49 @@ export const ReadOnly: Story = {
   args: { model: sampleRuleStepUp.readOnly },
 };
 
+export const HandbookChangeOpen: Story = {
+  args: { model: sampleRuleStepUp.handbookChange },
+};
+
+export const HandbookChangeOpenPhone: Story = {
+  globals: phoneViewport,
+  args: { model: sampleRuleStepUp.handbookChange, phone: true },
+};
+
+const singleRemovalModel = {
+  ...sampleRuleStepUp.oneChange,
+  changes: sampleRuleStepUp.oneChange.changes.map((change) =>
+    change.kind === "open"
+      ? {
+          ...change,
+          proposal: {
+            ...change.proposal,
+            before: {
+              name: "Crew plan claims",
+              path: change.proposal.entry.path,
+              summary: "What an agent may claim about Crew.",
+              rule: true,
+            },
+            previousBody: "Crew: up to 25 users; phone support is Fleet-only.",
+            change: {
+              ...change.proposal.change,
+              entry: null,
+            },
+          },
+        }
+      : change,
+  ),
+};
+
+export const SingleRemoval: Story = {
+  args: { model: singleRemovalModel },
+};
+
+export const SingleRemovalPhone: Story = {
+  globals: phoneViewport,
+  args: { model: singleRemovalModel, phone: true },
+};
+
 export const NoLongerARule: Story = {
   args: { model: sampleRuleStepUp.noLongerARule },
 };
@@ -365,4 +423,102 @@ export const HeldEdit: Story = {
 export const HeldEditPhone: Story = {
   globals: phoneViewport,
   args: { model: heldEditModel, phone: true },
+};
+
+const movedRuleModel = {
+  ...sampleRuleStepUp.handbookChange,
+  changes: sampleRuleStepUp.handbookChange.changes.map((change) => ({
+    ...change,
+    proposal: {
+      ...change.proposal,
+      placement: "Moves to Support (1), after Response times",
+      before: {
+        name: change.proposal.change.entry.name,
+        path: "policies/crew-plan-claims",
+        summary: change.proposal.change.entry.summary,
+        rule: true,
+      },
+      change: {
+        ...change.proposal.change,
+        text_changed: false,
+        difference: [],
+        entry: {
+          ...change.proposal.change.entry,
+          path: "support/crew-plan-claims",
+        },
+      },
+    },
+  })),
+};
+
+export const MovedRule: Story = {
+  args: { model: movedRuleModel },
+  async play({ canvasElement, userEvent }) {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("policies/crew-plan-claims")).toBeVisible();
+    await expect(canvas.getByText("support/crew-plan-claims")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await waitFor(() =>
+      expect(
+        canvas.getByText("Moves to Support (1), after Response times"),
+      ).toBeVisible(),
+    );
+  },
+};
+
+export const UnchangedSummary: Story = {
+  args: { model: sampleRuleStepUp.handbookChange },
+  async play({ canvasElement, userEvent }) {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await waitFor(() => expect(canvas.getByText("About")).toBeVisible());
+    await expect(
+      canvas.getByText("What an agent may claim about Crew."),
+    ).toBeVisible();
+  },
+};
+
+const newRuleEditedPathModel = {
+  ...sampleRuleStepUp.oneChange,
+  changes: sampleRuleStepUp.oneChange.changes.map((change) =>
+    change.kind === "open"
+      ? {
+          ...change,
+          edited: true,
+          proposal: {
+            ...change.proposal,
+            before: null,
+            entry: {
+              ...change.proposal.entry,
+              path: "policies/team-guidelines",
+            },
+            change: {
+              ...change.proposal.change,
+              entry: change.proposal.change.entry
+                ? {
+                    ...change.proposal.change.entry,
+                    path: "support/team-guidelines",
+                  }
+                : null,
+            },
+          },
+        }
+      : change,
+  ),
+};
+
+export const NewRuleEditedPath: Story = {
+  args: { model: newRuleEditedPathModel },
+  async play({ canvasElement, userEvent }) {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("link", { name: "support/team-guidelines" }),
+      ).toBeVisible(),
+    );
+    await expect(
+      canvas.queryByText("policies/team-guidelines"),
+    ).not.toBeInTheDocument();
+  },
 };

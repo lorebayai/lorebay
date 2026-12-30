@@ -40,6 +40,7 @@ import {
   allowedRouteHref,
   basedRouteHref,
   connectToolAddress,
+  relayedDecisionsHref,
 } from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
@@ -224,7 +225,9 @@ export default function AgentClient({
     openSignIn,
   } = useAgentDisconnect({
     namespaceId: namespace.id,
+    namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
+    permissions,
     viewerId,
     reloadRoster: refreshRecord,
     onReceipt: showReceipt,
@@ -452,6 +455,9 @@ export default function AgentClient({
   );
   const record = {
     ...mapped.record,
+    relayedHref: mapped.isSponsor
+      ? relayedDecisionsHref(webBase, navigation, detail.id)
+      : undefined,
     onReturn:
       mapped.isSponsor &&
       detail.disconnected !== null &&
@@ -498,7 +504,11 @@ export default function AgentClient({
               name: `\u2068${detail.name}\u2069`,
             }),
             onOpen: () => {
-              void openOne({ id: detail.id, name: detail.name });
+              void openOne({
+                id: detail.id,
+                name: detail.name,
+                isSponsor: mapped.isSponsor,
+              });
             },
           },
         ]
@@ -510,11 +520,16 @@ export default function AgentClient({
       : undefined,
     onDisconnect: canAct
       ? () => {
-          void openOne({ id: detail.id, name: detail.name });
+          void openOne({
+            id: detail.id,
+            name: detail.name,
+            isSponsor: mapped.isSponsor,
+          });
         }
       : undefined,
     spaces: mapped.record.spaces.map((space) => {
       const leads = mapped.isSponsor || managedSpaceIds.includes(space.id);
+      const sourceSpace = detail.spaces.find(({ id }) => id === space.id);
       return detail.disconnected === null &&
         (leads || permissions.includes("manage_agents"))
         ? {
@@ -523,7 +538,12 @@ export default function AgentClient({
               void openOne({
                 id: detail.id,
                 name: detail.name,
-                space,
+                isSponsor: mapped.isSponsor,
+                space: {
+                  id: space.id,
+                  name: space.name,
+                  slug: sourceSpace?.slug ?? space.id,
+                },
                 // Anyone else who may remove the agent has to name its sponsor.
                 sponsor: leads ? undefined : detail.sponsor,
               });

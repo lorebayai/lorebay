@@ -25,6 +25,7 @@ import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, useSyncExternalStore } from "react";
 import { expect, waitFor, within } from "storybook/test";
+import { Blocks, BookOpen, ListChecks, Target } from "lucide-react";
 import { routePath, type RouteId } from "../routes";
 import {
   arrangeFrame,
@@ -281,22 +282,26 @@ const crew = { ...arrangeFrame, children: crewHeader };
 export const SpaceActions: Story = {
   name: "Space actions",
   args: crew,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Space actions" }),
-    );
+  play: async (context) => {
+    await openSwitcher(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    const copy = await page.findByRole("menuitem", { name: "Copy prompt" });
+    const leave = await page.findByRole("menuitem", { name: "Leave" });
+    await waitFor(async () => {
+      await expect(copy).toBeVisible();
+      await expect(leave).toBeVisible();
+    });
   },
 };
 
 export const CopyJoinPrompt: Story = {
-  name: "Copy the join prompt",
+  name: "Copy prompt",
   args: crew,
   play: async (context) => {
     await openSwitcher(context);
-    await context.userEvent.keyboard("{Escape}");
     const page = within(context.canvasElement.ownerDocument.body);
-    const copy = await page.findByRole("button", {
-      name: "Copy the join prompt",
+    const copy = await page.findByRole("menuitem", {
+      name: "Copy prompt",
     });
     await waitFor(async () => {
       await expect(copy).toBeVisible();
@@ -313,10 +318,10 @@ export const CopyingRefused: Story = {
     await CopyJoinPrompt.play?.(context);
     const page = within(context.canvasElement.ownerDocument.body);
     await context.userEvent.click(
-      await page.findByRole("button", { name: "Copy a prompt for your agent" }),
+      await page.findByRole("button", { name: "Copy prompt" }),
     );
     await expect(
-      await page.findByText(/Copy the selected prompt/),
+      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
     await expect(
       context.canvasElement.ownerDocument.getSelection()?.toString(),
@@ -346,7 +351,7 @@ export const SpaceMenuRowOnAPhone: Story = {
     await openSwitcher(context);
     const page = within(context.canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("menuitem", { name: "Copy the join prompt" }),
+      await page.findByRole("menuitem", { name: "Copy prompt" }),
     ).toBeVisible();
     await expect(
       page.getByRole("menuitem", { name: /\d+ people/u }),
@@ -461,9 +466,147 @@ export const HelpAndShortcutsOnAPhone: Story = {
   globals: phone,
 };
 
+const recentStoryItems = sharedFrame.searchGroups
+  .filter(({ id }) => id === "tasks" || id === "goals")
+  .flatMap((group) =>
+    group.items.slice(0, 2).map((item) => ({
+      ...item,
+      description: undefined,
+      icon: group.id === "goals" ? Target : ListChecks,
+    })),
+  );
+
 export const SearchRecentVisits: Story = {
   name: "Search, recent visits",
-  args: { initialPanel: "search" },
+  args: { initialPanel: "search", searchRecent: recentStoryItems },
+};
+export const SearchRanked: Story = {
+  name: "Search, ranked results",
+  render: () => {
+    const firstTask = sharedFrame.searchGroups
+      .find(({ id }) => id === "tasks")
+      ?.items.find(({ title }) => /launch/iu.test(title));
+    const otherTasks =
+      sharedFrame.searchGroups
+        .find(({ id }) => id === "tasks")
+        ?.items.filter((item) => item.id !== firstTask?.id)
+        .slice(0, 2) ?? [];
+    const goals =
+      sharedFrame.searchGroups
+        .find(({ id }) => id === "goals")
+        ?.items.slice(0, 1) ?? [];
+    const found = [
+      ...(firstTask
+        ? [
+            {
+              id: "tasks",
+              label: "Tasks",
+              items: [
+                {
+                  ...firstTask,
+                  description: undefined,
+                  trailing: undefined,
+                  icon: ListChecks,
+                },
+                ...otherTasks.map((item, index) => ({
+                  ...item,
+                  description: undefined,
+                  icon: index === 0 ? BookOpen : ListChecks,
+                  trailing:
+                    index === 0 ? world.worstCase.org.name : "Ops & support",
+                })),
+              ],
+            },
+          ]
+        : []),
+      ...(goals.length
+        ? [
+            {
+              id: "goals",
+              label: "Goals",
+              items: goals.map((item) => ({
+                ...item,
+                description: undefined,
+                icon: Target,
+              })),
+            },
+          ]
+        : []),
+    ];
+    return (
+      <AppFrame
+        {...sharedFrame}
+        searchGroups={[]}
+        initialPanel="search"
+        initialSearch="launch"
+        searchFound={found}
+        singleKeyShortcuts={false}
+        onSearchSelect={() => {}}
+        onNavigate={() => {}}
+        onSignOut={() => {}}
+      >
+        <PageHeader title="Customer research" />
+      </AppFrame>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Best match")).toBeVisible();
+    await expect(await page.findByText("Also found")).toBeVisible();
+  },
+};
+export const SearchHostPageMatch: Story = {
+  name: "Search, host page match",
+  render: () => {
+    const found = [
+      {
+        id: "pages",
+        label: "Pages",
+        items: [
+          {
+            id: "host:reports:ops",
+            title: "Reports",
+            icon: Blocks,
+            trailing: "Ops & support",
+          },
+          {
+            id: "host:reports:current",
+            title: "Reports",
+            icon: Blocks,
+          },
+        ],
+      },
+    ];
+    return (
+      <AppFrame
+        {...sharedFrame}
+        searchGroups={[]}
+        initialPanel="search"
+        initialSearch="reports"
+        searchFound={found}
+        singleKeyShortcuts={false}
+        onSearchSelect={() => {}}
+        onNavigate={() => {}}
+        onSignOut={() => {}}
+      >
+        <PageHeader title="Customer research" />
+      </AppFrame>
+    );
+  },
+};
+export const PhoneMoreSheet: Story = {
+  name: "Phone More sheet",
+  args: { ...Contributor.args, phone: true },
+  globals: phone,
+  play: async ({ canvasElement, userEvent }) => {
+    const trigger = canvasElement.querySelector<HTMLElement>("[data-more]");
+    if (!trigger) throw new Error("Missing the phone More section trigger.");
+    await userEvent.click(trigger);
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("menuitem", { name: "Knowledge" }),
+    ).toBeVisible();
+  },
 };
 export const SearchNoMatch: Story = {
   ...SearchRecentVisits,

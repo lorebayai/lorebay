@@ -22,7 +22,8 @@ use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::records::{self, RecordKind, Target};
 use super::{
-    Listing, agent_files, next_page, person_name, read_page, shown_of_total, space_members,
+    Listing, agent_files, display_time, next_page, person_name, read_page, shown_of_total,
+    space_members,
 };
 
 const COMMENTS: &str = "comments";
@@ -43,6 +44,9 @@ impl Record {
     fn read(mut space: Space, collection: &[&str], body: &Value, label: String) -> Result<Self> {
         let kept = space.id.is_some();
         space.id = Some(required_text(&body["space"], "id")?.to_owned());
+        if let Some(ns_id) = space.session.sign_in.namespace_id() {
+            space.session.sign_in.namespace = ns_id.to_owned();
+        }
         let path = space.path(collection)?;
         Ok(Self {
             space,
@@ -539,7 +543,7 @@ fn line(comment: &Value) -> String {
     let mut parts = vec![
         number.to_string(),
         name(&comment["author"]),
-        local_time(&comment["created_at"], "%b %-d, %-I:%M %p"),
+        output::safe(&display_time(&comment["created_at"])),
     ];
     if comment["version"]["is_latest"] == false {
         parts.push(format!("on v{}", comment["version"]["number"]));
