@@ -940,21 +940,23 @@ async fn project_nonempty_requests(
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
-    let (mut children, assignments, approvals, versions, duplicates, mut linkable_entries) =
-        projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
-    apply_held_edits(mode, reader, &mut children);
-    let (children, versions, differences) =
-        compare_proposals((children, versions), state.settings().core.spaces).await?;
+    let mut history = projection_history(
+        (handle, state),
+        (mode, reader),
+        rows,
+        (&ids, &holds, &picks),
+    )
+    .await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) = projection_relays(
         (handle, state),
         tenant,
         reader,
         (rows, &holds, mode),
-        &children,
+        &history.children,
     )
     .await?;
-    let mut people = projection_people(rows, &children, &assignments, &approvals);
+    let mut people = projection_people(rows, &history);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
@@ -962,7 +964,7 @@ async fn project_nonempty_requests(
     let ctx = (tenant, caller, reader);
     let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
-    let link = &mut linkable_entries;
+    let link = &mut history.linkable_entries;
     let erase = load_erase_targets((handle, state), ctx, (rows, mode, &roles), link).await?;
     let data = ProjectionData {
         relays: &relays,
@@ -971,14 +973,8 @@ async fn project_nonempty_requests(
         holds: &holds,
         picks: &picks,
         now,
-        approvals: &approvals,
-        children: &children,
-        versions: &versions,
-        differences: &differences,
-        duplicates: &duplicates,
-        linkable_entries: &linkable_entries,
+        history: &history,
         erase_targets: &erase,
-        assignments: &assignments,
         names: &names,
         former: &former,
         roles: &roles,
@@ -1031,14 +1027,8 @@ struct ProjectionData<'a> {
     holds: &'a [space_request_hold::Model],
     picks: &'a HashMap<Uuid, EffectivePick>,
     now: DateTime<Utc>,
-    approvals: &'a [space_agent_approval::Model],
-    children: &'a [(proposal::Model, Option<entry::Model>)],
-    versions: &'a [version::Model],
-    differences: &'a HashMap<Uuid, ProposalDifference>,
-    duplicates: &'a [entry::Model],
-    linkable_entries: &'a HashSet<Uuid>,
+    history: &'a RequestHistory,
     erase_targets: &'a EraseTargets,
-    assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     former: &'a HashSet<String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
@@ -1066,17 +1056,17 @@ impl<'a> ProjectionData<'a> {
             holds: self.holds,
             picks: self.picks,
             now: self.now,
-            approvals: self.approvals,
+            approvals: &self.history.approvals,
             agents: &self.extras.0,
             bare_agents: &self.extras.1,
             vendor_marks: &self.extras.2,
-            children: self.children,
-            versions: self.versions,
-            differences: self.differences,
-            duplicates: self.duplicates,
-            linkable_entries: self.linkable_entries,
+            children: &self.history.children,
+            versions: &self.history.versions,
+            differences: &self.history.differences,
+            duplicates: &self.history.duplicates,
+            linkable_entries: &self.history.linkable_entries,
             erase_targets: self.erase_targets,
-            assignments: self.assignments,
+            assignments: &self.history.assignments,
             names: self.names,
             former: self.former,
             roles: self.roles,
@@ -1779,15 +1769,13 @@ pub(super) async fn request_agents(
 
 fn projection_people(
     rows: &[space_person_request::Model],
-    children: &[(proposal::Model, Option<entry::Model>)],
-    assignments: &[assignment::Model],
-    approvals: &[space_agent_approval::Model],
+    history: &RequestHistory,
 ) -> Vec<String> {
     let mut people = Vec::new();
     for row in rows {
         people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
     }
-    for (child, _) in children {
+    for (child, _) in &history.children {
         people.extend([
             Some(child.requested_by),
             child.revised_by,
@@ -1795,10 +1783,10 @@ fn projection_people(
             child.erased_by,
         ]);
     }
-    for assignment in assignments {
+    for assignment in &history.assignments {
         people.extend([assignment.from_person_id, assignment.to_person_id]);
     }
-    people.extend(approvals.iter().map(|row| Some(row.person_id)));
+    people.extend(history.approvals.iter().map(|row| Some(row.person_id)));
     people
         .into_iter()
         .flatten()
@@ -4102,17 +4090,21 @@ pub(super) fn build_request_relay(
     }
 }
 
-type RequestHistory = (
-    Vec<(proposal::Model, Option<entry::Model>)>,
-    Vec<assignment::Model>,
-    Vec<space_agent_approval::Model>,
-    Vec<version::Model>,
-    Vec<entry::Model>,
-    HashSet<Uuid>,
-);
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RequestHistory {
+    children: Vec<(proposal::Model, Option<entry::Model>)>,
+    assignments: Vec<assignment::Model>,
+    approvals: Vec<space_agent_approval::Model>,
+    versions: Vec<version::Model>,
+    differences: HashMap<Uuid, ProposalDifference>,
+    duplicates: Vec<entry::Model>,
+    linkable_entries: HashSet<Uuid>,
+}
+
 async fn projection_history(
     (handle, state): (OperationHandle<'_>, &LibraryState),
-    reader: Option<&Caller>,
+    (mode, reader): (RequestProjectionMode<'_>, Option<&Caller>),
     rows: &[space_person_request::Model],
     (ids, holds, picks): (
         &[Uuid],
@@ -4159,14 +4151,18 @@ async fn projection_history(
     )
     .await?;
     reopen_voided_proposals(&mut children, holds, picks)?;
-    Ok((
-        children,
-        assignments,
-        approvals,
-        versions,
-        duplicates,
-        linkable_entries,
-    ))
+    apply_held_edits(mode, reader, &mut children);
+    let (children, versions, differences) =
+        compare_proposals((children, versions), state.settings().core.spaces).await?;
+    Ok(RequestHistory::builder()
+        .children(children)
+        .assignments(assignments)
+        .approvals(approvals)
+        .versions(versions)
+        .differences(differences)
+        .duplicates(duplicates)
+        .linkable_entries(linkable_entries)
+        .build())
 }
 
 async fn proposal_versions(
