@@ -29,12 +29,17 @@ macro_rules! msg {
     };
 }
 
+mod rounds;
+
+use rounds::ExportRound;
+
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct GoalHistory {
     terms: Vec<terms::Model>,
     checks: BTreeMap<i64, Vec<check::Model>>,
     findings: Vec<finding::Model>,
+    rounds: Vec<ExportRound>,
     updates: Vec<update::Model>,
     people: Vec<Uuid>,
 }
@@ -121,6 +126,7 @@ impl GoalExportBatch {
             versions.push(terms_data(version, wordings, &self.check_keys));
         }
         self.write_findings(&mut markdown, &history.findings)?;
+        self.write_rounds(&mut markdown, &history.rounds)?;
         self.write_updates(&mut markdown, &history.updates)?;
         let people = build_export_people(
             history
@@ -132,6 +138,7 @@ impl GoalExportBatch {
             "goal": goal_data(row, key),
             "terms": versions,
             "findings": history.findings.iter().map(|row| self.finding_data(row)).collect::<Vec<_>>(),
+            "rounds": history.rounds.iter().map(|row| self.round_data(row)).collect::<Vec<_>>(),
             "updates": history.updates.iter().map(|row| self.update_data(row)).collect::<Vec<_>>(),
             "people": people,
         });
@@ -221,6 +228,13 @@ async fn load_history(
     {
         history.entry(row.goal_id).or_default().updates.push(row);
     }
+    for round in rounds::load(tx, tenant, goals).await? {
+        history
+            .entry(round.row.goal_id)
+            .or_default()
+            .rounds
+            .push(round);
+    }
     Ok(history)
 }
 
@@ -252,6 +266,7 @@ fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
                 .filter_map(|check| check.decider_person_id),
         )
         .chain(history.findings.iter().map(|finding| finding.person_id))
+        .chain(history.rounds.iter().map(|round| round.row.person_id))
         .chain(
             history
                 .updates
@@ -399,6 +414,7 @@ impl GoalExportBatch {
         json!({
             "id": row.id,
             "check_id": row.check_id,
+            "round_id": row.round_id,
             "wording_version": row.wording_version,
             "person_id": row.person_id,
             "agent_id": row.agent_id,

@@ -14,17 +14,18 @@ use lorebay_core::{
     ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk, Goal, GoalDrop,
     GoalHealthValue, GoalUpdateVerification, GoalVerdict, KnowledgeProposal, KnowledgeTarget,
     KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewFinding,
-    NewGoalUpdate, NewKnowledgeEntry, NewRoundUsed, NewTask, OrgRole, PersonDetails, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PursuitTarget,
-    RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
-    accept_task, add_finding, add_goal_update, add_person, add_space_member, answer_request,
-    approve_person_request, ask_question, change_lapsed_claims, claim_task, create_export_in,
-    create_knowledge_entry, create_task, decline_task, decode_task_id, delete_knowledge_entry,
-    drop_goal, export_location_owners, export_purge_functions, finish_task, get_export,
-    link_agent_file, plan_task, pursue_goal, read_export_content, read_task, reject_person_request,
-    remove_person, savable_exports_in, set_goal, submit_person_requests,
+    NewGoalUpdate, NewKnowledgeEntry, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
+    NewTask, OrgRole, PersonDetails, PersonRequest, PersonRequestContent, PersonRequestRejection,
+    PersonRequestSource, PursuitTarget, RequestAnswer, RequestRead, RequestWords, SpaceRole,
+    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update,
+    add_person, add_round, add_space_member, answer_request, approve_person_request, ask_question,
+    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, create_task,
+    decline_task, decode_task_id, delete_knowledge_entry, drop_goal, export_location_owners,
+    export_purge_functions, finish_task, get_export, link_agent_file, plan_task, pursue_goal,
+    read_export_content, read_task, reject_person_request, remove_person, savable_exports_in,
+    set_goal, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -44,7 +45,7 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -172,6 +173,7 @@ fn assert_goal_files(
     assert!(markdown.contains("Owner: alice"));
     assert_eq!(data["people"][0]["name"], "alice");
     if let Some(task) = work {
+        assert_goal_rounds(&data, &markdown);
         assert_eq!(
             data["findings"][0]["evidence_note"],
             "The rollout is incomplete"
@@ -188,6 +190,61 @@ fn assert_goal_files(
         assert!(markdown.contains("Off track · research (for alice)"));
         assert!(markdown.contains("Verified C-1: Retested the rollout"));
         assert!(markdown.contains(&format!("Result: {} v1", task.key)));
+    } else {
+        assert_eq!(data["rounds"], json!([]));
+        assert!(!markdown.contains("## Rounds"));
+    }
+}
+
+fn assert_goal_rounds(data: &Value, markdown: &str) {
+    let rounds = data["rounds"].as_array().unwrap();
+    assert_eq!(rounds.len(), 2);
+    let round = &rounds[0];
+    assert_eq!(round["number"], 1);
+    assert_eq!(round["headline"], "Checked the rollout");
+    assert_eq!(round["agent_name"], "research");
+    assert_eq!(round["person_id"], data["people"][0]["id"]);
+    assert_eq!(round["plan_read_back"], "Review each region");
+    assert_eq!(
+        data["findings"][1]["evidence_link"],
+        "https://ci.example.com/runs/43"
+    );
+    assert_eq!(data["findings"][1]["round_id"], round["id"]);
+    assert_eq!(
+        round["found"],
+        json!([{
+            "words": "The first region is ready",
+            "evidence_link": "https://ci.example.com/runs/42",
+        }])
+    );
+    assert_eq!(
+        round["decisions"],
+        json!([{
+            "key": "D-1",
+            "choice": "Pause the rollout",
+            "reason": "One region is still pending",
+            "alternatives_ruled_out": "Release to every region",
+            "dead_ends": "Rerunning the same check did not help",
+        }])
+    );
+    assert_eq!(rounds[1]["number"], 2);
+    assert_eq!(rounds[1]["headline"], "Checked the pending region");
+    let first = markdown.find("### Round 1 · Checked the rollout").unwrap();
+    let second = markdown
+        .find("### Round 2 · Checked the pending region")
+        .unwrap();
+    let report = &markdown[first..second];
+    for line in [
+        "research (for alice)",
+        "Plan read-back: Review each region",
+        "- The first region is ready",
+        "Evidence: https://ci.example.com/runs/42",
+        "D-1 · Pause the rollout",
+        "Reason: One region is still pending",
+        "Alternatives ruled out: Release to every region",
+        "Dead ends: Rerunning the same check did not help",
+    ] {
+        assert!(report.contains(line), "round report is missing {line:?}");
     }
 }
 
@@ -215,6 +272,7 @@ async fn record_goal_evidence(
         .run_write(async |write| pursue_goal(write, agent, goal_target).await)
         .await
         .unwrap();
+    record_goal_rounds(state, agent, goal_target).await;
     let task = deliver_goal_task(state, agent, goal).await;
     let update = NewGoalUpdate {
         headline: Some("The rollout needs review".into()),
@@ -234,6 +292,44 @@ async fn record_goal_evidence(
         .await
         .unwrap();
     task
+}
+
+async fn record_goal_rounds(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
+    let round = NewRound::builder()
+        .headline("Checked the rollout")
+        .plan_read_back(Some("Review each region".into()))
+        .found(vec![
+            NewRoundFound::builder()
+                .words("The first region is ready")
+                .evidence_link(Some("https://ci.example.com/runs/42".into()))
+                .build(),
+        ])
+        .decisions(vec![
+            DecisionInput::builder()
+                .choice("Pause the rollout")
+                .reason(Some("One region is still pending".into()))
+                .alternatives_ruled_out(Some("Release to every region".into()))
+                .dead_ends(Some("Rerunning the same check did not help".into()))
+                .build(),
+        ])
+        .findings(vec![NewRoundFinding {
+            check: "C-1".into(),
+            finding: NewFinding {
+                verdict: Some(GoalVerdict::Fail),
+                evidence: Some("https://ci.example.com/runs/43".into()),
+                ..NewFinding::default()
+            },
+        }])
+        .build();
+    let next = NewRound::builder()
+        .headline("Checked the pending region")
+        .build();
+    for round in [round, next] {
+        state
+            .run_write(async |write| add_round(write, agent, target, round).await)
+            .await
+            .unwrap();
+    }
 }
 
 async fn deliver_goal_task(state: &LibraryState, agent: &Caller, goal: &Goal) -> CreatedTask {
