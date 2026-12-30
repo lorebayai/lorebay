@@ -407,7 +407,7 @@ function ScopedGoalsList({
     const view = selections.view?.at(-1);
     const stateSel = selections.state ?? [];
     return (
-      showFinished ||
+      Boolean(choice.facts.finished) ||
       view === "Finished" ||
       stateSel.includes("Achieved") ||
       stateSel.includes("Dropped")
@@ -460,7 +460,7 @@ function ScopedGoalsList({
       options: values.map((value) => ({
         value,
         label: labelOf?.(value),
-        count: countMatches({ [id]: [value] }),
+        count: countMatches({ ...filters, [id]: [value] }),
       })),
     };
   }

@@ -173,6 +173,7 @@
     "emptyTitle": "No goals yet",
     "emptyLine": "Goals that space members set will appear here.",
     "waitingOnYou": "Waiting on you",
+    "waitingOnWithAge": "{label} · {age}",
     "blocked": "Blocked",
     "daysLate": "{days, plural, one {# day late} other {# days late}}",
     "cadenceWord": "{code, select, day {Daily} week {Weekly} two_weeks {Every two weeks} month {Monthly} other {Every {value}}}",

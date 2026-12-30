@@ -39,9 +39,9 @@
 .title {
   margin: 0;
   color: var(--color-on-surface);
-  font: var(--type-headline-lg);
-  font-variation-settings: var(--type-headline-lg-variation);
-  letter-spacing: var(--type-headline-lg-tracking);
+  font: var(--type-page-title);
+  font-variation-settings: var(--type-page-title-variation);
+  letter-spacing: var(--type-page-title-tracking);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -200,8 +200,8 @@ a.row:focus-visible {
 }
 
 .rowTitle {
-  flex: 1 1 0;
-  min-inline-size: 0;
+  flex: 1 1 10rem;
+  min-inline-size: 8rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -272,8 +272,6 @@ a.row:focus-visible {
 
 .blockedIcon {
   flex: none;
-  inline-size: var(--space-icon-xs);
-  block-size: var(--space-icon-xs);
   color: var(--color-on-surface-muted);
 }
 

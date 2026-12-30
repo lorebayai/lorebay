@@ -142,18 +142,30 @@ export function goalRowWords(
   const otherWait = waitsOnReader
     ? undefined
     : goalWaitsOnOther(goal, readerId);
+  const formatWaitLabel = (label: string, minutes: number, age: string) =>
+    minutes > 1440 && age
+      ? t("web.goalPages.list.waitingOnWithAge", { label, age })
+      : label;
   const waiting: GoalRowWord | undefined = waitsOnReader
     ? {
-        text: t("web.goalPages.list.waitingOnYou"),
+        text: formatWaitLabel(
+          t("web.goalPages.list.waitingOnYou"),
+          goal.request?.minutes ?? 0,
+          goal.request?.age ?? "",
+        ),
         tone: "attention",
         dot: true,
       }
     : otherWait
       ? {
-          text: t("web.goalPages.record.waitingOn", {
-            you: "no",
-            name: shortName(otherWait.decider),
-          }),
+          text: formatWaitLabel(
+            t("web.goalPages.record.waitingOn", {
+              you: "no",
+              name: shortName(otherWait.decider),
+            }),
+            otherWait.minutes,
+            otherWait.age,
+          ),
           tone: "quiet",
           dot: true,
         }

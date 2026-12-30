@@ -184,7 +184,7 @@ export function GoalsTimeline({
           : undefined,
     };
 
-    if (period) {
+    if (!isFinished && period) {
       const periods = (goal.periods ?? []).slice(-8);
       return {
         ...base,
