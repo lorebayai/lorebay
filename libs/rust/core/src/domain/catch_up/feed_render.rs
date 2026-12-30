@@ -373,7 +373,6 @@ impl Records {
             .filter(|row| row.subkind == "result_delivered")
             .filter_map(|row| row.version_id);
         let reader_kind = ReaderKind::of(access);
-        let verdicts = load_reader_verdicts(access, reader_kind, rows.clone()).await?;
         records = Self {
             tasks: by_id!(load!(tx, tenant, task_ids, task, Id)),
             entries: by_id!(load!(tx, tenant, ids("knowledge"), knowledge, Id)),
@@ -392,7 +391,7 @@ impl Records {
                 .iter()
                 .map(|space| (space.identity.id, space.identity.name.clone()))
                 .collect(),
-            verdicts,
+            verdicts: load_reader_verdicts(access, reader_kind, rows.clone()).await?,
             reader: stored_id(access.caller.person_id()),
             reader_kind,
             web: reader_kind == ReaderKind::Person

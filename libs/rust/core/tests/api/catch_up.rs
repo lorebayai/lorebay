@@ -3906,13 +3906,17 @@ fn find_line(cards: &[lorebay_core::FeedCard], pred: impl Fn(&FeedLine) -> bool)
 #[tokio::test]
 async fn departure_feed_marks_leaving_and_credits_no_owner() {
     with_sqlite(async |fixture, _| {
-        let canceled_key = seed_departure_feed(fixture).await;
+        let task = NewTask::builder()
+            .title(super::helpers::title("Sam working task"))
+            .goal(Some("G-1".into()))
+            .build();
+        let canceled_key = seed_departure_feed(fixture, task).await;
         assert_departure_feed(fixture, &canceled_key).await;
     })
     .await;
 }
 
-async fn seed_departure_feed(fixture: &Fixture) -> String {
+async fn seed_departure_feed(fixture: &Fixture, task: NewTask) -> String {
     fixture.space().await;
     let resolver = TestCallerResolver::default();
     let owner = &fixture.person;
@@ -3922,19 +3926,17 @@ async fn seed_departure_feed(fixture: &Fixture) -> String {
     let harbor = fixture.agent_named(&sam, "Harbor").await;
     let beacon = fixture.agent_named(&bob, "Beacon").await;
     for agent in [&harbor, &beacon] {
+        let goal = fixture
+            .state
+            .run_write(async |w| set_goal(w, owner, SPACE, super::goals::input()).await)
+            .await
+            .unwrap();
         fixture
             .state
-            .run_write(async |w| {
-                let goal = set_goal(w, owner, SPACE, super::goals::input()).await?;
-                pursue_goal(w, agent, feed_goal_at(&goal.key)).await
-            })
+            .run_write(async |w| pursue_goal(w, agent, feed_goal_at(&goal.key)).await)
             .await
             .unwrap();
     }
-    let task = NewTask::builder()
-        .title(super::helpers::title("Sam working task"))
-        .goal(Some("G-1".into()))
-        .build();
     let canceled = fixture
         .state
         .run_write(async |w| create_task(w, &harbor, SPACE, task).await)

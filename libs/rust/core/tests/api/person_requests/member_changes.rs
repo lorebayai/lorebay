@@ -144,12 +144,14 @@ async fn reads_reason(store: &StoreFixture) -> anyhow::Result<()> {
         FeedPosition::default(),
     )
     .await?;
-    let expected = format!("Declined “Add lee to Team as a Contributor” · {DECLINE_REASON}");
+    let expected =
+        format!("Declined “A change only the people it concerns can see” · {DECLINE_REASON}");
     assert!(
         feed.items
             .iter()
             .flat_map(|card| flat_lines(&card.lines))
-            .any(|line| line.text == expected)
+            .any(|line| line.text == expected),
+        "{feed:?}"
     );
 
     for party in [&fixture.person, &fixture.agent] {
