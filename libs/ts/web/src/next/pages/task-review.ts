@@ -97,7 +97,7 @@ function nextAttemptAsk(
       text:
         task.agent_active === false && task.sponsor_can_rework
           ? t("web.tasks.taskReview.returnedPromptForSponsor", {
-              sponsor: task.person,
+              sponsor: task.person_id,
               prompt: text,
             })
           : text,
