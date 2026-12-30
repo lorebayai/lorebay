@@ -70,6 +70,7 @@ pub const OSS_TABLES: &[&str] = &[
     "oauth_client",
     "oauth_code",
     "operator_act",
+    "operator_act_recipient",
     "parked_event",
     "person_sign_in",
     "preview_grant",
