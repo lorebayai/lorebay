@@ -3819,6 +3819,7 @@ impl<'a> Write<'a> {
 pub enum WriteOperation {
     AcceptGoal,
     AcceptTask,
+    AckGoal,
     AddAccountEvent,
     AddCheckpoint,
     AddComment,

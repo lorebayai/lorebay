@@ -1,7 +1,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 
-use chrono::DateTime;
+use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ArgMatches;
 use lorebay_types::{target_sentence, tool_beside};
 use reqwest::Method;
@@ -41,6 +41,7 @@ pub(super) async fn run(
 ) -> Result<Outcome> {
     match command {
         command @ (GoalCommand::AskSponsor { .. }
+        | GoalCommand::Ack { .. }
         | GoalCommand::Block { .. }
         | GoalCommand::Answer { .. }
         | GoalCommand::Offer { .. }
@@ -388,6 +389,15 @@ async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
             agent,
             words,
         } => ask_sponsor(store, &target, (&agent, &words)).await,
+        GoalCommand::Ack {
+            target,
+            request,
+            by,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            acknowledge((&space, &goal), (request.as_deref(), &by, quote.as_deref())).await
+        }
         GoalCommand::Offer { target, to, quote } => {
             let (space, goal) = goal_named(store, &target).await?;
             block_action((&space, &goal), "offer", json!({"to":to,"quote":quote})).await
@@ -434,7 +444,8 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::Block { .. }
+        GoalCommand::Ack { .. }
+        | GoalCommand::Block { .. }
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }
         | GoalCommand::Answer { .. }
@@ -472,6 +483,14 @@ async fn run_existing(
         GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::Spend(options) => spend(store, options).await,
         GoalCommand::Update(options) => update(store, options).await,
+        GoalCommand::List { .. } | GoalCommand::Set(_) | GoalCommand::Show { .. } => {
+            run_catalog(command, store, matches).await
+        }
+    }
+}
+
+async fn run_catalog(command: GoalCommand, store: &Store, matches: &ArgMatches) -> Result<Outcome> {
+    match command {
         GoalCommand::List {
             space,
             filters,
@@ -483,6 +502,7 @@ async fn run_existing(
             space,
             version,
         } => show(store, space.as_deref(), &goal, version).await,
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
@@ -2105,6 +2125,14 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));
     }
+    lines.extend(
+        body["waiting"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["seen"].as_str())
+            .map(str::to_owned),
+    );
     lines.extend(not_yet_line(body));
     lines.extend(pursuit_line(body));
     if !body["doing_now"].is_null() {
@@ -2679,6 +2707,22 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+pub(super) async fn acknowledge(
+    target: (&Space, &str),
+    (request, by, quote): (Option<&str>, &str, Option<&str>),
+) -> Result<Outcome> {
+    let by = DateTime::parse_from_rfc3339(by)
+        .map_err(|_| usage("Give an RFC 3339 answer time with its time zone."))?
+        .with_timezone(&Utc)
+        .to_rfc3339_opts(SecondsFormat::Millis, true);
+    block_action(
+        target,
+        "ack",
+        json!({"request":request,"by":by,"quote":quote}),
+    )
+    .await
 }
 
 pub(super) async fn edit_body(

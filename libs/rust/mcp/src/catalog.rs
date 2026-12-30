@@ -24,6 +24,7 @@ mod knowledge;
 pub(crate) enum ToolName {
     AcceptGoal,
     AcceptTask,
+    AckGoal,
     AddCheckpoint,
     AddFinding,
     AddGoalUpdate,
@@ -139,6 +140,7 @@ impl ToolName {
             Self::DeclineKnowledge => "decline_knowledge",
             Self::DeclineSuggestion => "decline_suggestion",
             Self::NotMeRequest => "not_me_request",
+            Self::AckGoal => "ack_goal",
             Self::AnswerGoal => "answer_goal",
             Self::AcceptGoal => "accept_goal",
             Self::OfferGoal => "offer_goal",
@@ -239,6 +241,7 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AckGoal
         | ToolName::AcceptGoal
         | ToolName::OfferGoal
         | ToolName::AnswerGoal

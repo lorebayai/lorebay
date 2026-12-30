@@ -4,10 +4,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
-    GoalAccept, GoalAnswer, GoalApproval, GoalBlock, GoalChanges, GoalCheckChange, GoalCheckKind,
-    GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
-    GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal, PursuitTarget, StepUpWait, TargetKind,
-    Write, WriteCall, WriteOperation, Written, write_once, write_once_or_release_or_refuse,
+    GoalAccept, GoalAcknowledgement, GoalAnswer, GoalApproval, GoalBlock, GoalChanges,
+    GoalCheckChange, GoalCheckKind, GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges,
+    GoalGateEdit, GoalNotYetAnswer, GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal,
+    PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
+    write_once_or_release_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
@@ -217,6 +218,7 @@ impl From<GateChangesRequest> for GoalGateChanges {
 #[serde(untagged)]
 enum GoalAction {
     Accept(GoalAccept),
+    Ack(GoalAcknowledgement),
     Answer(GoalAnswer),
     Approve(GoalApproval),
     Block(GoalBlock),
@@ -254,6 +256,7 @@ impl GoalAction {
 
     const fn operation(&self) -> WriteOperation {
         match self {
+            Self::Ack(_) => WriteOperation::AckGoal,
             Self::Answer(_) => WriteOperation::AnswerGoal,
             Self::Accept(_) => WriteOperation::AcceptGoal,
             Self::Offer(_) => WriteOperation::OfferGoal,
@@ -281,6 +284,10 @@ impl GoalAction {
             Self::Decline(_) => (
                 "POST",
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline",
+            ),
+            Self::Ack(_) => (
+                "POST",
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
             ),
             Self::Accept(_) => (
                 "POST",
@@ -652,6 +659,36 @@ pub(crate) async fn not_yet<S: WebApiState>(
     write_goal(&state, caller, path, key, action).await
 }
 
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack", operation_id = "ack_goal", request_body = GoalAcknowledgement,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<GoalDecisionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; request.not_decider; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.state_invalid; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn ack<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    (key, _headers): (Option<IdempotencyKey>, HeaderMap),
+    ApiJson(request): ApiJson<GoalAcknowledgement>,
+) -> Result<Response, ApiProblem> {
+    let action = GoalAction::Ack(request);
+    write_goal(&state, caller, path, key, action).await
+}
+
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer", operation_id = "answer_goal", request_body = GoalAnswer,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
@@ -912,7 +949,8 @@ async fn applied_response<S: WebApiState>(
     };
     if !matches!(
         operation,
-        WriteOperation::AnswerGoal
+        WriteOperation::AckGoal
+            | WriteOperation::AnswerGoal
             | WriteOperation::AcceptGoal
             | WriteOperation::OfferGoal
             | WriteOperation::ApproveGoal
@@ -1040,6 +1078,7 @@ async fn apply_action(
                 },
             );
         }
+        GoalAction::Ack(input) => lorebay_core::ack_goal(write, caller, pursuit, input).await,
         GoalAction::Accept(input) => lorebay_core::accept_goal(write, caller, pursuit, input).await,
         GoalAction::Offer(input) => lorebay_core::offer_goal(write, caller, pursuit, input).await,
         GoalAction::Answer(input) => lorebay_core::answer_goal(write, caller, pursuit, input).await,

@@ -1,14 +1,19 @@
 mod confirmation;
 
+use std::time::Duration;
+
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
-    call_error, list_page, mcp_call, request,
+    DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
+    call, call_error, create_password_session_ok, grant_org_admin, list_page, mcp_call,
+    namespace_space_path, request,
 };
 use crate::idempotency::send;
+use crate::live::events;
 
 use crate::tasks::helpers::{create, setup, setup_on};
 
@@ -331,6 +336,89 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
     assert!(saved["terms"]["constraints"].is_null());
     assert!(saved["terms"]["checks"][0]["evidence_needed"].is_null());
     server.stop().await;
+}
+
+#[tokio::test]
+async fn acknowledgment_reaches_core_through_web_api_and_mcp() {
+    let (server, person, agent) = setup_on(
+        Server::configured_with_users(
+            &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+            |config| config["audit"] = json!(true),
+        )
+        .await,
+    )
+    .await;
+    grant_org_admin(&server, &person, TEST_USERNAME).await;
+    let response = request(&server, &person, Method::POST, GOALS, input()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let mut stream = events(
+        &server,
+        &browser,
+        &format!("{}/changes", namespace_space_path("team")),
+    )
+    .await
+    .unwrap();
+    call(
+        &server,
+        &agent,
+        "block_goal",
+        json!({"goal_id":goal["id"],"on":TEST_USERNAME,"needs":"Vendor login"}),
+    )
+    .await;
+    stream.hint("space", "requests").await.unwrap();
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/ack"),
+        json!({"by":"2099-12-30T12:00:00.000Z"}),
+    )
+    .await;
+    let status = response.status();
+    let acknowledged: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{acknowledged}");
+    assert_eq!(
+        acknowledged["waiting"][0]["seen"],
+        "Seen · by Dec 30, 12:00 PM UTC"
+    );
+    stream.hint("space", "requests").await.unwrap();
+    let acknowledged = call(&server, &agent, "ack_goal", json!({"goal_id":goal["id"],"by":"2099-12-31T12:00:00Z","quote":"I have seen it and will reply by Friday."})).await;
+    assert_eq!(
+        acknowledged["waiting"][0]["seen"],
+        "Seen · by Dec 31, 12:00 PM UTC"
+    );
+    assert_ack_audit(&server, &person).await;
+    server.stop().await;
+}
+
+async fn assert_ack_audit(server: &Server, person: &Value) {
+    let audit = timeout(Duration::from_secs(10), async {
+        loop {
+            let page = list_page(
+                server,
+                person,
+                "/v1/namespaces/team/audit-events",
+                &[("kind", "request.acknowledged")],
+            )
+            .await;
+            if page["items"].as_array().unwrap().len() >= 2 {
+                break page;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(audit["items"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

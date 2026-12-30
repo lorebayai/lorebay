@@ -329,6 +329,17 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "Plan revision ID or D-<n> round decision key")]
         by: String,
     },
+    /// Acknowledge a block and promise a future answer time.
+    Ack {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        request: Option<String>,
+        #[arg(long, help = "Future RFC 3339 answer time")]
+        by: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Answer a blocked goal as its named person.
     Answer {
         #[command(flatten)]
@@ -1504,6 +1515,17 @@ pub(crate) enum PersonRequestCommand {
         space: Option<String>,
         #[arg(value_name = "REQUEST")]
         person_request: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
+    /// Acknowledge a Blocked goal request and promise an answer time.
+    Ack {
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST")]
+        person_request: String,
+        #[arg(long, help = "Future RFC 3339 answer time")]
+        by: String,
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },

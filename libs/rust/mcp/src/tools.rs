@@ -75,6 +75,7 @@ pub(super) async fn call(
         }
         ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
+        ToolName::AckGoal => Box::pin(goals::ack(state, caller, &arguments)).await,
         ToolName::AcceptGoal => Box::pin(goals::accept(state, caller, &arguments)).await,
         ToolName::OfferGoal => Box::pin(goals::offer(state, caller, &arguments)).await,
         ToolName::AnswerGoal => Box::pin(goals::answer(state, caller, &arguments)).await,

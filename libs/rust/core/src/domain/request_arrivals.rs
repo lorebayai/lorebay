@@ -345,6 +345,24 @@ impl NewArrival {
         }
     }
 
+    pub(super) fn goal_acknowledged(
+        pursuit: (Uuid, Uuid),
+        (pursuit_id, request): (Uuid, Uuid),
+        actor: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            request_id: Some(request),
+            ..Self::pursuit_notice(
+                "goal_acknowledged",
+                pursuit,
+                (pursuit_id, None),
+                actor,
+                created_at,
+            )
+        }
+    }
+
     pub(super) fn goal_answered(
         pursuit: (Uuid, Uuid),
         (pursuit_id, request): (Uuid, Uuid),
@@ -1528,6 +1546,7 @@ fn is_goal_notice(kind: &str) -> bool {
             | "goal_reopened"
             | "goal_dropped"
             | "goal_not_yet"
+            | "goal_acknowledged"
             | "goal_answered"
             | "goal_ready"
             | "pursuit_released"
@@ -2365,6 +2384,11 @@ fn render_agent_row(
         "goal_reopened" => Ok(format_goal_reopened(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
+        "goal_acknowledged" => Ok(super::request_arrivals_format::format_goal_notice(
+            row,
+            lookups,
+            "goal_acknowledged",
+        )),
         "goal_answered" => Ok(super::request_arrivals_format::format_goal_notice(
             row,
             lookups,
