@@ -63,7 +63,9 @@ export function PriorVerdict({
           <DisclosureTrigger variant="row">{lines}</DisclosureTrigger>
           <DisclosurePanel>
             <div className={css.verdictNotes}>
-              {provenance && <span>{provenance}</span>}
+              {provenance && (
+                <span className={css.verdictProvenance}>{provenance}</span>
+              )}
               {record.tag && <span>{record.tag}</span>}
               {reason && <span>{reason}</span>}
               {record.reason && record.reason !== record.relayQuote && (

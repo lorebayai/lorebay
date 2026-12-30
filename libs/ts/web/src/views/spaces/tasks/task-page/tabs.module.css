@@ -151,9 +151,13 @@
 
 .earlier {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.earlier:has(> button) {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-xs);
-  align-items: start;
 }
 
 .earlier + .earlier {
@@ -176,11 +180,12 @@
 }
 
 .earlier button[data-variant="row"] {
-  inline-size: 100%;
-  padding-inline: 0;
+  inline-size: calc(100% + 2 * var(--space-xs));
+  margin-inline: calc(-1 * var(--space-xs));
+  padding: var(--space-2xs) var(--space-xs);
 }
 
-.verdictNotes > span::first-letter {
+.verdictProvenance::first-letter {
   text-transform: uppercase;
 }
 
