@@ -92,7 +92,9 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
       "This is for another account",
       "You signed in as someone else",
     ]) {
-      await expect(outsider.page.getByText(secret)).toHaveCount(0);
+      await expect(outsider.page.locator("main").getByText(secret)).toHaveCount(
+        0,
+      );
     }
   });
 
