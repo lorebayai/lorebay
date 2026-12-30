@@ -12,6 +12,8 @@ import type {
 } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
 import { reviewRequests } from "./review-evidence";
+import { spaceKnowledgeRoot } from "./knowledge";
+import { entriesIn } from "../views/spaces/knowledge/library/model";
 
 function spaceLink(id: string) {
   const space = requiredFixture(
@@ -311,3 +313,29 @@ export const focusedKnowledgeBatch: Request = {
   question: workingQuestion,
   review: reviewRequests.severalChanges.review,
 };
+
+export const focusedLongKnowledgeBatch = {
+  ...focusedKnowledgeBatch,
+  review: {
+    kind: "knowledge",
+    proposals: entriesIn(spaceKnowledgeRoot("crew"))
+      .slice(0, 10)
+      .map((entry) => {
+        const proposal = requiredFixture(
+          reviewRequests.severalChanges.review.proposals[0],
+          "batch change",
+        );
+        return {
+          ...proposal,
+          id: entry.id,
+          title: entry.name,
+          change: { ...proposal.change, hash: entry.id },
+        };
+      }),
+  },
+} satisfies Request;
+
+export const lateKnowledgeChange = requiredFixture(
+  focusedLongKnowledgeBatch.review.proposals.at(-1),
+  "late batch change",
+);

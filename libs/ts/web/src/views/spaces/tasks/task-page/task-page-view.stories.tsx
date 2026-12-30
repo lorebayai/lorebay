@@ -41,6 +41,22 @@ export const Default: Story = {
   args: { state: "review" },
 };
 
+export const ReplacedResultOpen: Story = {
+  name: "Replaced result with a review waiting",
+  args: { state: "replaced-result-open" },
+  async play({ canvas }) {
+    const notice = await canvas.findByText(/was replaced by result version 2/);
+    await expect(
+      within(notice.parentElement ?? notice).getByRole("link"),
+    ).toHaveAttribute("href", /\/requests\/R-/);
+  },
+};
+
+export const ReplacedResultClosed: Story = {
+  name: "Replaced result without a review waiting",
+  args: { state: "replaced-result-closed" },
+};
+
 export const DefaultPhone: Story = {
   name: "Phone, a result waiting for review",
   args: { state: "review", phone: true },

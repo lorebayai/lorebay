@@ -715,6 +715,11 @@ export function RequestDetail({
         key={keptAs}
         keptAs={keptAs}
         proposals={request.review.proposals}
+        latest={
+          latestRequest.review?.kind === "knowledge"
+            ? latestRequest.review.proposals
+            : []
+        }
         knowledge={canAct ? knowledgeReview : undefined}
         settled={settled}
         revised={revised}
@@ -1122,7 +1127,7 @@ export function RequestDetail({
       {outcome?.knowledgeDecisions ? (
         <>
           {why}
-          <strong>{outcome.message}</strong>
+          {outcome.message && <strong>{outcome.message}</strong>}
           <ul className={css.knowledgeDecisions} role="list">
             {outcome.knowledgeDecisions.map(
               ({ id, words, actor, reason, difference }) => {

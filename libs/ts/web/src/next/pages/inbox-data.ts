@@ -14,7 +14,6 @@ import { getGoal, getKnowledge } from "../../api/objects";
 import {
   approvedRemovals,
   getInboxNamespaceRequest,
-  getLinkedInboxRequest,
   getInboxRequest,
   listAlsoDecide,
   listInboxRequests,
@@ -478,12 +477,11 @@ export async function readLinkedRequest(
 ) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getLinkedInboxRequest, {
+  return call(getInboxNamespaceRequest, {
     namespace,
     request,
     inbox: includeTitle ? true : undefined,
   }).catch((error: unknown) => {
-    // A stale link still opens the Inbox.
     if (
       error instanceof WebApiError &&
       (error.code.startsWith("not_found.") || error.code === "access.denied")

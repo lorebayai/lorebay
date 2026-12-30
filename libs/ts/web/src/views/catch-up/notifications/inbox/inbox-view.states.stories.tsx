@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import { InboxStatesStory } from "../../../../sample/inbox-states";
 
 const meta = {
@@ -15,6 +16,19 @@ function onPhone({ args }: Story): Story {
     globals: { viewport: { value: "phone", isRotated: false } },
   };
 }
+
+export const StaleRequestAddress: Story = {
+  name: "The request address no longer applies",
+  args: { staleAddress: true },
+  async play({ canvas }) {
+    await expect(
+      await canvas.findByText("The request you opened no longer applies."),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("region", { name: "Selected record" }),
+    ).not.toBeInTheDocument();
+  },
+};
 
 export const LongFilter: Story = {
   name: "A long filter label and many values",

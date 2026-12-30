@@ -161,6 +161,9 @@
     "failed": "Couldn’t load people."
   },
   "taskPage": {
+    "staleResult": "<request></request> no longer applies.",
+    "replacedResult": "<request></request> was replaced by result version {version, number}.",
+    "replacementResultLink": "Open <request></request> to review it.",
     "unavailable": "This task is unavailable.",
     "uploadUnavailable": "Adding files is unavailable.",
     "viewerChanged": "Your signed-in account changed. Reload the page to continue.",

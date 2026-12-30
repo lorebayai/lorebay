@@ -91,6 +91,7 @@ export type InboxStatesStoryProps = {
   /** Opens the take-back dialog with this many effects. */
   takeBack?: number;
   takeBackEnds?: WriteOutcome["kind"];
+  staleAddress?: boolean;
 };
 
 const firstPage = 4;
@@ -143,6 +144,7 @@ export function InboxStatesStory({
   failedWrites = 0,
   takeBack,
   takeBackEnds,
+  staleAddress,
 }: InboxStatesStoryProps) {
   const [tab, setTab] = useState(initialTab);
   const [filters, setFilters] = useState(initialFilters);
@@ -307,6 +309,7 @@ export function InboxStatesStory({
         ]}
         order={order}
         selected={selected}
+        linkedClosed={staleAddress && !selected ? "stale" : undefined}
         markThrough={recent.find(({ updateId }) => updateId)?.updateId}
         older={older}
         onTabChange={(next) => {

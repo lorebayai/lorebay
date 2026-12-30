@@ -853,9 +853,11 @@ function InboxContent(projection: InboxViewProps) {
       ? (requests.find(({ id }) => id === selectedId) ??
         also.find(({ id }) => id === selectedId))
       : undefined;
-  const queueRecord = picked
-    ? picked.request
-    : (selectedRow ?? keptRequest ?? focused?.request ?? rows[0]);
+  const queueRecord = view.linkedClosed
+    ? undefined
+    : picked
+      ? picked.request
+      : (selectedRow ?? keptRequest ?? focused?.request ?? rows[0]);
   const pickedAlso = Boolean(
     !phone && queueRecord && also.some(({ id }) => id === queueRecord.id),
   );
@@ -878,7 +880,7 @@ function InboxContent(projection: InboxViewProps) {
     focused ??
     (open && addressed?.id === selectedId ? addressed : undefined);
   const activeAll =
-    keptActivity || allRows.length || (phone && open)
+    !view.linkedClosed && (keptActivity || allRows.length || (phone && open))
       ? (keptActivity ?? allRows[0])
       : undefined;
   const vanished =
@@ -1732,7 +1734,8 @@ function InboxContent(projection: InboxViewProps) {
     !(view.emptyCardIsOffer && also.length) &&
     !(pickedAlso && view.emptyCardSaysNothingWaiting),
   );
-  const hasBanner = view.hasBanner ?? Boolean(view.inboxBanner);
+  const hasBanner =
+    view.hasBanner ?? Boolean(view.inboxBanner || view.linkedClosed);
   const hasResolvedBand =
     resolvedToday.length > 0 || Boolean(view.onResolvedFilterChange);
   const isRelayed = view.resolvedFilter === "relayed";
@@ -1907,6 +1910,16 @@ function InboxContent(projection: InboxViewProps) {
           </Notice>
         )}
         {view.inboxBanner}
+        {view.linkedClosed && (
+          <Notice
+            tone={view.linkedClosed === "stale" ? "stale" : "info"}
+            role="status"
+          >
+            {view.linkedClosed === "stale"
+              ? t("web.catchUp.inbox.linkedRequestStale")
+              : t("web.catchUp.inbox.linkedRequestWithdrawn")}
+          </Notice>
+        )}
         {leftList.length > 0 && (
           <div className={css.unsentBlock}>
             {leftList.map(({ id, text, title }) => (

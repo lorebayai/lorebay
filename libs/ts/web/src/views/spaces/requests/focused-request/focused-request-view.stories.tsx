@@ -5,6 +5,8 @@ import {
   focusedCrewSpace,
   focusedHarbor,
   focusedKnowledgeBatch,
+  focusedLongKnowledgeBatch,
+  lateKnowledgeChange,
   focusedLongApproval,
   focusedOpsSpace,
   focusedQuill,
@@ -665,28 +667,27 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
   name: "Standalone request page · Knowledge batch revised while declining",
   args: {
     ...ApprovalPage.args,
-    request: focusedKnowledgeBatch,
+    request: focusedLongKnowledgeBatch,
     knowledgeReview: {
       approve: () => () => undefined,
       decline: () => () => undefined,
     },
     revision: {
-      ...focusedKnowledgeBatch,
+      ...focusedLongKnowledgeBatch,
       review: {
         kind: "knowledge",
-        proposals: reviewRequests.severalChanges.review.proposals.map(
-          (proposal, index) =>
-            index === 0
-              ? {
-                  ...proposal,
-                  revised_at: new Date().toISOString(),
-                  change: {
-                    ...proposal.change,
-                    hash: "revised",
-                    difference: ["{+Refunds start the week after.+}"],
-                  },
-                }
-              : proposal,
+        proposals: focusedLongKnowledgeBatch.review.proposals.map((proposal) =>
+          proposal.id === lateKnowledgeChange.id
+            ? {
+                ...proposal,
+                revised_at: new Date().toISOString(),
+                change: {
+                  ...proposal.change,
+                  hash: "revised",
+                  difference: ["{+Refunds start the week after.+}"],
+                },
+              }
+            : proposal,
         ),
       },
     },
@@ -705,13 +706,79 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       name: "Show the new version",
     });
     await expect(
-      dialog.getByRole("button", { name: "Decline 2 changes" }),
+      dialog.getByText(lateKnowledgeChange.title, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Decline 10 changes" }),
     ).toBeDisabled();
     await expect(dialog.getByRole("textbox")).toHaveValue("Already covered");
     await userEvent.click(show);
-    await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+    const change = await page.findByRole("button", {
+      name: lateKnowledgeChange.title,
+    });
+    await waitFor(async () => {
+      await expect(change).toHaveFocus();
+      const { top, bottom } = change.getBoundingClientRect();
+      await expect(top).toBeGreaterThanOrEqual(0);
+      await expect(bottom).toBeLessThanOrEqual(
+        canvasElement.ownerDocument.documentElement.clientHeight,
+      );
+    });
     await expect(
       canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
+  },
+};
+
+const batchChoices = focusedLongKnowledgeBatch.review.proposals.slice(0, 4);
+
+export const KnowledgeBatchDeclineStopped: Story = {
+  name: "Batch decline stops partway through",
+  args: {
+    ...ApprovalPage.args,
+    request: {
+      ...focusedKnowledgeBatch,
+      review: { kind: "knowledge", proposals: batchChoices },
+    },
+    knowledgeReview: {
+      approve: () => undefined,
+      decline: (id) => async () => {
+        if (id === batchChoices[0]?.id) return true;
+        reviseInStory();
+        return false;
+      },
+    },
+    revision: {
+      ...focusedKnowledgeBatch,
+      review: {
+        kind: "knowledge",
+        proposals: batchChoices.map((proposal, index) =>
+          index === 0
+            ? { ...proposal, state: "declined" }
+            : index === 1
+              ? { ...proposal, state: "approved" }
+              : proposal,
+        ),
+      },
+    },
+  },
+  async play({ canvas, canvasElement }) {
+    const trigger = canvasElement.querySelector<HTMLElement>(
+      "[data-decline-remaining]",
+    );
+    if (!trigger) throw new Error("No batch Decline button found");
+    await userEvent.click(trigger);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline 4 changes" }),
+    );
+    const notice = await canvas.findByText(/Not sent, still waiting/);
+    await expect(notice).toHaveTextContent("1 change was declined.");
+    await expect(notice).toHaveTextContent(
+      `Already approved: ⁨${batchChoices[1]?.title}⁩.`,
+    );
+    await expect(notice).toHaveTextContent(
+      `Not sent, still waiting: ⁨${batchChoices[2]?.title}⁩ and ⁨${batchChoices[3]?.title}⁩.`,
+    );
   },
 };

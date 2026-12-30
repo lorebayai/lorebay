@@ -34,7 +34,10 @@ import type {
   InboxFilterChoices,
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
-import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
+import {
+  knowledgeBatchOutcome,
+  withdrawnBatchDecisions,
+} from "../../views/spaces/requests/knowledge-batch-receipt";
 import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
 import {
   spaceOnlyTarget,
@@ -205,7 +208,7 @@ export function withSettledProposals(
   if (!value && detail.row.state !== "open") return detail;
   const live = value?.proposals ?? [];
   const proposals = live.map((proposal) => {
-    if (proposal.state !== "open") return proposal;
+    if (proposal.state !== "open" || proposal.takenBackBy) return proposal;
     const done = settledRow[proposal.id];
     return done && done.change.hash === proposal.change.hash ? done : proposal;
   });
@@ -550,7 +553,12 @@ export function resolutionOutcome(
       row.reason ??
       row.cause?.replaceAll("_", " ") ??
       t("web.catchUp.inbox.askerWithdrew");
-    return { verb: "Withdrawn", answer, channel: "" };
+    return {
+      verb: "Withdrawn",
+      answer,
+      channel: "",
+      knowledgeDecisions: withdrawnBatchDecisions(t, row),
+    };
   }
   const resolution = row.resolution;
   if (!resolution) return;
