@@ -4,18 +4,22 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    ActorChannel, AllowAll, AskedRequest, Caller, DecisionTarget, Event, FormAnswer, FormOffer,
-    FormOutcome, KnowledgeChanges, KnowledgeTarget, KnowledgeVersionKind, LibraryState, NewTask,
-    NotMeKnowledgeInput, NotMeRead, NotMeRequestInput, PageOptions, PersonRequest,
-    PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn,
-    RelayVendor, RequestAnswer, SpaceHoldScope, SpaceRole, TaskEnding, TaskFailureInput,
-    TaskFinishInput, TaskReason, TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters,
-    add_space_member, answer_request, answer_request_in_form, answer_request_in_namespace,
-    ask_task_sponsor, change_space_hold, create_task, delete_knowledge_entry, finish_task,
-    get_goal, list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
-    read_decisions_in, read_events, read_form_offer, read_not_me_states, read_person_request,
-    reject_person_request, set_goal, submit_person_request, withdraw_person_request,
+    ActorChannel, AllowAll, AskedRequest, AttachmentKind, Caller, DecisionTarget,
+    DisplayNameChange, Event, FileAt, FileDetailBody, FormAnswer, FormOffer, FormOutcome,
+    KnowledgeChanges, KnowledgeProposalEntryFile, KnowledgeTarget, KnowledgeVersionKind,
+    KnowledgeWriteOutcome, LibraryState, NewTask, NotMeKnowledgeInput, NotMeRead,
+    NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
+    PersonRequestFilters, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceHoldScope,
+    SpaceRole, SubmittedPersonRequest, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
+    TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters, add_pin, add_space_member,
+    answer_request, answer_request_in_form, answer_request_in_namespace, approve_person_request,
+    ask_task_sponsor, change_knowledge_entry, change_space_hold, create_task,
+    delete_knowledge_entry, finish_task, get_goal, list_agent_waiting_requests,
+    list_person_requests, not_me_knowledge, not_me_request, read_decisions_in, read_events,
+    read_form_offer, read_knowledge_entry, read_not_me_states, read_person_request,
+    read_space_file_detail, reject_person_request, set_goal, submit_person_request,
+    withdraw_person_request,
 };
 use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
@@ -31,11 +35,12 @@ use crate::task_claims::StepClock;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target, title,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, JournalingBlobStore, RefuseRead, SPACE, TestCallerResolver, browser, page,
+    target as task_target, title, wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
-use crate::knowledge::create;
+use crate::knowledge::{create, files::attach_using_streams};
+use crate::pins::pin_targets;
 
 const WORDS: &str = "Please decline this change.";
 
@@ -1795,6 +1800,165 @@ async fn assert_taken_back_approval_notice(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn taking_back_attachment_approval_compacts_the_remaining_pin() {
+    with_sqlite(async |fixture, _| assert_reopened_attachment_unpins(fixture).await).await;
+    with_postgres(assert_reopened_attachment_unpins).await;
+}
+
+async fn assert_reopened_attachment_unpins(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    fixture.join_agent(&agent, SPACE).await;
+    let owner = &fixture.person;
+    let entry = create(&state, owner, "Guide", "Summary", "Details")
+        .await
+        .unwrap();
+    let (file, pending) = propose_attachment(fixture, &entry.id).await;
+    relay_approval(&state, &agent, &pending.person_request, 0).await;
+    for key in [&file.key, &entry.key] {
+        state
+            .run_write(async |write| add_pin(write, owner, SPACE, (key, None), None).await)
+            .await
+            .unwrap();
+    }
+    let entry_id = entry.id.parse().unwrap();
+    assert_eq!(
+        pin_targets(fixture).await,
+        vec![(1, file.id.parse().unwrap()), (2, entry_id)]
+    );
+    take_back_approval(&state, owner, &entry.id, 2).await;
+    assert_eq!(pin_targets(fixture).await, vec![(1, entry_id)]);
+}
+
+async fn propose_attachment(
+    fixture: &Fixture,
+    entry: &str,
+) -> (KnowledgeProposalEntryFile, Box<SubmittedPersonRequest>) {
+    let editor = writes::person(fixture, "editor").await.unwrap();
+    writes::member(fixture, "editor", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let attachment = attach_using_streams(fixture, &fixture.streams, editor, (entry, 1)).await;
+    let pending = match attachment.outcome {
+        KnowledgeWriteOutcome::Proposed(pending) => Some(pending),
+        KnowledgeWriteOutcome::Direct(_) => None,
+    }
+    .unwrap();
+    (attachment.file, pending)
+}
+
+#[tokio::test]
+async fn removal_approval_refuses_when_attachment_returns_to_waiting() {
+    with_sqlite(async |fixture, _| waiting_attachment_survives_removal(fixture).await).await;
+    with_postgres(waiting_attachment_survives_removal).await;
+}
+
+async fn waiting_attachment_survives_removal(fixture: &Fixture) {
+    let (state, agent) = setup_attachment_relay(fixture).await;
+    fixture.join_agent(&agent, SPACE).await;
+    let owner = &browser(&fixture.person);
+    let entry = create(&state, owner, "Guide", "Summary", "Details")
+        .await
+        .unwrap();
+    let (file, attachment) = propose_attachment(fixture, &entry.id).await;
+    relay_approval(&state, &agent, &attachment.person_request, 0).await;
+    let target = KnowledgeTarget::from_reference(entry.id.clone()).unwrap();
+    let removal = propose_attachment_removal(fixture, &state, target.clone()).await;
+    let reopened = take_back_approval(&state, owner, &entry.id, 2).await;
+    assert_removal_is_outdated(&state, owner, &removal.person_request.details.id).await;
+
+    let detail = read_space_file_detail(
+        &state,
+        owner,
+        FileAt {
+            space: SPACE,
+            file: &file.id,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(detail, FileDetailBody::Live(detail)
+        if detail.attached_to.as_ref().is_some_and(|attachment| attachment.kind == AttachmentKind::Proposal)));
+    relay_approval(
+        &state,
+        owner,
+        reopened.request.as_ref().unwrap().expect_full(),
+        0,
+    )
+    .await;
+    let published = read_knowledge_entry(&state, owner, SPACE, target)
+        .await
+        .unwrap();
+    assert_eq!(
+        published.files.first().map(|file| file.id.to_string()),
+        Some(file.id)
+    );
+}
+
+async fn setup_attachment_relay(fixture: &Fixture) -> (LibraryState, Caller) {
+    fixture.space().await;
+    fixture.personal_context_erasure.attach_journal(
+        fixture.runtime.clone(),
+        Arc::new(JournalingBlobStore::default()),
+    );
+    relay_state(
+        fixture,
+        Gates {
+            personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+            ..Gates::default()
+        },
+    )
+}
+
+async fn assert_removal_is_outdated(state: &LibraryState, owner: &Caller, request: &str) {
+    let removal = read_person_request(state, owner, SPACE, request)
+        .await
+        .unwrap();
+    let child = &removal.details.proposals[0];
+    let approval = state
+        .run_write(async |write| {
+            approve_person_request(write, owner, SPACE, &child.id, (child.hash.clone(), None)).await
+        })
+        .await;
+    assert!(
+        matches!(
+            approval,
+            Err(PersonRequestError::Outdated {
+                written_for: Some(2)
+            })
+        ),
+        "{approval:?}"
+    );
+    assert_eq!(child.outdated, Some(true));
+}
+
+async fn propose_attachment_removal(
+    fixture: &Fixture,
+    state: &LibraryState,
+    target: KnowledgeTarget,
+) -> Box<SubmittedPersonRequest> {
+    let remover = writes::person(fixture, "remover").await.unwrap();
+    writes::member(fixture, "remover", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let changes =
+        KnowledgeChanges::edit_with_files(DisplayNameChange::Keep, None, None, Some(vec![]))
+            .unwrap();
+    let target = VersionedKnowledgeTarget::new(target, 2).unwrap();
+    let outcome = state
+        .run_write(async |write| {
+            change_knowledge_entry(write, &remover, SPACE, target, changes).await
+        })
+        .await
+        .unwrap();
+    match outcome {
+        KnowledgeWriteOutcome::Proposed(pending) => Some(pending),
+        KnowledgeWriteOutcome::Direct(_) => None,
+    }
+    .unwrap()
+}
+
+#[tokio::test]
 async fn relayed_approval_records_moment_and_not_me_records_taken_back() {
     with_sqlite(async |fixture, _| approval_events(fixture).await).await;
     with_postgres(approval_events).await;
@@ -1856,6 +2020,7 @@ async fn approval_events(fixture: &Fixture) {
 async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
     let reversal = reversing_approval(fixture, state, agent).await;
     let reversal_request = reversal.request.as_ref().unwrap().expect_full();
+    assert_eq!(reversal_request.details.proposals[0].new_summary, None);
     let request_id = &reversal_request.details.id;
     let outsider = writes::person(fixture, "outsider").await.unwrap();
     let error = state
@@ -1955,17 +2120,23 @@ async fn reversing_approval(
     state: &LibraryState,
     agent: &Caller,
 ) -> lorebay_core::KnowledgeTakenBack {
-    let pending = super::submit(state, &fixture.person, "Reversing create")
-        .await
-        .unwrap()
-        .person_request;
-    relay_approval(state, agent, &pending, 0).await;
-    let entry = &pending.details.proposals[0].target.id;
-    edit_approved_entry(state, &fixture.person, entry).await;
-    take_back_approval(state, &fixture.person, entry, 1).await
+    fixture.join_agent(agent, SPACE).await;
+    let entry = create(
+        state,
+        &fixture.person,
+        "Reversing attachment",
+        "Summary",
+        "Body",
+    )
+    .await
+    .unwrap();
+    let (_, pending) = propose_attachment(fixture, &entry.id).await;
+    relay_approval(state, agent, &pending.person_request, 0).await;
+    edit_approved_entry(state, &fixture.person, &entry.id, 2).await;
+    take_back_approval(state, &fixture.person, &entry.id, 2).await
 }
 
-async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str) {
+async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str, version: i64) {
     let changes = lorebay_core::KnowledgeChanges::new(
         None,
         lorebay_core::DisplayNameChange::Keep,
@@ -1982,7 +2153,7 @@ async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str)
                 SPACE,
                 lorebay_core::VersionedKnowledgeTarget::new(
                     lorebay_core::KnowledgeTarget::from_reference(entry.to_owned()).unwrap(),
-                    1,
+                    version,
                 )
                 .unwrap(),
                 changes,
@@ -2029,7 +2200,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
     let (request, proposer) = approval_batch(fixture, &state).await;
     relay_approval(&state, &relayer, &request, 0).await;
     let entry = &request.details.proposals[0].target.id;
-    edit_approved_entry(&state, &fixture.person, entry).await;
+    edit_approved_entry(&state, &fixture.person, entry, 1).await;
     take_back_approval(&state, &fixture.person, entry, 1).await;
     assert_take_back_readback(fixture, entry, &request.details.id).await;
 

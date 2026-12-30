@@ -1048,7 +1048,11 @@ async fn read_file_or_miss(
         | Err(AgentFileError::Access(
             TaskAccessError::NotFound | TaskAccessError::Space(SpaceAccessError::NotFound),
         )) => {
-            return Ok(ReadOutcome::NotMember(space_id.to_owned()));
+            return if file_can_offer_join(state, reader, id).await? {
+                Ok(ReadOutcome::NotMember(space_id.to_owned()))
+            } else {
+                Ok(ReadOutcome::NotFound)
+            };
         }
         Err(error) if error.code() == SERVER_INTERNAL.code => {
             return Err(LinkReadError::Internal(error.into()));
@@ -1066,6 +1070,28 @@ async fn read_file_or_miss(
         link.as_deref(),
     )?;
     Ok(ReadOutcome::Found(value))
+}
+
+async fn file_can_offer_join(
+    state: &LibraryState,
+    reader: &Caller,
+    id: &str,
+) -> Result<bool, LinkReadError> {
+    let (Some(tenant), Some(id)) = (stored_id(&reader.tenant_id), stored_id(id)) else {
+        return Ok(false);
+    };
+    Ok(state
+        .run_server_read(async |handle| {
+            let files = AgentFileRepository::builder()
+                .connection(handle.transaction())
+                .build();
+            let mut rows = files.in_tenant(tenant, &[id]).await?;
+            let Some(file) = rows.pop() else {
+                return Ok::<_, anyhow::Error>(false);
+            };
+            Ok(file.knowledge_id.is_none() || files.attachment_readable(&file, None).await?)
+        })
+        .await?)
 }
 
 async fn read_knowledge_or_miss(

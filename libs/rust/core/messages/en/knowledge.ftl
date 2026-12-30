@@ -11,6 +11,9 @@ core-validation-failed-knowledge-reserved-name = Choose a path whose first level
 core-validation-failed-knowledge-rollback-version = Choose an existing content version to roll back to.
 core-validation-failed-knowledge-target = Provide exactly one of path and key.
 core-validation-failed-knowledge-not-me-target = Provide exactly one of version and mark.
+core-validation-failed-knowledge-files = Choose distinct IDs of files attached to this entry.
+knowledge-difference-attaches-file = Attaches { $file }
+knowledge-difference-removes-file = Removes { $file }
 core-validation-failed-knowledge-too-many-chars =
     { $field ->
         [path] The path is { $actual } characters; the limit is { $limit }.

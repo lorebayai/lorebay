@@ -326,6 +326,19 @@ impl PinError {
             Self::InvalidTarget(_) => join_validation("target", "invalid", detail),
             Self::InvalidVersion => join_validation("version", "invalid", detail),
             Self::NotOffered => refusal("pin.not_offered", 422, "Pin not offered", 2, detail),
+            Self::InOpenProposal { name } => {
+                let mut problem = refusal(
+                    "pin.in_open_proposal",
+                    409,
+                    "File is in an open proposal",
+                    1,
+                    detail,
+                );
+                problem.members = serde_json::Map::from_iter([("name".into(), json!(name))])
+                    .try_into()
+                    .ok()?;
+                problem
+            }
             Self::NotPinned { .. } => {
                 refusal("pin.not_pinned", 409, "Record not pinned", 1, detail)
             }

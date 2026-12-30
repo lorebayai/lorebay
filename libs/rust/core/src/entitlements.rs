@@ -505,6 +505,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::ChangeAppearance
         | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants

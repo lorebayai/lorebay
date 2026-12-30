@@ -237,13 +237,20 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
 
     pub async fn recorded_locations_for_versions(
         &self,
+        tenant: Uuid,
         ids: &[Uuid],
     ) -> Result<Vec<String>, DbErr> {
-        self.recorded_locations(Column::VersionId, ids).await
+        self.recorded_locations(
+            Column::VersionId,
+            ids,
+            Condition::all().add(Column::TenantId.eq(tenant)),
+        )
+        .await
     }
 
     pub async fn recorded_locations_for_ids(&self, ids: &[Uuid]) -> Result<Vec<String>, DbErr> {
-        self.recorded_locations(Column::Id, ids).await
+        self.recorded_locations(Column::Id, ids, Condition::all())
+            .await
     }
 
     /// The asked `locations` a recorded rendition holds.
@@ -264,9 +271,10 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
         Ok(held)
     }
 
-    pub async fn delete_for_versions(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+    pub async fn delete_for_versions(&self, tenant: Uuid, ids: &[Uuid]) -> Result<(), DbErr> {
         for chunk in ids.chunks(super::RESULT_BATCH) {
             Entity::delete_many()
+                .filter(Column::TenantId.eq(tenant))
                 .filter(Column::VersionId.is_in(chunk.iter().copied()))
                 .exec(self.connection)
                 .await?;
@@ -282,8 +290,13 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete_extract_for_version(&self, version_id: Uuid) -> Result<(), DbErr> {
+    pub async fn delete_extract_for_version(
+        &self,
+        tenant: Uuid,
+        version_id: Uuid,
+    ) -> Result<(), DbErr> {
         Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::VersionId.eq(version_id))
             .filter(Column::RenditionKind.eq("extract"))
             .exec(self.connection)
@@ -319,13 +332,19 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             .await
     }
 
-    async fn recorded_locations(&self, by: Column, ids: &[Uuid]) -> Result<Vec<String>, DbErr> {
+    async fn recorded_locations(
+        &self,
+        by: Column,
+        ids: &[Uuid],
+        scope: Condition,
+    ) -> Result<Vec<String>, DbErr> {
         let mut locations = Vec::new();
         for chunk in ids.chunks(super::RESULT_BATCH) {
             locations.extend(
                 Entity::find()
                     .select_only()
                     .column(Column::Location)
+                    .filter(scope.clone())
                     .filter(Column::State.eq("recorded"))
                     .filter(by.is_in(chunk.iter().copied()))
                     .into_tuple::<String>()

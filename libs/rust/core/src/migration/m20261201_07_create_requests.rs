@@ -445,6 +445,8 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeProposal::RequestId))
         .col(text(SpaceKnowledgeProposal::Action))
         .col(uuid(SpaceKnowledgeProposal::KnowledgeId))
+        .col(json_binary_null(SpaceKnowledgeProposal::AttachedFileIds))
+        .col(json_binary_null(SpaceKnowledgeProposal::RemovedFileIds))
         .col(big_integer_null(SpaceKnowledgeProposal::BaseVersion))
         .col(text_null(SpaceKnowledgeProposal::BasePath))
         .col(text_null(SpaceKnowledgeProposal::BaseDisplayName))
@@ -498,13 +500,23 @@ fn knowledge_proposal() -> TableCreateStatement {
 }
 
 fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
-    table.index(
-        Index::create()
-            .name("space_knowledge_proposal_tenant_id_id_key")
-            .unique()
-            .col(SpaceKnowledgeProposal::TenantId)
-            .col(SpaceKnowledgeProposal::Id),
-    );
+    table
+        .index(
+            Index::create()
+                .name("space_knowledge_proposal_tenant_id_id_key")
+                .unique()
+                .col(SpaceKnowledgeProposal::TenantId)
+                .col(SpaceKnowledgeProposal::Id),
+        )
+        .index(
+            Index::create()
+                .name("space_knowledge_proposal_entry_id_key")
+                .unique()
+                .col(SpaceKnowledgeProposal::TenantId)
+                .col(SpaceKnowledgeProposal::SpaceId)
+                .col(SpaceKnowledgeProposal::KnowledgeId)
+                .col(SpaceKnowledgeProposal::Id),
+        );
     knowledge_proposal_text_checks(table);
     table
         .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
@@ -711,6 +723,7 @@ fn knowledge_proposal_action() -> Condition {
                 .add(Expr::col(SpaceKnowledgeProposal::NewPath).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::RemovedFileIds).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewRule).is_null()),
         )
         .add(
@@ -726,6 +739,8 @@ fn knowledge_proposal_action() -> Condition {
                         .add(Expr::col(SpaceKnowledgeProposal::ClearDisplayName).eq(true))
                         .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
                         .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::AttachedFileIds).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::RemovedFileIds).is_not_null())
                         .add(Expr::col(SpaceKnowledgeProposal::NewRule).is_not_null()),
                 ),
         )
@@ -738,6 +753,8 @@ fn knowledge_proposal_action() -> Condition {
                 .add(Expr::col(SpaceKnowledgeProposal::NewPath).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::AttachedFileIds).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::RemovedFileIds).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewRule).is_null()),
         )
 }
@@ -832,6 +849,7 @@ fn knowledge_version() -> TableCreateStatement {
         .col(text_null(SpaceKnowledgeVersion::DisplayName))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))
+        .col(json_binary_null(SpaceKnowledgeVersion::FileIds))
         .col(boolean(SpaceKnowledgeVersion::Rule).default(false))
         .col(uuid(SpaceKnowledgeVersion::AppliedBy))
         .col(uuid_null(SpaceKnowledgeVersion::PersonRequestId))

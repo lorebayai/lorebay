@@ -409,7 +409,7 @@ async fn open_file(
         let latest = AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .latest_live_version(file.id)
+            .latest_live_version((file.tenant_id, file.id))
             .await?
             .ok_or(CommentError::NotFound)?;
         vec![latest]

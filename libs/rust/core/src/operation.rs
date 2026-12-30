@@ -3697,6 +3697,13 @@ impl<'a> Write<'a> {
         self.erasure_records.first().map(|record| record.entry_id)
     }
 
+    pub(crate) fn erasure_entry_ids(&self) -> Vec<Uuid> {
+        self.erasure_records
+            .iter()
+            .map(|record| record.entry_id)
+            .collect()
+    }
+
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
         self.erasure_records.push(record);
     }
@@ -3840,6 +3847,7 @@ pub enum WriteOperation {
     AskApproval,
     AskQuestion,
     AskSponsor,
+    AttachKnowledge,
     BindAgentSession,
     BindGoal,
     BlockGoal,

@@ -787,6 +787,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::EntryRemoved => Self::new(KNOWLEDGE_ENTRY_REMOVED, detail),
             KnowledgeError::Input(error) => error.into(),
+            KnowledgeError::File(error) => error.into(),
             KnowledgeError::ProposalOpen { .. } => Self::new(KNOWLEDGE_PROPOSAL_OPEN, detail),
             KnowledgeError::ConfirmMismatch => {
                 Self::new(KNOWLEDGE_CONFIRM_MISMATCH, error.message())
@@ -834,6 +835,18 @@ impl From<KnowledgeError> for ApiProblem {
                 )
                 .build()
                 .into(),
+            error => Self::internal(&error),
+        }
+    }
+}
+
+impl From<lorebay_core::CompleteUploadError> for ApiProblem {
+    fn from(error: lorebay_core::CompleteUploadError) -> Self {
+        use lorebay_core::CompleteUploadError;
+        match error {
+            CompleteUploadError::File(error) => error.into(),
+            CompleteUploadError::Goal(error) => error.into(),
+            CompleteUploadError::Knowledge(error) => error.into(),
             error => Self::internal(&error),
         }
     }
