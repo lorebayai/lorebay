@@ -67,7 +67,7 @@ use super::helpers::{
     new_task, org_member, page, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
-use super::person_requests::{backdate, control_changes};
+use super::person_requests::backdate;
 use crate::task_claims::StepClock;
 
 struct FreshResolver;
@@ -1521,7 +1521,9 @@ async fn approved_proposal_erase_id(
         .await
         .unwrap();
     let id = asked.request.details.id;
-    control_changes::approve(state, owner, &id).await.unwrap();
+    super::person_requests::control_changes::approve(state, owner, &id)
+        .await
+        .unwrap();
     id
 }
 
