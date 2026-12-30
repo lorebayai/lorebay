@@ -387,10 +387,8 @@ async fn standing_outline_resets_since_after_spend_reports() {
             assert!(matches!(&delta, Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
             let full = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
             if index == 0 {
-                for chapter in [1, 2] {
-                    assert!(full.objects.iter().any(|o| o.chapter == chapter && matches!(&o.content,
-                        lorebay_core::GoalOutlineContent::Event(e) if e.kind == "spend_unsplit" && e.words.contains("$25"))));
-                }
+                assert!([1, 2].into_iter().all(|chapter| full.objects.iter().any(|o| o.chapter == chapter && matches!(&o.content,
+                    lorebay_core::GoalOutlineContent::Event(e) if e.kind == "spend_unsplit" && e.words.contains("$25")))));
             } else {
                 let closed = full.chapters.iter().find(|c| c.heading.number == 1).unwrap();
                 assert_eq!(closed.heading.spend[0].amount, 10.0);
