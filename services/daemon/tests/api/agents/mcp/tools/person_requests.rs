@@ -72,7 +72,7 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
 }
 
 const MCP_BODY_LIMIT: usize =
-    12 * (200 * (4_000 + 200) + 50 * 200 + 2_000) + 64 * 1024 + 1024 * (200 + 50);
+    12 * (200 * (4_000 + 200) + 50 * 200 + 2_000) + 64 * 1024 + 1024 * (200 + 50) + 40 * 200 * 100;
 
 fn escaped_person_request(task: &Value) -> String {
     let mut body = request_body("tools/call", NEWEST_VERSION);
