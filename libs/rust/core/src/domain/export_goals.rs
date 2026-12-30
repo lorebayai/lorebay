@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use anyhow::Result;
@@ -56,6 +56,8 @@ struct UpdateResult {
     task: String,
     key: String,
     version: i64,
+    #[serde(skip)]
+    task_id: Uuid,
 }
 
 impl GoalExportBatch {
@@ -102,7 +104,11 @@ impl GoalExportBatch {
         })
     }
 
-    pub(super) fn render(&mut self, row: &goal::Model, key: &str) -> Result<(Vec<u8>, String)> {
+    pub(super) fn render(
+        &mut self,
+        row: &goal::Model,
+        key: &str,
+    ) -> Result<(Vec<u8>, String, BTreeSet<Uuid>)> {
         let history = self.history.remove(&row.id).unwrap_or_default();
         let mut markdown = self.goal_header(row, key)?;
         let mut versions = Vec::with_capacity(history.terms.len());
@@ -129,7 +135,14 @@ impl GoalExportBatch {
             "updates": history.updates.iter().map(|row| self.update_data(row)).collect::<Vec<_>>(),
             "people": people,
         });
-        Ok((serde_json::to_vec_pretty(&data)?, markdown))
+        let tasks = history
+            .updates
+            .iter()
+            .filter_map(|row| self.results.get(&row.id))
+            .flatten()
+            .map(|result| result.task_id)
+            .collect();
+        Ok((serde_json::to_vec_pretty(&data)?, markdown, tasks))
     }
 
     fn person(&self, id: Uuid) -> &str {
@@ -277,6 +290,7 @@ async fn update_results(
                     task: encode_task_id(task.random_id),
                     key: format_key(KeyKind::Task, task.number),
                     version: link.version,
+                    task_id: task.id,
                 });
         }
     }
@@ -448,6 +462,7 @@ impl GoalExportBatch {
                 msg!("export-goal-constraints", words = goal_words(constraints))
             )?;
         }
+        writeln!(md)?;
         write_goal_schedule(md, row)?;
         self.write_gates(md, &row.gates)?;
         if !wordings.is_empty() {
@@ -469,11 +484,15 @@ impl GoalExportBatch {
             let person = gate["person_id"]
                 .as_str()
                 .and_then(|id| Uuid::parse_str(id).ok());
-            let line = match person {
-                Some(id) => msg!("export-goal-decider", person = self.person(id)),
-                None => String::new(),
-            };
-            writeln!(md, "- {wording} {line}")?;
+            write!(md, "- {wording}")?;
+            if let Some(id) = person {
+                write!(
+                    md,
+                    " · {}",
+                    msg!("export-goal-decider", person = self.person(id))
+                )?;
+            }
+            writeln!(md)?;
         }
         Ok(())
     }

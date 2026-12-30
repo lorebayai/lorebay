@@ -166,7 +166,7 @@ fn assert_goal_files(
         .read_to_string(&mut markdown)
         .unwrap();
     assert!(markdown.contains(&goal.title));
-    assert!(markdown.contains("The team can use the release"));
+    assert!(markdown.contains("The team can use the release\n\nDeadline: 2099-12-31"));
     assert!(markdown.contains("The release is usable"));
     assert!(markdown.contains("Owner: alice"));
     assert_eq!(data["people"][0]["name"], "alice");

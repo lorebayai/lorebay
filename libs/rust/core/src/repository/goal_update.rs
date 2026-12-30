@@ -74,9 +74,12 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
 
 impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
     pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .filter(Column::GoalId.is_in(super::unique_uuids(goals)))
             .order_by_asc(Column::GoalId)
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)

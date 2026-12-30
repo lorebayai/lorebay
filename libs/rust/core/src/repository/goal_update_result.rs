@@ -32,6 +32,7 @@ impl<C: ConnectionTrait> GoalUpdateResultRepository<'_, C> {
             rows.extend(
                 Entity::find()
                     .filter(Column::UpdateId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::UpdateId)
                     .order_by_asc(Column::TaskId)
                     .order_by_asc(Column::Version)
                     .all(self.connection)

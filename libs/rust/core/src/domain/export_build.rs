@@ -1672,12 +1672,15 @@ async fn read_goals(
     let mut entries = Vec::with_capacity(rows.len());
     for goal in rows {
         let key = format_key(KeyKind::Goal, goal.number);
-        let (data, markdown) = batch.render(&goal, &key)?;
+        let (data, markdown, tasks) = batch.render(&goal, &key)?;
         let parts = vec!["goals".to_owned(), key.clone()];
         let mut item = manifest_item(goal.id, key, goal.title);
         item.token = Some(goal.link_token);
         entries.push(Entry::Text(Box::new(TextEntry {
-            scopes: vec![(ScopeKind::Record, goal.id).into()],
+            scopes: once(goal.id)
+                .chain(tasks)
+                .map(|id| (ScopeKind::Record, id).into())
+                .collect(),
             parts,
             item,
             data,
