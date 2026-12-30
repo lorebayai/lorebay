@@ -9,7 +9,7 @@ use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 use crate::{
     comments, exports, feed, figures, files, goals, home, knowledge, namespaces, person_requests,
     personal_context, pins, search, seen_state, space_layouts, space_members, spaces, tasks,
-    view_choices,
+    view_choices, write_keys,
 };
 
 #[derive(OpenApi)]
@@ -29,6 +29,7 @@ use crate::{
     crate::person_requests_actions::hand_off,
     crate::person_requests_actions::hand_off_namespace,
     crate::person_requests_actions::not_me,
+    write_keys::outcome,
     comments::list,
     comments::add,
     comments::edit,

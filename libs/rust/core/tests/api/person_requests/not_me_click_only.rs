@@ -138,6 +138,7 @@ async fn void_plain(a: &Agents, req_id: &str) {
         quote: None,
         hold: None,
         undo: None,
+        held: None,
         confirm: None,
         preview: None,
     };
@@ -297,6 +298,7 @@ async fn void_as(state: &LibraryState, person: &Caller, id: &str) {
         quote: None,
         hold: None,
         undo: None,
+        held: None,
         confirm: None,
         preview: None,
     };

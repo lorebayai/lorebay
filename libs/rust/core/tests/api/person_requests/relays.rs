@@ -12,11 +12,10 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, TaskEnding, TaskFailureInput,
     TaskFinishInput, TaskReason, TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters,
-    add_space_member, answer_request, answer_request_in_namespace, approve_person_request,
-    ask_task_sponsor, delete_knowledge_entry, finish_task, list_agent_waiting_requests,
-    list_person_requests, not_me_knowledge, not_me_request, read_events, read_not_me_states,
-    read_person_request, reject_person_request, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    add_space_member, answer_request, answer_request_in_namespace, ask_task_sponsor,
+    delete_knowledge_entry, finish_task, list_agent_waiting_requests, list_person_requests,
+    not_me_knowledge, not_me_request, read_events, read_not_me_states, read_person_request,
+    reject_person_request, submit_person_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -560,6 +559,7 @@ pub(super) async fn void(
                     quote: None,
                     hold: None,
                     undo: None,
+                    held: None,
                     confirm: None,
                     preview: None,
                 },
@@ -763,6 +763,7 @@ async fn assert_own_decline_refused(
                     quote: None,
                     hold: None,
                     undo: None,
+                    held: None,
                     confirm: None,
                     preview: None,
                 },
@@ -2083,67 +2084,6 @@ async fn answer_feed_words(
 }
 
 #[tokio::test]
-async fn not_me_request_without_decision_takes_back_latest_relay() {
-    with_sqlite(async |f, _| latest_relay_taken_back(f).await).await;
-    with_postgres(latest_relay_taken_back).await;
-}
-
-async fn latest_relay_taken_back(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let relayer = Caller {
-        agent_sign_in_id: agent.agent_sign_in_id.clone(),
-        channel: Some(ActorChannel::Mcp),
-        ..fixture.agent_named(&fixture.person, "relayer").await
-    };
-    let task = fixture.task("Batch task").await;
-    let contents = ["First", "Second"]
-        .map(|n| writes::create(n).unwrap())
-        .into();
-    let req = state
-        .run_write(async |w| {
-            let src = PersonRequestSource::Task(task_target(&task));
-            submit_person_requests(w, &agent, src, contents).await
-        })
-        .await
-        .unwrap()
-        .swap_remove(0)
-        .person_request;
-    let (id, p0, p1) = (
-        &req.details.id,
-        &req.details.proposals[0],
-        &req.details.proposals[1],
-    );
-    let mut rej = PersonRequestRejection::new(p0.hash.clone(), None, None, None).unwrap();
-    rej.quote = Some(WORDS.into());
-    state
-        .run_write(async |w| reject_person_request(w, &relayer, SPACE, &p0.id, rej).await)
-        .await
-        .unwrap();
-    let words = (p1.hash.clone(), Some("Looks good.".into()));
-    state
-        .run_write(async |w| approve_person_request(w, &relayer, SPACE, &p1.id, words).await)
-        .await
-        .unwrap();
-    let reopened = not_me_latest(&state, &fixture.person, id).await.unwrap();
-    assert_eq!(
-        reopened.details.proposals[0].status,
-        PersonRequestStatus::Pending
-    );
-    assert_eq!(
-        reopened.details.proposals[1].status,
-        PersonRequestStatus::Approved
-    );
-    let err = not_me_latest(&state, &fixture.person, id)
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "validation.failed");
-    assert!(err.to_string().contains("not_me_knowledge"), "{err}");
-    let (bot_state, bot) = relay_state_with(fixture, Gates::default(), true);
-    let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
-    assert_eq!(err.code(), "request.relay_not_allowed");
-}
-
-#[tokio::test]
 async fn not_me_reaches_relayer_when_task_is_unheld() {
     with_sqlite(async |f, _| {
         let (state, juno) = setup(f).await;
@@ -2170,7 +2110,23 @@ async fn not_me_reaches_relayer_when_task_is_unheld() {
             .run_write(async |w| answer_request(w, &juno, SPACE, &id, answer).await)
             .await
             .unwrap();
-        not_me_latest(&state, &f.person, &id).await.unwrap();
+        let decision = read_person_request(&state, &f.person, SPACE, &id)
+            .await
+            .unwrap()
+            .details
+            .resolution
+            .and_then(|r| r.not_me)
+            .and_then(|n| n.decision);
+        let void = NotMeRequestInput {
+            decision,
+            ..NotMeRequestInput::default()
+        };
+        state
+            .run_write(async |w| {
+                not_me_request(w, &f.person, PersonRequestTarget::Id(&id), void).await
+            })
+            .await
+            .unwrap();
         let items = lorebay_core::list_arrivals(&state, &juno, None)
             .await
             .unwrap()
@@ -2193,13 +2149,19 @@ async fn other_person_refused_latest(fixture: &Fixture) {
         .await
         .unwrap();
     let id = answered_question_id(fixture, &state, &agent).await;
-    let err = not_me_latest(&state, &other, &id).await.unwrap_err();
-    assert_eq!(err.code(), "person_request.not_found");
+    let call_empty = async |caller: &Caller, req: &str| {
+        let input = NotMeRequestInput::default();
+        let target = PersonRequestTarget::Id(req);
+        state
+            .run_write(async |w| not_me_request(w, caller, target, input).await)
+            .await
+            .unwrap_err()
+    };
+    let err = call_empty(&other, &id).await;
+    assert_eq!(err.code(), "validation.failed");
     let outsider = writes::person(fixture, "outsider").await.unwrap();
-    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
-        .await
-        .unwrap_err();
-    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
+    let missing = call_empty(&outsider, &Uuid::now_v7().to_string()).await;
+    let hidden = call_empty(&outsider, &id).await;
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
 }

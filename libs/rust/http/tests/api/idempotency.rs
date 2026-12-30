@@ -10,8 +10,9 @@ use http::{HeaderMap, Request, StatusCode};
 use lorebay_database::{Database, WriteError};
 use lorebay_http::{
     AttemptLimit, Claim, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, HttpLimits,
-    IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RateLimitStore,
-    RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome, retention_rules,
+    IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyFate, KeyedWrite, RateLimitStore,
+    RecordedOutcome, RequestDigest, RouteCall, RunKey, claim_write, close_key, find_outcome,
+    record_refusal, retention_rules,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_types::{Clock, SystemClock};
@@ -369,4 +370,137 @@ async fn key_past_lifetime_answers_key_expired() {
         "the key stays valid until the boundary"
     );
     assert_count(&router, 1).await;
+}
+
+#[tokio::test]
+async fn close_key_closes_unclaimed_and_refuses_late_call() -> Result<()> {
+    let fixture = notes_database().await;
+    let database = &fixture.state.database;
+    let now = SystemTime::now();
+    let tenant = Uuid::now_v7();
+    let other_tenant = Uuid::now_v7();
+    let holder = RunKey::builder()
+        .caller(IdempotencyCaller::Account(Uuid::parse_str(ACCOUNT)?))
+        .key(IdempotencyKey::mint(DEFAULT_WRITE_REPLAY))
+        .build();
+    let first = database
+        .write(async |tx| close_key(tx, holder, tenant, now).await)
+        .await?;
+    assert_eq!(first, KeyFate::NotReceived);
+    let second = database
+        .write(async |tx| close_key(tx, holder, tenant, now).await)
+        .await?;
+    assert_eq!(second, KeyFate::NotReceived);
+    let wrong_tenant = database
+        .write(async |tx| close_key(tx, holder, other_tenant, now).await)
+        .await;
+    assert!(matches!(
+        wrong_tenant,
+        Err(WriteError::Operation(IdempotencyError::KeyReused))
+    ));
+    let call = RouteCall::builder()
+        .method("POST")
+        .route(NOTES)
+        .tenant_id(tenant)
+        .build();
+    let write = KeyedWrite::builder()
+        .caller(holder.caller)
+        .key(holder.key)
+        .call(call.clone())
+        .digest(RequestDigest::route_only(&call)?)
+        .received_at(now)
+        .build();
+    let late = database
+        .write(async |tx| claim_write(tx, &write).await)
+        .await;
+    assert!(matches!(
+        late,
+        Err(WriteError::Operation(IdempotencyError::NotRecorded))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn record_refusal_keeps_403_and_rejects_mismatched_replay() -> Result<()> {
+    let fixture = notes_database().await;
+    let database = &fixture.state.database;
+    let now = SystemTime::now();
+    let tenant = Uuid::now_v7();
+    let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
+    let call = RouteCall::builder()
+        .method("POST")
+        .route(NOTES)
+        .tenant_id(tenant)
+        .build();
+    let write = KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(Uuid::parse_str(ACCOUNT)?))
+        .key(key)
+        .call(call.clone())
+        .digest(RequestDigest::of(&call, &json!({"a": 1}))?)
+        .received_at(now)
+        .build();
+    database
+        .write(async |tx| record_refusal(tx, &write, 403).await)
+        .await?;
+    let holder = RunKey::builder().caller(write.caller).key(key).build();
+    let fate = database
+        .write(async |tx| close_key(tx, holder, tenant, now).await)
+        .await?;
+    assert_eq!(fate, KeyFate::Refused);
+    let same = database
+        .write(async |tx| claim_write(tx, &write).await)
+        .await;
+    assert!(matches!(
+        same,
+        Err(WriteError::Operation(IdempotencyError::NotRecorded))
+    ));
+    let mut different = write;
+    different.digest = RequestDigest::of(&call, &json!({"a": 2}))?;
+    let mismatch = database
+        .write(async |tx| claim_write(tx, &different).await)
+        .await;
+    assert!(matches!(
+        mismatch,
+        Err(WriteError::Operation(IdempotencyError::KeyReused))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn close_key_returns_accepted_for_committed_200() -> Result<()> {
+    let fixture = notes_database().await;
+    let database = &fixture.state.database;
+    let now = SystemTime::now();
+    let tenant = Uuid::now_v7();
+    let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
+    let call = RouteCall::builder()
+        .method("POST")
+        .route(NOTES)
+        .tenant_id(tenant)
+        .build();
+    let write = KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(Uuid::parse_str(ACCOUNT)?))
+        .key(key)
+        .call(call.clone())
+        .digest(RequestDigest::route_only(&call)?)
+        .received_at(now)
+        .build();
+    let outcome = RecordedOutcome::builder()
+        .status(200_u16)
+        .result_ids(Vec::<Uuid>::new())
+        .build();
+    database
+        .write(async |tx| {
+            let Claim::Fresh(run) = claim_write(tx, &write).await? else {
+                panic!("expected fresh claim");
+            };
+            run.record(tx, &outcome).await
+        })
+        .await?;
+    let holder = RunKey::builder().caller(write.caller).key(key).build();
+    let fate = database
+        .write(async |tx| close_key(tx, holder, tenant, now).await)
+        .await?;
+    assert_eq!(fate, KeyFate::Accepted(None));
+    Ok(())
 }

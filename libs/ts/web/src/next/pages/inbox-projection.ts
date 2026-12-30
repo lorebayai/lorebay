@@ -549,6 +549,7 @@ export function requestView(
       row.hold?.kind === "pick" &&
       row.hold.state === "held"
         ? {
+            id: row.hold.id,
             state: "held" as const,
             optionId: row.hold.option.id,
             optionLabel: row.hold.option.label,
