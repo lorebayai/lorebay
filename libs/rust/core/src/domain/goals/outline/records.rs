@@ -10,7 +10,7 @@ use super::super::{
 };
 use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, GoalOutlineTasks,
-    Objects, Read, Records, history, work_counts,
+    Objects, Read, Records, history, work_counts, work_counts_at,
 };
 use crate::DecisionItem;
 use crate::domain::goals::history::Names;
@@ -112,25 +112,10 @@ impl Checks {
             .cloned()
             .collect::<Vec<_>>();
         let checks = words::checks(&self.identities, &worded, &self.names, &snapshot)?;
-        let tasks = if chapter.end.is_some() {
-            chapter
-                .periods
-                .iter()
-                .rev()
-                .find(|p| p.tasks_done.is_some())
-                .map(|p| GoalOutlineTasks {
-                    done: p.tasks_done.unwrap_or_default(),
-                    failed: p.tasks_failed.unwrap_or_default(),
-                    open: p.tasks_open.unwrap_or_default(),
-                })
-                .unwrap_or_default()
-        } else {
-            counts.clone()
-        };
         Ok(GoalOutlineChapter {
             heading: history::heading(chapter, records)?,
             checks,
-            tasks,
+            tasks: counts.clone(),
             count: 0,
         })
     }
@@ -149,6 +134,7 @@ pub(super) async fn load(
     let mut objects = Objects::new();
     let mut headings = BTreeMap::new();
     for chapter in chapters {
+        let counts = chapter_counts(read, chapter, records, &counts).await?;
         headings.insert(
             chapter.number,
             checks.heading(read, chapter, records, &counts)?,
@@ -162,6 +148,38 @@ pub(super) async fn load(
         )?;
     }
     Ok((objects, headings))
+}
+
+async fn chapter_counts(
+    read: &Read<'_>,
+    chapter: &Chapter,
+    records: &Records,
+    live: &GoalOutlineTasks,
+) -> Result<GoalOutlineTasks, GoalError> {
+    let Some(end) = chapter.end else {
+        return Ok(live.clone());
+    };
+    if standing_start(chapter, records).is_some() {
+        // Each chapter needs its own closing-time bound in the historical count query.
+        return work_counts_at(
+            read.cursor.handle.transaction(),
+            read.goal.tenant_id,
+            read.goal.id,
+            end.to_utc(),
+        )
+        .await;
+    }
+    Ok(chapter
+        .periods
+        .iter()
+        .rev()
+        .find(|p| p.tasks_done.is_some())
+        .map(|p| GoalOutlineTasks {
+            done: p.tasks_done.unwrap_or_default(),
+            failed: p.tasks_failed.unwrap_or_default(),
+            open: p.tasks_open.unwrap_or_default(),
+        })
+        .unwrap_or_default())
 }
 
 fn standing_start(chapter: &Chapter, records: &Records) -> Option<DateTime<FixedOffset>> {

@@ -4,16 +4,17 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
     GoalHealthValue, GoalHistoryInput, GoalOutlineInput, GoalStandingInput, LibraryState,
-    NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PersonRequestTarget, SpendInput,
-    TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings, TaskTarget,
-    add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task, confirm_goal,
-    finish_task, get_goal_history, get_goal_outline, make_goal_standing, revise_plan, set_goal,
-    withdraw_person_request,
+    NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument, PersonRequestTarget,
+    SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings,
+    TaskTarget, add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task,
+    confirm_goal, finish_task, get_goal_history, get_goal_outline, make_goal_standing, revise_plan,
+    set_goal, withdraw_person_request,
 };
 
 use super::findings::{fail, pass};
 use super::health::tick;
 use super::pursuit::{at, clocked, drop_key, pursue, read, release};
+use super::rounds::{claim_and_finish_task, goal_parent};
 use super::updates::{report, send};
 use super::{databases, input};
 use crate::helpers::{Fixture, Gates, SPACE, target};
@@ -185,6 +186,48 @@ async fn standing_closed_chapter_checks_ignore_earlier_period_findings() {
         assert_eq!(second.heading.state, "closed");
         assert_eq!(second.checks[0].state, "not_checked");
         assert!(second.checks[0].findings.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_closed_chapter_counts_work_at_due_time_after_early_update() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let parent = goal_parent(&state, &f.agent, "Release work").await;
+        let child = super::tasks::try_plan(
+            &state,
+            (&f.agent, SPACE),
+            parent.task_id.expose(),
+            "Ship release",
+            None,
+        )
+        .await
+        .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(1);
+        claim_and_finish_task(&state, &f.agent, &child, "Ship release").await;
+        clock.advance(FIRST_DUE - 1);
+        let input = GoalOutlineInput::builder()
+            .chapter(Some(PageArgument::Json(serde_json::json!(1))))
+            .build();
+        let before = get_goal_outline(&state, &f.person, at("G-1"), input.clone())
+            .await
+            .unwrap();
+        assert_eq!(before.chapters[0].heading.state, "closed");
+        let counts = &before.chapters[0].tasks;
+        assert_eq!((counts.done, counts.failed, counts.open), (1, 0, 1));
+        clock.advance(1);
+        goal_parent(&state, &f.agent, "Next period work").await;
+        tick(&state).await;
+        let after = get_goal_outline(&state, &f.person, at("G-1"), input)
+            .await
+            .unwrap();
+        let counts = &after.chapters[0].tasks;
+        assert_eq!((counts.done, counts.failed, counts.open), (1, 0, 1));
     })
     .await;
 }
