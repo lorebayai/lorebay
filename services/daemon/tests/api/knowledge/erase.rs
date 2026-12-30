@@ -218,6 +218,48 @@ async fn erase_knowledge_disambiguates_entry_named_history_from_erasure() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn erase_knowledge_removes_entry_after_batch_approval() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Discounts").await;
+    let agent = authorize_for(&server, &owner, "Pricing agent").await;
+    let pending = proposals::submit(
+        &server,
+        &agent,
+        json!({"action": "change", "target_key": entry["key"], "version": 1, "content": "Updated", "rationale": "Update"}),
+    )
+    .await;
+    proposals::read(&server, &owner, pending["key"].as_str().unwrap()).await;
+    let proposal_id = pending["proposals"][0]["id"].as_str().unwrap();
+    let approve = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{}/proposals/{proposal_id}/approve", knowledge_path()),
+        json!({"all": true}),
+    )
+    .await;
+    assert_eq!(approve.status(), StatusCode::OK);
+
+    let path = by_key(entry["key"].as_str().unwrap());
+    let erased = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &format!("{path}/history"),
+        confirmed("Discounts"),
+    )
+    .await;
+    assert_eq!(
+        erased.status(),
+        StatusCode::OK,
+        "{}",
+        erased.text().await.unwrap()
+    );
+    assert_missing(&server, &owner, &path).await;
+    server.stop().await;
+}
+
 fn confirmed(name: &str) -> Value {
     json!({"confirm":true,"name":name})
 }
