@@ -157,6 +157,13 @@
   flex: none;
 }
 
+.phoneHeaderActionsInline {
+  display: flex;
+  justify-content: flex-end;
+  padding-inline: var(--space-gutter-phone);
+  padding-block-start: var(--space-xs);
+}
+
 @container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
   /* Matches the phone inset on compact space pages above the full-page task reader. */
   .appShell

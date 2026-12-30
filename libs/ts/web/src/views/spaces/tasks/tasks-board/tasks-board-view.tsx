@@ -97,6 +97,11 @@ function shortCardWord(
       };
     case "returned":
       return { text: t("web.tasks.rowWords.returned"), tone: "quiet" };
+    case "canceled":
+      return {
+        text: t("web.tasks.appearance.status", { state: "canceled" }),
+        tone: "quiet",
+      };
     case "waiting_other": {
       const recipient = task.waiter && taskFirstName(task.waiter);
       return {

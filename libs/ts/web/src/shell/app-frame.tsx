@@ -190,11 +190,17 @@ const FramePhoneHeaderActions = createContext<PhoneHeaderActionsSlot | null>(
   null,
 );
 
-/** Portals page-level actions (such as List options) beside Search in the phone space top bar. */
+/** Portals page-level actions (such as List options) beside Search in the phone space top bar, falling back inline when the shell is non-compact (641–760 px). */
 export function PhoneHeaderActions({ children }: { children: ReactNode }) {
   const slot = useContext(FramePhoneHeaderActions);
-  useLayoutEffect(() => slot?.mount(), [slot]);
-  if (!slot) return <>{children}</>;
+  const compact = useContext(FrameCompact);
+  useLayoutEffect(
+    () => (slot && compact ? slot.mount() : undefined),
+    [slot, compact],
+  );
+  if (!slot || !compact) {
+    return <div className={css.phoneHeaderActionsInline}>{children}</div>;
+  }
   return slot.host ? createPortal(children, slot.host) : null;
 }
 
