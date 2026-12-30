@@ -15,7 +15,9 @@ use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
 use super::live::{readable_live_goals, readable_live_tasks_by_policy};
 use super::notification_reads::namespace_slugs_in;
-use super::person_request_list::{AchievementWords, join_approval_action, request_targets_task};
+use super::person_request_list::{
+    AchievementWords, erase_request_titles, join_approval_action, request_targets_task,
+};
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::space_access::readable_space_roles;
 use super::spaces::space_address;
@@ -92,6 +94,7 @@ struct OpenContext<'a> {
     space_names: HashMap<Uuid, String>,
     agent_names: HashMap<Uuid, String>,
     identical_counts: HashMap<QuestionKey, u32>,
+    erase_titles: HashMap<Uuid, String>,
 }
 
 pub(super) type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
@@ -245,6 +248,7 @@ async fn load_open_context<'a>(
     let space_slugs = load_space_slugs(tx, tenant_id, open).await?;
     let (space_names, agent_names) = load_join_names(tx, (tenant_id, person_id), open).await?;
     let identical_counts = load_identical_counts(tx, tenant_id, person_id, open, now).await?;
+    let erase_titles = erase_request_titles(tx, reader, tenant_id, open).await?;
     Ok(OpenContext {
         web_base,
         tenant_id: tenant_id.to_string(),
@@ -256,6 +260,7 @@ async fn load_open_context<'a>(
         space_names,
         agent_names,
         identical_counts,
+        erase_titles,
     })
 }
 
@@ -491,7 +496,12 @@ fn build_open_facts(
             .checks(AchievementValues::read(row).ok()?.checks)
             .build()
             .wordings(),
-        _ => row.prompt.clone().unwrap_or_default(),
+        _ => context
+            .erase_titles
+            .get(&row.id)
+            .or(row.prompt.as_ref())
+            .cloned()
+            .unwrap_or_default(),
     };
     let identical_open = if row.kind == "question" {
         context

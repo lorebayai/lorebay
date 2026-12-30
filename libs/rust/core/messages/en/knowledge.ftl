@@ -140,6 +140,7 @@ knowledge-confirm-mismatch = The name doesn't match the entry's name exactly.
     .title = Name does not match
 knowledge-erased-reason = The Knowledge it changed was erased.
 knowledge-erase-entry-prompt = Erase the Knowledge entry for good
+knowledge-erase-proposal-prompt = Erase { $name } for good
 knowledge-erase-entry-key = Erase { $name } ({ $key }) for good
 knowledge-erase-entry-folder = Erase { $name } ({ $key }, in { $folder }) for good
 knowledge-erase-versions = Versions: { $count }

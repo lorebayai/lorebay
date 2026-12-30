@@ -175,7 +175,12 @@ impl ControlOperation for EraseKnowledge {
             Ok(ResolvedAsk::builder()
                 .arguments(arguments)
                 .prompt(if args.proposal.is_some() {
-                    format!("Erase {} for good", args.name)
+                    message!(
+                        messages,
+                        "knowledge-erase-proposal-prompt",
+                        name = MessageValue::Text(args.name)
+                    )
+                    .english()
                 } else {
                     erase_entry_prompt()
                 })

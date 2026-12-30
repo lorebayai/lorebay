@@ -29,7 +29,7 @@ use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::readable_entries;
+use super::knowledge::{readable_entries, readable_entries_by_policy};
 use super::knowledge_diff::{ProposalDifference, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
@@ -81,9 +81,9 @@ use crate::repository::{
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
-    ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
-    LibraryState, OperationHandle, RequestAudience, SpaceLimits, TargetKind, VendorStrength,
-    WriteOperation,
+    ActorChannel, AgentVendorMark, CallTarget, Caller, CallerPolicy, GoalTextPart, HostTarget,
+    LibrarySettings, LibraryState, OperationHandle, RequestAudience, SpaceLimits, TargetKind,
+    VendorStrength, WriteOperation,
 };
 use crate::{StoredReason, read_role};
 
@@ -1298,6 +1298,17 @@ struct EraseTargets {
     approved: HashMap<Uuid, EraseReceipt>,
 }
 
+impl EraseTargets {
+    fn title(&self, request_id: Uuid) -> String {
+        self.live
+            .get(&request_id)
+            .map(EraseReceipt::from_entry)
+            .as_ref()
+            .or_else(|| self.approved.get(&request_id))
+            .map_or_else(erase_entry_prompt, EraseReceipt::title)
+    }
+}
+
 fn erase_target_ids(
     state: &LibraryState,
     rows: &[space_person_request::Model],
@@ -1327,15 +1338,72 @@ async fn load_erase_targets(
     if candidates.is_empty() {
         return Ok(EraseTargets::default());
     }
-    let tenant_id = require_stored_id(tenant)?;
-    let space_ids: Vec<Uuid> = candidates
+    let tx = handle.transaction();
+    let spaces = erase_target_spaces(&candidates);
+    let allowed = allowed_erase_spaces(tx, &spaces, reader, reader_roles).await?;
+    let targets = readable_erase_targets(
+        tx,
+        (state.caller_policy(), reader),
+        (require_stored_id(tenant)?, &allowed),
+        rows,
+        &candidates,
+    )
+    .await?;
+    if state
+        .settings()
+        .released
+        .contains(crate::SHORT_LINKS_SURFACE)
+    {
+        linkable_entries.extend(targets.live.values().map(|entry| entry.id));
+    }
+    Ok(targets)
+}
+
+fn erase_target_spaces(candidates: &[(Uuid, Uuid, Uuid)]) -> Vec<Uuid> {
+    candidates
         .iter()
         .map(|(_, space, _)| *space)
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .collect()
+}
+
+pub(super) async fn erase_request_titles(
+    tx: &DatabaseTransaction,
+    (policy, caller): (&dyn CallerPolicy, &Caller),
+    tenant_id: Uuid,
+    rows: &[space_person_request::Model],
+) -> anyhow::Result<HashMap<Uuid, String>> {
+    let candidates: Vec<_> = rows
+        .iter()
+        .filter_map(|row| Some((row.id, row.space_id?, erase_entry_id(row)?)))
         .collect();
-    let tx = handle.transaction();
-    let allowed_spaces = allowed_erase_spaces(tx, &space_ids, reader, reader_roles).await?;
+    if candidates.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let spaces = erase_target_spaces(&candidates);
+    let allowed = allowed_erase_spaces(tx, &spaces, Some(caller), None).await?;
+    let targets = readable_erase_targets(
+        tx,
+        (policy, Some(caller)),
+        (tenant_id, &allowed),
+        rows,
+        &candidates,
+    )
+    .await?;
+    Ok(candidates
+        .into_iter()
+        .map(|(request, _, _)| (request, targets.title(request)))
+        .collect())
+}
+
+async fn readable_erase_targets(
+    tx: &DatabaseTransaction,
+    (policy, reader): (&dyn CallerPolicy, Option<&Caller>),
+    (tenant_id, allowed_spaces): (Uuid, &HashSet<Uuid>),
+    rows: &[space_person_request::Model],
+    candidates: &[(Uuid, Uuid, Uuid)],
+) -> anyhow::Result<EraseTargets> {
     if allowed_spaces.is_empty() {
         return Ok(EraseTargets::default());
     }
@@ -1348,29 +1416,23 @@ async fn load_erase_targets(
     let loaded = KnowledgeRepository::builder()
         .connection(tx)
         .build()
-        .live_in_spaces_by_ids(tenant_id, &allowed_space_ids, &entry_ids)
+        .published_in_spaces_by_ids(tenant_id, &allowed_space_ids, &entry_ids)
         .await?;
-    let readable: HashMap<Uuid, entry::Model> = readable_entries(state, tx, reader, loaded)
-        .await?
-        .into_iter()
-        .map(|entry| (entry.id, entry))
-        .collect();
+    let readable: HashMap<Uuid, entry::Model> =
+        readable_entries_by_policy(policy, tx, reader, loaded)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.id, entry))
+            .collect();
     let mapped: HashMap<Uuid, entry::Model> = candidates
-        .into_iter()
+        .iter()
         .filter_map(|(request, space, entry_id)| {
-            let entry = readable.get(&entry_id)?;
-            (entry.space_id == space).then(|| (request, entry.clone()))
+            let entry = readable.get(entry_id)?;
+            (entry.space_id == *space).then(|| (*request, entry.clone()))
         })
         .collect();
-    if state
-        .settings()
-        .released
-        .contains(crate::SHORT_LINKS_SURFACE)
-    {
-        linkable_entries.extend(mapped.values().map(|entry| entry.id));
-    }
     let approved = match reader {
-        Some(reader) => readable_erase_receipts(state, tx, reader, rows, &allowed_spaces).await?,
+        Some(reader) => readable_erase_receipts(tx, (policy, reader), rows, allowed_spaces).await?,
         None => HashMap::new(),
     };
     Ok(EraseTargets {
@@ -1380,9 +1442,8 @@ async fn load_erase_targets(
 }
 
 async fn readable_erase_receipts(
-    state: &LibraryState,
     tx: &DatabaseTransaction,
-    reader: &Caller,
+    (policy, reader): (&dyn CallerPolicy, &Caller),
     rows: &[space_person_request::Model],
     allowed_spaces: &HashSet<Uuid>,
 ) -> anyhow::Result<HashMap<Uuid, EraseReceipt>> {
@@ -1406,7 +1467,7 @@ async fn readable_erase_receipts(
     }
     // The saved receipt describes a completed erase, so the entry's tombstone is expected.
     let allowed = allowed_records(
-        state.caller_policy(),
+        policy,
         tx,
         reader,
         ("get_knowledge", TargetKind::KnowledgeEntry),
@@ -3280,14 +3341,7 @@ impl RequestProjection<'_> {
         };
         words.server_worded = true;
         if erase_entry_id(row).is_some() {
-            words.action = self
-                .erase_targets
-                .live
-                .get(&row.id)
-                .map(EraseReceipt::from_entry)
-                .as_ref()
-                .or_else(|| self.erase_targets.approved.get(&row.id))
-                .map_or_else(erase_entry_prompt, EraseReceipt::title);
+            words.action = self.erase_targets.title(row.id);
             return Ok(());
         }
         let Some(details) = row.details.as_ref().filter(|_| self.reads_change(row)) else {
