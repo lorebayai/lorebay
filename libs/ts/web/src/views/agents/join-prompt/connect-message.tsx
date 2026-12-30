@@ -42,7 +42,7 @@ function messageSentence(t: Translate, space?: string): ReactNode {
   });
 }
 
-function messageSteps(t: Translate): readonly string[] {
+export function messageSteps(t: Translate): readonly string[] {
   return [
     t("web.connectAi.join.antigravityStep1"),
     t("web.connectAi.join.antigravityStep2"),
@@ -75,6 +75,7 @@ export function ConnectMessage({
   message,
   byHand,
   useAnotherServer,
+  hideOtherWays = false,
   connected = false,
   shown = false,
   status,
@@ -88,6 +89,7 @@ export function ConnectMessage({
   message?: string;
   byHand?: string;
   useAnotherServer?: ReactNode;
+  hideOtherWays?: boolean;
   connected?: boolean;
   /** Asked for by someone already connected elsewhere, so nothing is waited for. */
   shown?: boolean;
@@ -165,7 +167,7 @@ export function ConnectMessage({
         <Spinner size="md" label={t("web.connectAi.status.gettingMessage")} />
       )}
       {status}
-      {hasOtherWays && (
+      {!hideOtherWays && hasOtherWays && (
         <Disclosure open={otherOpen} onOpenChange={setOtherOpen}>
           <DisclosureTrigger variant="detail">
             {t("web.connectAi.join.otherWaysToConnect")}

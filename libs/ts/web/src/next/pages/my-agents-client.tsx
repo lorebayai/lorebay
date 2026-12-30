@@ -795,6 +795,81 @@ function MyAgentsClientInNamespace({
           }
         : undefined;
 
+  const flowOpen = selection?.kind === "join";
+  const targetSpaceId = joinFlow?.target.id;
+  const targetSpaceName = joinFlow?.target.name;
+  const onOwnServer = joinFlow ? joinFlow.ownServer : true;
+  const [joinedMatch, setJoinedMatch] = useState<{
+    spaceId: string;
+    spaceName: string;
+    agent: (typeof liveRecords)[number];
+  } | null>(null);
+  const liveRecordsRef = useRef(liveRecords);
+  const reloadAllRef = useRef(reloadAll);
+  useEffect(() => {
+    liveRecordsRef.current = liveRecords;
+  }, [liveRecords]);
+  useEffect(() => {
+    reloadAllRef.current = reloadAll;
+  });
+  useEffect(() => {
+    if (!flowOpen || !targetSpaceId || !targetSpaceName || !onOwnServer) return;
+    const baseline = new Set(
+      liveRecordsRef.current.flatMap((agent) =>
+        agent.spaces.map((space) => `${agent.id}:${space.id}`),
+      ),
+    );
+    const ms = Math.max(2000, connectCheck.checkIntervalSeconds * 1000);
+    const id = window.setInterval(() => {
+      const match = liveRecordsRef.current.find(
+        (agent) =>
+          agent.spaces.some((space) => space.id === targetSpaceId) &&
+          !baseline.has(`${agent.id}:${targetSpaceId}`),
+      );
+      if (match) {
+        setJoinedMatch({
+          spaceId: targetSpaceId,
+          spaceName: targetSpaceName,
+          agent: match,
+        });
+        return;
+      }
+      void reloadAllRef.current();
+    }, ms);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [
+    flowOpen,
+    targetSpaceId,
+    targetSpaceName,
+    onOwnServer,
+    connectCheck.checkIntervalSeconds,
+  ]);
+  const activeJoined =
+    flowOpen && onOwnServer && joinedMatch?.spaceId === targetSpaceId
+      ? joinedMatch
+      : null;
+  const joinFlowWithReceipt =
+    joinFlow && activeJoined
+      ? {
+          ...joinFlow,
+          joined: {
+            agentName: activeJoined.agent.name,
+            spaceName: activeJoined.spaceName,
+            harness: activeJoined.agent.harness,
+            tone: activeJoined.agent.tone,
+            plugin: activeJoined.agent.pluginRequest
+              ? {
+                  request: activeJoined.agent.pluginRequest,
+                  tool: activeJoined.agent.pluginTool,
+                  onDismiss: () => undefined,
+                }
+              : undefined,
+          },
+        }
+      : joinFlow;
+
   return (
     <MyAgentsView
       frame={frameContext.frame}
@@ -828,7 +903,7 @@ function MyAgentsClientInNamespace({
       selection={effectiveSelection}
       onSelection={onSelection}
       join={initialJoin?.account && frameOffline ? undefined : join}
-      joinFlow={joinFlow}
+      joinFlow={joinFlowWithReceipt}
       canAnswer={canAnswer}
       decisions={decisions}
       onDecision={onDecision}

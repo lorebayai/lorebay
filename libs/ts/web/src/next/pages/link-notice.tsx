@@ -909,6 +909,7 @@ export default async function LinkNoticePage() {
     );
   }
   if (page.value.kind === "rule_step_up") {
+    const isFramedRule = frame === "shell" && page.value.model.kind === "rule";
     const stepUp = (
       <Messages
         areas={[
@@ -922,7 +923,7 @@ export default async function LinkNoticePage() {
           "web.goalStepUp",
         ]}
       >
-        {frame === "shell" && page.value.model.kind === "rule" && (
+        {isFramedRule && (
           <DrawnNamespace id={page.value.model.namespaceId} address={address} />
         )}
         <RequestStepUpClient
@@ -933,7 +934,7 @@ export default async function LinkNoticePage() {
         />
       </Messages>
     );
-    return frame === "standalone" ? (
+    return !isFramedRule ? (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
         reader={page.value.viewerId}
@@ -951,21 +952,22 @@ export default async function LinkNoticePage() {
   }
   if (page.value.kind === "join") {
     const { viewerId, join } = page.value;
+    const isFramedJoin = frame === "shell" && match.id !== "request_link";
     const offer = (
       <Messages areas={["spaces", "ui.files"]}>
-        {frame === "shell" && (
+        {isFramedJoin && (
           <DrawnNamespace id={join.namespace} address={address} />
         )}
         <JoinSpaceClient
           namespace={join.namespace}
           space={join.space}
           linked
-          frame={frame}
-          reload={frame === "shell"}
+          frame={isFramedJoin ? "shell" : "standalone"}
+          reload={isFramedJoin}
         />
       </Messages>
     );
-    return frame === "standalone" ? (
+    return !isFramedJoin ? (
       <StandaloneNoticeClient
         webBase={host.bases.web}
         reader={viewerId}

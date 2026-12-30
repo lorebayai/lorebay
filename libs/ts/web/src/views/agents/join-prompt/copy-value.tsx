@@ -48,7 +48,7 @@ export function CopyValue({
           label={t("web.connectAi.join.copyShort")}
           aria-label={label}
           variant="secondary"
-          size={phone ? "touch" : "sm"}
+          size={phone ? "touch" : "md"}
           defaultState={defaultState}
           selectionRef={text}
           persistFailure

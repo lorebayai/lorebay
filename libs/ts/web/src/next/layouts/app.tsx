@@ -177,10 +177,10 @@ async function readAppFrame(
           allowClosed: resumed,
         });
       } catch (error) {
+        endSessionOnRefusal(error, address);
         if (
-          resumed &&
-          error instanceof WebApiError &&
-          (error.status === 404 || error.status === 403)
+          error instanceof WebApiError ||
+          error instanceof AccountStoreUnreachable
         )
           return { outside: true };
         throw error;

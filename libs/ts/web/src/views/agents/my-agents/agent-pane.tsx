@@ -34,6 +34,8 @@ type PaneProps = {
   /** On a computer, a dialog where the page has no column for the pane. */
   overlay?: boolean;
   variant?: "record" | "request" | "join" | "connect";
+  /** Omits the header bar for compact receipts that carry their own heading. */
+  hideHeader?: boolean;
   /** Drives the dialog; the desktop pane ignores it. */
   open?: boolean;
   onOpenChangeComplete?: (open: boolean) => void;
@@ -65,6 +67,7 @@ function DialogPane({
   identity,
   variant,
   focusReturn,
+  hideHeader = false,
   open = true,
   onOpenChangeComplete,
 }: PaneProps) {
@@ -89,7 +92,7 @@ function DialogPane({
         initialFocus={overlay && !phone ? undefined : "content"}
         finalFocus={focusReturn && (() => returnTarget(focusReturn))}
       >
-        {full ? (
+        {hideHeader ? null : full ? (
           <>
             <div className={styles.phoneHead}>
               <Button
@@ -107,7 +110,7 @@ function DialogPane({
           <header className={styles.head}>
             <DialogTitle className={styles.title}>{title}</DialogTitle>
             {presentation === "sheet" ? (
-              <Button variant="ghost" size="sm" onClick={onClose}>
+              <Button variant="ghost" size="touch" onClick={onClose}>
                 {words.done}
               </Button>
             ) : (

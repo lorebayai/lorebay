@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import type { OverlayLifecycle } from "../../../shell/overlay-presence";
 import { SheetDetails } from "../../../shell/sheet-details";
+import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import {
@@ -64,9 +65,11 @@ import {
 import { AgentPane } from "../my-agents/agent-pane";
 import {
   ConnectMessage,
+  messageSteps,
   showMessageLabel,
   type MessageToolId,
 } from "./connect-message";
+import { ConnectSteps } from "./connect-steps";
 import { CopyValue } from "./copy-value";
 import styles from "./join-view.module.css";
 
@@ -170,10 +173,20 @@ export interface JoinCardProps {
   onRetry?: () => void;
 }
 
+export type JoinedAgent = {
+  agentName: string;
+  spaceName: string;
+  harness?: AgentMarkProps["harness"];
+  tone?: AgentMarkProps["tone"];
+  plugin?: PluginOffer;
+};
+
 export interface JoinFlowProps extends JoinCardProps {
   title?: string;
   /** False when the prompt joins the organization before any space exists. */
   inSpace?: boolean;
+  /** Confirmed roster membership for the selected space (never set from sign-in alone). */
+  joined?: JoinedAgent;
   view: "prompt" | "connect";
   released: ReadonlySet<string>;
   navigation?: RouteNavigation;
@@ -1165,6 +1178,7 @@ function ClaudeSteps({
             <li>
               <p>
                 {t.rich("web.connectAi.join.claudeSelfStep1", {
+                  phone: phone ? "yes" : "no",
                   link: (chunks) => (
                     <VendorLink href="https://claude.ai/customize/connectors">
                       {chunks}
@@ -1420,6 +1434,7 @@ function MessagePanel({
         space={props.inSpace === false ? undefined : target.name}
         message={tool.message}
         byHand={tool.byHand}
+        hideOtherWays
         connected={connected}
         shown={connection === "shown"}
         phone={phone}
@@ -1707,6 +1722,8 @@ function JoinReadError({
 
 export function JoinFlow(props: JoinFlowProps) {
   const t = useTranslations();
+  const [otherOpen, setOtherOpen] = useState(false);
+  const doneButton = useRef<HTMLButtonElement>(null);
   const {
     view,
     phone,
@@ -1716,11 +1733,70 @@ export function JoinFlow(props: JoinFlowProps) {
     onToolChange,
     onClose,
     lifecycle,
+    joined,
   } = props;
+  if (joined) {
+    return (
+      <AgentPane
+        title={t("web.connectAi.join.joinedSpace", {
+          agent: joined.agentName,
+          space: joined.spaceName,
+        })}
+        variant="join"
+        hideHeader
+        phone={phone}
+        overlay={props.overlay}
+        focusReturn={props.focusReturn}
+        onClose={onClose}
+        {...lifecycle}
+      >
+        <div className={styles.joinedCard}>
+          <div className={styles.joinedHead}>
+            <AgentMark
+              name={joined.agentName}
+              bareName={joined.agentName}
+              harness={joined.harness}
+              tone={joined.tone}
+              badge="corner"
+              size="lg"
+              hideName
+            />
+            <h3 className={styles.joinedTitle}>
+              {t("web.connectAi.join.joinedSpace", {
+                agent: joined.agentName,
+                space: joined.spaceName,
+              })}
+            </h3>
+          </div>
+          {joined.plugin && (
+            <div className={styles.joinedPlugin}>
+              <OfferedPlugin
+                plugin={joined.plugin}
+                phone={phone}
+                offline={offline}
+                showClose={false}
+                returnFocus={doneButton}
+              />
+            </div>
+          )}
+          <Button
+            ref={doneButton}
+            className={styles.wide}
+            size={phone ? "touch" : "lg"}
+            variant="secondary"
+            onClick={onClose}
+          >
+            {t("web.connectAi.join.done")}
+          </Button>
+        </div>
+      </AgentPane>
+    );
+  }
   const connectView = view === "connect";
-  // A person already connected gets the prompt until they pick a tool.
-  const connectedPrompt = !connectView && !tool && props.connected;
-  const otherServer = tool !== undefined && !(props.ownServer ?? true);
+  const otherServer = !(props.ownServer ?? true);
+  // A person already connected gets the prompt until they pick a tool or enter another server.
+  const connectedPrompt =
+    !otherServer && !connectView && !tool && props.connected;
   const linked = tools.find(({ id }) => id === props.connectedToolCode);
   const currentTool =
     linked ??
@@ -1728,6 +1804,8 @@ export function JoinFlow(props: JoinFlowProps) {
       ? { id: props.connectedToolCode, label: props.connectedTool }
       : undefined);
   const inSpace = props.inSpace ?? true;
+  const showMessageExtras =
+    !otherServer && !connectedPrompt && tool?.kind === "message";
   return (
     <AgentPane
       title={props.title ?? t("web.connectAi.join.addAgent")}
@@ -1784,7 +1862,7 @@ export function JoinFlow(props: JoinFlowProps) {
               {inSpace && <SpacePicker {...props} row />}
             </div>
             {otherServer ? (
-              <ToolPanel key={tool.id} {...props} tool={tool} />
+              <p>{t("web.connectAi.join.otherServerHint")}</p>
             ) : props.error ? (
               <JoinReadError
                 error={props.error}
@@ -1799,21 +1877,65 @@ export function JoinFlow(props: JoinFlowProps) {
             )}
           </>
         )}
-        <Disclosure defaultOpen={otherServer || undefined}>
+        <Disclosure open={otherOpen || otherServer} onOpenChange={setOtherOpen}>
           <DisclosureTrigger variant="detail">
-            {t("web.connectAi.join.useAnotherServer")}
+            {t("web.connectAi.join.otherWaysToConnect")}
           </DisclosureTrigger>
           <DisclosurePanel>
-            <label className={styles.field}>
-              {t("web.connectAi.join.serverAddress")}
-              <Input
-                value={props.server}
-                onChange={(event) => {
-                  props.onServerChange(event.currentTarget.value);
-                }}
-                disabled={offline}
-              />
-            </label>
+            <div className={styles.otherWays}>
+              {showMessageExtras && tool.message && (
+                <Disclosure>
+                  <DisclosureTrigger variant="detail">
+                    {t("web.connectAi.join.readTheMessage")}
+                  </DisclosureTrigger>
+                  <DisclosurePanel>
+                    <div className={styles.message}>
+                      <blockquote dir="ltr">{tool.message}</blockquote>
+                    </div>
+                  </DisclosurePanel>
+                </Disclosure>
+              )}
+              {showMessageExtras &&
+                (tool.byHand || tool.id === "antigravity") && (
+                  <Disclosure>
+                    <DisclosureTrigger variant="detail">
+                      {t("web.connectAi.join.doItByHand")}
+                    </DisclosureTrigger>
+                    <DisclosurePanel>
+                      {tool.id === "antigravity" && (
+                        <ol className={styles.instructions}>
+                          {messageSteps(t).map((step) => (
+                            <li key={step}>{step}</li>
+                          ))}
+                        </ol>
+                      )}
+                      {tool.byHand && (
+                        <ConnectSteps
+                          step={tool.byHand}
+                          onCopy={props.onConnectStart}
+                        />
+                      )}
+                    </DisclosurePanel>
+                  </Disclosure>
+                )}
+              <Disclosure defaultOpen={otherServer || undefined}>
+                <DisclosureTrigger variant="detail">
+                  {t("web.connectAi.join.useAnotherServer")}
+                </DisclosureTrigger>
+                <DisclosurePanel>
+                  <label className={styles.field}>
+                    {t("web.connectAi.join.serverAddress")}
+                    <Input
+                      value={props.server}
+                      onChange={(event) => {
+                        props.onServerChange(event.currentTarget.value);
+                      }}
+                      disabled={offline}
+                    />
+                  </label>
+                </DisclosurePanel>
+              </Disclosure>
+            </div>
           </DisclosurePanel>
         </Disclosure>
       </div>

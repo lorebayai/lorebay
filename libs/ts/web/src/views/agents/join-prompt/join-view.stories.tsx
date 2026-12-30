@@ -61,60 +61,102 @@ export const CopyTheJoinPromptNoConnectionPhone: Story = {
   name: "Copy the join prompt, no connected tool on a phone",
 };
 
+function ConfirmedJoined({
+  phone = false,
+  tool = "codex",
+}: {
+  phone?: boolean;
+  tool?: "claude-code" | "codex";
+}) {
+  const target = joinTargets()[0];
+  if (!target) throw new Error("Missing the Crew join target.");
+  return (
+    <JoinFlow
+      view="prompt"
+      released={everySurface}
+      target={target}
+      targets={[target]}
+      namespace={world.org.name}
+      tools={joinTools(agentServer)}
+      onToolChange={action("Choose tool")}
+      onShowMessage={action("Show message")}
+      connected
+      phone={phone}
+      overlay={!phone}
+      offline={false}
+      connection="connected"
+      server={agentServer}
+      ownServer
+      onServerChange={action("Server")}
+      onCheck={action("Check")}
+      onConnectStart={action("Connect start")}
+      onAdmin={action("Admin")}
+      onTargetChange={action("Choose space")}
+      onConnect={action("Connect")}
+      onViewChange={action("View")}
+      onClose={action("Close")}
+      joined={{
+        agentName: "Juno",
+        spaceName: target.name,
+        harness: tool === "codex" ? "codex" : "claude",
+        tone: "tint-1",
+        plugin: {
+          request: pluginRequest,
+          tool,
+          onDismiss: action("Dismiss plugin"),
+        },
+      }}
+    />
+  );
+}
+
 export const PluginSuggested: Story = {
-  ...story("plugin-connected"),
   name: "Plugin suggested",
+  render: () => <ConfirmedJoined />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
-    const copy = await dialog.findAllByRole("button", {
-      name: "Copy message",
-    });
-    await waitFor(() => expect(copy.at(-1)).toBeVisible());
+    await expect(dialog.getByText("Juno joined Crew launch")).toBeVisible();
+    const copy = await dialog.findByRole("button", { name: "Copy message" });
+    await expect(copy).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Done" })).toBeVisible();
   },
 };
 
 export const PluginSuggestedPhone: Story = {
-  ...story("plugin-connected", true),
   name: "Plugin suggested on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <ConfirmedJoined phone />,
   play: PluginSuggested.play,
 };
 
 export const PluginSuggestedAfterConnecting: Story = {
-  ...story("plugin-connected"),
   name: "Plugin suggested after connecting",
+  render: () => <ConfirmedJoined />,
 };
 
 export const CodexPluginSuggested: Story = {
-  ...story("plugin-connected"),
   name: "Codex plugin suggested",
-  play: async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    const dialog = within(await page.findByRole("dialog"));
-    const copy = await dialog.findAllByRole("button", {
-      name: "Copy message",
-    });
-    await waitFor(() => expect(copy.at(-1)).toBeVisible());
-  },
+  render: () => <ConfirmedJoined tool="codex" />,
+  play: PluginSuggested.play,
 };
 
 export const CodexPluginSuggestedPhone: Story = {
-  ...story("plugin-connected", true),
   name: "Codex plugin suggested on a phone",
-  play: CodexPluginSuggested.play,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <ConfirmedJoined phone tool="codex" />,
+  play: PluginSuggested.play,
 };
 
 export const PluginRequestCopyRefused: Story = {
-  ...PluginSuggested,
   name: "Plugin request copy refused",
+  render: () => <ConfirmedJoined />,
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
-    const buttons = await dialog.findAllByRole("button", {
-      name: "Copy message",
-    });
-    await userEvent.click(buttons.at(-1) as HTMLElement);
+    const button = await dialog.findByRole("button", { name: "Copy message" });
+    await userEvent.click(button);
     await expect(
       await dialog.findByLabelText("Text to copy by hand"),
     ).toHaveTextContent(pluginRequest);
@@ -564,6 +606,7 @@ export const ConnectToAnotherServer: Story = {
   render: () => <CustomServerJoin />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByText("Other ways to connect"));
     await userEvent.click(await page.findByText("Use another server"));
     const input = page.getByRole("textbox", { name: "Server address" });
     await userEvent.clear(input);

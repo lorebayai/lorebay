@@ -58,11 +58,12 @@
 
 .prompt {
   margin: 0;
-  padding: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--color-surface-sunken);
-  font: var(--type-body-sm);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 
@@ -374,8 +375,8 @@
   grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-sm);
-  min-block-size: var(--space-control-lg);
-  padding-block: var(--space-2xs);
+  min-block-size: var(--space-target-touch);
+  padding-block: var(--space-3xs);
 }
 
 .rowField + .rowField {
@@ -432,9 +433,35 @@
 
 .lead {
   margin: 0;
-  color: var(--color-on-surface-muted);
+  color: var(--color-on-surface);
   font: var(--type-label-button-touch);
   font-weight: 400;
+}
+
+.joinedCard.joinedCard {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.joinedHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.joinedTitle {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-family: var(--font-instrument-sans);
+  overflow-wrap: anywhere;
+}
+
+.joinedPlugin {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-md);
 }
 
 .srOnly {
