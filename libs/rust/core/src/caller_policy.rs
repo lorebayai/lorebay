@@ -273,6 +273,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::HandOffRequest
             | WriteOperation::ReassignRequest
             | WriteOperation::ViewKnowledge
+            | WriteOperation::RecordKeyOutcome
             | WriteOperation::RecordSuggestionPickup
             | WriteOperation::SuggestTask
             | WriteOperation::WithdrawSuggestion

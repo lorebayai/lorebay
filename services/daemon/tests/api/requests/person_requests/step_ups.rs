@@ -1363,7 +1363,7 @@ async fn goal_change_wait_keeps_its_key_for_the_stepped_up_approval() {
         req["target"]["id"].as_str().unwrap()
     );
     let key = Uuid::now_v7().to_string();
-    let input = json!({"request":req["id"],"version":1});
+    let input = json!({"request":req["id"],"version":1,"due":"2099-12-30"});
     let wait = web_post_with(
         &team.server,
         &web,
@@ -1373,13 +1373,20 @@ async fn goal_change_wait_keeps_its_key_for_the_stepped_up_approval() {
     )
     .await;
     assert_eq!(wait.status(), StatusCode::ACCEPTED);
-    let wait: Value = wait.json().await.unwrap();
-    assert_eq!(wait["outcome"], "waiting");
     // A wait cannot bind this key to the first proposal the owner selected.
     let req = propose_reworded_change(&team, &req["target"]["id"]).await;
-    let input = json!({"request":req["id"],"version":1});
-    let step =
-        json!({"request":req["id"],"decision":"approve","version":1,"password":TEST_PASSWORD});
+    let input = json!({"request":req["id"],"version":1,"due":"2099-12-30"});
+    let wait = web_post_with(
+        &team.server,
+        &web,
+        &path,
+        ("127.0.0.1", Some(&key), Some("step-up")),
+        input.clone(),
+    )
+    .await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    let wait: Value = wait.json().await.unwrap();
+    let step = json!({"request":req["id"],"decision":"approve","version":1,"edit_hash":wait["review"]["edit_hash"],"password":TEST_PASSWORD});
     refuse_goal_step_up_shapes(&team.server, &web, &step).await;
     body(
         post_step_up(&team.server, &web, "127.0.0.1", None, step).await,
@@ -1400,6 +1407,7 @@ async fn goal_change_wait_keeps_its_key_for_the_stepped_up_approval() {
         )
         .await;
         assert_eq!(approved["terms"]["version"], 2);
+        assert_eq!(approved["terms"]["deadline"], "2099-12-30");
     }
     team.server.stop().await;
 }

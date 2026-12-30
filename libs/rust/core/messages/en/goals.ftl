@@ -379,6 +379,8 @@ goal-health-ended = { $state ->
    *[dropped] Dropped
 }
 
+core-validation-failed-goal-drop-edit = A proposed drop can't be edited. Approve it or decline it.
+goal-edited-before-approving = Edited by { $owner } before approving
 goal-health-spend-ahead = { $spent }% of budget spent, { $time }% of time gone
 goal-health-no-check-passed = No check passed at { $share }% of time
 goal-health-failed-in-row = { $count } tasks in a row failed on { $check }

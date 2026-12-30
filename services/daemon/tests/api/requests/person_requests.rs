@@ -360,7 +360,7 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Keeps both refusals and the unclaimed-key approval in one scenario."
+    reason = "Keeps both refusals and the fresh-key approval in one scenario."
 )]
 async fn read_person_request_rebases_disjoint_entry_changes() {
     let (server, owner) = setup().await;
@@ -385,8 +385,8 @@ async fn read_person_request_rebases_disjoint_entry_changes() {
         rebased["proposals"][0]["hash"],
         initial["proposals"][0]["hash"]
     );
-    let key = uuid::Uuid::now_v7().to_string();
     for action in ["approve", "decline"] {
+        let key = uuid::Uuid::now_v7().to_string();
         let problem = assert_problem(
             idempotency::send(
                 &server,
@@ -409,6 +409,7 @@ async fn read_person_request_rebases_disjoint_entry_changes() {
         assert_eq!(returned, rebased["proposals"][0]);
         assert_eq!(read(&server, &owner, &request_key(1)).await, rebased);
     }
+    let key = uuid::Uuid::now_v7().to_string();
     body(
         idempotency::send(
             &server,

@@ -158,6 +158,8 @@ async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) -
         .await;
         let response = request(server, &outsider, Method::GET, missing, Value::Null).await;
         assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        let response = request(server, &outsider, Method::POST, missing, json!({})).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
     let page = list_page(
         server,

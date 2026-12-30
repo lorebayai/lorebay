@@ -53,6 +53,16 @@ pub enum ListenerKind {
     Render,
 }
 
+impl ListenerKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Internal => "internal",
+            Self::Public => "public",
+            Self::Render => "render",
+        }
+    }
+}
+
 /// The namespace a request's address names: a slug or ID.
 #[derive(Clone, Debug)]
 pub struct TargetNamespace(pub String);

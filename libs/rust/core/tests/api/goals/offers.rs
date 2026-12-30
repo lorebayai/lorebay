@@ -483,11 +483,26 @@ async fn not_me_acceptance_keeps_taken_back_offer_withdrawn() {
         accept(&r.state, &agent, Some("I will own this goal"))
             .await
             .unwrap();
+        let offer_decision = list_relayed_decisions(
+            &r.state,
+            &r.sam,
+            page(),
+            WaitingRequestFilters {
+                kind: Some("ownership".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .items[0]
+            .expect_full()
+            .id;
         let target = PersonRequestTarget::Space {
             space: SPACE,
             request: "R-1",
         };
-        let input: lorebay_core::NotMeRequestInput = serde_json::from_value(json!({})).unwrap();
+        let input: lorebay_core::NotMeRequestInput =
+            serde_json::from_value(json!({"decision": offer_decision})).unwrap();
         let error = r
             .state
             .run_write(async |w| lorebay_core::not_me_request(w, &r.sam, target, input).await)
@@ -497,7 +512,10 @@ async fn not_me_acceptance_keeps_taken_back_offer_withdrawn() {
             panic!("expected preview")
         };
         let preview: Vec<_> = preview.iter().map(|m| m.english()).collect();
-        let input = serde_json::from_value(json!({"confirm":true,"preview":preview})).unwrap();
+        let input = serde_json::from_value(
+            json!({"decision": offer_decision, "confirm": true, "preview": preview}),
+        )
+        .unwrap();
         r.state
             .run_write(async |w| lorebay_core::not_me_request(w, &r.sam, target, input).await)
             .await

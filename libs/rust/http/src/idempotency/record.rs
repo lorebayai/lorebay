@@ -39,6 +39,13 @@ pub const IDEMPOTENCY_KEY_EXPIRED: ErrorCode = ErrorCode {
     title: "Idempotency key expired",
     exit_code: 2,
 };
+/// The key was closed before its call arrived, or its first call was refused.
+pub const IDEMPOTENCY_NOT_RECORDED: ErrorCode = ErrorCode {
+    code: "idempotency.not_recorded",
+    status: 409,
+    title: "Call not recorded",
+    exit_code: 1,
+};
 /// The competing write held the key past the claim wait.
 pub const IDEMPOTENCY_IN_PROGRESS: ErrorCode = ErrorCode {
     code: "idempotency.in_progress",
@@ -100,6 +107,14 @@ pub struct RecordedOutcome {
     pub erasure_entry_id: Option<Uuid>,
 }
 
+/// What became of a caller's write key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyFate {
+    Accepted(Option<Uuid>),
+    NotReceived,
+    Refused,
+}
+
 /// Permission to run the write or the committed answer to replay.
 #[derive(Debug)]
 pub enum Claim {
@@ -127,6 +142,8 @@ pub enum IdempotencyError {
         "This Idempotency-Key was used for a different request. Send the new request with a new key."
     )]
     KeyReused,
+    #[error("This call was not recorded. Send it again with a new key.")]
+    NotRecorded,
     #[error("A bulk run registers at most 1,000 items a call.")]
     TooManyItems,
 }
@@ -143,6 +160,7 @@ impl IdempotencyError {
                 kept = Value::Duration(*kept)
             ),
             Self::KeyReused => message!(messages, "idempotency-key-reused"),
+            Self::NotRecorded => message!(messages, "idempotency-not-recorded"),
             Self::TooManyItems => message!(messages, "validation-failed-too-many-items"),
         }
     }
@@ -208,6 +226,25 @@ impl FreshRun {
         Ok(())
     }
 
+    /// Converts a claimed run to a terminal refusal in the write's transaction, keeping the claim.
+    pub async fn record_refusal_status(
+        self,
+        transaction: &DatabaseTransaction,
+        status: u16,
+    ) -> Result<(), IdempotencyError> {
+        let status = i16::try_from(status).map_err(|error| DbErr::Type(error.to_string()))?;
+        ActiveModel {
+            id: Set(self.run_id),
+            mode: Set(Mode::Refused.to_value()),
+            status: Set(Some(status)),
+            result_ids: Set(Some(ids_json(&[])?)),
+            ..Default::default()
+        }
+        .update(transaction)
+        .await?;
+        Ok(())
+    }
+
     /// Deletes an unfinished claim so a waiting link does not pin the key.
     pub async fn release(self, transaction: &DatabaseTransaction) -> Result<(), IdempotencyError> {
         Entity::delete_by_id(self.run_id).exec(transaction).await?;
@@ -226,6 +263,7 @@ impl From<IdempotencyError> for ProblemResponse {
             IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
             IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
             IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+            IdempotencyError::NotRecorded => IDEMPOTENCY_NOT_RECORDED,
             IdempotencyError::TooManyItems => {
                 return validation_failed(vec![
                     InvalidField::builder()
@@ -269,6 +307,64 @@ pub async fn find_outcome(
         .transpose()
 }
 
+/// Closes a key that has not been claimed yet, or reports what became of a key already seen.
+pub async fn close_key(
+    transaction: &DatabaseTransaction,
+    holder: RunKey,
+    tenant_id: Uuid,
+    received_at: SystemTime,
+) -> Result<KeyFate, IdempotencyError> {
+    let call = RouteCall::builder()
+        .method(CLOSED_METHOD)
+        .route(CLOSED_ROUTE)
+        .tenant_id(tenant_id)
+        .build();
+    let digest =
+        RequestDigest::route_only(&call).map_err(|error| DbErr::Json(error.to_string()))?;
+    let write = KeyedWrite::builder()
+        .caller(holder.caller)
+        .key(holder.key)
+        .call(call)
+        .digest(digest)
+        .received_at(received_at)
+        .build();
+    let mut run = new_run(&write, Mode::Closed)?;
+    run.status = Some(CLOSED_STATUS);
+    run.result_ids = Some(ids_json(&[])?);
+    let Some(first) = insert_or_find(transaction, &run, &write).await? else {
+        return Ok(KeyFate::NotReceived);
+    };
+    check_lifetime(&first, run.received_at)?;
+    if first.tenant_id != Some(tenant_id) || first.mode == BULK_MODE {
+        return Err(IdempotencyError::KeyReused);
+    }
+    if first.mode == Mode::Closed.to_value() {
+        return Ok(KeyFate::NotReceived);
+    }
+    if first.mode == Mode::Refused.to_value() {
+        return Ok(KeyFate::Refused);
+    }
+    match first.status {
+        None => Err(IdempotencyError::InProgress),
+        Some(status) if status >= CLIENT_ERROR_STATUS => Ok(KeyFate::Refused),
+        Some(_) => Ok(KeyFate::Accepted(first.erasure_entry_id)),
+    }
+}
+
+/// Records a refusal for an unclaimed key so a later ask reports `refused` and a late resend fails.
+/// Leaves any row already recorded under this key unchanged.
+pub async fn record_refusal(
+    transaction: &DatabaseTransaction,
+    write: &KeyedWrite,
+    status: u16,
+) -> Result<(), IdempotencyError> {
+    let mut run = new_run(write, Mode::Refused)?;
+    run.status = Some(i16::try_from(status).map_err(|error| DbErr::Type(error.to_string()))?);
+    run.result_ids = Some(ids_json(&[])?);
+    let _ = insert_or_find(transaction, &run, write).await?;
+    Ok(())
+}
+
 /// Finds a receipt for an unresolved address and checks the request with the stored tenant ID.
 /// Leaves the key unclaimed and the receipt unchanged.
 pub async fn find_unresolved_outcome(
@@ -286,7 +382,45 @@ pub async fn find_unresolved_outcome(
         return Ok(None);
     };
     check_lifetime(&first, utc_time(received_at)?.fixed_offset())?;
+    if first.mode == Mode::Closed.to_value() {
+        if call.tenant_id.is_some() && first.tenant_id != call.tenant_id {
+            return Err(IdempotencyError::KeyReused);
+        }
+        return Err(IdempotencyError::NotRecorded);
+    }
     let tenant = first.tenant_id.ok_or(IdempotencyError::KeyReused)?;
+    let expected_mode = if first.mode == Mode::Refused.to_value() {
+        first.mode.as_str()
+    } else {
+        return check_unresolved_single(first, tenant, call, request);
+    };
+    check_identity(
+        &first,
+        Some(tenant),
+        expected_mode,
+        &call.method,
+        &call.route,
+    )?;
+    let resolved = RouteCall {
+        tenant_id: Some(tenant),
+        ..call.clone()
+    };
+    let digest =
+        RequestDigest::of(&resolved, request).map_err(|error| DbErr::Json(error.to_string()))?;
+    if first.object_ids != ids_json(&resolved.object_ids)?
+        || first.request_hash != digest.as_bytes()
+    {
+        return Err(IdempotencyError::KeyReused);
+    }
+    Err(IdempotencyError::NotRecorded)
+}
+
+fn check_unresolved_single(
+    first: Model,
+    tenant: Uuid,
+    call: &RouteCall,
+    request: &impl Serialize,
+) -> Result<Option<(Uuid, RecordedOutcome)>, IdempotencyError> {
     check_identity(
         &first,
         Some(tenant),
@@ -311,6 +445,11 @@ pub async fn find_unresolved_outcome(
     )))
 }
 
+const BULK_MODE: &str = "bulk";
+const CLOSED_METHOD: &str = "CLOSE";
+const CLOSED_ROUTE: &str = "/write-keys/outcome";
+const CLOSED_STATUS: i16 = 409;
+const CLIENT_ERROR_STATUS: i16 = 400;
 const LOCK_TIMEOUT: &str = "lock_timeout";
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 // One retry is required for correctness when retention deletes a conflicting expired row between insert and lookup.
@@ -333,6 +472,10 @@ enum CallerKind {
 #[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
 pub(super) enum Mode {
+    #[sea_orm(string_value = "closed")]
+    Closed,
+    #[sea_orm(string_value = "refused")]
+    Refused,
     #[sea_orm(string_value = "single")]
     Single,
 }
@@ -428,17 +571,25 @@ pub(super) fn check_identity(
     Ok(())
 }
 
-pub(super) fn check_replay(first: &Model, run: &Model) -> Result<(), IdempotencyError> {
-    check_lifetime(first, run.received_at)?;
-    check_identity(first, run.tenant_id, &run.mode, &run.method, &run.route)?;
+fn replayed_outcome(first: Model, run: &Model) -> Result<RecordedOutcome, IdempotencyError> {
+    check_lifetime(&first, run.received_at)?;
+    if first.mode == Mode::Closed.to_value() {
+        if first.tenant_id != run.tenant_id {
+            return Err(IdempotencyError::KeyReused);
+        }
+        return Err(IdempotencyError::NotRecorded);
+    }
+    if first.mode == Mode::Refused.to_value() {
+        check_identity(&first, run.tenant_id, &first.mode, &run.method, &run.route)?;
+        if first.object_ids != run.object_ids || first.request_hash != run.request_hash {
+            return Err(IdempotencyError::KeyReused);
+        }
+        return Err(IdempotencyError::NotRecorded);
+    }
+    check_identity(&first, run.tenant_id, &run.mode, &run.method, &run.route)?;
     if first.object_ids != run.object_ids || first.request_hash != run.request_hash {
         return Err(IdempotencyError::KeyReused);
     }
-    Ok(())
-}
-
-fn replayed_outcome(first: Model, run: &Model) -> Result<RecordedOutcome, IdempotencyError> {
-    check_replay(&first, run)?;
     Ok(recorded_outcome(
         first.status,
         first.result_ids,
