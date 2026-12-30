@@ -1024,18 +1024,34 @@ export function InboxClient({
           if (
             startedOpen &&
             result.value.kind === "request" &&
-            result.value.row.id === itemId(selected) &&
-            (result.value.row.state === "withdrawn" ||
-              (result.value.row.state === "resolved" &&
-                !answeredHere.current.has(result.value.row.id) &&
-                !heldNotes.lost.has(result.value.row.id)))
+            result.value.row.id === itemId(selected)
           ) {
-            pinClosedCard(
-              selected,
-              result.value.row.state === "withdrawn" ? "withdrawn" : "decided",
-              result.value.row.asker.name,
+            const rowId = result.value.row.id;
+            const pendingOwnAnswer = [...acceptedWrites.current].some(
+              (entry) =>
+                entry.pending &&
+                entry.row === rowId &&
+                entry.intent.kind === "decision" &&
+                !entry.intent.undo &&
+                (entry.intent.operation === "answer_request" ||
+                  entry.intent.operation === "decline_request"),
             );
-            return;
+            if (
+              result.value.row.state === "withdrawn" ||
+              (result.value.row.state === "resolved" &&
+                !pendingOwnAnswer &&
+                !answeredHere.current.has(rowId) &&
+                !heldNotes.lost.has(rowId))
+            ) {
+              pinClosedCard(
+                selected,
+                result.value.row.state === "withdrawn"
+                  ? "withdrawn"
+                  : "decided",
+                result.value.row.asker.name,
+              );
+              return;
+            }
           }
           setFocus({ source: selected, detail: result.value, receivedAt: now });
           const rec = detailHold(result.value, readFocus(selected), now);
@@ -2212,8 +2228,12 @@ export function InboxClient({
       if (
         intent.operation === "answer_request" ||
         intent.operation === "decline_request"
-      )
+      ) {
         answeredHere.current.add(subject.id);
+        setClosedCard((before) =>
+          before?.id === subject.id ? undefined : before,
+        );
+      }
       const { value } = result;
       if (value.outcome !== "done") {
         setReceipt({

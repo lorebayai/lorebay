@@ -276,6 +276,7 @@ export function FocusedRequestClient({
         tracked?.status === "pending" &&
         model.status !== "pending" &&
         model.request.kind === "Question" &&
+        !busy &&
         acceptedSend !== model.id &&
         !optimisticOutcome &&
         !hold &&
@@ -483,6 +484,9 @@ export function FocusedRequestClient({
       }
 
       setFailedWrite(undefined);
+      setClosedCard((before) =>
+        before?.id === currentModel.id ? undefined : before,
+      );
       // A pick can be undone and a Knowledge decision is one change's, so their request keeps its words.
       if (
         intent.kind === "text" ||

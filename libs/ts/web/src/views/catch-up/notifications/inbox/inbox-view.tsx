@@ -859,6 +859,13 @@ function InboxContent(projection: InboxViewProps) {
         : resolvedRows
       ).find(({ id }) => id === selectedId) ??
       (tab === "waiting" &&
+      view.resolvedFilter === "relayed" &&
+      (open ||
+        view.selected?.section === "queue" ||
+        view.closed?.id === selectedId)
+        ? resolved.find(({ id }) => id === selectedId)
+        : undefined) ??
+      (tab === "waiting" &&
       focused &&
       (focused.request || view.resolvedFilter === "relayed") &&
       !isOpenRequest(focused)
@@ -1745,6 +1752,7 @@ function InboxContent(projection: InboxViewProps) {
       allRows.flatMap(({ request }) => (request ? [request] : [])),
     ),
   ]);
+  const authorizedIds = new Set(inboxRequests(view).map(({ id }) => id));
   // An activity's record shows no words, so only the request's own record takes them off this list.
   const paneRequestId = paneRecordId && paneRequest?.id;
   const leftList = Object.entries(written).flatMap(
@@ -1762,7 +1770,9 @@ function InboxContent(projection: InboxViewProps) {
               id: key,
               text,
               title:
-                view.closed?.id === requestId ? undefined : writtenTitles[key],
+                authorizedIds.has(requestId) && view.closed?.id !== requestId
+                  ? writtenTitles[key]
+                  : undefined,
             },
           ]
         : [],
