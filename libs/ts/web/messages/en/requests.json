@@ -30,6 +30,7 @@
     "declineProposal": "Decline",
     "approveChange": "Approve",
     "declineChange": "Decline",
+    "dismissChange": "Dismiss",
     "approveAmountPayee": "Approve {amount} to {payee}",
     "approveAmount": "Approve {amount}",
     "approvePayee": "Approve to {payee}",

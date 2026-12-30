@@ -404,22 +404,35 @@ function decisionsFor(
         },
       ],
     };
-  if (request.goalAction === "proposal")
+  if (
+    request.goalAction === "proposal" ||
+    request.goalAction === "change" ||
+    request.goalAction === "dismiss"
+  )
     return {
-      yes: t("web.requests.decisionView.approveProposal"),
+      yes:
+        request.goalAction === "proposal"
+          ? t("web.requests.decisionView.approveProposal")
+          : t("web.requests.decisionView.approveChange"),
       verb: "Approved",
       answer: request.target.title,
       others: [
-        {
-          label: t("web.requests.decisionView.declineEllipsis"),
-          verb: "Declined",
-          form: {
-            label: t("web.requests.decisionView.whyDecline"),
-            variant: "optional",
-            options: [],
-            submit: t("web.requests.decisionView.declineProposal"),
-          },
-        },
+        request.goalAction === "dismiss"
+          ? {
+              label: t("web.requests.decisionView.dismissChange"),
+              verb: "Dismissed",
+              answer: request.target.title,
+            }
+          : {
+              label: t("web.requests.decisionView.declineEllipsis"),
+              verb: "Declined",
+              form: {
+                label: t("web.requests.decisionView.whyDecline"),
+                variant: "optional",
+                options: [],
+                submit: t("web.requests.decisionView.declineProposal"),
+              },
+            },
       ],
     };
   if (isProposal)

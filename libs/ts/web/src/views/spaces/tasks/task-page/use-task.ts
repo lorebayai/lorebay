@@ -483,6 +483,8 @@ function displayScene(
           : t("web.tasks.taskPage.youJustNow")),
       statusBy: base.viewer,
       verdictChannel: t("web.tasks.taskPage.onTheWeb"),
+      verdictOwnParty:
+        verdict === "accepted" && (props.ownAgentWork ?? props.isSponsor),
     };
   if (reviewer)
     return {

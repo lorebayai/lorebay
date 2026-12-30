@@ -1877,27 +1877,38 @@ export function decisionActions(request: Request) {
   const readOnly =
     request.review?.kind === "knowledge" &&
     request.review.proposals.every(({ unlisted }) => unlisted);
+  const change = request.review?.kind === "goal" && request.review.change;
+  const freshSignIn = change && "freshSignIn" in change && change.freshSignIn;
   const commands: Readonly<Record<string, string>> =
     request.kind === "Approval" || request.ownAgentApproval
       ? { Approved: "approve_request", Declined: "decline_request" }
-      : request.goalAction === "proposal"
-        ? { Approved: "approve_goal", Declined: "decline_goal" }
-        : request.goalAction === "ownership"
-          ? { Accepted: "accept_goal", Declined: "decline_goal" }
-          : request.kind === "Review" && request.target.section === "tasks"
-            ? {
-                Accepted: "accept_task",
-                "Changes requested": "return_task",
-                Declined: "decline_task",
-              }
-            : request.goalAction === "confirm"
-              ? request.submittedVersion === undefined
-                ? {}
-                : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
-              : request.taskFinished
-                ? { Answered: "answer_request", Dismissed: "decline_request" }
-                : { Answered: "answer_request" };
-  const version = request.submittedVersion ?? 1;
+      : request.goalAction === "dismiss"
+        ? freshSignIn
+          ? { Dismissed: "decline_goal" }
+          : { Approved: "approve_goal", Dismissed: "decline_goal" }
+        : request.goalAction === "change" && freshSignIn
+          ? { Declined: "decline_goal" }
+          : request.goalAction === "proposal" || request.goalAction === "change"
+            ? { Approved: "approve_goal", Declined: "decline_goal" }
+            : request.goalAction === "ownership"
+              ? { Accepted: "accept_goal", Declined: "decline_goal" }
+              : request.kind === "Review" && request.target.section === "tasks"
+                ? {
+                    Accepted: "accept_task",
+                    "Changes requested": "return_task",
+                    Declined: "decline_task",
+                  }
+                : request.goalAction === "confirm"
+                  ? request.submittedVersion === undefined
+                    ? {}
+                    : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
+                  : request.taskFinished
+                    ? {
+                        Answered: "answer_request",
+                        Dismissed: "decline_request",
+                      }
+                    : { Answered: "answer_request" };
+  const version = (change ? change.version : request.submittedVersion) ?? 1;
   const action = (operation: string) => ({
     operation,
     version,

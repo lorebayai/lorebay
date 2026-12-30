@@ -236,6 +236,8 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 type StaleDecisionRequest = {
   key: string | null;
   kind: string;
+  asker?: { kind: string };
+  target?: { kind: string } | null;
   resolution: {
     by: { id: string; name: string } | null;
     resolved_at: string;

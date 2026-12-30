@@ -248,6 +248,8 @@ The version switcher lists saved versions newest first with each attempt’s rev
 
 Story: Compare attempts.
 
+The line under the task title names who answered and ends with Not me when the reader can take that verdict back. Details preserves the version, date, reason and relay information. An earlier verdict shows outcome, version and date on the first line, followed by who answered or took it back. Open the row to read the reply and provenance.
+
 ## A new attempt in progress
 
 When rework is underway, Attempt 2 shows the return reason and tag beside the active workspace while the version switcher names the current attempt and lists Version 1 so readers can inspect it and record checks on the latest saved result without replacing it with the live draft.

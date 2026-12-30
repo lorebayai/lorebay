@@ -166,11 +166,13 @@ typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
+  page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-md: {fontFamily: Fraunces, fontSize: 22px, fontWeight: 600, lineHeight: 1.25, fontVariation: "'WONK' 0"}
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
+  member-name: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.5}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
   body-sm: {fontFamily: Instrument Sans, fontSize: 13px, fontWeight: 400, lineHeight: 1.45}
   body-xs: {fontFamily: Instrument Sans, fontSize: 12px, fontWeight: 400, lineHeight: 1.45}
@@ -344,9 +346,9 @@ page's question, never a row of numbers.
   someone typed one. Clicks open the page (except Knowledge beside its column, Inbox beside its
   list, and pageless items like a person in the 400px panel).
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
-  Role) and Show (Email, Work, Former members, plus organization-only member fields). "You" labels
-  the reader in sort order. **Files** opens directly on its list. **Logs:** sentences under date
-  headings; Details inside the opened row holds keys.
+  Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
+  people ("You" marks the reader in name order, no bars). **Files** opens directly on its list (no card
+  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
@@ -400,7 +402,9 @@ page's question, never a row of numbers.
   bottom, as wide as the screen (20px edge); question has title, one sentence naming losses, main
   button on top (48px), Cancel below, quiet line to second sheet (~20 words, no rows); lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
-  end), waiting first, main action full width above bar, rest in ⋯; white cards only for settings
+  end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
+  action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
+  only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
   approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
   "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
@@ -974,7 +978,8 @@ here.
   sheet requires the full visible target, use `touch` for 44px or
   `page-action` for the responsive 40px and 48px size. Use the page-action
   size for More beside the named settings row action.
-- **Segmented control.** Page views are in the Display menu. Use a segmented
+- **Segmented control.** Page views are in the Display menu (on phones, the Goals
+  timeline keeps a full-width "List / Timeline" switch at the top). Use a segmented
   control for the Members "People N / Agents N" switch and for Reading and
   motion choices in Settings (intrinsic widths, `touch` size on phones).
 - **Outside the app (AuthPanel and FocusedPage).** Pages outside the app
@@ -1203,8 +1208,9 @@ here.
   or Idle) and Former members sit in Display. What waits on you stands above
   the list. Clicking an agent opens the 400px panel, whose name links to the
   agent's page when the reader may open it.
-- **People rows.** Face, name and role on one line, 50px on a computer and
-  56px on a phone, sorted by name or role.
+- **People rows.** Face, name and role on one line, sorted by name or role.
+  Desktop organization rows are 50px; space rows are 52px with inset
+  dividers. The phone row is 56px.
   "You" labels the reader in place and the arrow ends the row. Email, Work,
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
@@ -1467,9 +1473,12 @@ here.
   reference labels. A compact card can use Meter with the same table and a
   pace or limit tick.
 - **TimelineChart.** Show spans on aligned lanes with a labeled Today line
-  and weekly dates. Timeline bars show only time (no check state inside);
-  overdue spans extend to Today with a dashed outline and elapsed time in
-  words; repeating items show their period marks in an Ongoing group.
+  and weekly dates (`lanes`, `agenda`), or flat rows with a month header,
+  Today line, plain time bars (red when off track or late, dashed extension to
+  Today when late, period squares for repeating items, empty track for undated
+  items) and a stacked date-first phone list (`rows`, `dates`). Time tracks
+  keep `dir="ltr"` oldest left to newest right in every direction. Timeline
+  bars show only time (no check state inside).
 - **MapGraph.** Optional live-view representation inside Display. Connect the
   root, checks and tasks in three levels of cards, with a table twin.
 - **AgeHistogram.** Show elapsed waits in four buckets: today, 1–3 d, 4–7 d
@@ -1520,7 +1529,10 @@ here.
   facts.
 - **CheckPips.** One part per check (green passed, half green agent says it
   passes, red failed, gray open), with screen-reader text naming the counts.
-  Repeating goals show their last eight periods instead.
+  Repeating goals show their last eight periods instead. `CheckPipsBar` draws a
+  still full-width segmented bar (200px wide in desktop goal rows via
+  `check-pips-row-width`, full width on phone rows, 72px wide in desktop
+  timeline rows) with its own `role="img"` count label and no label when empty.
 - **CheckRow.** Show the check wording and dated provenance on the
   disclosure (the check key lives in Details). A target check's wording carries
   its target and baseline, and its provenance opens with a Target tag. A
@@ -2061,7 +2073,6 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
-  display-menu-popover: {width: 310px}
   queue-row-compact: {height: 56px, padding: 8px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
@@ -2540,6 +2551,8 @@ components:
   sort-control-reorder: {size: 200ms}
   display-menu: {width: 280px}
   space-member-row: {height: 50px}
+  space-member-row-inset: {height: 52px}
+  space-member-row-name: {typography: "{typography.member-name}"}
   space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
@@ -2964,6 +2977,7 @@ components:
   span-strip-failure: {size: "{rounded.md}"}
   span-strip-mark: {height: 14px, rounded: 3px}
   check-pips-compact: {width: 64px, height: 6px}
+  check-pips-row: {width: 200px}
   check-pips-short: {width: 20px, height: "{spacing.xs}"}
   check-pips-segment: {height: "{spacing.xs}", width: 3px, rounded: 3px}
   proposal-card-insertion: {rounded: 3px}
@@ -3035,6 +3049,9 @@ components:
   timeline-chart-dot: {size: 10px}
   timeline-chart-date: {typography: "{typography.mono-md}", size: 14px}
   timeline-chart-date-gap: {size: 3px}
+  timeline-chart-bar: {height: 18px}
+  timeline-chart-mini-bar: {width: 72px}
+  timeline-chart-rows-label: {width: 348px}
   dot-strip-word: {size: 15px}
   dot-strip-pitch: {width: 26px}
   dot-strip-compact: {width: 19px}
