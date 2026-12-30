@@ -40,7 +40,11 @@ test("web/catch-up/inbox: a second pick right after an Undo keeps its Undo", asy
       undoBodies.push(body);
     } else if (undoBodies.length > 0 && body?.includes('"tab":')) {
       listed = true;
-    } else if (listed && body?.includes('"request":{')) {
+    } else if (
+      listed &&
+      body?.includes('"request":{') &&
+      !body.includes('"kind":')
+    ) {
       read.resolve(undefined);
       await answer.promise;
     }
@@ -58,12 +62,12 @@ test("web/catch-up/inbox: a second pick right after an Undo keeps its Undo", asy
   expect(firstHeld).toMatch(uuid7);
   await expect(holdIt).toBeEnabled();
   await holdIt.click();
+  answer.resolve(undefined);
   await expect(undo).toBeVisible();
   await undo.click();
   await expect.poll(() => undoBodies.length).toBe(2);
   const secondHeld = heldOf(undoBodies[1]);
   expect(secondHeld).toMatch(uuid7);
   expect(secondHeld).not.toBe(firstHeld);
-  answer.resolve(undefined);
   await expect(holdIt).toBeEnabled();
 });
