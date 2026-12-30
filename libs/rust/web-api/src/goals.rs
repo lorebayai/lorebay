@@ -86,6 +86,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
             get(history::history::<S>),
         )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+            post(writes::suggest::<S>),
+        )
         .merge(goal_action_routes())
 }
 

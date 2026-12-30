@@ -90,7 +90,8 @@ pub enum FoundLink {
         tenant_id: String,
         space_id: String,
         id: String,
-        task_id: String,
+        task_id: Option<String>,
+        goal_id: Option<String>,
     },
     Task {
         tenant_id: String,
@@ -241,27 +242,7 @@ async fn find_item_link<C: ConnectionTrait>(
     token: &str,
 ) -> Result<Option<FoundLink>, DbErr> {
     match kind {
-        "n" => {
-            let row = crate::repository::MemberSuggestionRepository::builder()
-                .connection(connection)
-                .build()
-                .by_link_token(token)
-                .await?;
-            let Some(row) = row else {
-                return Ok(None);
-            };
-            let task = TaskRepository::builder()
-                .connection(connection)
-                .build()
-                .by_id(&row.task_id.to_string())
-                .await?;
-            Ok(task.map(|task| FoundLink::Suggestion {
-                tenant_id: row.tenant_id.to_string(),
-                space_id: row.space_id.to_string(),
-                id: row.id.to_string(),
-                task_id: encode_task_id(task.random_id),
-            }))
-        }
+        "n" => find_suggestion_link(connection, token).await,
         "f" => Ok(AgentFileRepository::builder()
             .connection(connection)
             .build()
@@ -294,6 +275,49 @@ async fn find_item_link<C: ConnectionTrait>(
             })),
         _ => Ok(None),
     }
+}
+
+async fn find_suggestion_link<C: ConnectionTrait>(
+    connection: &C,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    let Some(row) = crate::repository::MemberSuggestionRepository::builder()
+        .connection(connection)
+        .build()
+        .by_link_token(token)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if let Some(task_id) = row.task_id {
+        let task = TaskRepository::builder()
+            .connection(connection)
+            .build()
+            .by_id(&task_id.to_string())
+            .await?;
+        return Ok(task.map(|task| FoundLink::Suggestion {
+            tenant_id: row.tenant_id.to_string(),
+            space_id: row.space_id.to_string(),
+            id: row.id.to_string(),
+            task_id: Some(encode_task_id(task.random_id)),
+            goal_id: None,
+        }));
+    }
+    if let Some(goal_id) = row.goal_id {
+        let goal = GoalRepository::builder()
+            .connection(connection)
+            .build()
+            .by_id(&goal_id.to_string())
+            .await?;
+        return Ok(goal.map(|goal| FoundLink::Suggestion {
+            tenant_id: row.tenant_id.to_string(),
+            space_id: row.space_id.to_string(),
+            id: row.id.to_string(),
+            task_id: None,
+            goal_id: Some(goal.id.to_string()),
+        }));
+    }
+    Ok(None)
 }
 
 pub fn short_link_address(web_base: &str, kind: LinkKind, token: &str) -> String {
@@ -380,32 +404,22 @@ pub async fn read_item_link(
             space_id,
             id,
             task_id,
+            goal_id,
             ..
-        } => read_suggestion_link(state, reader, token, (space_id, id, task_id)).await,
+        } => {
+            read_suggestion_link(
+                state,
+                reader,
+                token,
+                (space_id, id, task_id.as_deref(), goal_id.as_deref()),
+            )
+            .await
+        }
         FoundLink::Task { space_id, id, .. } => {
             read_task_link(state, reader, token, (space_id, id)).await
         }
         FoundLink::File { space_id, id, .. } => {
-            let at = FileAt::builder()
-                .space(space_id.as_str())
-                .file(id.as_str())
-                .build();
-            let (detail, not_kept) = read_linked_file(state, reader, at, version)
-                .await
-                .map_err(|error| link_read_error(error.code(), error.into()))?;
-            let FileDetailBody::Live(detail) = detail else {
-                return Err(LinkReadError::NotFound);
-            };
-            let space = read_item_space(state, reader, space_id).await?;
-            let link = short_link(settings, LinkKind::File, token);
-            let task_key = detail.task.as_ref().map(|task| task.key.as_str());
-            file_link_value(
-                web,
-                (&space.namespace, &detail.space),
-                (&detail.file.file, task_key),
-                (&detail.versions, version, not_kept),
-                link.as_deref(),
-            )
+            read_file_link(state, reader, token, (space_id, id), version).await
         }
         FoundLink::Knowledge { space_id, id, .. } => {
             let entry = read_knowledge_entry_by_id(state, reader, id)
@@ -1297,35 +1311,89 @@ impl LinkKind {
     }
 }
 
+async fn read_file_link(
+    state: &LibraryState,
+    reader: &Caller,
+    token: &str,
+    (space_id, id): (&str, &str),
+    version: Option<i64>,
+) -> Result<Value, LinkReadError> {
+    let at = FileAt::builder().space(space_id).file(id).build();
+    let (detail, not_kept) = read_linked_file(state, reader, at, version)
+        .await
+        .map_err(|error| link_read_error(error.code(), error.into()))?;
+    let FileDetailBody::Live(detail) = detail else {
+        return Err(LinkReadError::NotFound);
+    };
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::File, token);
+    let task_key = detail.task.as_ref().map(|task| task.key.as_str());
+    file_link_value(
+        &state.settings().web_base,
+        (&space.namespace, &detail.space),
+        (&detail.file.file, task_key),
+        (&detail.versions, version, not_kept),
+        link.as_deref(),
+    )
+}
+
 async fn read_suggestion_link(
     state: &LibraryState,
     reader: &Caller,
     token: &str,
-    (space_id, id, task_id): (&str, &str, &str),
+    (space_id, id, task_id, goal_id): (&str, &str, Option<&str>, Option<&str>),
 ) -> Result<Value, LinkReadError> {
-    let read = read_task_by_id(state, reader, task_id, None)
-        .await
-        .map_err(|error| link_read_error(error.code(), error.into()))?;
-    let suggestion = read
-        .suggestions
-        .iter()
-        .filter_map(super::RequestRead::full)
-        .find(|row| row.id == id)
-        .ok_or(LinkReadError::NotFound)?;
-    let space = read_item_space(state, reader, space_id).await?;
-    let address = format!(
-        "{}/tasks/{}#{}",
-        space_address(
-            &state.settings().web_base,
-            &space.namespace.slug,
-            &read.space.slug
-        ),
-        read.task.key,
-        suggestion.key
-    );
-    Ok(
-        json!({ "kind": "suggestion", "id": suggestion.id, "key": suggestion.key, "short_link": short_link(state.settings(), LinkKind::Suggestion, token), "namespace": space.namespace, "space": item_space_json(&read.space), "target": { "kind": "task", "task_id": read.task.task_id.expose(), "key": read.task.key }, "address": address, "notice": null }),
-    )
+    if let Some(task_id) = task_id {
+        let read = read_task_by_id(state, reader, task_id, None)
+            .await
+            .map_err(|error| link_read_error(error.code(), error.into()))?;
+        let suggestion = read
+            .suggestions
+            .iter()
+            .filter_map(super::RequestRead::full)
+            .find(|row| row.id == id)
+            .ok_or(LinkReadError::NotFound)?;
+        let space = read_item_space(state, reader, space_id).await?;
+        let address = format!(
+            "{}/tasks/{}#{}",
+            space_address(
+                &state.settings().web_base,
+                &space.namespace.slug,
+                &read.space.slug
+            ),
+            read.task.key,
+            suggestion.key
+        );
+        return Ok(
+            json!({ "kind": "suggestion", "id": suggestion.id, "key": suggestion.key, "short_link": short_link(state.settings(), LinkKind::Suggestion, token), "namespace": space.namespace, "space": item_space_json(&read.space), "target": { "kind": "task", "task_id": read.task.task_id.expose(), "key": read.task.key }, "address": address, "notice": null }),
+        );
+    }
+    if let Some(goal_id) = goal_id {
+        let read = get_goal_by_id(state, reader, goal_id, None)
+            .await
+            .map_err(goal_link_error)?;
+        let suggestion = read
+            .suggestions
+            .iter()
+            .filter_map(super::RequestRead::full)
+            .find(|row| row.id == id)
+            .ok_or(LinkReadError::NotFound)?;
+        let space = read_item_space(state, reader, space_id).await?;
+        let address = format!(
+            "{}/goals/{}#{}",
+            space_address(
+                &state.settings().web_base,
+                &space.namespace.slug,
+                &read.goal.space.slug
+            ),
+            read.goal.key,
+            suggestion.key
+        );
+        return Ok(
+            json!({ "kind": "suggestion", "id": suggestion.id, "key": suggestion.key, "short_link": short_link(state.settings(), LinkKind::Suggestion, token), "namespace": space.namespace, "space": {"id": space.id, "slug": space.slug, "name": space.name}, "target": { "kind": "goal", "goal_id": read.goal.id, "key": read.goal.key }, "address": address, "notice": null }),
+        );
+    }
+    Err(LinkReadError::NotFound)
 }
 
 async fn read_task_link(

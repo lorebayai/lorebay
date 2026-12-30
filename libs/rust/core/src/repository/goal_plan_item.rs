@@ -95,6 +95,9 @@ impl<C: ConnectionTrait> GoalPlanItemRepository<'_, C> {
 impl<C: ConnectionTrait> GoalPlanItemRepository<'_, C> {
     pub async fn for_plans(&self, tenant: Uuid, plan_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         let plan_ids = unique_uuids(plan_ids);
+        if plan_ids.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::PlanId.is_in(plan_ids))

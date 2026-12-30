@@ -13,7 +13,8 @@ use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::agent_shell::read_names;
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
-    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
+    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalSuggestOptions, GoalUpdateOptions,
+    OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -79,7 +80,62 @@ pub(super) async fn run(
             context_read(store, &target, "dead-ends", part).await
         }
         GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
+        command @ (GoalCommand::Suggest(_)
+        | GoalCommand::ReadBack { .. }
+        | GoalCommand::Correct { .. }
+        | GoalCommand::Withdraw { .. }
+        | GoalCommand::Address { .. }
+        | GoalCommand::DeclineSuggestion { .. }) => run_suggestion(command, store).await,
         command => run_existing(command, store, mode, matches).await,
+    }
+}
+
+async fn run_suggestion(command: GoalCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        GoalCommand::Suggest(options) => suggest(store, options).await,
+        GoalCommand::ReadBack {
+            space,
+            suggestion,
+            as_line,
+        } => {
+            super::tasks::run_suggestion_action(
+                store,
+                space.as_deref(),
+                &suggestion,
+                "read-back",
+                Some(&json!({"as": as_line})),
+            )
+            .await
+        }
+        GoalCommand::Correct {
+            space,
+            suggestion,
+            words,
+        } => {
+            let words = super::tasks::read_suggestion_words(words)?;
+            super::tasks::run_suggestion_action(
+                store,
+                space.as_deref(),
+                &suggestion,
+                "correct",
+                Some(&json!({"words": words})),
+            )
+            .await
+        }
+        GoalCommand::Withdraw { space, suggestion } => {
+            super::tasks::withdraw_suggestion(store, space.as_deref(), &suggestion).await
+        }
+        GoalCommand::Address {
+            space,
+            suggestion,
+            by,
+        } => super::tasks::address_suggestion(store, space.as_deref(), &suggestion, &by).await,
+        GoalCommand::DeclineSuggestion {
+            space,
+            suggestion,
+            reason,
+        } => super::tasks::decline_suggestion(store, space.as_deref(), &suggestion, &reason).await,
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
@@ -299,7 +355,13 @@ async fn run_existing(
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
         | GoalCommand::DeadEnds { .. }
-        | GoalCommand::Bind { .. } => Err(usage("Choose a supported goal command.")),
+        | GoalCommand::Bind { .. }
+        | GoalCommand::Suggest(_)
+        | GoalCommand::ReadBack { .. }
+        | GoalCommand::Correct { .. }
+        | GoalCommand::Withdraw { .. }
+        | GoalCommand::Address { .. }
+        | GoalCommand::DeclineSuggestion { .. } => Err(usage("Choose a supported goal command.")),
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
@@ -1957,7 +2019,36 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
         }
     }
     lines.extend(work_lines(&body["work"]));
+    for suggestion in body["suggestions"].as_array().into_iter().flatten() {
+        lines.push(super::tasks::suggestion_line(suggestion));
+    }
     lines
+}
+
+async fn suggest(store: &Store, options: GoalSuggestOptions) -> Result<Outcome> {
+    let words = super::tasks::read_suggestion_words(options.words)?;
+    let anchors = super::tasks::parse_suggestion_anchors(options.on)?;
+    let (space, goal) = goal_named(
+        store,
+        &GoalReference {
+            goal: options.goal,
+            space: options.space,
+        },
+    )
+    .await?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[GOALS, &goal, "suggestions"])?,
+            Some(&json!({"words": words, "on": anchors})),
+        )
+        .await?;
+    let line = super::tasks::suggestion_line(&body);
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(vec![line]).build(),
+    ))
 }
 
 fn work_lines(work: &Value) -> Vec<String> {

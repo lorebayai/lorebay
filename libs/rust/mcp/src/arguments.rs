@@ -168,6 +168,29 @@ impl Arguments {
         Ok(lorebay_core::SuggestTaskInput { words, on })
     }
 
+    pub fn goal_suggestion(&self) -> Result<lorebay_core::SuggestTaskInput, ToolError> {
+        let words = self.string("words")?;
+        let on: Vec<lorebay_core::SuggestionAnchorInput> = self
+            .values
+            .get("on")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| ToolError::validation_field("on", "invalid", &error.to_string()))?
+            .unwrap_or_default();
+        if on
+            .iter()
+            .any(|anchor| !is_goal_anchor_id_or_key(&anchor.record))
+        {
+            return Err(ToolError::validation_field(
+                "on",
+                "invalid",
+                "Pass record IDs, or M<n> / D-<n> keys.",
+            ));
+        }
+        Ok(lorebay_core::SuggestTaskInput { words, on })
+    }
+
     pub fn string(&self, name: &str) -> Result<String, ToolError> {
         self.values
             .get(name)
@@ -1563,4 +1586,17 @@ fn refuse_goal_key(value: &str) -> Result<(), ToolError> {
 
 fn optional_field(object: &JsonObject, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn is_goal_anchor_id_or_key(raw: &str) -> bool {
+    canonical_uuid(raw).is_some()
+        || lorebay_core::decode_task_id(raw).is_some()
+        || raw
+            .strip_prefix('M')
+            .and_then(|rest| rest.parse::<i64>().ok())
+            .is_some_and(|n| n >= 1)
+        || raw
+            .strip_prefix("D-")
+            .and_then(|rest| rest.parse::<i64>().ok())
+            .is_some_and(|n| n >= 1)
 }

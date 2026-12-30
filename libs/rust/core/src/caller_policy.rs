@@ -270,6 +270,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskSponsor
             | WriteOperation::DeclineRequest
             | WriteOperation::RecordSuggestionPickup
+            | WriteOperation::CorrectSuggestion
+            | WriteOperation::ReadBackSuggestion
+            | WriteOperation::SuggestGoal
             | WriteOperation::SuggestTask
             | WriteOperation::WithdrawSuggestion
             | WriteOperation::AddressSuggestion

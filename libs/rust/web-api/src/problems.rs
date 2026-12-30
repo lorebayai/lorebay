@@ -1118,6 +1118,7 @@ impl From<lorebay_core::GoalError> for ApiProblem {
                 Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
             lorebay_core::GoalError::File(file_error) => file_error.into(),
+            lorebay_core::GoalError::Suggestion(error) => (*error).into(),
             _ => error
                 .problem()
                 .map_or_else(|| Self::internal(&error), Into::into),
@@ -1141,6 +1142,7 @@ impl From<lorebay_core::SuggestionError> for ApiProblem {
     fn from(error: lorebay_core::SuggestionError) -> Self {
         use lorebay_core::SuggestionError;
         match error {
+            SuggestionError::Goal(error) => error.into(),
             SuggestionError::Task(error) => error.into(),
             SuggestionError::Access(error) => error.into(),
             SuggestionError::Caller(error) => error.into(),

@@ -23,4 +23,16 @@ impl<C: ConnectionTrait> GoalPlanMilestoneRepository<'_, C> {
             .all(self.connection)
             .await
     }
+
+    pub async fn for_plans(&self, plan_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let plan_ids = super::unique_uuids(plan_ids);
+        if plan_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::PlanId.is_in(plan_ids))
+            .order_by_asc(Column::Position)
+            .all(self.connection)
+            .await
+    }
 }

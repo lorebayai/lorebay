@@ -5,15 +5,19 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AddressSuggestionInput, AskQuestion, Caller, CallerResolver, CancelTaskInput,
-    CreatedTask, DecisionInput, DeclineSuggestionInput, FileAt, FileVersionDeletion, LibraryState,
+    CorrectSuggestionInput, CreatedTask, DecisionInput, DeclineSuggestionInput, FileAt,
+    FileVersionDeletion, GoalChanges, LibraryState, NewGoalCheck, NewPlanItem, NewPlanMilestone,
+    NewPlanRevision, NewRound, NewRoundReadBack, PursuitTarget, ReadBackSuggestionInput,
     RelaySignIn, RelayVendor, RequestAudience, ReturnTaskInput, SUGGESTIONS_SURFACE, SpaceRole,
     SuggestTaskInput, Suggestion, SuggestionAnchorInput, SuggestionTarget, TaskCancelCode,
     TaskCancelReason, TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
     TaskReason, TaskResultDraft, TaskResultInput, TaskSettings, VerifiedAgentOutcome,
-    VerifiedItemInput, add_person, add_space_member, address_suggestion, ask_question, cancel_task,
-    claim_task, decline_suggestion, delete_file_version, deliver_ordinary_arrivals, finish_task,
-    list_arrivals, read_suggestion, read_task_by_id, read_task_outline, resolve_short_link,
-    return_task, suggest_task, take_over_task, withdraw_suggestion,
+    VerifiedItemInput, add_person, add_round, add_space_member, address_suggestion, ask_question,
+    cancel_task, change_goal, claim_task, correct_suggestion, decline_suggestion,
+    delete_file_version, deliver_ordinary_arrivals, finish_task, get_goal, list_arrivals,
+    pursue_goal, read_back_suggestion, read_suggestion, read_task_by_id, read_task_outline,
+    release_goal, resolve_short_link, return_task, revise_plan, set_goal, suggest_goal,
+    suggest_task, take_over_task, withdraw_suggestion,
 };
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
@@ -1649,4 +1653,566 @@ async fn assert_finished_takeover_refuses_prior_agent(
         displaced.to_string().contains("now with Second agent"),
         "{displaced}"
     );
+}
+
+fn goal_at(key: &str) -> PursuitTarget<'_> {
+    PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: key,
+    }
+}
+
+async fn setup_goal_suggestion_fixture(
+    f: &Fixture,
+) -> (LibraryState, Caller, String, String, String) {
+    f.space().await;
+    let state = released(f);
+    lorebay_core::record_agent_call(&state, &f.agent)
+        .await
+        .unwrap();
+    let mut terms = super::goals::input();
+    terms.checks = vec![NewGoalCheck {
+        wording: Some("Checks pass".into()),
+        evidence_needed: None,
+        kind: None,
+        target: None,
+        decider: None,
+    }];
+    let goal = state
+        .run_write(async |write| set_goal(write, &f.person, SPACE, terms).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| pursue_goal(write, &f.agent, goal_at("G-1")).await)
+        .await
+        .unwrap();
+    let (_, plan_id) = state
+        .run_write(async |write| {
+            revise_plan(
+                write,
+                &f.agent,
+                goal_at("G-1"),
+                NewPlanRevision {
+                    base: 0,
+                    reason: "Initial plan".into(),
+                    milestones: vec![NewPlanMilestone {
+                        key: None,
+                        name: "Phase 1".into(),
+                        serves: vec!["C-1".into()],
+                    }],
+                    items: vec![NewPlanItem {
+                        title: Some("First task".into()),
+                        brief: Some("Do the first check".into()),
+                        milestone: Some("#1".into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    finish_goal_suggestion_fixture(f, &state, goal.id, plan_id).await
+}
+
+async fn finish_goal_suggestion_fixture(
+    f: &Fixture,
+    state: &LibraryState,
+    goal_id: Uuid,
+    plan_id: Uuid,
+) -> (LibraryState, Caller, String, String, String) {
+    let plan = lorebay_core::read_plan_revision(state, &f.agent, &goal_id.to_string(), plan_id)
+        .await
+        .unwrap();
+    let round = state
+        .run_write(async |write| {
+            add_round(
+                write,
+                &f.agent,
+                goal_at("G-1"),
+                NewRound {
+                    headline: "Round one".into(),
+                    decisions: vec![DecisionInput::builder().choice("Use cache").build()],
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    (
+        state.clone(),
+        f.agent_named(&f.person, "Harbor").await,
+        goal_id.to_string(),
+        plan.created[0].key.clone(),
+        round.id.to_string(),
+    )
+}
+
+#[tokio::test]
+async fn goal_suggestions_support_anchors_read_backs_corrections_and_plan_addresses() {
+    databases(async |f| {
+        let (state, harbor, goal_id, task_key, round_id) = setup_goal_suggestion_fixture(f).await;
+
+        let unreleased_goal = f
+            .state
+            .run_write(async |write| {
+                suggest_goal(write, &f.person, goal_at("G-1"), input("Hidden")).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(unreleased_goal.code(), "server.feature_unsupported");
+        let unreleased_round = f
+            .state
+            .run_write(async |write| {
+                add_round(
+                    write,
+                    &f.agent,
+                    goal_at("G-1"),
+                    NewRound {
+                        headline: "R".into(),
+                        read_backs: vec![NewRoundReadBack {
+                            suggestion: "S-1".into(),
+                            as_line: "Restate".into(),
+                        }],
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            unreleased_round.problem().unwrap().code.code,
+            "server.feature_unsupported"
+        );
+        let unreleased_plan = f
+            .state
+            .run_write(async |write| {
+                revise_plan(
+                    write,
+                    &f.agent,
+                    goal_at("G-1"),
+                    NewPlanRevision {
+                        base: 1,
+                        reason: "Check".into(),
+                        addresses: Some("S-1".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            unreleased_plan.problem().unwrap().code.code,
+            "server.feature_unsupported"
+        );
+
+        assert_goal_anchor_and_link_lifecycle(f, &state, &harbor, (&goal_id, &task_key, &round_id))
+            .await;
+    })
+    .await;
+}
+
+async fn assert_goal_anchor_and_link_lifecycle(
+    f: &Fixture,
+    state: &LibraryState,
+    harbor: &Caller,
+    (goal_id, task_key, round_id): (&str, &str, &str),
+) {
+    let anchors = vec![
+        SuggestionAnchorInput::builder().record("G-1").build(),
+        SuggestionAnchorInput::builder().record("C-1").build(),
+        SuggestionAnchorInput::builder().record("M1").build(),
+        SuggestionAnchorInput::builder().record(task_key).build(),
+        SuggestionAnchorInput::builder().record(round_id).build(),
+        SuggestionAnchorInput::builder().record("D-1").build(),
+    ];
+    let s1 = state
+        .run_write(async |write| {
+            suggest_goal(
+                write,
+                &f.person,
+                goal_at("G-1"),
+                SuggestTaskInput::builder()
+                    .words("Revisit M1 and D-1")
+                    .on(anchors)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(s1.on.len(), 6);
+    assert_eq!(s1.goal_id.as_deref(), Some(goal_id));
+    assert!(s1.task_id.is_none());
+
+    let token = s1
+        .short_link
+        .as_deref()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let link = resolve_short_link(state, &f.person, "n", token, None)
+        .await
+        .unwrap();
+    assert_eq!(link["target"]["kind"], "goal");
+    assert_eq!(link["target"]["key"], "G-1");
+
+    let arrived = deliver_ordinary_arrivals(state, &f.agent).await.unwrap();
+    assert!(
+        arrived.items.iter().any(|item| item.kind == "suggestion"
+            && item.words.as_deref().is_some_and(|w| w.contains("on G-1"))),
+        "{:?}",
+        arrived.items
+    );
+
+    assert_goal_address_without_read_back_and_change(f, state, harbor, &s1).await;
+    assert_goal_read_backs_corrections_and_takeover(f, state, harbor, goal_id).await;
+}
+
+async fn assert_goal_address_without_read_back_and_change(
+    f: &Fixture,
+    state: &LibraryState,
+    harbor: &Caller,
+    s1: &Suggestion,
+) {
+    let err_non_pursuer = state
+        .run_write(async |write| {
+            read_back_suggestion(
+                write,
+                harbor,
+                suggestion_target(&s1.id),
+                ReadBackSuggestionInput::builder()
+                    .as_line("Restate")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_non_pursuer.code(), "suggestion.not_recipient");
+
+    // Addressing without reading back first succeeds and records a waiting warning on GoalRead.
+    state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                &f.agent,
+                suggestion_target(&s1.id),
+                AddressSuggestionInput::builder().by("D-1").build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let read_warn = get_goal(state, &f.person, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    let s1_read = read_warn.suggestions[0].expect_full();
+    assert!(
+        s1_read
+            .receipts
+            .last()
+            .and_then(|r| r.note.as_deref())
+            .is_some_and(|n| n.contains("didn't restate it first")),
+        "{:?}",
+        s1_read.receipts
+    );
+    assert_goal_change_outdates_anchor(f, state).await;
+}
+
+async fn assert_goal_change_outdates_anchor(f: &Fixture, state: &LibraryState) {
+    // Outdate check + milestone/task anchors.
+    state
+        .run_write(async |write| {
+            change_goal(
+                write,
+                &f.person,
+                SPACE,
+                "G-1",
+                GoalChanges {
+                    version: 1,
+                    title: Some("Launch v2".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let after_change = get_goal(state, &f.person, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    assert!(
+        after_change.suggestions[0].expect_full().on[0]
+            .words
+            .contains("selected at rev 1, now rev 2")
+    );
+}
+
+async fn assert_goal_read_backs_corrections_and_takeover(
+    f: &Fixture,
+    state: &LibraryState,
+    harbor: &Caller,
+    goal_id: &str,
+) {
+    let s2 = state
+        .run_write(async |write| {
+            suggest_goal(write, &f.person, goal_at("G-1"), input("Drop M1 step")).await
+        })
+        .await
+        .unwrap();
+    let s_unpicked = state
+        .run_write(async |write| {
+            suggest_goal(write, &f.person, goal_at("G-1"), input("Withdrawable")).await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            withdraw_suggestion(write, &f.person, suggestion_target(&s_unpicked.id)).await
+        })
+        .await
+        .unwrap();
+
+    deliver_ordinary_arrivals(state, &f.agent).await.unwrap();
+    assert_bad_round_read_backs(f, state, &s2).await;
+
+    // Valid read-back via add_round + correction + plan revision addresses.
+    state
+        .run_write(async |write| {
+            add_round(
+                write,
+                &f.agent,
+                goal_at("G-1"),
+                NewRound {
+                    headline: "Read back s2".into(),
+                    read_backs: vec![NewRoundReadBack {
+                        suggestion: s2.id.clone(),
+                        as_line: "Drop M1 from plan".into(),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let s3 = state
+        .run_write(async |write| {
+            correct_suggestion(
+                write,
+                &f.person,
+                suggestion_target(&s2.id),
+                CorrectSuggestionInput::builder()
+                    .words("Keep task 1, drop only M1")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(s3.corrects.as_deref(), Some(s2.key.as_str()));
+    assert_goal_plan_addresses_and_takeover(f, state, harbor, goal_id, (&s2, &s3)).await;
+}
+
+async fn assert_goal_plan_addresses_and_takeover(
+    f: &Fixture,
+    state: &LibraryState,
+    harbor: &Caller,
+    goal_id: &str,
+    (s2, s3): (&Suggestion, &Suggestion),
+) {
+    let (_, plan_rev2_id) = state
+        .run_write(async |write| {
+            revise_plan(
+                write,
+                &f.agent,
+                goal_at("G-1"),
+                NewPlanRevision {
+                    base: 1,
+                    reason: "Adjust per suggestion".into(),
+                    addresses: Some(s2.key.clone()),
+                    items: vec![NewPlanItem {
+                        title: Some("Replacement".into()),
+                        brief: Some("Updated item".into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let rev2_read = lorebay_core::read_plan_revision(state, &f.agent, goal_id, plan_rev2_id)
+        .await
+        .unwrap();
+    assert_eq!(rev2_read.plan.number, 2);
+    let s2_after = read_suggestion(state, &f.person, suggestion_target(&s2.id))
+        .await
+        .unwrap()
+        .expect_full()
+        .clone();
+    assert!(
+        s2_after
+            .receipts
+            .last()
+            .unwrap()
+            .by
+            .as_ref()
+            .is_some_and(|b| b.label.starts_with("Plan changed:")),
+        "{:?}",
+        s2_after.receipts
+    );
+    assert_goal_takeover_suggestion_decline(state, f, harbor, s3).await;
+}
+
+async fn assert_bad_round_read_backs(f: &Fixture, state: &LibraryState, s2: &Suggestion) {
+    let bad_round = state
+        .run_write(async |write| {
+            add_round(
+                write,
+                &f.agent,
+                goal_at("G-1"),
+                NewRound {
+                    headline: "Bad read backs".into(),
+                    read_backs: vec![
+                        NewRoundReadBack {
+                            suggestion: s2.id.clone(),
+                            as_line: "Drop M1".into(),
+                        },
+                        NewRoundReadBack {
+                            suggestion: "missing-id".into(),
+                            as_line: "Missing".into(),
+                        },
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(bad_round.problem().unwrap().code.code, "not_found.generic");
+    assert!(
+        get_goal(state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .suggestions
+            .iter()
+            .map(|s| s.expect_full())
+            .find(|s| s.id == s2.id)
+            .unwrap()
+            .receipts
+            .iter()
+            .all(|r| r.kind != "read_back")
+    );
+}
+
+async fn assert_goal_takeover_suggestion_decline(
+    state: &LibraryState,
+    f: &Fixture,
+    harbor: &Caller,
+    s3: &Suggestion,
+) {
+    // Pickup s3 by first pursuer, hand over pursuit to Harbor, then Harbor answers s3.
+    deliver_ordinary_arrivals(state, &f.agent).await.unwrap();
+    state
+        .run_write(async |write| {
+            release_goal(write, &f.agent, goal_at("G-1"), "Handing over").await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| pursue_goal(write, harbor, goal_at("G-1")).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            read_back_suggestion(
+                write,
+                harbor,
+                suggestion_target(&s3.id),
+                ReadBackSuggestionInput::builder()
+                    .as_line("Keep task 1, drop M1")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let declined = state
+        .run_write(async |write| {
+            decline_suggestion(
+                write,
+                harbor,
+                suggestion_target(&s3.id),
+                DeclineSuggestionInput::builder()
+                    .reason("Milestone already removed")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .expect_full()
+        .clone();
+    assert_eq!(declined.receipts.last().unwrap().kind, "declined");
+}
+
+#[tokio::test]
+async fn goal_suggestion_unpicked_after_pursuit_ends_never_revives() {
+    databases(async |f| {
+        let (state, harbor, _, _, _) = setup_goal_suggestion_fixture(f).await;
+        let sent = state
+            .run_write(async |write| {
+                suggest_goal(
+                    write,
+                    &f.person,
+                    goal_at("G-1"),
+                    input("Check docs before release"),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| release_goal(write, &f.agent, goal_at("G-1"), "Paused").await)
+            .await
+            .unwrap();
+        let read = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap();
+        let waiting = read.suggestions[0]
+            .expect_full()
+            .waiting
+            .as_deref()
+            .unwrap_or_default();
+        assert!(waiting.contains("not picked up"), "{waiting}");
+        assert!(waiting.contains("stopped pursuing G-1"), "{waiting}");
+
+        state
+            .run_write(async |write| pursue_goal(write, &harbor, goal_at("G-1")).await)
+            .await
+            .unwrap();
+        let arrived = deliver_ordinary_arrivals(&state, &harbor).await.unwrap();
+        assert!(
+            !arrived.items.iter().any(|item| item.kind == "suggestion"),
+            "{:?}",
+            arrived.items
+        );
+        let after = read_suggestion(&state, &f.person, suggestion_target(&sent.id))
+            .await
+            .unwrap()
+            .expect_full()
+            .clone();
+        assert_eq!(after.receipts.len(), 1);
+        assert_eq!(after.receipts[0].kind, "sent");
+    })
+    .await;
 }

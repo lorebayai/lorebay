@@ -89,6 +89,7 @@ const IGNORED: &[&str] = &[
     "suggestion.addressed",
     "suggestion.declined",
     "suggestion.picked_up",
+    "suggestion.read_back",
     "suggestion.sent",
     "suggestion.withdrawn",
     "task.changed",

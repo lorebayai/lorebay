@@ -946,3 +946,159 @@ async fn ownership_offer_and_accept_change_owner_through_web_api_and_mcp() {
     assert_eq!(back["owner"]["id"], goal["owner"]["id"]);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_suggestions_round_read_backs_and_plan_addresses_parity() {
+    let (server, person, agent) = setup().await;
+    let goal_id = seed_daemon_goal_for_suggestions(&server, &person, &agent).await;
+
+    let sent_mcp = call(
+        &server,
+        &agent,
+        "suggest_goal",
+        json!({
+            "goal_id": goal_id,
+            "words": "Check M1 and D-1",
+            "on": [{"record": &goal_id}, {"record": "M1"}, {"record": "D-1"}]
+        }),
+    )
+    .await;
+    assert_eq!(sent_mcp["outcome"], "done");
+    let s1_id = sent_mcp["id"].as_str().unwrap();
+
+    let sent_http_resp = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/suggestions"),
+        json!({"words": "Also verify C-1"}),
+    )
+    .await;
+    assert_eq!(sent_http_resp.status(), StatusCode::CREATED);
+    let s2: Value = sent_http_resp.json().await.unwrap();
+    let s2_id = s2["id"].as_str().unwrap();
+
+    let arrived = call(&server, &agent, "list_arrivals", json!({})).await;
+    assert!(arrived["items"].is_array());
+
+    assert_daemon_goal_suggestion_cycle(&server, &person, &agent, &goal_id, (s1_id, s2_id)).await;
+    server.stop().await;
+}
+
+async fn seed_daemon_goal_for_suggestions(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+) -> String {
+    let goal: Value = request(server, person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let goal_id = goal["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        call(server, agent, "pursue_goal", json!({"goal_id": &goal_id})).await["outcome"],
+        "done"
+    );
+    let plan1 = call(
+        server,
+        agent,
+        "revise_plan",
+        json!({
+            "goal_id": &goal_id,
+            "base": 0,
+            "reason": "Initial plan",
+            "milestones": [{"name": "Phase 1"}],
+            "items": [{"title": "Step 1", "brief": "Run first check", "milestone": "#1"}]
+        }),
+    )
+    .await;
+    assert_eq!(plan1["outcome"], "done");
+    let r1 = call(
+        server,
+        agent,
+        "add_round",
+        json!({"goal_id": &goal_id, "headline": "Round 1", "decisions": [{"choice": "Use cache"}]}),
+    )
+    .await;
+    assert_eq!(r1["outcome"], "done");
+
+    let key_refused = call_error(
+        server,
+        agent,
+        "suggest_goal",
+        json!({"goal_id": &goal_id, "words": "Check G-1", "on": [{"record": "G-1"}]}),
+    )
+    .await;
+    assert_eq!(key_refused["code"], "validation.failed");
+    goal_id
+}
+
+async fn assert_daemon_goal_suggestion_cycle(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    goal_id: &str,
+    (s1_id, s2_id): (&str, &str),
+) {
+    let r2 = call(
+        server,
+        agent,
+        "add_round",
+        json!({
+            "goal_id": goal_id,
+            "headline": "Read back s1",
+            "read_backs": [{"suggestion_id": s1_id, "as": "Check M1 and D-1"}]
+        }),
+    )
+    .await;
+    assert_eq!(r2["outcome"], "done");
+
+    let read_back_http = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("/v1/namespaces/team/spaces/team/suggestions/{s2_id}/read-back"),
+        json!({"as": "Also verify C-1"}),
+    )
+    .await;
+    assert_eq!(read_back_http.status(), StatusCode::OK);
+
+    let corrected_http = request(
+        server,
+        person,
+        Method::POST,
+        &format!("/v1/namespaces/team/spaces/team/suggestions/{s2_id}/correct"),
+        json!({"words": "Verify C-1 only"}),
+    )
+    .await;
+    assert_eq!(corrected_http.status(), StatusCode::CREATED);
+
+    let plan2 = call(
+        server,
+        agent,
+        "revise_plan",
+        json!({
+            "goal_id": goal_id,
+            "base": 1,
+            "reason": "Address s1",
+            "addresses": s1_id,
+            "items": [{"title": "Updated step", "brief": "Updated"}]
+        }),
+    )
+    .await;
+    assert_eq!(plan2["outcome"], "done");
+
+    let web = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp = call(server, agent, "get_goal", json!({"goal_id": goal_id})).await;
+    assert_eq!(web["suggestions"], mcp["suggestions"]);
+    assert_eq!(web["suggestions"].as_array().unwrap().len(), 3);
+    let label = web["suggestions"][0]["receipts"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["by"]["label"]
+        .as_str()
+        .unwrap();
+    assert!(label.starts_with("Plan changed:"), "{label}");
+}
