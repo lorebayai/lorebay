@@ -476,6 +476,11 @@ export function ActivityRow({
     ? [t("web.catchUp.inbox.openToUndo")]
     : [...phoneExtra, ...(takenBack && rowState ? [rowState] : [])];
   const undoName = item.request?.question.trim() || heading.trim();
+  // Approving a goal and approving its drop read alike once the title is all a phone row holds.
+  const phoneOutcome =
+    phone && item.kind === "Goal decision" && item.receipt && !takenBack
+      ? item.outcomeVerb
+      : undefined;
   const hasContext = Boolean(context.length || rowState);
   const words = (
     <VisuallyHidden>
@@ -582,6 +587,11 @@ export function ActivityRow({
               role="img"
               aria-label={t("web.catchUp.inbox.waitingOnYou")}
             />
+          )}
+          {phoneOutcome && (
+            <span className={css.activityOutcome} aria-hidden="true">
+              {verbLabel(t, phoneOutcome)}
+            </span>
           )}
           {!phone && display.kind && item.kind && (
             <span className={css.activityKindTag}>
