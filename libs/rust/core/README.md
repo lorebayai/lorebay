@@ -55,9 +55,7 @@ Call `count_private_spaces` on that transaction. It counts archived Private spac
 `run_write` forwards records. Handed writes call `finish_write` with records
 and reservation (empty/`None` if unchanged); uncommitted ones release on drop.
 `record_deletion_purge_functions(entitlements)` replays file/task quota/bytes.
-Uploads scan UTF-8, PDF and Office (`office` offered) on a blocking thread:
-~200 MB JSON parsing, ~100 MB text per `capacity.previews_at_once` (~800 MB at
-4, ~12.8 GB at 64). Seal text/runs under version scope; purge on delete/erase.
+Uploads scan UTF-8, PDF and Office (`office` offered) on a blocking thread: ~200 MB JSON parsing, ~100 MB text per [`capacity.previews_at_once`](../../../docs/configuration.md#everyday-settings) (~800 MB at [4](../../../docs/configuration.md#everyday-settings), ~12.8 GB at 64). Seal text/runs under version scope; purge on delete/erase.
 `read_agent_file`: visible text (`files.advanced.scanned_text` max) or metadata.
 People compare stored text: `files.advanced.largest_comparison` max per version.
 

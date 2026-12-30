@@ -77,15 +77,11 @@ moon run root:entities-check-notifications
 
 ## Configuration
 
-| Config key | Meaning |
-| --- | --- |
-| `notifier.adapter` | `none` (default) or `mailgun` |
-| `notifier.{security,transactional,activity}_from`, `_key` | Each class's sender address, which the notifier returns as the full `Lorebay <address>` From value, and the Mailgun sending key for its domain (`Secret`). |
-| `notifier.mailgun_api_url` | Mailgun API base URL, default `https://api.mailgun.net`. |
-| `notifications.unsubscribe_keys` | Signing keys by ID (0 to 255), each base64url of at least 32 bytes. The highest ID signs new links and all listed keys verify links during rotation. |
-| `emails.send_at_once`, `emails.single_emails_per_hour`, `emails.keep_trying_for` | `16` (1 to 500) emails one work process sends at once; `5` (1 to 100) of one agent's asks emailed singly to a person in an hour before a summary; `24h` (`1m` to `30d`) of trying to send. Digests, summaries and relay copies stop at 7 days, and a very short time can give up a digest before it is sent. |
-| `emails.advanced.digest_every`, `.digest_hour`, `.digest_lines`, `.quote.text`, `.quote.line`, `.codes.tries`, `.codes.crowding` | `24h` (`1s` to `24h`, `24h` follows the reader's calendar); `8` (0 to 23), a new account's digest hour; `5` (1 to 50) requests, updates and goals listed before the rest are counted; `300` (200 to 2,000) quoted characters in a body; `80` (20 to 200) in a subject or preview, and in the Inbox's request headline; update codes grow longer after `8` (2 to 50) taken draws, or past one in `1024` (16 to 65,536) used. |
-| `emails.advanced.provider.timeout`, `.provider.reply`, `.retry.first`, `.retry.longest`, `.retry.jitter` | `10s` (`1s` to `60s`) a send; `8KiB` (`1KiB` to `1MiB`) of reply read; waits from `30s` doubling to a twenty-fourth of `keep_trying_for` (`longest` is below it, `first` at most `longest`), varied by `20` (0 to 100) percent. |
+See [Email](../../../docs/configuration.md#email) for `notifier.*` and
+`notifications.unsubscribe_keys`, and
+[Emails](../../../docs/configuration.md#emails) and
+[Everyday settings](../../../docs/configuration.md#everyday-settings) for
+`emails.*`.
 
 Mailgun logs an error and leaves a class Inbox-only if its address or key
 is missing. Email requires a valid API URL and at least one usable sender.
