@@ -964,12 +964,7 @@ async fn perform_prepared(
         operation,
         target: call_target,
     };
-    let status = match action {
-        // A control operation changes nothing until its Approval, so the ask only waits.
-        Action::AskControl(_) => StatusCode::ACCEPTED,
-        _ if asking => StatusCode::CREATED,
-        _ => StatusCode::OK,
-    };
+    let status = action_status(&action, asking);
     if let Action::Approve(input) = &action {
         let target = match space.as_deref() {
             Some(space) => PersonRequestTarget::Space {
@@ -992,19 +987,7 @@ async fn perform_prepared(
             let (result, erasure_entry_id) = action
                 .write(write, caller, space.as_deref(), &request)
                 .await?;
-            // An approval that only withdrew its request commits, and answers a conflict.
-            let answered = if withdrawn_by(operation, &result.0) {
-                StatusCode::CONFLICT
-            } else {
-                status
-            };
-            let outcome = RecordedOutcome {
-                status: answered.as_u16(),
-                result_ids: vec![
-                    Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?,
-                ],
-                erasure_entry_id,
-            };
+            let outcome = action_outcome(operation, status, &result.0, erasure_entry_id)?;
             Ok::<_, ApproveExit>((result, outcome))
         },
     )
@@ -1013,6 +996,35 @@ async fn perform_prepared(
         keep_refusal(state, caller, keyed.as_ref(), problem).await;
     }
     finish_action(state, caller, (status, operation), written).await
+}
+
+fn action_status(action: &Action, asking: bool) -> StatusCode {
+    match action {
+        // A control operation changes nothing until its Approval, so the ask only waits.
+        Action::AskControl(_) => StatusCode::ACCEPTED,
+        _ if asking => StatusCode::CREATED,
+        _ => StatusCode::OK,
+    }
+}
+
+fn action_outcome(
+    operation: WriteOperation,
+    status: StatusCode,
+    request: &PersonRequest,
+    erasure_entry_id: Option<Uuid>,
+) -> Result<RecordedOutcome, ApproveExit> {
+    // An approval that only withdrew its request commits, and answers a conflict.
+    let answered = if withdrawn_by(operation, request) {
+        StatusCode::CONFLICT
+    } else {
+        status
+    };
+    let id = Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?;
+    Ok(RecordedOutcome {
+        status: answered.as_u16(),
+        result_ids: vec![id],
+        erasure_entry_id,
+    })
 }
 
 async fn prepare_decision_approval(

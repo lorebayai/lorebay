@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{Server, done_result, namespace_space_path};
-use crate::requests::answers::{held_env, post_hold};
+use crate::requests::answers::{HeldEnv, held_env, post_hold};
 use crate::requests::request_emails::{authorized_agent, person_id};
 use crate::tasks::helpers::create as create_task;
 
@@ -53,9 +53,7 @@ async fn team_namespace_id(server: &Server, token: &Value) -> Result<String> {
     Ok(server.namespace_id(Some(bearer), "team").await)
 }
 
-#[tokio::test]
-async fn dismiss_without_held_leaves_held_pick() -> Result<()> {
-    let env = held_env("Ship it?").await?;
+async fn setup_dismissable_held_question(env: &HeldEnv) -> Result<(String, String)> {
     let harbor = authorized_agent(&env.server, &env.dana, "Harbor").await;
     let task = create_task(&env.server, &harbor, &env.slug, "Done task").await;
     let task_id = task["task_id"].as_str().context("task id")?;
@@ -79,7 +77,7 @@ async fn dismiss_without_held_leaves_held_pick() -> Result<()> {
         .json()
         .await?,
     );
-    let req_id = asked["id"].as_str().context("id")?;
+    let req_id = asked["id"].as_str().context("id")?.to_owned();
     let opt = asked["words"]["options"][0]["id"]
         .as_str()
         .context("option")?;
@@ -96,13 +94,23 @@ async fn dismiss_without_held_leaves_held_pick() -> Result<()> {
         &env.server,
         &env.slug,
         &env.bob_web,
-        req_id,
+        &req_id,
         json!({"option": opt, "hold": true}),
     )
     .await?;
-    let before = read_request(&env.server, &env.bob_web, &env.slug, req_id).await?;
-    let hold_id = before["hold"]["id"].as_str().context("hold id")?;
-    let path = format!("{space}/requests/{req_id}/decline");
+    let before = read_request(&env.server, &env.bob_web, &env.slug, &req_id).await?;
+    let hold_id = before["hold"]["id"].as_str().context("hold id")?.to_owned();
+    Ok((req_id, hold_id))
+}
+
+#[tokio::test]
+async fn dismiss_without_held_leaves_held_pick() -> Result<()> {
+    let env = held_env("Ship it?").await?;
+    let (req_id, hold_id) = setup_dismissable_held_question(&env).await?;
+    let path = format!(
+        "{}/requests/{req_id}/decline",
+        namespace_space_path(&env.slug)
+    );
     let res = post_with_key(
         &env.server,
         &env.bob_web,
@@ -114,7 +122,7 @@ async fn dismiss_without_held_leaves_held_pick() -> Result<()> {
     assert_eq!(res.status(), StatusCode::CONFLICT);
     let problem: Value = res.json().await?;
     assert_eq!(problem["code"], "request.held_changed");
-    let after = read_request(&env.server, &env.bob_web, &env.slug, req_id).await?;
+    let after = read_request(&env.server, &env.bob_web, &env.slug, &req_id).await?;
     assert_eq!(after["hold"]["state"], "held");
     assert_eq!(after["hold"]["id"], hold_id);
     Ok(())
