@@ -386,6 +386,7 @@ function MyAgentsClientInNamespace({
     namespaceId: namespace.id,
     namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
+    permissions,
     viewerId,
     readUnfilteredAll: roster.readUnfilteredAll,
     reloadRoster: reloadAll,

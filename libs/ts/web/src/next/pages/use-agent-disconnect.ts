@@ -192,6 +192,7 @@ export function useAgentDisconnect({
   namespaceId,
   namespaceSlug,
   namespaceName,
+  permissions,
   viewerId,
   readUnfilteredAll,
   reloadRoster,
@@ -201,6 +202,7 @@ export function useAgentDisconnect({
   namespaceId: string;
   namespaceSlug: string;
   namespaceName: string;
+  permissions: readonly string[];
   viewerId: string;
   readUnfilteredAll?: () => Promise<ListedAgent[]>;
   reloadRoster: () => Promise<void>;
@@ -297,6 +299,7 @@ export function useAgentDisconnect({
                     released: frameContext.frame.released,
                     restrictedTo: frameContext.frame.restrictedTo,
                     namespace: namespaceSlug,
+                    permissions: new Set(permissions),
                     spaces: frameContext.frame.spaces,
                   },
                   firstWorking.detail.shortLink,
@@ -382,6 +385,7 @@ export function useAgentDisconnect({
       namespaceSlug,
       onDisconnected,
       onReceipt,
+      permissions,
       reloadRoster,
       t,
       webBase,

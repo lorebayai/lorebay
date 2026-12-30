@@ -227,6 +227,7 @@ export default function AgentClient({
     namespaceId: namespace.id,
     namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
+    permissions,
     viewerId,
     reloadRoster: refreshRecord,
     onReceipt: showReceipt,

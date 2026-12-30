@@ -514,7 +514,7 @@
     "saveVerdictFailed": "{brand} couldn’t save this verdict. Try again.",
     "returnTag": "{tag, select, has_errors {Has errors} incomplete {Incomplete} other {Needs evidence}}",
     "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} other {Wrong approach}}",
-    "returnedPrompt": "{hasTag, select, yes {{hasReason, select, yes {Take the next attempt on {target}. Tag: {tag}. Reason: {reason}.} other {Take the next attempt on {target}. Tag: {tag}.}}} other {{hasReason, select, yes {Take the next attempt on {target}. Reason: {reason}.} other {Take the next attempt on {target}.}}}}",
+    "returnedPrompt": "{hasTag, select, yes {Take the next attempt on {target}. Tag: {tag}.} other {Take the next attempt on {target}.}}",
     "returnedPromptTarget": "task {task} in space {space}",
     "returnedPromptForSponsor": "While person {sponsor} can write in this space, only their agents can claim the next attempt. Continue only if they sponsor you. {prompt}",
     "returnedVerb": "returned",
