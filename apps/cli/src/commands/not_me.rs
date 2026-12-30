@@ -285,12 +285,14 @@ fn noun(request: &Value) -> &'static str {
     match request["resolution"]["decision"].as_str() {
         Some("accept_task") => "acceptance",
         Some("answer_request" | "answer_goal") => "answer",
-        Some("approve_request" | "approve_knowledge") => "approval",
+        Some("approve_request" | "approve_knowledge" | "approve_goal") => "approval",
         Some("confirm_goal") => "confirmation",
         Some("not_yet_goal") => "Not yet",
         Some("return_task") => "request for changes",
         Some("decline_request") if request["kind"] == "question" => "dismissal",
-        _ => "decline",
+        Some("dismiss_knowledge") => "dismissal",
+        Some("decline_request" | "decline_task" | "decline_knowledge") => "decline",
+        _ => "decision",
     }
 }
 

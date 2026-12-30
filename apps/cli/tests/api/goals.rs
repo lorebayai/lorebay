@@ -1410,6 +1410,27 @@ async fn propose_goal_drop_with_plan() -> (Server, String, Value) {
 
 #[tokio::test]
 async fn goal_change_relay_infers_version_without_decision_controls() {
+    let (server, space, _) = relayed_goal_change().await;
+    let saved = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(saved["terms"]["version"], 2);
+    assert_eq!(saved["title"], "Small launch");
+}
+
+#[tokio::test]
+async fn request_not_me_names_a_relayed_goal_approval() {
+    let (server, space, key) = relayed_goal_change().await;
+    let undone = server
+        .run(&["request", "not-me", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&undone);
+    let text = String::from_utf8_lossy(&undone.stdout);
+    assert!(
+        text.starts_with(&format!("{key}'s approval was taken back.\n")),
+        "{text}"
+    );
+}
+
+async fn relayed_goal_change() -> (Server, String, String) {
     let server = Server::signed_in().await;
     let space = create(&server, "Launch relay").await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
@@ -1466,7 +1487,5 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
     )
     .await;
     assert_success(&approved);
-    let saved = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
-    assert_eq!(saved["terms"]["version"], 2);
-    assert_eq!(saved["title"], "Small launch");
+    (server, space, key.to_owned())
 }
