@@ -53,7 +53,7 @@ cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file 
 cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
 cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1 # or: knowledge restore K-1 --space acme/team --version 1, or knowledge not-me K-1 --space acme/team --version 2, or --mark <mark>
 cargo run -p lorebay-cli -- knowledge health --space acme/team # or: knowledge up-to-date K-1 --space acme/team, or knowledge review-date K-1 --space acme/team --on 2026-11-01
-cargo run -p lorebay-cli -- request list # or: request show 'acme/team#R-1', or request not-me 'acme/team#R-1'
+cargo run -p lorebay-cli -- request list # or: request show 'acme/team#R-1', request not-me 'acme/team#R-1', inbox list, inbox show up_7kd2
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test' # or: request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'

@@ -26,6 +26,7 @@ Pass these flags with any `lorebay` command.
 | [`lorebay export`](#lorebay-export) | Save a space or namespace as a ZIP |
 | [`lorebay feed`](#lorebay-feed) | Read the Feed in your namespace or one space |
 | [`lorebay goal`](#lorebay-goal) | List, read and set goals |
+| [`lorebay inbox`](#lorebay-inbox) | Read your Inbox in the namespace the CLI acts in |
 | [`lorebay knowledge`](#lorebay-knowledge) | Read and change a space's Knowledge |
 | [`lorebay login`](#lorebay-login) | Sign in through a browser on this or another computer |
 | [`lorebay logout`](#lorebay-logout) | End your sign-in and remove local credentials |
@@ -967,6 +968,30 @@ Conflict: `--done` cannot be combined with `--stopped`.
 | `--done` | No | Report done without achieving the goal |
 | `--stopped <STOPPED>` | No | Stop pursuing, with a one-line reason |
 | `--body-file <PATH\|->` | No | JSON file with plan, verified, remaining, next and results |
+
+## `lorebay inbox`
+
+Read your Inbox in the namespace the CLI acts in
+
+### `lorebay inbox list`
+
+List your updates, newest first
+
+Usage: `lorebay inbox list [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay inbox show`
+
+Read one update and the records it names
+
+Usage: `lorebay inbox show [OPTIONS] <UPDATE>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<UPDATE>` | Yes | Update code, such as up_7kd2 |
 
 ## `lorebay knowledge`
 

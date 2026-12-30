@@ -1198,6 +1198,7 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         vec!["namespace", "show", "team"],
         vec!["file", "list", "--space", space],
         vec!["request", "list"],
+        vec!["inbox", "list"],
     ] {
         let output = proxy.server.run(&output_args("json", &args)).await;
         assert_eq!(output.status.code(), Some(7));
@@ -1239,6 +1240,7 @@ async fn assert_missing_surface_help(proxy: &Proxy) {
         "Read and manage a space's tasks",
         "List an org's people and change a name or role",
         "Read and change your profile",
+        "Read your Inbox in the namespace the CLI acts in",
     ] {
         assert!(!text.contains(description), "{text}");
     }

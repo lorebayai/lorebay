@@ -23,6 +23,7 @@ mod exports;
 mod feed;
 mod file_trim;
 mod goals;
+mod inbox;
 mod knowledge;
 mod knowledge_erase;
 mod knowledge_health;
@@ -83,11 +84,10 @@ pub(crate) async fn run(
         }
         Command::Feed { command } => feed::run(command, &store).await,
         Command::Goal { command } => goals::run(command, &store, mode, matches).await,
+        Command::Inbox { command } => inbox::run(command, &store).await,
         Command::Knowledge { command } => knowledge::run(command, &store, mode).await,
         Command::Login {
-            server,
-            no_browser,
-            device: _,
+            server, no_browser, ..
         } => {
             if let Some(agent) = &store.agent {
                 return agent_shell::refuse_login(&store, agent).await;

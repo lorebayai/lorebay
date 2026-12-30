@@ -7,7 +7,8 @@ use lorebay_core::{
     CallTarget, Caller, CallerError, DecisionTarget, InboxRecordFact, InboxRecordRef, InboxRecords,
     InboxScope, LibraryState, NotMe, NotMeRead, ProposalFacts, SpaceAccessError, SpaceError, Write,
     WriteCall, WriteOperation, Written, inbox_scope_in, inbox_task_record,
-    read_authorized_inbox_record, read_inbox_records_in, read_not_me_states, write_once,
+    read_authorized_inbox_record, read_inbox_record_links, read_inbox_records_in,
+    read_not_me_states, write_once,
 };
 use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -252,6 +253,7 @@ pub(crate) async fn show_inbox_update(
         kind: &resolved.kind,
         record_id,
         record_title: None,
+        short_link: records.first().and_then(|r| r.short_link.clone()),
         rendered: &resolved.rendered,
         update: &resolved.update,
     };
@@ -585,6 +587,7 @@ struct RenderedResolved {
 }
 
 struct BatchRender<'a, 'b> {
+    links: &'a HashMap<Uuid, String>,
     kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
     named: &'a InboxRecords,
     req: &'a ScanRequest<'b>,
@@ -934,7 +937,17 @@ impl<'a> InboxReader<'a> {
             .moment_facts(self.state.directory.as_ref(), &self.reader, &evs)
             .await?;
         let named = self.records_of(&ready, req).await?;
+        let refs: Vec<_> = ready
+            .iter()
+            .filter_map(|r| first_record_ref(&r.update, &r.fields))
+            .collect();
+        let links = if req.page.is_some() {
+            self.record_links(&refs, &named).await?
+        } else {
+            HashMap::new()
+        };
         let batch = BatchRender {
+            links: &links,
             kept: &kept,
             named: &named,
             req,
@@ -962,6 +975,13 @@ impl<'a> InboxReader<'a> {
             r.comment.as_deref(),
             batch.named,
         );
+        let short_link = if let Some(comment) = r.comment.as_ref() {
+            comment.records.first().and_then(|r| r.short_link.clone())
+        } else if is_erased(&r.fields) {
+            None
+        } else {
+            first_record_ref(&r.update, &r.fields).and_then(|rec| batch.links.get(&rec.id).cloned())
+        };
         let Some((context, rendered)) = render_text(
             self.state,
             batch.req.base,
@@ -988,6 +1008,7 @@ impl<'a> InboxReader<'a> {
             kind: &r.kind,
             record_id,
             record_title: task_title(r.update.row.record_id, batch.named),
+            short_link,
             rendered: &rendered,
             update: &r.update,
         };
@@ -1003,7 +1024,16 @@ impl<'a> InboxReader<'a> {
         let shown = req.page.is_some() || req.filter.delivered == Some(Delivered::NewWork);
         let ids: Vec<_> = ready
             .iter()
-            .filter_map(|update| update.update.row.record_id.filter(|_| shown))
+            .flat_map(|update| {
+                [
+                    update.update.row.record_id.filter(|_| shown),
+                    first_record_ref(&update.update, &update.fields)
+                        .map(|r| r.id)
+                        .filter(|_| req.page.is_some()),
+                ]
+                .into_iter()
+                .flatten()
+            })
             .collect();
         Ok(self.inbox_records(&ids).await?)
     }
@@ -1026,6 +1056,25 @@ impl<'a> InboxReader<'a> {
                 Ok(records)
             }
             InboxDb::Tx(tx) => read_inbox_records_in(tx, access, self.scope, ids).await,
+        }
+    }
+
+    async fn record_links(
+        &self,
+        refs: &[InboxRecordRef],
+        named: &InboxRecords,
+    ) -> Result<HashMap<Uuid, String>> {
+        let settings = self.state.library.settings();
+        match self.db {
+            InboxDb::Pool(conn) => {
+                let tx = begin_read(conn).await?;
+                let links = read_inbox_record_links(&tx, settings, self.scope, refs, named).await?;
+                tx.commit().await?;
+                Ok(links)
+            }
+            InboxDb::Tx(tx) => {
+                Ok(read_inbox_record_links(tx, settings, self.scope, refs, named).await?)
+            }
         }
     }
 
@@ -1193,19 +1242,8 @@ impl<'a> InboxReader<'a> {
         }
         let (mut records, mut seen) = (Vec::new(), HashSet::new());
         let proposal = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY));
-        // A declined proposal's own record is its request, listed below.
-        let record = parse_refs(&u.row.object_refs)
-            .unwrap_or_default()
-            .record
-            .filter(|rec| rec.kind != "operator_act")
-            .filter(|rec| proposal.is_none_or(|(request, _)| rec.id != request));
-        if let Some(rec) = record {
-            let target = InboxRecordRef {
-                id: rec.id,
-                key: record_key(fields),
-                kind: rec.kind,
-            };
-            if let Some(fact) = read_authorized_inbox_record(
+        if let Some(target) = first_record_ref(u, fields)
+            && let Some(fact) = read_authorized_inbox_record(
                 self.state.database.connection(),
                 self.state.library.settings(),
                 self.scope,
@@ -1213,10 +1251,9 @@ impl<'a> InboxReader<'a> {
                 named,
             )
             .await?
-            {
-                seen.insert(fact.key.clone());
-                records.push(record_response(fact));
-            }
+        {
+            seen.insert(fact.key.clone());
+            records.push(record_response(fact));
         }
         // A proposal that is not the entry's next version opens as its request.
         if let Some((id, key)) = proposal {
@@ -1302,6 +1339,18 @@ impl ScanState {
             self.more = true;
         }
     }
+}
+
+fn first_record_ref(update: &StoredUpdate, fields: &Fields) -> Option<InboxRecordRef> {
+    let proposal = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY));
+    // A declined proposal's own record is its request, listed separately.
+    let record = parse_refs(&update.row.object_refs)?.record?;
+    (record.kind != "operator_act" && proposal.is_none_or(|(request, _)| record.id != request))
+        .then(|| InboxRecordRef {
+            id: record.id,
+            kind: record.kind,
+            key: record_key(fields),
+        })
 }
 
 fn parse_refs(value: &Value) -> Option<NotificationRefs> {

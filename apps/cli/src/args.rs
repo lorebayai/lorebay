@@ -310,6 +310,20 @@ pub(crate) struct FeedList {
 }
 
 #[derive(Clone, Debug, Subcommand)]
+pub(crate) enum InboxCommand {
+    /// List your updates, newest first.
+    List {
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Read one update and the records it names.
+    Show {
+        #[arg(help = "Update code, such as up_7kd2")]
+        update: String,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
     /// Accept an ownership offer waiting on you.
     Accept {
@@ -842,6 +856,11 @@ pub(crate) enum Command {
     Goal {
         #[command(subcommand)]
         command: GoalCommand,
+    },
+    /// Read your Inbox in the namespace the CLI acts in.
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCommand,
     },
     /// Read and change a space's Knowledge.
     Knowledge {
