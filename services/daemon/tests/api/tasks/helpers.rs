@@ -6,8 +6,10 @@ use std::time::Duration;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
+use crate::accounts::device_sign_in::{codes, decide, exchange};
+
 use crate::helpers::{
-    Server, authorize_for, create_space, list_page, namespace_space_path, request, two_people,
+    DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space, list_page, namespace_space_path, request, two_people,
 };
 
 pub const SPACE: &str = "team";
@@ -290,6 +292,54 @@ pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &V
     }
 }
 
+pub async fn assert_task_tenant_boundary(
+    server: &Server,
+    person: &Value,
+    task: &Value,
+    missing: &Value,
+) {
+    let space = list_page(server, person, &namespace_space_path(SPACE), &[]).await;
+    let team = list_page(server, person, "/v1/namespaces/team", &[]).await;
+    let session = create_password_session_ok(server, DEVICE_A).await;
+    let token = session["access_token"].as_str().unwrap();
+    let personal = server
+        .internal(Method::GET, "/v1/namespaces/alice", "127.0.0.1")
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(personal.status(), StatusCode::OK);
+    let personal = personal.json::<Value>().await.unwrap();
+    assert_eq!(personal["kind"], "personal");
+    assert_ne!(personal["id"], team["id"]);
+    assert_namespace_task_tenant_boundary(server, person, &session, missing).await;
+    for space in [SPACE, space["id"].as_str().unwrap()] {
+        let path = format!(
+            "/v1/namespaces/alice/spaces/{space}/tasks/{}",
+            task["task_id"].as_str().unwrap()
+        );
+        let response = server
+            .internal(Method::GET, &path, "127.0.0.1")
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            &assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await,
+            missing
+        );
+        assert_eq!(
+            &assert_problem(
+                request(server, person, Method::GET, &path, Value::Null).await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic"
+            )
+            .await,
+            missing
+        );
+    }
+}
+
 fn assert_namespace_task_schema(document: &Value, summary: &str, space: &Value) {
     let operation = &document["paths"]["/v1/namespaces/{namespace}/tasks"]["get"];
     assert_eq!(operation["operationId"], "list_namespace_tasks");
@@ -326,6 +376,52 @@ fn assert_namespace_task_schema(document: &Value, summary: &str, space: &Value) 
             );
         }
     }
+}
+
+async fn assert_namespace_task_tenant_boundary(
+    server: &Server,
+    person: &Value,
+    session: &Value,
+    missing: &Value,
+) {
+    assert_eq!(
+        &assert_problem(
+            request(
+                server,
+                person,
+                Method::GET,
+                "/v1/namespaces/alice/tasks",
+                Value::Null
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic"
+        )
+        .await,
+        missing
+    );
+    let codes = codes(server).await;
+    let decision = decide(server, &codes, session, "confirm", Some("alice")).await;
+    assert_eq!(decision.status(), StatusCode::OK);
+    let personal_token = exchange(server, "lorebay-cli", &codes).await;
+    assert_eq!(personal_token.status(), StatusCode::OK);
+    let personal_token = personal_token.json::<Value>().await.unwrap();
+    assert_eq!(
+        &assert_problem(
+            request(
+                server,
+                &personal_token,
+                Method::GET,
+                "/v1/namespaces/team/tasks",
+                Value::Null
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic"
+        )
+        .await,
+        missing
+    );
 }
 
 fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {

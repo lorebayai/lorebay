@@ -415,6 +415,55 @@ pub(crate) fn outline_files<'a>(
 }
 
 #[tokio::test]
+async fn read_task_fails_when_task_is_in_another_space() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Original").await;
+    create_space(&server, &person, "Other").await;
+    let mut expected = None;
+    for path in [
+        format!("{}/tasks/{}", namespace_space_path("other"), task_key(1)),
+        format!("{}/{}", tasks_path(), task_key(999)),
+        format!("{}/T-01", tasks_path()),
+    ] {
+        for suffix in [
+            "",
+            "/outline",
+            "/outline?chapter=0&order=bad&cursor=invalid",
+            "/outline?since=&since=invalid",
+            "/outline?text=bad",
+            "/outline?text=true&part=0",
+            "/history",
+            "/history?limit=0&limit=1&cursor=invalid",
+        ] {
+            let error = assert_problem(
+                request(
+                    &server,
+                    &person,
+                    Method::GET,
+                    &format!("{path}{suffix}"),
+                    Value::Null,
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await;
+            if let Some(expected) = &expected {
+                assert_eq!(&error, expected);
+            } else {
+                expected = Some(error);
+            }
+        }
+    }
+    assert_task_tenant_boundary(&server, &person, &task, &expected.unwrap()).await;
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["task_id"],
+        task["task_id"]
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() {
     let (server, person, reader) = setup().await;
     let agent = authorize_for(&server, &person, "Worker").await;
