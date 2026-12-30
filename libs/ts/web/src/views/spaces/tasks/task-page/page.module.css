@@ -113,6 +113,8 @@
 }
 
 .detailsBody {
+  --fact-list-padding-inline: 0px;
+  --fact-list-row-padding-inline: 0px;
   --task-row-bleed: 0px;
   --task-row-padding-inline: 0px;
 }
