@@ -16,6 +16,8 @@ pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "other",
 ];
 
+const GOAL_REVISION_HELP: &str =
+    "Goal revision (top-level revision in goal show --json, not terms version)";
 const QUOTE_HELP: &str =
     "Exact words of the person you work for (required for agents; not accepted from people)";
 const RECORD_HELP: &str =
@@ -389,6 +391,8 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, help = "Confirm dropping without a prompt")]
         yes: bool,
+        #[arg(long, help = GOAL_REVISION_HELP)]
+        revision: Option<i64>,
     },
     /// Add, edit or remove ask-first gates.
     Gate(GoalGate),
@@ -422,6 +426,8 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+        #[arg(long, help = GOAL_REVISION_HELP)]
+        revision: Option<i64>,
     },
     /// Offer a goal to a new owner; you keep it until they accept.
     Offer {
@@ -1577,6 +1583,8 @@ pub(crate) enum PersonRequestCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+        #[arg(long, help = GOAL_REVISION_HELP)]
+        revision: Option<i64>,
     },
     /// Revise your own pending request, keeping its key.
     Revise {
