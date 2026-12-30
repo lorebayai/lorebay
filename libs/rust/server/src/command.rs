@@ -37,6 +37,20 @@ pub enum ServerCommand {
 /// Operator actions on one account.
 #[derive(Clone, Debug, Subcommand)]
 pub enum AccountAction {
+    /// Start a waiting close for one account and mail its verified address.
+    Close {
+        /// Account UUID or verified email address.
+        account: String,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the account is being closed; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Give twice: one known before the request and learned without the mailbox or account; no address or content.
+        #[arg(long = "proof", required = true, num_args = 1)]
+        proofs: Vec<String>,
+    },
     /// Write one account's allowlisted records to a new owner-only JSON file.
     Export {
         /// Account UUID or verified email address.
@@ -56,9 +70,31 @@ pub enum AccountAction {
     },
 }
 
-/// Read-only inspection of recorded operator acts.
+/// Actions on recorded operator acts.
 #[derive(Clone, Debug, Subcommand)]
 pub enum ActAction {
+    /// Cancel a waiting operator act.
+    Cancel {
+        /// Operator act UUID.
+        act: String,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the act is being cancelled; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Finish a waiting account close act and start account deletion.
+    Finish {
+        /// Operator act UUID.
+        act: String,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the act is being finished; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+    },
     /// Print every recorded operator act in ID order.
     List {
         /// Operator name; never include an address or anyone's content.

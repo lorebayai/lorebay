@@ -54,23 +54,15 @@ directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
    Do this even if you restored the entire data directory. Keep the services
    stopped until the command prints a hold ID.
 
-   **Native installation**
+   **Native:** `cd /opt/lorebay && runuser -u lorebay -- /opt/lorebay/lorebayd restore hold --config /etc/lorebay/lorebayd.json`
 
-   ```bash
-   cd /opt/lorebay
-   runuser -u lorebay -- /opt/lorebay/lorebayd restore hold --config /etc/lorebay/lorebayd.json
-   ```
+   **Compose:** `docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml run --rm --no-deps lorebayd restore hold --config /etc/lorebay/lorebayd.json`
 
-   **Docker Compose installation**
-
-   ```bash
-   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml run --rm --no-deps lorebayd \
-     restore hold --config /etc/lorebay/lorebayd.json
-   ```
-
-4. Start the services in the hold. Health probes pass and application requests
-   return `503 server.restored`. Use `restore status` with the same configuration
-   to inspect the hold. It persists across restarts and this build has no release command.
+4. Start services in the hold: health passes and other requests return
+   `503 server.restored`; `restore status` inspects the hold. It persists across
+   restarts; this build has no release command. Before releasing a restored
+   database, copy operator act records and message marks from the replaced
+   database whenever it survives; if lost, run no message started before the restore again.
 
 ### Maintenance
 

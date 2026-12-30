@@ -2,17 +2,29 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use axum::Router;
+use axum::http::{Request, StatusCode};
+use axum::routing::post;
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
+use futures_util::FutureExt as _;
+use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AuthState, FinishExportInput, NewOrg, RecordExportInput, account_purge_functions, create_org,
-    delete_org_tenant, finish_export, read_account_export_in, record_export,
+    AccountInbound, AuthState, FinishExportInput, NewAccount, NewOrg, OrgPersonJoin, OrgRole,
+    RecordExportInput, StartCloseInput, VerifiedCaller, account_purge_functions, add_org_person,
+    cancel_waiting_operator_acts_in, create_org, delete_org_tenant, finish_export,
+    list_operator_acts, read_account_export_in, record_export, start_account_close,
 };
-use lorebay_core::{ActorChannel, EventLog, EventWake, TenantDetails, TenantSlug};
+use lorebay_core::{
+    ActorChannel, Allowance, AuditLog, Caller, Entitlements, EntitlementsCapabilities, EventLog,
+    EventWake, FreedBytes, Limit, LimitSubject, Preview, Refusal, RefusalKind, StorageOrigin,
+    StoreAsk, TenantDetails, TenantSlug, Unlimited, WriteAsk, WriteOperation,
+};
 use lorebay_database::{Database, begin_read};
+use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{InboxQuery, list_deliveries, list_inbox};
 use lorebay_server::{
@@ -24,13 +36,19 @@ use lorebay_storage::{
 };
 use lorebay_testkit::MailStub;
 use lorebay_testkit::object_store::{LockMode, object_store};
+use lorebay_types::{Clock, Secret};
+use reqwest::Client;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, InsertStatement, Query, UpdateStatement};
-use sea_orm::{ConnectionTrait, DbErr, Value as SeaValue};
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbErr, Value as SeaValue};
 use serde_json::{Map, Value, json};
+use tokio::net::TcpListener;
+use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::reference_host::ensure_example_built;
-use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
+use crate::helpers::{
+    Fixture, browser_session, json_call, users_file_builder, verbatim, write_users_file,
+};
 use crate::listeners::configure;
 use crate::notifications::{
     col, configure_security_email, give_address, qeq, serve_auth, wait_for,
@@ -749,4 +767,602 @@ async fn operator_export_refuses_finish_when_included_org_deleted() -> Result<()
     let _ = serving.await;
     fixture.close().await;
     Ok(())
+}
+
+#[derive(Clone)]
+struct TestClock(Arc<Mutex<SystemTime>>);
+
+impl TestClock {
+    fn new(at: SystemTime) -> Self {
+        Self(Arc::new(Mutex::new(at)))
+    }
+    fn advance(&self, delta: Duration) {
+        *self.0.lock().unwrap() += delta;
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap()
+    }
+}
+
+struct RefuseDelete(Unlimited);
+
+impl Entitlements for RefuseDelete {
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if ask.operation == WriteOperation::DeleteAccount {
+            return async {
+                Ok(Allowance::Refused(
+                    Refusal::builder()
+                        .kind(RefusalKind::Rule)
+                        .code("account.blocked")
+                        .sentence(verbatim("Account deletion blocked by host."))
+                        .build(),
+                ))
+            }
+            .boxed();
+        }
+        self.0.allow(tx, ask)
+    }
+    fn audit_enabled<'a>(
+        &'a self,
+        conn: &'a DatabaseExecutor<'a>,
+        tenant_id: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        self.0.audit_enabled(conn, tenant_id, at)
+    }
+    fn capabilities(&self) -> EntitlementsCapabilities {
+        EntitlementsCapabilities {
+            limits_shown: false,
+            operations: &[WriteOperation::DeleteAccount],
+        }
+    }
+    fn limits<'a>(
+        &'a self,
+        conn: &'a DatabaseExecutor<'a>,
+        subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        self.0.limits(conn, subject)
+    }
+    fn preview<'a>(
+        &'a self,
+        conn: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        self.0.preview(conn, ask)
+    }
+    fn check_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        store: &'a StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        self.0.check_store(tx, store)
+    }
+    fn settle_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        store_id: Uuid,
+        size: Option<u64>,
+        origin: StorageOrigin,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.0.settle_store(tx, store_id, size, origin)
+    }
+    fn free_bytes<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        freed: &'a [FreedBytes],
+        origin: StorageOrigin,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.0.free_bytes(tx, freed, origin)
+    }
+}
+
+fn close_cmd(account: &str, by: &str, reason: &str, proofs: &[&str]) -> ServerCommand {
+    ServerCommand::Account {
+        action: AccountAction::Close {
+            account: account.to_owned(),
+            by: by.to_owned(),
+            reason: reason.to_owned(),
+            proofs: proofs.iter().map(|s| (*s).to_owned()).collect(),
+        },
+    }
+}
+
+fn finish_cmd(act: Uuid, by: &str, reason: &str) -> ServerCommand {
+    ServerCommand::Act {
+        action: ActAction::Finish {
+            act: act.to_string(),
+            by: by.to_owned(),
+            reason: reason.to_owned(),
+        },
+    }
+}
+
+fn cancel_cmd(act: Uuid, by: &str, reason: &str) -> ServerCommand {
+    ServerCommand::Act {
+        action: ActAction::Cancel {
+            act: act.to_string(),
+            by: by.to_owned(),
+            reason: reason.to_owned(),
+        },
+    }
+}
+
+async fn run_cmd_clock(cfg: ServerConfig, cmd: ServerCommand, clock: &TestClock) -> Result<()> {
+    Box::pin(
+        Server::builder(cfg)
+            .clock(Arc::new(clock.clone()))
+            .command(cmd)
+            .run(),
+    )
+    .await
+}
+
+async fn create_db_account(auth: &AuthState, name: &str, email: &str) -> Result<Uuid> {
+    let raw = auth
+        .account_store()
+        .create(
+            None,
+            NewAccount::builder()
+                .username(name)
+                .email(Some(email.to_owned()))
+                .password(Some(Secret::from("test-password".to_owned())))
+                .build(),
+        )
+        .await?;
+    let id = Uuid::parse_str(&raw)?;
+    AccountInbound::new(auth.clone())
+        .change_account_email(id, email, DateTime::<Utc>::from(auth.clock.now()))
+        .await?;
+    Ok(id)
+}
+
+async fn rejecting_mail_url() -> Result<Url> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let app = Router::new().route(
+        "/v3/{domain}/messages",
+        post(|| async { StatusCode::BAD_REQUEST }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(Url::parse(&format!("http://{addr}"))?)
+}
+
+async fn start_close_act(auth: &AuthState, account: Uuid, clock: &TestClock) -> Result<Uuid> {
+    let started = start_account_close(
+        &auth.database,
+        &auth.library,
+        StartCloseInput::builder()
+            .account_id(account)
+            .expected_email_key(None)
+            .proof_one("mailbox")
+            .proof_two("phone")
+            .by_name("ops")
+            .reason(REASON)
+            .now(clock.now())
+            .build(),
+    )
+    .await?;
+    lorebay_auth::mark_close_mailed(&auth.database, started.act.id, clock.now()).await?;
+    Ok(started.act.id)
+}
+
+async fn latest_close_act(db: &Database, account: Uuid) -> Result<lorebay_auth::OperatorAct> {
+    list_operator_acts(db)
+        .await?
+        .into_iter()
+        .rev()
+        .find(|a| a.account_id == account && a.command == "account_close")
+        .context("missing account_close act")
+}
+
+#[tokio::test]
+async fn operator_close_refuses_bad_proofs_missing_mail_and_deduplicates_starts() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, _internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let account = create_db_account(&auth, "alice", "alice@example.com").await?;
+
+    // Missing notifier and help_email refuse before writing any act.
+    assert!(
+        run_cmd_clock(
+            cfg.clone(),
+            close_cmd("alice@example.com", "ops", REASON, &["m", "c"]),
+            &clock
+        )
+        .await
+        .is_err()
+    );
+    configure_security_email(&mut cfg, &stub)?;
+    assert!(
+        run_cmd_clock(
+            cfg.clone(),
+            close_cmd("alice@example.com", "ops", REASON, &["m", "c"]),
+            &clock
+        )
+        .await
+        .is_err()
+    );
+    cfg.help_email = Some("help@example.com".into());
+    assert!(
+        run_cmd_clock(
+            cfg.clone(),
+            close_cmd("alice@example.com", "ops", REASON, &["only-one"]),
+            &clock
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(act_count(&auth.database).await?, 0);
+
+    // Valid close mails once with Reply-To = help_email; repeat and concurrent starts reuse the act.
+    let cmd = close_cmd("alice@example.com", "ops", REASON, &["mailbox", "phone"]);
+    run_cmd_clock(cfg.clone(), cmd.clone(), &clock).await?;
+    let first = latest_close_act(&auth.database, account).await?;
+    assert_eq!(first.state, "waiting");
+    assert!(first.wait_started_at.is_some());
+    let mails = stub.wait_for_messages(1, Duration::from_secs(5)).await?;
+    assert_eq!(
+        mails[0].fields.get("h:Reply-To").map(String::as_str),
+        Some("help@example.com")
+    );
+
+    let (r1, r2) = tokio::join!(
+        run_cmd_clock(cfg.clone(), cmd.clone(), &clock),
+        run_cmd_clock(cfg.clone(), cmd, &clock),
+    );
+    r1?;
+    r2?;
+    assert_eq!(act_count(&auth.database).await?, 1);
+    assert_eq!(stub.messages().len(), 1);
+
+    // Refused mail leaves wait_started_at unset and blocks finish.
+    let bob = create_db_account(&auth, "bob", "bob@example.com").await?;
+    let mut bad_cfg = cfg.clone();
+    bad_cfg.notifier.mailgun_api_url = Some(rejecting_mail_url().await?);
+    run_cmd_clock(
+        bad_cfg,
+        close_cmd("bob@example.com", "ops", REASON, &["m", "p"]),
+        &clock,
+    )
+    .await?;
+    let bob_act = latest_close_act(&auth.database, bob).await?;
+    assert!(bob_act.wait_started_at.is_none());
+    clock.advance(Duration::from_secs(7 * 86_400));
+    assert!(
+        run_cmd_clock(cfg.clone(), finish_cmd(bob_act.id, "ops", "go"), &clock)
+            .await
+            .is_err()
+    );
+
+    // Held DB refuses close.
+    run_cmd_clock(
+        cfg.clone(),
+        ServerCommand::try_parse_from(["lorebayd", "restore", "hold"])?,
+        &clock,
+    )
+    .await?;
+    assert!(
+        run_cmd_clock(
+            cfg,
+            close_cmd("bob@example.com", "ops", REASON, &["m", "p"]),
+            &clock
+        )
+        .await
+        .is_err()
+    );
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_close_finish_refuses_early_use_address_change_cancel_and_deletion_rules()
+-> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let account = create_db_account(&auth, "alice", "alice@example.com").await?;
+    let act_id = start_close_act(&auth, account, &clock).await?;
+
+    // One day early is refused.
+    clock.advance(Duration::from_secs(6 * 86_400));
+    assert!(
+        run_cmd_clock(cfg.clone(), finish_cmd(act_id, "ops", "early"), &clock)
+            .await
+            .is_err()
+    );
+    clock.advance(Duration::from_secs(86_400));
+
+    // Host allow_account_write refusal blocks finish.
+    let blocked = Server::builder(cfg.clone())
+        .clock(Arc::new(clock.clone()))
+        .entitlements(Arc::new(RefuseDelete(Unlimited::new(AuditLog::Off))))
+        .command(finish_cmd(act_id, "ops", "host"))
+        .run();
+    assert!(Box::pin(blocked).await.is_err());
+
+    // Password sign-in marks used_at and blocks finish.
+    let _cookie = browser_session(internal, "alice@example.com").await;
+    assert!(
+        latest_close_act(&auth.database, account)
+            .await?
+            .used_at
+            .is_some()
+    );
+    assert!(
+        run_cmd_clock(cfg.clone(), finish_cmd(act_id, "ops", "used"), &clock)
+            .await
+            .is_err()
+    );
+
+    // Same-hour browser session use marks used_at without advancing last_used_at.
+    run_cmd_clock(
+        cfg.clone(),
+        cancel_cmd(act_id, "canceller", "person replied"),
+        &clock,
+    )
+    .await?;
+    let cancelled = latest_close_act(&auth.database, account).await?;
+    assert_eq!(cancelled.state, "cancelled");
+    assert_eq!(cancelled.decided_by_name.as_deref(), Some("canceller"));
+    assert_eq!(cancelled.decided_reason.as_deref(), Some("person replied"));
+    assert!(
+        run_cmd_clock(cfg.clone(), finish_cmd(act_id, "ops", "after"), &clock)
+            .await
+            .is_err()
+    );
+
+    let act_use = start_close_act(&auth, account, &clock).await?;
+    assert!(
+        latest_close_act(&auth.database, account)
+            .await?
+            .used_at
+            .is_none()
+    );
+    json_call(
+        internal,
+        ("GET", "/v1/me/sessions"),
+        &_cookie,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert!(
+        latest_close_act(&auth.database, account)
+            .await?
+            .used_at
+            .is_some()
+    );
+    run_cmd_clock(cfg.clone(), cancel_cmd(act_use, "ops", "reset"), &clock).await?;
+
+    // Address change blocks finish.
+    let act2 = start_close_act(&auth, account, &clock).await?;
+    clock.advance(Duration::from_secs(7 * 86_400));
+    AccountInbound::new(auth.clone())
+        .change_account_email(
+            account,
+            "new@example.com",
+            DateTime::<Utc>::from(clock.now()),
+        )
+        .await?;
+    assert!(
+        run_cmd_clock(cfg.clone(), finish_cmd(act2, "ops", "moved"), &clock)
+            .await
+            .is_err()
+    );
+
+    // cancel_waiting_operator_acts_in cancels waiting acts on restore release.
+    let tx = auth.database.begin_write().await?;
+    let count = cancel_waiting_operator_acts_in(&tx, clock.now()).await?;
+    auth.database.commit_write(tx).await?;
+    assert_eq!(count, 1);
+
+    // Users-file account blocks finish.
+    let mut uf_cfg = cfg.clone();
+    uf_cfg.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["eve"],
+    ));
+    assert!(
+        run_cmd_clock(uf_cfg, finish_cmd(act2, "ops", "uf"), &clock)
+            .await
+            .is_err()
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_close_finish_deletes_account_and_records_operator_audit_and_act_list()
+-> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.audit = true;
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let alice = create_db_account(&auth, "alice", "alice@example.com").await?;
+    let bob = create_db_account(&auth, "bob", "bob@example.com").await?;
+    let created = create_org(
+        &auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Acme".to_owned(),
+                TenantSlug::try_from("acme".to_owned())?,
+            )?)
+            .creator(bob)
+            .channel(ActorChannel::Web)
+            .build(),
+    )
+    .await?;
+    let org = Uuid::parse_str(&created.tenant.id)?;
+    let bob_token = browser_session(internal, "bob@example.com").await;
+    let bob_caller = session_caller(&auth, &bob_token, "acme").await?;
+    add_org_person(
+        &auth,
+        OrgPersonJoin::builder()
+            .tenant_id(org)
+            .actor_account_id(bob)
+            .target_account_id(alice)
+            .username("alice")
+            .name("Alice")
+            .role(OrgRole::Member)
+            .caller(bob_caller)
+            .build(),
+    )
+    .await?;
+    let act_id = start_close_act(&auth, alice, &clock).await?;
+    let alice_ns: Uuid = col(
+        &auth
+            .database
+            .connection()
+            .query_one(&qeq("account", "namespace_tenant_id", "id", alice))
+            .await?
+            .context("missing alice")?,
+        0,
+    )?;
+    serving.abort();
+    let _ = serving.await;
+
+    // Advance 7d, finish close, then start serve_auth so account_changes runs immediately on startup.
+    clock.advance(Duration::from_secs(7 * 86_400));
+    run_cmd_clock(
+        cfg.clone(),
+        finish_cmd(act_id, "finisher", "wait elapsed"),
+        &clock,
+    )
+    .await?;
+    let (serving, internal, auth) = serve_auth(Server::builder(cfg).clock(Arc::new(clock))).await?;
+    wait_for(|| async {
+        let row = auth
+            .database
+            .connection()
+            .query_one(&qeq("account", "id", "id", alice))
+            .await?;
+        Ok(row.is_none().then_some(()))
+    })
+    .await?;
+    let ns_left = auth
+        .database
+        .connection()
+        .query_one(&qeq("space_tenant", "deleted_at", "id", alice_ns))
+        .await?
+        .context("missing personal namespace tombstone")?;
+    let ns_deleted_at: Option<DateTime<FixedOffset>> = col(&ns_left, 0)?;
+    assert!(ns_deleted_at.is_some());
+
+    let started_event = auth
+        .database
+        .connection()
+        .query_one(&qeq(
+            "event",
+            "actor,metadata",
+            "kind",
+            "account.deletion_started",
+        ))
+        .await?
+        .context("missing account.deletion_started event")?;
+    let actor: Option<Value> = col(&started_event, 0)?;
+    let meta: Value = col(&started_event, 1)?;
+    assert!(actor.is_none());
+    assert_eq!(meta["operator_act"], act_id.to_string());
+
+    let bob_token = browser_session(internal, "bob@example.com").await;
+    let page = wait_for(|| async {
+        let page = json_call(
+            internal,
+            ("GET", "/v1/namespaces/acme/audit-events"),
+            &bob_token,
+            Value::Null,
+            200,
+        )
+        .await;
+        let hit = page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["actor"]["kind"] == "operator");
+        Ok(hit.then_some(page))
+    })
+    .await?;
+    let op_item = page["items"]
+        .as_array()
+        .context("items")?
+        .iter()
+        .find(|item| item["actor"]["kind"] == "operator")
+        .context("missing operator audit item")?;
+    assert_eq!(
+        op_item["actor"],
+        json!({"kind": "operator", "name": "finisher", "reason": "wait elapsed"})
+    );
+
+    let csv = Client::builder()
+        .no_proxy()
+        .build()?
+        .get(format!("http://{internal}/v1/namespaces/acme/audit-events"))
+        .bearer_auth(&bob_token)
+        .header("Accept", "text/csv")
+        .send()
+        .await?
+        .text()
+        .await?;
+    assert!(
+        csv.contains("actor_operator_name,actor_operator_reason"),
+        "{csv}"
+    );
+    assert!(csv.contains(",operator,"), "{csv}");
+    assert!(csv.contains(",finisher,wait elapsed"), "{csv}");
+
+    let act = latest_close_act(&auth.database, alice).await?;
+    assert_eq!(act.state, "finished");
+    assert_eq!(act.by_name, "ops");
+    assert_eq!(act.reason, REASON);
+    assert_eq!(act.decided_by_name.as_deref(), Some("finisher"));
+    assert_eq!(act.decided_reason.as_deref(), Some("wait elapsed"));
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+async fn session_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Result<Caller> {
+    use axum::extract::FromRequestParts as _;
+    let (mut parts, ()) = Request::builder()
+        .uri(format!("/namespaces/{namespace}/people"))
+        .extension(ListenerKind::Internal)
+        .extension(TargetNamespace(namespace.to_owned()))
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(())?
+        .into_parts();
+    Ok(VerifiedCaller::from_request_parts(&mut parts, auth)
+        .await
+        .map_err(|error| anyhow::anyhow!("session refused: {error:?}"))?
+        .library_caller())
 }

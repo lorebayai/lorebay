@@ -80,7 +80,10 @@ use crate::library::{library_settings, library_state};
 use crate::listeners::BoundAddresses;
 use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
-use crate::operator::{self, ExportCommand, ExportDeps, OperatorHooks, OperatorLimits};
+use crate::operator::{
+    self, ActDecideCommand, CloseCommand, CloseDeps, ExportCommand, ExportDeps, OperatorHooks,
+    OperatorLimits,
+};
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
     check_catalogs, check_problem_codes, check_public_routes, check_request_kinds, check_routes,
@@ -206,6 +209,12 @@ impl ServerBuilder {
     /// Sets optional Host hooks for operator commands.
     pub fn operator(mut self, hooks: OperatorHooks) -> Self {
         self.operator_hooks = hooks;
+        self
+    }
+
+    /// Replaces the clock used by this server (defaults to the system clock).
+    pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.parts.insert(clock);
         self
     }
 
@@ -512,15 +521,38 @@ impl ServerBuilder {
         command: ServerCommand,
     ) -> Result<String> {
         match command {
-            ServerCommand::Account {
-                action:
-                    AccountAction::Export {
-                        account,
-                        to,
-                        by,
-                        reason,
-                        proofs,
-                    },
+            ServerCommand::Account { action } => self.account_command(database, action).await,
+            ServerCommand::Act { action } => self.act_command(database, action).await,
+            _ => Err(anyhow!("unexpected operator command")),
+        }
+    }
+
+    async fn account_command(
+        &mut self,
+        database: &Database,
+        action: AccountAction,
+    ) -> Result<String> {
+        match action {
+            AccountAction::Close {
+                account,
+                by,
+                reason,
+                proofs,
+            } => {
+                let cmd = CloseCommand {
+                    account,
+                    by,
+                    reason,
+                    proofs,
+                };
+                self.run_account_close(database, cmd).await
+            }
+            AccountAction::Export {
+                account,
+                to,
+                by,
+                reason,
+                proofs,
             } => {
                 let cmd = ExportCommand {
                     account,
@@ -531,9 +563,29 @@ impl ServerBuilder {
                 };
                 self.run_account_export(database, cmd).await
             }
-            ServerCommand::Act {
-                action: ActAction::List { by, reason },
-            } => {
+        }
+    }
+
+    async fn act_command(&mut self, database: &Database, action: ActAction) -> Result<String> {
+        match action {
+            ActAction::Cancel { act, by, reason } => {
+                restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
+                let clock = self
+                    .parts
+                    .get::<Arc<dyn Clock>>()
+                    .context("missing Clock")?;
+                let limits = self
+                    .parts
+                    .get::<OperatorLimits>()
+                    .context("missing OperatorLimits")?;
+                let cmd = ActDecideCommand { act, by, reason };
+                operator::cancel_act(database, clock.as_ref(), limits, cmd).await
+            }
+            ActAction::Finish { act, by, reason } => {
+                let cmd = ActDecideCommand { act, by, reason };
+                self.run_act_finish(database, cmd).await
+            }
+            ActAction::List { by, reason } => {
                 restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
                 let limits = self
                     .parts
@@ -541,7 +593,6 @@ impl ServerBuilder {
                     .context("missing OperatorLimits")?;
                 operator::list_acts(database, limits, &by, &reason).await
             }
-            _ => Err(anyhow!("unexpected operator command")),
         }
     }
 
@@ -1452,13 +1503,15 @@ impl ServerBuilder {
         Ok(settings)
     }
 
-    async fn prepare_export_parts(&mut self, database: &Database) -> Result<Bases> {
+    async fn prepare_operator_parts(&mut self, database: &Database) -> Result<Bases> {
         let (released, _) = released(&self.config, self.surfaces);
         self.register_notification_types(&released)?;
         self.parts.insert(released);
         let catalogs = catalogs(self.host_catalogs).with_default(&self.config.default_language);
         self.parts.insert(Arc::new(catalogs));
-        self.load_email()?;
+        if self.parts.get::<Arc<dyn Notifier>>().is_none() {
+            self.load_email()?;
+        }
         let bases = resolve_bases(&self.config.bases)?;
         self.parts.insert(bases.clone());
         self.parts
@@ -1490,8 +1543,91 @@ impl ServerBuilder {
         restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
         register_log_positions(&self.parts, database).await?;
         self.parts.insert(OrgTenant::default());
-        self.open_library_state(database, false).await?;
+        self.open_library(database).await?;
         Ok(bases)
+    }
+
+    async fn run_account_close(
+        &mut self,
+        database: &Database,
+        cmd: CloseCommand,
+    ) -> Result<String> {
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
+        let args = operator::validate_close_args(limits, &cmd)?;
+        let help_email = self
+            .config
+            .help_email
+            .clone()
+            .context("help_email must be configured to close an account")?;
+        self.load_email()?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        anyhow::ensure!(
+            notifier.capabilities().offers_email(EmailClass::Security),
+            "Security email notifier must be configured to close an account"
+        );
+        let bases = self.prepare_operator_parts(database).await?;
+        let hash_key = self.identity_hash_key()?;
+        let library = self
+            .parts
+            .get::<LibraryState>()
+            .context("missing LibraryState")?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let auth_settings = self
+            .parts
+            .get::<lorebay_auth::Settings>()
+            .context("missing auth Settings")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        let deps = CloseDeps {
+            database,
+            library: &library,
+            hash_key: &hash_key,
+            clock: clock.as_ref(),
+            notifier: notifier.as_ref(),
+            help_email: &help_email,
+            operator_wait: auth_settings.operator_wait,
+            web_base: &bases.web,
+            catalogs: catalogs.as_ref(),
+        };
+        operator::close_account(deps, &cmd.account, args).await
+    }
+
+    fn identity_hash_key(&self) -> Result<HashKey> {
+        HashKey::from_hex(
+            self.config
+                .identity
+                .hash_key
+                .as_ref()
+                .context("missing identity.hash_key")?
+                .expose(),
+        )
+        .map_err(Into::into)
+    }
+
+    async fn run_act_finish(
+        &mut self,
+        database: &Database,
+        cmd: ActDecideCommand,
+    ) -> Result<String> {
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
+        let args = operator::validate_decide_args(limits, &cmd)?;
+        self.prepare_operator_parts(database).await?;
+        let auth = lorebay_auth::state(&self.parts)?;
+        operator::finish_act(database, &auth, args).await
     }
 
     async fn run_account_export(
@@ -1499,7 +1635,7 @@ impl ServerBuilder {
         database: &Database,
         cmd: ExportCommand,
     ) -> Result<String> {
-        let bases = self.prepare_export_parts(database).await?;
+        let bases = self.prepare_operator_parts(database).await?;
         let library = self
             .parts
             .get::<LibraryState>()

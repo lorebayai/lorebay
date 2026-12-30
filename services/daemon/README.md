@@ -15,7 +15,7 @@ lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.en
 lorebayd allowlist add you@example.com --config /path/to/lorebayd.json
 lorebayd rotate-signing-key --config /path/to/lorebayd.json
 lorebayd restore hold|status --config /path/to/lorebayd.json
-lorebayd account export|act list --config /path/to/lorebayd.json
+lorebayd account export|close|act finish|cancel|list --config /path/to/lorebayd.json
 ```
 
 `serve` is default (`cargo run -p lorebay-daemon --` from source); flags are
