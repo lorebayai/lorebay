@@ -234,7 +234,7 @@ const HIDDEN_EVENTS_HEADER: HeaderName = HeaderName::from_static("lorebay-hidden
 const HIDDEN_PRIVATE_SPACES_HEADER: HeaderName =
     HeaderName::from_static("lorebay-hidden-private-spaces");
 
-const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_person_former,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_former,target_short_link,space_id,space_slug,space_name\r\n";
+const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_person_former,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_former,target_short_link,space_id,space_slug,space_name,actor_operator_name,actor_operator_reason\r\n";
 
 #[derive(Debug, Error)]
 enum ExportError {
@@ -270,6 +270,8 @@ struct CsvActor<'a> {
     agent_name: &'a str,
     token_id: &'a str,
     token_name: &'a str,
+    operator_name: &'a str,
+    operator_reason: &'a str,
 }
 
 fn export_fact_names(context: AuditContext) -> BTreeMap<Uuid, FactName> {
@@ -429,6 +431,8 @@ fn write_csv_row(out: &mut String, item: &AuditEventItem) {
         space_id,
         space_slug,
         space_name,
+        actor.operator_name,
+        actor.operator_reason,
     ];
     for (index, field) in fields.iter().enumerate() {
         if index > 0 {
@@ -454,6 +458,12 @@ fn csv_actor(actor: &AuditActor) -> CsvActor<'_> {
         },
         AuditActor::Lorebay => CsvActor {
             kind: "lorebay",
+            ..CsvActor::default()
+        },
+        AuditActor::Operator { name, reason } => CsvActor {
+            kind: "operator",
+            operator_name: name,
+            operator_reason: reason,
             ..CsvActor::default()
         },
     }
