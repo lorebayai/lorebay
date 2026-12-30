@@ -244,8 +244,8 @@ pub(super) async fn deletion_preview(
         .results_at_version(row.tenant_id, row.file_id, number)
         .await?
         .into_iter()
-        .map(|(task, version, id)| {
-            json!({"id": id, "task": format!("T-{task}"), "version": version})
+        .map(|(task, version, task_id)| {
+            json!({"task_id": task_id, "task": format!("T-{task}"), "version": version})
         })
         .collect();
     let pins = if write.state().settings().released.contains(PINS_SURFACE) {

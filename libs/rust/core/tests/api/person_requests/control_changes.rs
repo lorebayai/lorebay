@@ -6,19 +6,20 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
     ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, CallerPolicy,
-    CancelTaskInput, DecisionBound, DisplayNameChange, Entitlements, EntitlementsCapabilities,
-    Event, FeedFilters, FeedPosition, FreedBytes, KnowledgeChanges, KnowledgeEntry,
-    KnowledgeTarget, LibraryState, Limit, LimitSubject, NewSpace, NewTask, PageOptions,
-    PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus, Preview, Refusal,
-    RefusalKind, RequestApproval, RequestDecline, RequestNotificationRead, RequestWords,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole,
-    SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason,
+    CancelTaskInput, CheckpointHeadline, CreatedTask, DecisionBound, DisplayNameChange,
+    Entitlements, EntitlementsCapabilities, Event, FeedFilters, FeedPosition, FreedBytes,
+    KnowledgeChanges, KnowledgeEntry, KnowledgeTarget, LibraryState, Limit, LimitSubject,
+    NewCheckpoint, NewSpace, NewTask, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval,
+    RequestDecline, RequestNotificationRead, RequestWords, SpaceAccessError, SpaceChanges,
+    SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin,
+    StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskResultDraft, TaskResultInput,
     TaskState, TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk,
-    WriteOperation, WriteSubject, add_pin, agent_join_code, approve_request_in_namespace,
-    ask_approval, ask_control_operation, cancel_task, change_knowledge_entry, change_space,
-    change_space_hold, claim_task, create_space, decline_request, delete_knowledge_entry,
-    end_agent_work, list_arrivals, list_feed, list_person_requests, list_waiting_requests,
-    plan_task, read_person_request_by_id, read_space,
+    WriteOperation, WriteSubject, add_checkpoint, add_pin, agent_join_code,
+    approve_request_in_namespace, ask_approval, ask_control_operation, cancel_task,
+    change_knowledge_entry, change_space, change_space_hold, claim_task, create_space,
+    decline_request, delete_knowledge_entry, end_agent_work, list_arrivals, list_feed,
+    list_person_requests, list_waiting_requests, plan_task, read_person_request_by_id, read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -27,7 +28,7 @@ use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, Transactio
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::agent_file_stores::uploaded_as;
+use crate::agent_file_stores::{finish_with_deliverables, uploaded_as};
 use crate::catch_up::{flat_lines, index_feed};
 use crate::declined_duplicates::RefuseReadTarget;
 use crate::helpers::{notification_reads, with_local_blob_stores};
@@ -1204,6 +1205,37 @@ async fn shows_every_setting(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn check_in_with_result(f: &Fixture, task: &CreatedTask) {
+    let draft = TaskResultDraft::builder().headline(Some("Draft".to_owned()));
+    let checkpoint = NewCheckpoint::builder()
+        .headline(CheckpointHeadline::try_from("Draft ready".to_owned()).unwrap())
+        .body(None)
+        .steps(None)
+        .result(Some(TaskResultInput::try_new(draft.build()).unwrap()))
+        .build();
+    f.state
+        .run_write(async |w| add_checkpoint(w, &f.agent, target(task), checkpoint).await)
+        .await
+        .unwrap();
+}
+
+/// Asks to delete each file's first version while the tenant holds agent changes for review.
+async fn ask_held_deletions<const N: usize>(f: &Fixture, asks: [(&str, &str); N]) -> [String; N] {
+    hold_for_review(&f.state, TENANT_ID, SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
+    let mut ids = [const { String::new() }; N];
+    for (id, (file, reason)) in ids.iter_mut().zip(asks) {
+        let arguments = json!({"file": file, "version": 1, "reason": reason});
+        let asked = ask(f, &f.agent, "delete_file", arguments).await.unwrap();
+        *id = asked.request.details.id;
+    }
+    change_space_hold(&f.state, TENANT_ID, SpaceHoldScope::Tenant, None)
+        .await
+        .unwrap();
+    ids
+}
+
 async fn ask(
     fixture: &Fixture,
     agent: &Caller,
@@ -1422,21 +1454,21 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
         f.space().await;
         let task = f.task("Reviewed deletion").await;
         let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Report").await;
-        hold_for_review(&f.state, TENANT_ID, SpaceHoldScope::Tenant)
-            .await
-            .unwrap();
-        let arguments = json!({"file": file.file_id, "version": 1, "reason": "Outdated"});
-        let first = ask(f, &f.agent, "delete_file", arguments.clone())
-            .await
-            .unwrap();
-        let second = ask(
+        let other = uploaded_as(store, (&f.agent, SPACE), &task, "other.txt", b"Other").await;
+        check_in_with_result(f, &task).await;
+        let [first, second, third] = ask_held_deletions(
             f,
-            &f.agent,
-            "delete_file",
-            json!({"file": file.file_id, "version": 1, "reason": "Old draft"}),
+            [
+                (&file.file_id, "Outdated"),
+                (&file.file_id, "Old draft"),
+                (&other.file_id, "Outdated"),
+            ],
         )
-        .await
-        .unwrap();
+        .await;
+        let person = browser(&f.person);
+        let preview = read_preview(&f.state, &person, &first).await;
+        let other_preview = read_preview(&f.state, &person, &third).await;
+        check_in_with_result(f, &task).await;
         let at = lorebay_core::FileAt {
             space: SPACE,
             file: &file.key,
@@ -1445,11 +1477,8 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
             .await
             .unwrap();
         assert!(matches!(read, lorebay_core::FileDetailBody::Live(_)));
-        assert_resolved(
-            &approve(&f.state, &browser(&f.person), &first.request.details.id)
-                .await
-                .unwrap(),
-        );
+        let approved = approve_as_read(&f.state, &person, (&first, preview)).await;
+        assert_resolved(&approved.unwrap());
         let read = lorebay_core::read_space_file_detail(&f.state, &f.person, at, None)
             .await
             .unwrap();
@@ -1458,16 +1487,17 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
         };
         assert_eq!(gone.tombstone_values["reason"], "Outdated");
         assert_eq!(gone.tombstone_values["by"], "alice");
-        let outcome = approve(&f.state, &browser(&f.person), &second.request.details.id)
-            .await
-            .unwrap();
+        let outcome = approve(&f.state, &person, &second).await.unwrap();
         assert!(matches!(outcome, ApproveRequestOutcome::Withdrawn(_)));
-        let withdrawn = request(f, &second.request.details.id).await.unwrap();
+        let withdrawn = request(f, &second).await.unwrap();
         assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
         assert_eq!(
             withdrawn.details.cause.as_deref(),
             Some("file.version_deleted")
         );
+        finish_with_deliverables(f, &task).await;
+        let refused = approve_as_read(&f.state, &person, (&third, other_preview)).await;
+        assert_eq!(refused.unwrap_err().code(), "request.preview_changed");
     })
     .await;
 }

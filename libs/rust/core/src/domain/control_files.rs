@@ -297,8 +297,11 @@ fn deletion_prompt(file: i64, version: i64, space: &str) -> String {
 }
 
 // What uses the version may be less than read, never more or something else.
-fn uses_line(name: &str, items: &[Value], fields: &[&str]) -> ReadingLine {
-    let claims = items.iter().map(|item| (item["id"].to_string(), 1));
+fn uses_line(name: &str, items: &[Value], fields: &[&str], claimed: &[&str]) -> ReadingLine {
+    let claims = items.iter().map(|item| {
+        let values = claimed.iter().map(|field| item[*field].to_string());
+        (values.collect::<Vec<_>>().join(" "), 1)
+    });
     ReadingLine::counted(name, deletion_references(items, fields), claims)
 }
 
@@ -322,9 +325,14 @@ fn deletion_lines(
         ReadingLine::stated("Version", preview.number.to_string()),
         ReadingLine::stated("Size", size),
         ReadingLine::stated("Created", created),
-        uses_line("Checks", &preview.checks, &["goal", "check"]),
-        uses_line("Results", &preview.results, &["task", "version"]),
-        uses_line("Pins", &preview.pins, &["place"]),
+        uses_line("Checks", &preview.checks, &["goal", "check"], &["id"]),
+        uses_line(
+            "Results",
+            &preview.results,
+            &["task", "version"],
+            &["task_id", "version"],
+        ),
+        uses_line("Pins", &preview.pins, &["place"], &["id"]),
         ReadingLine::stated("Reason", arguments.reason.clone()),
     ];
     let warning = AgentFileError::DeleteConfirm(Box::new(preview)).message();
