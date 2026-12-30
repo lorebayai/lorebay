@@ -186,8 +186,7 @@ fn goal_words(text: &Value) -> String {
                 .as_str()
                 .or_else(|| part["inferred"].as_str())
         })
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect()
 }
 
 fn write_terms(

@@ -132,9 +132,7 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
         .unwrap();
     let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
     let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
-    let items = manifest["spaces"][0]["goals"]
-        .as_array()
-        .expect("goals in manifest");
+    let items = manifest["spaces"][0]["goals"].as_array().unwrap();
     assert_eq!(items.len(), 2);
     for (goal, expected_state) in [(&active, "active"), (&old, "dropped")] {
         let item = items
