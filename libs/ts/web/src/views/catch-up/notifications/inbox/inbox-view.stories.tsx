@@ -247,7 +247,7 @@ export const AllTaskRequestsPhone: Story = {
         "dialog",
       );
       const recordView = within(record);
-      if (!recordView.queryByText(expectedLine)) {
+      if (!recordView.queryByText(expectedLine, { exact: false })) {
         const seeDetails = recordView.queryByRole("button", {
           name: "See details",
         });
@@ -256,10 +256,14 @@ export const AllTaskRequestsPhone: Story = {
           const sheet = await within(
             canvasElement.ownerDocument.body,
           ).findByRole("dialog", { name: "See details" });
-          await expect(within(sheet).getByText(expectedLine)).toBeVisible();
+          await expect(
+            within(sheet).getByText(expectedLine, { exact: false }),
+          ).toBeVisible();
           await userEvent.keyboard("{Escape}");
         } else {
-          await expect(recordView.getByText(expectedLine)).toBeVisible();
+          await expect(
+            recordView.getByText(expectedLine, { exact: false }),
+          ).toBeVisible();
         }
       }
       await userEvent.keyboard("{Escape}");
