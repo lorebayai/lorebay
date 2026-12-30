@@ -673,6 +673,8 @@ export function RequestStepUpClient({
   }
   async function handleGoalNotYet(reason: string) {
     if (model.kind !== "goal") return;
+    const revision = model.goalRevision;
+    if (revision === undefined) return;
     const current = cards[model.requestId] ?? initialCardState;
     if (current.pending || offline) return;
     setSignInNotice(undefined);
@@ -682,7 +684,11 @@ export function RequestStepUpClient({
       refusal: undefined,
       declineError: undefined,
     }));
-    const sig = JSON.stringify({ goal: model.goal, reason });
+    const sig = JSON.stringify({
+      goal: model.goal,
+      revision,
+      reason,
+    });
     const previous = declineKeys.current.get(model.requestId);
     const idempotencyKey =
       previous?.sig === sig ? previous.key : newIdempotencyKey();
@@ -691,6 +697,7 @@ export function RequestStepUpClient({
       notYetGoalAction({
         token: model.token,
         goal: model.goal,
+        revision,
         reason,
         idempotencyKey,
       }),

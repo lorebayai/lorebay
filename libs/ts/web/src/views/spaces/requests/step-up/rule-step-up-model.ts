@@ -104,6 +104,7 @@ export type GoalStepUpModel = StepUpShared & {
   kind: "goal";
   changes: [];
   goal: string;
+  goalRevision?: number;
   preview?: GoalConfirmation;
   canNotYet: boolean;
   resolution: PersonRequestDetail["resolution"];

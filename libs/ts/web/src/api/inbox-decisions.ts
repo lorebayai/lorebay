@@ -173,7 +173,7 @@ export const targetWrites = {
   ),
   not_yet_goal: write(
     goalPath + "/not-yet",
-    goal.extend({ reason: text }).strict(),
+    goal.extend({ revision: version, reason: text }).strict(),
   ),
   accept_goal: write(goalPath + "/accept", goal.strict()),
   decline_goal: write(

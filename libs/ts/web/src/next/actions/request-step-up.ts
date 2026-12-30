@@ -552,6 +552,7 @@ export async function confirmGoalAction(
 const notYetGoalSchema = z.strictObject({
   token: z.string().min(1),
   goal: z.uuidv7(),
+  revision: z.int().positive(),
   reason: z.string().trim().min(1),
   idempotencyKey: z.uuidv7(),
 });
@@ -560,7 +561,7 @@ export async function notYetGoalAction(
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const checked = notYetGoalSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { token, goal, reason, idempotencyKey } = checked.data;
+  const { token, goal, revision, reason, idempotencyKey } = checked.data;
   return runStepUpAction(async () => {
     await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
@@ -573,6 +574,7 @@ export async function notYetGoalAction(
           space: link.spaceId,
           goal,
           request: link.requestId,
+          revision,
           reason,
         },
         { idempotencyKey, channel: "step-up" },

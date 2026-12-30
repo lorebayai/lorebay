@@ -13,6 +13,7 @@ import { newIdempotencyKey } from "../shell/action-result";
 import { WebApiError } from "./caller";
 import { withPageQuery } from "../routes/web-address";
 import { getNamespace } from "../api/namespaces";
+import { getGoal } from "../api/objects";
 import {
   getPersonRequest,
   type PersonRequestDetail,
@@ -276,9 +277,16 @@ export async function readRuleStepUp(
       };
     }
     let preview: GoalStepUpModel["preview"];
+    let goalRevision: number | undefined;
     const goal = request.target?.id;
     if (!goal) return undefined;
     if (!closed) {
+      const goalRecord = await call(getGoal, {
+        namespace: resolved.namespaceId,
+        space: resolved.spaceId,
+        goal,
+      });
+      goalRevision = goalRecord.revision;
       try {
         await call(
           targetWrites.confirm_goal,
@@ -306,6 +314,7 @@ export async function readRuleStepUp(
       kind: "goal",
       changes: [],
       goal,
+      goalRevision,
       preview,
       token,
       namespaceId: resolved.namespaceId,

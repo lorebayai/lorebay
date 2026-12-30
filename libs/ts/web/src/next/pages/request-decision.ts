@@ -19,6 +19,7 @@ export function requestUnavailable(t: Translate) {
 }
 
 export const refreshErrorCodes = new Set([
+  "goal.version_changed",
   "request.version_changed",
   "request.already_decided",
   "request.already_withdrawn",

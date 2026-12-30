@@ -11,6 +11,7 @@ export const sampleGoalStepUp: GoalStepUpModel = {
   changes: [],
   spaceId: requiredFixture(request.target.spaceId, "goal space"),
   goal: "01950000-0000-7000-8000-000000000041",
+  goalRevision: request.subject.preview.revision,
   requestKey: request.requestKey,
   age: request.age,
   asker: {

@@ -1980,6 +1980,16 @@ export function InboxClient({
       case "answer_goal":
         fields = { answer };
         break;
+      case "not_yet_goal": {
+        const revision =
+          focusedRequest?.row.id === subject.id &&
+          focusedRequest.target?.kind === "goal"
+            ? focusedRequest.target.revision
+            : undefined;
+        if (revision === undefined) return;
+        fields = { reason: raw, revision };
+        break;
+      }
       case "return_task":
         fields = {
           reason: raw,

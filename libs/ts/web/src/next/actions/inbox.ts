@@ -88,6 +88,7 @@ const fields = z.strictObject({
   option: z.string().optional(),
   text: z.string().optional(),
   reason: z.string().optional(),
+  revision: z.int().positive().optional(),
   tag: z.enum(["incomplete", "needs_evidence", "has_errors"]).optional(),
   of: z.string().min(1).optional(),
   ofKey: z
@@ -785,8 +786,16 @@ async function prepareDecision(
       review?.kind !== "goal-terms"
     )
       changed();
-    if (!review && operation !== "answer_request" && request.space)
-      await readInboxTarget(scope.namespaceId, row);
+    if (!review && operation !== "answer_request" && request.space) {
+      const target = await readInboxTarget(scope.namespaceId, row);
+      if (
+        operation === "not_yet_goal" &&
+        (fields.revision === undefined ||
+          target?.kind !== "goal" ||
+          target.revision !== fields.revision)
+      )
+        changed();
+    } else if (operation === "not_yet_goal") changed();
   }
 
   const taskDecline =
@@ -810,9 +819,14 @@ async function prepareDecision(
       of: fields.of ?? fields.ofKey,
       duplicate_of: fields.duplicate_of ?? fields.duplicateKey,
     };
-    const has = (part: string) =>
-      Object.hasOwn(entered, part) &&
-      Boolean(entered[part as keyof typeof entered]?.trim());
+    const has = (part: string) => {
+      const value = entered[part as keyof typeof entered];
+      return (
+        Object.hasOwn(entered, part) &&
+        value !== undefined &&
+        (typeof value !== "string" || Boolean(value.trim()))
+      );
+    };
     if (
       !authorized.required_parts.every((part) =>
         typeof part === "string"
@@ -985,7 +999,11 @@ async function prepareDecision(
     case "not_yet_goal":
       return prepareWrite(
         targetWrites.not_yet_goal,
-        targetWrites.not_yet_goal.input.parse({ ...goal, reason }),
+        targetWrites.not_yet_goal.input.parse({
+          ...goal,
+          revision: fields.revision,
+          reason,
+        }),
       );
     case "accept_goal":
       return prepareWrite(
