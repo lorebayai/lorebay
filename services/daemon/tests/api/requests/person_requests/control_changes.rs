@@ -310,14 +310,20 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
         assert_eq!(replay["request"]["id"], id);
         assert_eq!(replay["request"]["status"], "resolved");
         if selector == "path" {
-            assert_erase_receipt(&server, &browser, id, &entry).await;
+            assert_erase_receipt(&server, &browser, id, &moved_erase_title(&entry)).await;
         }
     }
     assert_mcp_erase_approval(&server, &owner, &agent, &browser).await;
     server.stop().await;
 }
 
-async fn assert_erase_receipt(server: &Server, browser: &Value, id: &str, entry: &Value) {
+fn moved_erase_title(entry: &Value) -> String {
+    let name = entry["name"].as_str().unwrap();
+    let key = entry["key"].as_str().unwrap();
+    format!("Erase {name} ({key}, in Dairy/Supplies) for good")
+}
+
+async fn assert_erase_receipt(server: &Server, browser: &Value, id: &str, expected: &str) {
     let approved = browser_request(server, browser, Method::GET, &by_key(id))
         .send()
         .await
@@ -327,12 +333,7 @@ async fn assert_erase_receipt(server: &Server, browser: &Value, id: &str, entry:
         .json::<Value>()
         .await
         .unwrap();
-    let name = entry["name"].as_str().unwrap();
-    let key = entry["key"].as_str().unwrap();
-    assert_eq!(
-        approved["words"]["action"],
-        format!("Erase {name} ({key}, in Dairy/Supplies) for good")
-    );
+    assert_eq!(approved["words"]["action"], expected, "{approved}");
 }
 
 async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value, browser: &Value) {
@@ -397,6 +398,10 @@ async fn erase_proposal_waits_for_owner_browser_approval() {
     )
     .await;
     assert_waits_on_alice(&asked);
+    let title = child["proposed_title"].as_str().unwrap();
+    let key = child["target"]["key"].as_str().unwrap();
+    let expected = format!("Erase {title} ({key}) for good");
+    assert_eq!(asked["request"]["words"]["action"], expected, "{asked}");
     assert!(
         read(&server, &owner, request_id).await["proposals"][0]
             .get("erased")
@@ -416,5 +421,6 @@ async fn erase_proposal_waits_for_owner_browser_approval() {
         approved.text().await.unwrap()
     );
     assert!(read(&server, &owner, request_id).await["proposals"][0]["erased"].is_object());
+    assert_erase_receipt(&server, &browser, id, &expected).await;
     server.stop().await;
 }

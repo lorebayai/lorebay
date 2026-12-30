@@ -41,7 +41,7 @@ use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
 
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
-use super::control_knowledge::{erase_entry_id, erase_entry_prompt};
+use super::control_knowledge::{erase_entry_prompt, erase_target};
 use super::export_comments::{ExportCommentTarget, read_record_comments};
 use super::export_revocation::revoke;
 use super::export_storage::{lapse_exports, location};
@@ -2329,7 +2329,7 @@ impl RequestNames {
 
 /// An Achievement request's title starts with its goal, which its words don't name.
 fn request_title(row: &request::Model, goals: &HashMap<Uuid, String>) -> String {
-    if erase_entry_id(row).is_some() {
+    if erase_target(row).is_some() {
         return erase_entry_prompt();
     }
     let prompt = row.prompt.clone().unwrap_or_else(|| row.kind.clone());

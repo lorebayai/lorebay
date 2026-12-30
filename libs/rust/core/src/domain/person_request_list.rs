@@ -22,14 +22,14 @@ use super::agent_names::{
 use super::agent_waiting_list::audience_refusal;
 use super::change_reading::{drop_work_lines, read_change};
 use super::control_knowledge::{
-    EraseReceipt, approved_erase_receipt, erase_entry_id, erase_entry_prompt,
+    EraseReceipt, EraseTarget, approved_erase_receipt, erase_entry_prompt, erase_target,
 };
 use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{readable_entries, readable_entries_by_policy};
+use super::knowledge::{policy_readable_entries, readable_entries, readable_entries_by_policy};
 use super::knowledge_diff::{ProposalDifference, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
@@ -1295,6 +1295,7 @@ async fn allowed_erase_spaces(
 #[builder(field_defaults(setter(into)))]
 struct EraseTargets {
     live: HashMap<Uuid, entry::Model>,
+    proposals: HashMap<Uuid, EraseReceipt>,
     approved: HashMap<Uuid, EraseReceipt>,
 }
 
@@ -1304,6 +1305,7 @@ impl EraseTargets {
             .get(&request_id)
             .map(EraseReceipt::from_entry)
             .as_ref()
+            .or_else(|| self.proposals.get(&request_id))
             .or_else(|| self.approved.get(&request_id))
             .map_or_else(erase_entry_prompt, EraseReceipt::title)
     }
@@ -1312,14 +1314,10 @@ impl EraseTargets {
 fn erase_target_ids(
     state: &LibraryState,
     rows: &[space_person_request::Model],
-) -> Vec<(Uuid, Uuid, Uuid)> {
+) -> Vec<(Uuid, Uuid, EraseTarget)> {
     rows.iter()
         .filter(|row| is_erase_knowledge(state, row))
-        .filter_map(|row| {
-            let space = row.space_id?;
-            let entry = row.arguments.as_ref()?.get("entry")?.as_str()?;
-            Some((row.id, space, stored_id(entry)?))
-        })
+        .filter_map(|row| Some((row.id, row.space_id?, erase_target(row)?)))
         .collect()
 }
 
@@ -1354,12 +1352,18 @@ async fn load_erase_targets(
         .released
         .contains(crate::SHORT_LINKS_SURFACE)
     {
-        linkable_entries.extend(targets.live.values().map(|entry| entry.id));
+        linkable_entries.extend(
+            targets
+                .live
+                .values()
+                .filter(|entry| entry.deleted_at.is_none())
+                .map(|entry| entry.id),
+        );
     }
     Ok(targets)
 }
 
-fn erase_target_spaces(candidates: &[(Uuid, Uuid, Uuid)]) -> Vec<Uuid> {
+fn erase_target_spaces(candidates: &[(Uuid, Uuid, EraseTarget)]) -> Vec<Uuid> {
     candidates
         .iter()
         .map(|(_, space, _)| *space)
@@ -1376,7 +1380,7 @@ pub(super) async fn erase_request_titles(
 ) -> anyhow::Result<HashMap<Uuid, String>> {
     let candidates: Vec<_> = rows
         .iter()
-        .filter_map(|row| Some((row.id, row.space_id?, erase_entry_id(row)?)))
+        .filter_map(|row| Some((row.id, row.space_id?, erase_target(row)?)))
         .collect();
     if candidates.is_empty() {
         return Ok(HashMap::new());
@@ -1402,7 +1406,7 @@ async fn readable_erase_targets(
     (policy, reader): (&dyn CallerPolicy, Option<&Caller>),
     (tenant_id, allowed_spaces): (Uuid, &HashSet<Uuid>),
     rows: &[space_person_request::Model],
-    candidates: &[(Uuid, Uuid, Uuid)],
+    candidates: &[(Uuid, Uuid, EraseTarget)],
 ) -> anyhow::Result<EraseTargets> {
     if allowed_spaces.is_empty() {
         return Ok(EraseTargets::default());
@@ -1411,7 +1415,10 @@ async fn readable_erase_targets(
     let entry_ids: Vec<Uuid> = candidates
         .iter()
         .filter(|(_, space, _)| allowed_spaces.contains(space))
-        .map(|(_, _, entry)| *entry)
+        .filter_map(|(_, _, target)| match target {
+            EraseTarget::Entry(id) => Some(*id),
+            EraseTarget::Proposal(_) => None,
+        })
         .collect();
     let loaded = KnowledgeRepository::builder()
         .connection(tx)
@@ -1426,19 +1433,94 @@ async fn readable_erase_targets(
             .collect();
     let mapped: HashMap<Uuid, entry::Model> = candidates
         .iter()
-        .filter_map(|(request, space, entry_id)| {
+        .filter_map(|(request, space, target)| {
+            let EraseTarget::Entry(entry_id) = target else {
+                return None;
+            };
             let entry = readable.get(entry_id)?;
             (entry.space_id == *space).then(|| (*request, entry.clone()))
         })
         .collect();
+    let proposal_candidates: Vec<_> = candidates
+        .iter()
+        .filter(|(_, space, _)| allowed_spaces.contains(space))
+        .filter_map(|(request, space, target)| match target {
+            EraseTarget::Proposal(id) => Some((*request, *space, *id)),
+            EraseTarget::Entry(_) => None,
+        })
+        .collect();
+    let proposals = readable_erase_proposals(
+        tx,
+        (policy, reader),
+        (tenant_id, allowed_spaces),
+        &proposal_candidates,
+    )
+    .await?;
     let approved = match reader {
         Some(reader) => readable_erase_receipts(tx, (policy, reader), rows, allowed_spaces).await?,
         None => HashMap::new(),
     };
     Ok(EraseTargets {
         live: mapped,
+        proposals,
         approved,
     })
+}
+
+async fn readable_erase_proposals(
+    tx: &DatabaseTransaction,
+    (policy, reader): (&dyn CallerPolicy, Option<&Caller>),
+    (tenant_id, allowed_spaces): (Uuid, &HashSet<Uuid>),
+    candidates: &[(Uuid, Uuid, Uuid)],
+) -> anyhow::Result<HashMap<Uuid, EraseReceipt>> {
+    if candidates.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let proposal_ids: Vec<Uuid> = candidates.iter().map(|(_, _, id)| *id).collect();
+    let children: HashMap<Uuid, proposal::Model> = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&proposal_ids)
+        .await?
+        .into_iter()
+        .filter(|child| {
+            child.tenant_id == tenant_id
+                && allowed_spaces.contains(&child.space_id)
+                && child.erased_at.is_none()
+        })
+        .map(|child| (child.id, child))
+        .collect();
+    if children.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let entry_ids: Vec<Uuid> = children
+        .values()
+        .map(|child| child.knowledge_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let loaded = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&entry_ids)
+        .await?
+        .into_iter()
+        .filter(|entry| entry.tenant_id == tenant_id && allowed_spaces.contains(&entry.space_id))
+        .collect();
+    let readable: HashMap<Uuid, entry::Model> = policy_readable_entries(policy, tx, reader, loaded)
+        .await?
+        .into_iter()
+        .map(|entry| (entry.id, entry))
+        .collect();
+    Ok(candidates
+        .iter()
+        .filter_map(|(request, space, proposal_id)| {
+            let child = children.get(proposal_id)?;
+            let entry = readable.get(&child.knowledge_id)?;
+            (child.space_id == *space && entry.space_id == *space)
+                .then(|| (*request, EraseReceipt::from_proposal(child, entry)))
+        })
+        .collect())
 }
 
 async fn readable_erase_receipts(
@@ -2487,7 +2569,7 @@ impl RequestProjection<'_> {
 
     // A control Approval's target is the record its change is on.
     fn control_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
-        if row.details.is_some() && erase_entry_id(row).is_none() {
+        if row.details.is_some() && erase_target(row).is_none() {
             return None;
         }
         let space = self.spaces.get(&row.space_id?)?;
@@ -3340,7 +3422,7 @@ impl RequestProjection<'_> {
             return Ok(());
         };
         words.server_worded = true;
-        if erase_entry_id(row).is_some() {
+        if erase_target(row).is_some() {
             words.action = self.erase_targets.title(row.id);
             return Ok(());
         }

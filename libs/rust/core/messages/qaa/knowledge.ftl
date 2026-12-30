@@ -8,7 +8,6 @@ knowledge-confirm-mismatch = [qaa] The name doesn't match the entry's name exact
     .title = Name does not match
 knowledge-erased-reason = [qaa] The Knowledge it changed was erased.
 knowledge-erase-entry-prompt = [qaa] Erase the Knowledge entry for good
-knowledge-erase-proposal-prompt = [qaa] Erase { $name } for good
 knowledge-erase-entry-key = [qaa] Erase { $name } ({ $key }) for good
 knowledge-erase-entry-folder = [qaa] Erase { $name } ({ $key }, in { $folder }) for good
 knowledge-erase-versions = [qaa] Versions: { $count }

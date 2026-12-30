@@ -732,6 +732,85 @@ async fn space_export_records_who_ended_a_viewers_request_and_why() {
 }
 
 #[tokio::test]
+async fn space_export_omits_erased_proposal_name_from_erase_approval() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(
+            store,
+            Gates {
+                personal_context_erasure: Some(store.fixture.personal_context_erasure.clone()),
+                ..Gates::default()
+            },
+        );
+        let owner = browser(&store.fixture.person);
+        let id = approved_proposal_erase_id(&state, &store.fixture.agent, &owner).await;
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &id).await;
+        assert!(
+            markdown.contains("Erase the Knowledge entry for good"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Milk"), "{markdown}");
+    })
+    .await;
+}
+
+async fn approved_proposal_erase_id(
+    state: &LibraryState,
+    agent: &Caller,
+    owner: &Caller,
+) -> String {
+    let pending = state
+        .run_write(async |write| {
+            lorebay_core::submit_person_request(
+                write,
+                owner,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "Dairy/Milk".to_owned(),
+                        None,
+                        "Summary".to_owned(),
+                        "Proposed".to_owned(),
+                    )?,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    super::person_requests::relays::decline(state, owner, SPACE, &pending.details.id).await;
+    let child = &pending.details.proposals[0];
+    let input: lorebay_core::AskControlOperation = serde_json::from_value(serde_json::json!({
+        "operation": "erase_knowledge",
+        "arguments": {"proposal": child.id, "name": "Milk"}
+    }))
+    .unwrap();
+    let asked = state
+        .run_write(async |write| {
+            lorebay_core::ask_control_operation(write, agent, Some(SPACE), input).await
+        })
+        .await
+        .unwrap();
+    let id = asked.request.details.id;
+    state
+        .run_write(async |write| {
+            lorebay_core::approve_request_in_namespace(
+                write,
+                owner,
+                &id,
+                lorebay_core::RequestApproval::default(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
 async fn space_export_includes_knowledge_request_decisions() {
     with_local_blob_stores(async |store| {
         store.fixture.space().await;
