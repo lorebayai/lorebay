@@ -553,8 +553,10 @@ export default function FrameRoute({
   const hinted = useRef(false);
   const reread = useCallback(() => {
     hinted.current = false;
+    // Step-up pages refresh their own model with closed proposals kept visible.
+    if (match?.id === "request_link") return;
     router.refresh();
-  }, [router]);
+  }, [match?.id, router]);
   const refresh = useCallback(() => {
     const change = noteChange();
     void askServer(countsAddress(base, namespaceId, reader)).then(
