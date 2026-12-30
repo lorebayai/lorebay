@@ -86,7 +86,10 @@ goal-check-changed-finding = { $kind ->
    *[other] { $check } changed since you read it. At version { $version } it reads: '{ $wording }'. Read it, then record a pass or a fail again.
 }
 goal-check-changed-preview = { $goal }'s checks changed since you read them. Read them, then confirm again.
-goal-confirm-claimed-many = Only { $count } { $kind } report { $keys } { $pass ->
+goal-confirm-claimed-many = Only { $count } { $kind ->
+    [sources] sources
+   *[agents] agents
+} report { $keys } { $pass ->
     [one] passes
    *[other] pass
 }

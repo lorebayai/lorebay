@@ -60,7 +60,11 @@ goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
 
-goal-confirm-claimed-many = [qaa] Only { $count } { $kind } report { $keys } pass
+goal-confirm-claimed-many = [qaa] Only { $count } { $kind ->
+    [sources] [qaa] sources
+   *[agents] [qaa] agents
+} report { $keys } pass
+goal-confirm-wait = [qaa] { $statement }, so check { $keys } yourself, then confirm { $goal }.
 goal-change-agent-only = Only the pursuing agent or an agent of the goal's owner can propose a change.
 goal-gates-owner-only = Only { $owner } can edit or remove this goal's ask-first gates.
 goal-change-stale = Nothing was recorded. { $goal } is at terms v{ $version }. Read it and propose the change again.

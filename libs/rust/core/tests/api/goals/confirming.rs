@@ -10,11 +10,11 @@ use lorebay_core::{
     ActorChannel, CallTarget, Caller, ConfirmGoalOutcome, Goal, GoalConfirm, GoalConfirmation,
     GoalError, GoalHealthValue, GoalNotYetAnswer, GoalQuery, GoalState, LibraryState, NewFinding,
     NewGoalCheck, NotMeRequestInput, PersonRequestError, PersonRequestFilters, PersonRequestTarget,
-    RelaySignIn, RelayVendor, SpaceRole, TargetKind, TaskGroupQuery, TaskState,
-    WaitingRequestFilters, WriteCall, WriteOperation, Written, confirm_goal,
-    deliver_ordinary_arrivals, list_arrivals, list_goals, list_person_requests, list_task_groups,
-    list_waiting_requests, not_me_request, not_yet_goal, read_person_request, read_task, set_goal,
-    write_once,
+    RelaySignIn, RelayVendor, SpaceRole, TargetKind, TaskGroupQuery, TaskState, TokenGrant,
+    TokenIdentity, WaitingRequestFilters, WriteCall, WriteOperation, Written, confirm_goal,
+    deliver_ordinary_arrivals, join_goal, list_arrivals, list_goals, list_person_requests,
+    list_task_groups, list_waiting_requests, not_me_request, not_yet_goal, read_person_request,
+    read_task, set_goal, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, PageSizes,
@@ -455,6 +455,57 @@ async fn claimed_pass_waits_until_owner_checks_it() {
             "sam's Quill says it passes"
         );
         assert_eq!(achieve(&t, &f.person).await.state, GoalState::Achieved);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn confirm_translates_many_claimants_by_kind() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready"); 3]).await;
+        let juno = f.agent_named(&t.sam, "Juno").await;
+        let nova = f.agent_named(&t.sam, "Nova").await;
+        for agent in [&juno, &nova] {
+            t.state
+                .run_write(async |write| join_goal(write, agent, at("G-1")).await)
+                .await
+                .unwrap();
+        }
+        for (agent, key) in [(&t.quill, "C-1"), (&juno, "C-2"), (&nova, "C-3")] {
+            record(&t, agent, key, pass()).await;
+        }
+        let locale = t
+            .state
+            .settings()
+            .catalogs
+            .negotiate(["qaa"].into_iter(), 1)
+            .unwrap();
+        let mut token = t.sam.clone();
+        token.token = Some(
+            TokenIdentity::builder()
+                .id(Uuid::now_v7().to_string())
+                .name("release-bot")
+                .space(None)
+                .can(TokenGrant::ReadWrite)
+                .build(),
+        );
+        for (caller, noun) in [(&nova, "agents"), (&token, "sources")] {
+            record(&t, caller, "C-3", pass()).await;
+            let ConfirmGoalOutcome::Waiting(wait) = confirm(&t, &f.person, GoalConfirm::default())
+                .await
+                .unwrap()
+            else {
+                panic!("confirmed claims");
+            };
+            assert!(
+                wait.detail
+                    .english()
+                    .contains(&format!("Only 3 {noun} report"))
+            );
+            let translated = wait.detail.render(&locale).unwrap();
+            assert!(translated.contains(&format!("[qaa] {noun}")), "{translated}");
+        }
     })
     .await;
 }
