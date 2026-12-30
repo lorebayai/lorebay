@@ -20,6 +20,7 @@ use lorebay_core::{
     suggest_task, take_over_task, withdraw_suggestion,
 };
 use sea_orm::DatabaseTransaction;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::helpers::{
@@ -2215,4 +2216,95 @@ async fn goal_suggestion_unpicked_after_pursuit_ends_never_revives() {
         assert_eq!(after.receipts[0].kind, "sent");
     })
     .await;
+}
+
+#[tokio::test]
+async fn address_suggestion_waits_for_takeover_and_refuses_displaced_holder() {
+    with_postgres(assert_answer_loses_after_takeover_race).await;
+}
+
+async fn assert_answer_loses_after_takeover_race(f: &Fixture) {
+    f.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let timers = TaskSettings::builder()
+        .claim_lease(Duration::from_secs(10))
+        .lapse(Duration::from_secs(86_400))
+        .build();
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(timers.clone()),
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    });
+    lorebay_core::record_agent_call(&state, &f.agent)
+        .await
+        .unwrap();
+    let task = new_task(&state, &f.agent, "Takeover race check").await;
+    let cp = append(&state, &f.agent, &task, "Before takeover").await;
+    let s1 = send(&state, &f.person, &task, "Keep batch size small").await;
+    deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
+    let other = f.agent_named(&f.person, "Second agent").await;
+    lorebay_core::record_agent_call(&state, &other)
+        .await
+        .unwrap();
+    clock.advance(15);
+    run_takeover_answer_race(f, clock, timers, (&task, &s1, &cp.checkpoint.id, &other)).await;
+}
+
+async fn run_takeover_answer_race(
+    f: &Fixture,
+    clock: Arc<StepClock>,
+    timers: TaskSettings,
+    (task, s1, cp_id, other): (&CreatedTask, &Suggestion, &str, &Caller),
+) {
+    let pause = Pause::default();
+    let takeover_state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(timers),
+        before_commit: Some(pause.gate()),
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    });
+    let (task_copy, other_copy) = (task.clone(), other.clone());
+    let takeover = tokio::spawn(async move {
+        takeover_state
+            .run_write(async |write| take_over_task(write, &other_copy, target(&task_copy)).await)
+            .await
+    });
+    pause.reached().await;
+    let (pid_tx, mut pid) = mpsc::unbounded_channel();
+    let answer_state = f.state_with(Gates {
+        clock: Some(clock),
+        report_pid: Some(pid_tx),
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    });
+    let (previous, suggestion_id, cp_id) = (f.agent.clone(), s1.id.clone(), cp_id.to_owned());
+    let mut answer = tokio::spawn(async move {
+        answer_state
+            .run_write(async |write| {
+                address_suggestion(
+                    write,
+                    &previous,
+                    suggestion_target(&suggestion_id),
+                    AddressSuggestionInput::builder().by(cp_id).build(),
+                )
+                .await
+            })
+            .await
+    });
+    let early = tokio::select! {
+        result = &mut answer => Some(result.unwrap()),
+        () = f.wait_for_lock(next_pid(&mut pid).await) => None,
+    };
+    pause.release();
+    takeover.await.unwrap().unwrap();
+    let err = match early {
+        Some(result) => result,
+        None => answer.await.unwrap(),
+    }
+    .unwrap_err();
+    assert_eq!(err.code(), "suggestion.not_recipient");
+    let stored = f.read(task).await.suggestions[0].expect_full().clone();
+    assert_eq!(stored.receipts.last().unwrap().kind, "picked_up");
 }

@@ -4,7 +4,7 @@ use std::slice::from_ref;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, sea_query::LockType};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -895,7 +895,35 @@ async fn open_suggestion_for_write(
     let (row, role) =
         load_suggestion_for_caller(OperationAccess::Write(write), caller, target).await?;
     open_space(write, row.space_id, SpaceEntry::Target(role)).await?;
-    let owner = load_suggestion_owner(write.transaction(), &row).await?;
+    let tx = write.transaction();
+    // Lock the owner before authorization so a concurrent takeover cannot displace the caller.
+    let owner = if let Some(task_id) = row.task_id {
+        SuggestionOwner::Task(Box::new(
+            TaskRepository::builder()
+                .connection(tx)
+                .build()
+                .lock_by_id_with(&task_id.to_string(), LockType::NoKeyUpdate)
+                .await?
+                .ok_or(SuggestionError::NotFound)?,
+        ))
+    } else if let Some(goal_id) = row.goal_id {
+        SuggestionOwner::Goal(Box::new(
+            GoalRepository::builder()
+                .connection(tx)
+                .build()
+                .lock_in_space(row.space_id, &goal_id.to_string())
+                .await?
+                .ok_or(SuggestionError::NotFound)?,
+        ))
+    } else {
+        return Err(SuggestionError::NotFound);
+    };
+    let row = MemberSuggestionRepository::builder()
+        .connection(tx)
+        .build()
+        .find_by_id(row.tenant_id, row.id)
+        .await?
+        .ok_or(SuggestionError::NotFound)?;
     Ok((row, owner))
 }
 
