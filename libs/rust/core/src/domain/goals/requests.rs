@@ -17,7 +17,7 @@ use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_not_me::apply_due_void;
 use crate::domain::request_reads::waiting_notice_parts;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space_goal, space_person_request};
+use crate::entity::{space_goal, space_goal_terms, space_person_request};
 use crate::repository::{GoalRepository, OpenGoalBlock, PersonRequestRepository};
 use crate::{
     Caller, PersonRequestError, PersonRequestStatus, RequestRead, ServerWordsInput, StoredReason,
@@ -214,13 +214,41 @@ pub(super) async fn rest_until(
 pub(super) fn block_rest_until(
     rows: &[OpenGoalBlock],
 ) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
+    rest_deadlines(
+        rows.iter()
+            .filter(|row| row.acknowledged_for.is_none())
+            .map(|row| (row.goal_id, row.created_at, row.cadence.clone())),
+    )
+}
+
+/// Loads blocks open at a past time `at` using `terms` for each goal's cadence.
+pub(super) async fn rest_until_at(
+    tx: &DatabaseTransaction,
+    terms: &HashMap<Uuid, space_goal_terms::Model>,
+    goals: &[Uuid],
+    at: DateTime<Utc>,
+) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
+    let rows = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_blocks_at(goals, at)
+        .await?;
+    rest_deadlines(rows.into_iter().filter_map(|row| {
+        let goal = row.goal_id?;
+        let cadence = terms.get(&goal)?.cadence.clone();
+        Some((goal, row.created_at, cadence))
+    }))
+}
+
+fn rest_deadlines(
+    rows: impl IntoIterator<Item = (Uuid, chrono::DateTime<chrono::FixedOffset>, String)>,
+) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
     let mut rest = HashMap::<Uuid, DateTime<Utc>>::new();
-    for row in rows.iter().filter(|row| row.acknowledged_for.is_none()) {
-        let (goal, created, cadence) = (row.goal_id, row.created_at, &row.cadence);
+    for (goal, created, cadence) in rows {
         let at = jiff::Timestamp::from_millisecond(created.timestamp_millis())
             .map_err(|e| DbErr::Custom(e.to_string()))?
             .to_zoned_datetime(TimeZone::UTC);
-        let date = super::periods::due_date(at.date(), cadence, i32::from(at.day()))
+        let date = super::periods::due_date(at.date(), &cadence, i32::from(at.day()))
             .map_err(|e| DbErr::Custom(e.to_string()))?;
         let days = (date - at.date()).get_days();
         let until = created.with_timezone(&Utc) + chrono::Duration::days(i64::from(days));
@@ -229,6 +257,52 @@ pub(super) fn block_rest_until(
             .or_insert(until);
     }
     Ok(rest)
+}
+
+pub(super) fn block_waiting_words(person: String, needs: String, days: i64) -> String {
+    message!(
+        messages,
+        "goal-block-waiting",
+        person = MessageValue::Text(person),
+        needs = MessageValue::Text(needs),
+        days = MessageValue::Count(days)
+    )
+    .english()
+}
+
+pub(super) async fn block_reason_at(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    at: DateTime<Utc>,
+) -> Result<String, GoalError> {
+    let repo = PersonRequestRepository::builder().connection(tx).build();
+    let block = repo
+        .open_blocks_at(&[row.id], at)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(GoalError::NotFound)?;
+    let on = match block.waits_on {
+        Some(id) => Some(id),
+        None if block.status == "resolved" => block.decided_by,
+        None if block.status == "withdrawn" => repo.withdrawn_waiter(&block).await?,
+        None => None,
+    };
+    let person = match on {
+        Some(id) => {
+            let names =
+                people_with_former(tx, &row.tenant_id.to_string(), &[id.to_string()]).await?;
+            super::words::person(&names, id)?.name
+        }
+        None => String::new(),
+    };
+    Ok(block_waiting_words(
+        person,
+        block.prompt.unwrap_or_default(),
+        (at - block.created_at.with_timezone(&Utc))
+            .num_days()
+            .max(0),
+    ))
 }
 
 pub(super) async fn waiting(
@@ -334,14 +408,11 @@ pub(super) fn word_blocks(
                 )
                 .0;
             }
-            message!(
-                messages,
-                "goal-block-waiting",
-                person = MessageValue::Text(row.waits_on.name.clone()),
-                needs = MessageValue::Text(row.needs.clone().unwrap_or_default()),
-                days = MessageValue::Count((now - row.since.0).num_days().max(0))
+            block_waiting_words(
+                row.waits_on.name.clone(),
+                row.needs.clone().unwrap_or_default(),
+                (now - row.since.0).num_days().max(0),
             )
-            .english()
         })
         .collect::<Vec<_>>();
     let first = usize::from(health.health == Some(GoalHealthValue::BlockedGoal));

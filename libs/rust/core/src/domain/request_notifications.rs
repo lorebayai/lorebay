@@ -15,7 +15,9 @@ use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
 use super::live::{readable_live_goals, readable_live_tasks_by_policy};
 use super::notification_reads::namespace_slugs_in;
-use super::person_request_list::{AchievementWords, join_approval_action, request_targets_task};
+use super::person_request_list::{
+    AchievementWords, erase_request_titles, join_approval_action, request_targets_task,
+};
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::space_access::readable_space_roles;
 use super::spaces::space_address;
@@ -194,7 +196,11 @@ pub async fn request_notifications_in(
     }
     let context =
         load_open_context(tx, web_base, (tenant_id, person_id), &open, (now, reader)).await?;
-    for row in open {
+    let mut erase_titles = erase_request_titles(tx, reader, tenant_id, &open).await?;
+    for mut row in open {
+        if let Some(title) = erase_titles.remove(&row.id) {
+            row.prompt = Some(title);
+        }
         if let Some(facts) = build_open_facts(&row, &context) {
             out.insert(row.id, RequestNotificationRead::Open(Box::new(facts)));
         }

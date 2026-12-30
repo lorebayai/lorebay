@@ -305,7 +305,8 @@ pub(super) fn spend_schema(texts: &TextSettings) -> Value {
     json!({"type":"object","properties":{
         "amount":{"type":"number","minimum":0},"unit":{"type":"string","maxLength":texts.unit},
         "basis":{"type":"string","enum":["metered","estimated","subscription_share"]},
-        "as_of":{"type":"string"}}, "additionalProperties":false})
+        "as_of":{"type":"string"}, "period":{"type":"integer","minimum":1},
+        "period_amount":{"type":"number","minimum":0},"unsplit":{"type":"number","minimum":0}}, "additionalProperties":false})
 }
 
 fn add_spend_report(texts: &TextSettings) -> (ToolName, Tool) {
@@ -313,7 +314,7 @@ fn add_spend_report(texts: &TextSettings) -> (ToolName, Tool) {
     properties["goal_id"] = json!({"type":"string"});
     tool(
         ToolName::AddSpendReport,
-        "Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units.",
+        "Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Standing goals also need period and exactly one of period_amount or unsplit. Reports replace your earlier cumulative figure in that unit, without converting units.",
         properties,
         &["goal_id"],
         false,

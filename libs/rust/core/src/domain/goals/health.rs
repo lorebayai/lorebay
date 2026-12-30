@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::slice::from_ref;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -20,8 +21,8 @@ use crate::entity::{
 };
 use crate::messages;
 use crate::repository::{
-    CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermCheckRepository,
-    GoalTermsRepository, PersonRequestRepository,
+    CheckStanding, GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository,
+    PersonRequestRepository,
 };
 use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
 
@@ -294,7 +295,7 @@ pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct LoadedFacts {
     terms: HashMap<Uuid, space_goal_terms::Model>,
-    inputs: super::health_inputs::RuleInputs,
+    pub inputs: super::health_inputs::RuleInputs,
     settings: crate::TaskSettings,
     reset_times: HashMap<Uuid, DateTime<chrono::FixedOffset>>,
     standings: HashMap<Uuid, Vec<CheckStanding>>,
@@ -307,9 +308,31 @@ pub(super) struct LoadedFacts {
 }
 
 impl LoadedFacts {
+    pub(super) fn reset_at(&self, goal: Uuid) -> Option<DateTime<chrono::FixedOffset>> {
+        self.reset_times.get(&goal).copied()
+    }
+
+    pub(super) fn update(&self, goal: Uuid) -> Option<&space_goal_update::Model> {
+        self.updates.get(&goal)
+    }
+
     pub(super) fn snapshot_due(&self, goal: Uuid, now: DateTime<Utc>) -> bool {
         super::periods::snapshot_boundary(self.periods.get(&goal).map_or(&[][..], Vec::as_slice))
             .is_some_and(|at| at <= now)
+    }
+
+    fn period_slice(&self, goal: Uuid) -> &[space_goal_period::Model] {
+        let all = self.periods.get(&goal).map_or(&[][..], Vec::as_slice);
+        let Some(clock) = self.inputs.periods.get(&goal) else {
+            return all;
+        };
+        let start = all.partition_point(|p| p.number < clock.first_number);
+        let end = if self.inputs.as_of.is_some() {
+            all.partition_point(|p| p.number <= clock.current.number)
+        } else {
+            all.len()
+        };
+        &all[start..end.max(start)]
     }
 
     pub(super) fn derive(
@@ -331,32 +354,31 @@ impl LoadedFacts {
                     .get(&unit.to_lowercase())
                     .map(|total| (*total, budget))
             });
+        let standings = self.standings.get(&row.id).map_or(&[][..], Vec::as_slice);
         let mut derived = for_goal(
             row,
             terms,
             (latest, self.waiting.contains(&row.id)),
-            (
-                self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
-                spend,
-            ),
+            (standings, spend),
             at,
         );
         self.inputs.apply(
             (row, terms, latest.filter(|p| p.ended_at.is_none())),
-            self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
+            standings,
             (at.0, &self.settings),
             &mut derived,
         );
+        let periods = self.period_slice(row.id);
+        let update = self
+            .updates
+            .get(&row.id)
+            .filter(|u| update_is_current(u, self.reset_times.get(&row.id).copied()));
+        let historical = self.inputs.as_of.is_some();
         apply_periods(
-            (
-                self.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
-                self.updates
-                    .get(&row.id)
-                    .filter(|u| update_is_current(u, self.reset_times.get(&row.id).copied())),
-            ),
+            (periods, update),
             row,
             latest,
-            (at.0, self.rests.get(&row.id).copied()),
+            (at.0, self.rests.get(&row.id).copied(), historical),
             &mut derived,
         );
         if row.state == "active" && self.blocked.contains(&row.id) {
@@ -373,15 +395,13 @@ pub(super) fn apply_periods(
     ),
     row: &space_goal::Model,
     latest: Option<&space_goal_pursuit::Model>,
-    (now, rest_until): (DateTime<Utc>, Option<DateTime<Utc>>),
+    (now, rest_until, historical): (DateTime<Utc>, Option<DateTime<Utc>>, bool),
     derived: &mut Derived,
 ) {
     if row.state == "active" {
         let active = super::periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         let update = update.filter(|u| {
-            latest.is_some_and(|p| p.ended_at.is_none() && p.id == u.pursuit_id)
-                && u.created_at >= row.active_since
-                && u.stopped_reason.is_none()
+            update_matches_pursuit(u, latest, (now, historical)) && u.created_at >= row.active_since
         });
         let ready = active.first().is_some_and(|p| p.due_at <= now);
         derived.ready = ready;
@@ -391,7 +411,9 @@ pub(super) fn apply_periods(
         let missed = active.iter().rev().find(|p| p.outcome.is_some());
         if rest_until.is_none_or(|until| now >= until)
             && let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
-            && latest.is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
+            && (historical
+                || latest
+                    .is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at))
             && update.is_none_or(|u| Some(u.created_at) < period.ended_at)
         {
             derived.rules.push(HealthRule::UpdateMissing);
@@ -399,11 +421,7 @@ pub(super) fn apply_periods(
         derived.due_at = derived
             .due_at
             .into_iter()
-            .chain(super::periods::next_boundary(
-                periods,
-                row.active_since.with_timezone(&Utc),
-                rest_until,
-            ))
+            .chain(super::periods::next_boundary(periods, row, rest_until))
             .min();
     }
     derived.due_at = derived
@@ -417,6 +435,25 @@ pub(super) async fn load_facts(
     write: &Write<'_>,
     goals: &[space_goal::Model],
 ) -> Result<LoadedFacts, DbErr> {
+    let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
+    load_facts_with(write, goals, now, None).await
+}
+
+pub(super) async fn load_facts_at(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+    period: &space_goal_period::Model,
+) -> Result<LoadedFacts, DbErr> {
+    load_facts_with(write, from_ref(goal), period.due_at.to_utc(), Some(period)).await
+}
+
+async fn load_facts_with(
+    write: &Write<'_>,
+    goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+    period: Option<&space_goal_period::Model>,
+) -> Result<LoadedFacts, DbErr> {
+    let historical = period.is_some();
     let tx = write.transaction();
     let pairs: Vec<_> = goals
         .iter()
@@ -431,29 +468,18 @@ pub(super) async fn load_facts(
         .into_iter()
         .map(|row| (row.goal_id, row))
         .collect();
-    let mut standings = HashMap::<_, Vec<_>>::new();
-    for check in GoalFindingRepository::builder()
-        .connection(tx)
-        .build()
-        .states_at(&pairs)
-        .await?
-    {
-        standings.entry(check.goal_id).or_default().push(check);
-    }
-    let totals = load_spend_totals(tx, goals).await?;
-    let periods = load_goal_periods(tx, &ids).await?;
-    let updates = crate::repository::GoalUpdateRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_for(&ids)
-        .await?
-        .into_iter()
-        .map(|u| (u.goal_id, u))
-        .collect();
+    let standings = load_standings(write, &pairs, &ids, now).await?;
+    let totals = load_spend_totals(tx, goals, now, historical).await?;
+    let periods = load_periods(tx, &ids).await?;
+    let updates = load_updates(tx, &ids, now, period).await?;
     let reset_times = check_reset_times(tx, &pairs).await?;
-    let (rests, blocked) = load_goal_blocks(write, &ids).await?;
+    let (rests, blocked) = load_goal_blocks(tx, &terms, &ids, (now, historical)).await?;
     Ok(LoadedFacts {
-        inputs: super::health_inputs::RuleInputs::load((tx, write.state()), goals).await?,
+        inputs: if historical {
+            super::health_inputs::RuleInputs::load_at((tx, write.state()), goals, now).await?
+        } else {
+            super::health_inputs::RuleInputs::load_live((tx, write.state()), goals, now).await?
+        },
         settings: write.task_settings().clone(),
         rests,
         blocked,
@@ -463,11 +489,15 @@ pub(super) async fn load_facts(
         reset_times,
         standings,
         totals,
-        waiting: super::confirmation::waiting_goals(write, goals).await?,
+        waiting: if historical {
+            BTreeSet::new()
+        } else {
+            super::confirmation::waiting_goals(write, goals).await?
+        },
     })
 }
 
-async fn load_goal_periods(
+async fn load_periods(
     tx: &sea_orm::DatabaseTransaction,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Vec<space_goal_period::Model>>, DbErr> {
@@ -484,17 +514,51 @@ async fn load_goal_periods(
 }
 
 async fn load_goal_blocks(
-    write: &Write<'_>,
+    tx: &sea_orm::DatabaseTransaction,
+    terms: &HashMap<Uuid, space_goal_terms::Model>,
     ids: &[Uuid],
+    (now, historical): (DateTime<Utc>, bool),
 ) -> Result<(HashMap<Uuid, DateTime<Utc>>, BTreeSet<Uuid>), DbErr> {
-    let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
-    let requests = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let blocks = requests.open_blocks(ids, now).await?;
+    // Past periods ignore acknowledgments: Blocked outranks Update missing, so stored health is the same.
+    if historical {
+        let rests = super::requests::rest_until_at(tx, terms, ids, now).await?;
+        let blocked = rests.keys().copied().collect();
+        return Ok((rests, blocked));
+    }
+    let blocks = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_blocks(ids, now)
+        .await?;
     let rests = super::requests::block_rest_until(&blocks)?;
     let blocked = blocks.iter().map(|row| row.goal_id).collect();
     Ok((rests, blocked))
+}
+
+async fn load_updates(
+    tx: &sea_orm::DatabaseTransaction,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+    period: Option<&space_goal_period::Model>,
+) -> Result<HashMap<Uuid, space_goal_update::Model>, DbErr> {
+    let repo = crate::repository::GoalUpdateRepository::builder()
+        .connection(tx)
+        .build();
+    let mut rows = match period {
+        Some(_) => repo.latest_through(ids, now).await?,
+        None => repo.latest_for(ids).await?,
+    };
+    if let Some(period) = period.filter(|p| p.outcome.as_deref() == Some("closed"))
+        && let Some(closing) = repo
+            .for_periods((period.tenant_id, period.goal_id), &[period.id])
+            .await?
+            .into_iter()
+            .max_by_key(|u| (u.created_at, u.id))
+    {
+        rows.retain(|u| u.goal_id != period.goal_id);
+        rows.push(closing);
+    }
+    Ok(rows.into_iter().map(|u| (u.goal_id, u)).collect())
 }
 
 /// Loads the latest `made_at` among terms versions that changed any check in the goal's history.
@@ -532,18 +596,34 @@ pub(super) fn update_is_current(
     reset_at.is_none_or(|at| update.created_at >= at)
 }
 
+/// Whether `update` counts toward health for `pursuit` at `now`, allowing a historical grace close.
+pub(super) fn update_matches_pursuit(
+    update: &space_goal_update::Model,
+    pursuit: Option<&space_goal_pursuit::Model>,
+    (now, historical): (DateTime<Utc>, bool),
+) -> bool {
+    // A grace-period closing update counts even when it also ended the pursuit with a stop reason.
+    (historical && update.created_at > now)
+        || (pursuit.is_some_and(|p| p.ended_at.is_none() && p.id == update.pursuit_id)
+            && update.stopped_reason.is_none())
+}
+
 async fn load_spend_totals(
     tx: &sea_orm::DatabaseTransaction,
     goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+    historical: bool,
 ) -> Result<HashMap<Uuid, HashMap<String, f64>>, DbErr> {
     let mut by_tenant = HashMap::<_, Vec<_>>::new();
     for goal in goals {
-        by_tenant.entry(goal.tenant_id).or_default().push(goal.id);
+        by_tenant
+            .entry(goal.tenant_id)
+            .or_default()
+            .push(goal.clone());
     }
-    let reports = GoalSpendReportRepository::builder().connection(tx).build();
     let mut totals = HashMap::<_, HashMap<_, _>>::new();
-    for (tenant, ids) in by_tenant {
-        for (goal, unit, amount) in reports.totals(tenant, &ids).await? {
+    for rows in by_tenant.into_values() {
+        for (goal, unit, amount) in super::spend::scoped_totals(tx, &rows, now, historical).await? {
             totals.entry(goal).or_default().insert(unit, amount);
         }
     }
@@ -558,4 +638,24 @@ pub(super) fn reason_rule(
     rules
         .iter()
         .position(|r| Some(r.health().as_str()) == health && (ready || !r.waits_for_first_due()))
+}
+
+async fn load_standings(
+    write: &Write<'_>,
+    pairs: &[(Uuid, i64)],
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, Vec<CheckStanding>>, DbErr> {
+    let tx = write.transaction();
+    let bounds = super::periods::finding_bounds(tx, ids, now).await?;
+    let mut standings = HashMap::<_, Vec<_>>::new();
+    for check in GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .states_at(pairs, &bounds)
+        .await?
+    {
+        standings.entry(check.goal_id).or_default().push(check);
+    }
+    Ok(standings)
 }

@@ -2177,7 +2177,8 @@ fn repeat_roles(
         UpToDateKnowledge, VerifyTask, WithdrawPersonRequest, WithdrawReport, WithdrawRequest,
     };
     match operation {
-        WriteOperation::ChangeGoal
+        WriteOperation::MakeGoalStanding
+        | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
@@ -2196,6 +2197,7 @@ fn repeat_roles(
         | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::ChangeGoalHealth
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::JoinGoal
         | PursueGoal
         | BindGoal

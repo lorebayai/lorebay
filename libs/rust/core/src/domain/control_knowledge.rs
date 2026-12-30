@@ -1,15 +1,17 @@
 use futures_util::{FutureExt, future::BoxFuture};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::control_operations::{
     ControlOperation, ControlRequest, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space,
     parse, row_space,
 };
-use super::knowledge::readable_entry;
+use super::key::{KeyKind, format_key};
+use super::knowledge::{readable_entry, resolved_display_name};
 use super::knowledge_erase::{
     confirm_name, erase_knowledge_locked, erase_preview, erased_reason, require_erase_owner,
 };
@@ -17,7 +19,7 @@ use super::knowledge_erase_version::remaining_content;
 use super::person_request_list::approval_values;
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, check_space_membership};
-use crate::entity::{space_knowledge, space_knowledge_proposal};
+use crate::entity::{space_knowledge, space_knowledge_proposal, space_person_request};
 use crate::messages;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
@@ -29,6 +31,154 @@ use crate::{
 };
 
 pub(super) struct EraseKnowledge;
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct EraseReceipt {
+    pub entry_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proposal_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<i64>,
+    number: i64,
+    name: String,
+    folder: String,
+}
+
+fn folder_of(path: &str) -> String {
+    path.rsplit_once('/')
+        .map_or("", |(folder, _)| folder)
+        .to_owned()
+}
+
+impl EraseReceipt {
+    pub(super) fn from_entry(entry: &space_knowledge::Model) -> Self {
+        Self {
+            entry_id: entry.id,
+            proposal_id: None,
+            version: None,
+            number: entry.number,
+            name: resolved_display_name(entry),
+            folder: folder_of(&entry.path),
+        }
+    }
+
+    pub(super) fn with_version(mut self, version: Option<i64>) -> Self {
+        self.version = version;
+        self
+    }
+
+    pub(super) fn from_proposal(
+        child: &space_knowledge_proposal::Model,
+        entry: &space_knowledge::Model,
+    ) -> Self {
+        let path = (child.action == "create")
+            .then_some(child.new_path.as_deref())
+            .flatten()
+            .unwrap_or(&entry.path);
+        Self {
+            entry_id: entry.id,
+            proposal_id: Some(child.id),
+            version: None,
+            number: entry.number,
+            name: super::knowledge_proposal_erase::proposal_name(child, entry),
+            folder: folder_of(path),
+        }
+    }
+
+    pub(super) fn title(&self) -> String {
+        let name = MessageValue::Text(erasure_subject(&self.name, self.version));
+        let key = MessageValue::Text(format_key(KeyKind::Knowledge, self.number));
+        if self.folder.is_empty() {
+            message!(
+                messages,
+                "knowledge-erase-entry-key",
+                name = name,
+                key = key
+            )
+        } else {
+            message!(
+                messages,
+                "knowledge-erase-entry-folder",
+                name = name,
+                key = key,
+                folder = MessageValue::Text(self.folder.clone())
+            )
+        }
+        .english()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EraseTarget {
+    Entry(Uuid),
+    Proposal(Uuid),
+}
+
+pub(super) fn erase_target(row: &space_person_request::Model) -> Option<EraseTarget> {
+    if row.operation.as_deref() != Some("erase_knowledge") {
+        return None;
+    }
+    let args = row.arguments.as_ref()?;
+    if let Some(entry) = args.get("entry").and_then(Value::as_str) {
+        return Some(EraseTarget::Entry(entry.parse().ok()?));
+    }
+    let proposal = args.get("proposal").and_then(Value::as_str)?;
+    Some(EraseTarget::Proposal(proposal.parse().ok()?))
+}
+
+pub(super) fn erase_entry_prompt() -> String {
+    message!(messages, "knowledge-erase-entry-prompt").english()
+}
+
+pub(super) fn erase_version(row: &space_person_request::Model) -> Option<i64> {
+    if row.operation.as_deref() != Some("erase_knowledge") {
+        return None;
+    }
+    row.arguments.as_ref()?.get("version")?.as_i64()
+}
+
+pub(super) fn approved_erase_receipt(row: &space_person_request::Model) -> Option<EraseReceipt> {
+    let target = erase_target(row)?;
+    if row.status != "resolved" || row.resolution_decision.as_deref() != Some("approve_request") {
+        return None;
+    }
+    let receipt: EraseReceipt = serde_json::from_value(row.details.clone()?).ok()?;
+    let matches = match target {
+        EraseTarget::Entry(entry) => receipt.proposal_id.is_none() && receipt.entry_id == entry,
+        EraseTarget::Proposal(proposal) => receipt.proposal_id == Some(proposal),
+    };
+    matches.then_some(receipt)
+}
+
+pub(super) async fn keep_erase_receipt(
+    write: &Write<'_>,
+    row: &mut space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let Some((target, space)) = erase_target(row).zip(row.space_id) else {
+        return Ok(());
+    };
+    let receipt = match target {
+        EraseTarget::Entry(id) => {
+            let version = erase_version(row);
+            let target =
+                KnowledgeTarget::from_reference(id.to_string()).map_err(KnowledgeError::from)?;
+            let entry = find_entry(write.transaction(), &space.to_string(), &target, version)
+                .await?
+                .ok_or(KnowledgeError::NotFound)?;
+            EraseReceipt::from_entry(&entry).with_version(version)
+        }
+        EraseTarget::Proposal(id) => {
+            let (child, entry) =
+                read_proposal(write.transaction(), &space.to_string(), &id.to_string())
+                    .await?
+                    .ok_or(KnowledgeError::NotFound)?;
+            EraseReceipt::from_proposal(&child, &entry)
+        }
+    };
+    row.details = Some(serde_json::to_value(receipt).map_err(anyhow::Error::from)?);
+    Ok(())
+}
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -118,10 +268,7 @@ impl ControlOperation for EraseKnowledge {
                 .collect();
             Ok(ResolvedAsk::builder()
                 .arguments(arguments)
-                .prompt(format!(
-                    "Erase {} for good",
-                    erasure_subject(&args.name, args.version)
-                ))
+                .prompt(erase_entry_prompt())
                 .values(values)
                 .subject(None)
                 .removed(TextSanitizer::new())

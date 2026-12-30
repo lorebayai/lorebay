@@ -774,7 +774,7 @@ async fn is_standing_setter(
     Ok(GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?
         .iter()
         .any(|latest| {
@@ -1093,7 +1093,7 @@ pub(super) async fn not_yet_stands(
     let findings = GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal)
+        .latest_by_wording(goal, None)
         .await?;
     Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
