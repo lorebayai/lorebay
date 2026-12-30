@@ -237,10 +237,13 @@ export function DisplayMenu({
                       </span>
                       <Icon
                         icon={
-                          expanded === section.id ||
                           section.id === sortSectionId
-                            ? ChevronDown
-                            : ChevronRight
+                            ? expanded === section.id
+                              ? ChevronUp
+                              : ChevronDown
+                            : expanded === section.id
+                              ? ChevronDown
+                              : ChevronRight
                         }
                         className={cx(
                           styles.chevron,
