@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, inbox_records,
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, Refs, inbox_records,
     read_events,
 };
 use lorebay_live::InProcessLiveBus;
@@ -16,13 +16,14 @@ use lorebay_notifications::{
     DigestSetting, DigestSpace, EmailClass, EmailSettings, Link, NotificationFacts, QuietDays,
     RenderedEmail, RenderedText, TypeRegistry, core_types, list_inbox, set_digest_setting,
 };
+use serde_json::json;
 use uuid::Uuid;
 
 use super::{add_member, run_digest, seed_schedule};
 use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail, queue_through};
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, run_worker, seed_directory,
-    until, verbatim, with_database, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, moment, named, run_worker,
+    seed_directory, until, verbatim, with_database, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::new_work::finished_task;
@@ -500,4 +501,81 @@ fn acme_reader(harness: &InboxHarness, event: Uuid) -> Directory {
         .current_digest
         .insert((account, event), current_org(tenant, "Acme"));
     directory
+}
+
+#[tokio::test]
+async fn digest_links_org_removed_request_transfer_space() -> Result<()> {
+    with_database(async |db| {
+        let (tenant, space, recipient, departed) = (
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+        );
+        let mut directory = Directory {
+            accounts: HashMap::from([(recipient, ACCOUNT)]),
+            space_paths: HashMap::from([(space, "acme/spaces/annual-plans".into())]),
+            ..Directory::default()
+        };
+        add_member(&mut directory, ACCOUNT, tenant, recipient, "Europe/Berlin");
+        directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+        directory
+            .digest_scopes
+            .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+        let event = org_removed_request_event((tenant, space), (recipient, departed))?;
+        let names = BTreeMap::from([
+            (tenant, named("Acme")),
+            (space, named("Annual plans")),
+            (departed, named("Pat")),
+        ]);
+        let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
+        directory
+            .current_digest
+            .insert((ACCOUNT, event.id), facts.clone());
+        directory.current.insert((ACCOUNT, event.id), facts);
+
+        let (digest, mailed) = send_digest(db, directory, &[event], tenant).await?;
+        assert_eq!(digest.state, DeliveryState::Sent);
+        let [email] = mailed.as_slice() else {
+            anyhow::bail!("expected one digest")
+        };
+        assert!(
+            email.html.contains("acme/spaces/annual-plans"),
+            "org-removed request transfer must link its space: {}",
+            email.html
+        );
+        Ok(())
+    })
+    .await
+}
+
+fn org_removed_request_event(
+    (tenant, space): (Uuid, Uuid),
+    (recipient, departed): (Uuid, Uuid),
+) -> Result<Event> {
+    let mut event = moment(
+        "member.removed",
+        "RemovePerson",
+        serde_json::from_value(json!({
+            "cause": "person_removed",
+            "passed_requests": [{ "to": recipient, "count": 1 }],
+        }))?,
+    )?;
+    event.occurred_at = FLOOR.parse()?;
+    event.tenant_id = Some(tenant);
+    event.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Person)
+            .person_id(recipient)
+            .channel(ActorChannel::Web)
+            .build(),
+    );
+    event.recipients = vec![recipient];
+    event.refs = Refs::builder()
+        .space_id(Some(space))
+        .record(Some(
+            RecordRef::builder().kind("person").id(departed).build(),
+        ))
+        .build();
+    Ok(event)
 }
