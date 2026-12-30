@@ -31,6 +31,10 @@ import {
   type GoalDecisionOutcome,
 } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import { ReasonDecision } from "../../views/spaces/goals/confirm-achieved/reason-decision";
+import {
+  Cancel,
+  DecisionShell,
+} from "../../views/spaces/goals/decision-shell/decision-shell";
 import type {
   GoalDialog,
   GoalTab,
@@ -677,6 +681,21 @@ export function GoalClient({
           preview={preview}
           retryOnUnknown
           phone={phone}
+          fallback={
+            <DecisionShell
+              title={t("web.goals.confirmAchieved.title")}
+              context={`${goal.key} ${goal.title}`}
+              phone={phone}
+              onClose={closeDialog}
+              actions={<Cancel phone={phone} onClick={closeDialog} />}
+            >
+              <Notice role="status">
+                {t("web.goalPages.page.decisionUnavailable", {
+                  brand: t("brand"),
+                })}
+              </Notice>
+            </DecisionShell>
+          }
           onClose={closeDialog}
           onConfirm={({ passes }) =>
             sendDecision({

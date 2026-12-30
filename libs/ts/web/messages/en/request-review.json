@@ -71,7 +71,7 @@
     "goal": {
       "noBudget": "No budget",
       "becomes": " becomes ",
-      "cadence": "{value, select, day {Daily} daily {Daily} week {Weekly} weekly {Weekly} two_weeks {Every two weeks} month {Monthly} other {Monthly}}",
+      "cadence": "{value, select, day {Daily} daily {Daily} week {Weekly} weekly {Weekly} two_weeks {Every two weeks} month {Monthly} monthly {Monthly} other {Monthly}}",
       "budgetPer": "{amount} per {period, select, day {day} week {week} two_weeks {two weeks} month {month} other {{period}}}",
       "checkState": "{state, select, passed {Passed} failed {Failed} claimed_pass {Claimed pass} other {Not checked}}",
       "termsLabel": "Proposed goal terms",

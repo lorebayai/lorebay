@@ -57,6 +57,7 @@ export interface ConfirmAchievedViewProps extends SceneNavigation {
   phone: boolean;
   focused?: boolean;
   focusedHref?: string;
+  fallback?: ReactNode;
   onClose: () => void;
   onConfirm: (
     decision: GoalDecisionTarget & {
@@ -161,18 +162,20 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     subject.spaceId !== spaceId ||
     subject.goalId !== goalId ||
     subject.goalKey !== goalKey ||
-    (requests ? !requestId : subject.kind !== "goal") ||
+    (subject.kind === "request"
+      ? !requests || !requestId
+      : Boolean(requests && focused)) ||
     (focused &&
       (!focusedHref ||
         (!requests && !isReleased("step_up", navigation.released))))
   )
-    return null;
+    return props.fallback ?? null;
   const writable = !!navigation.permissions?.has("write_content");
   const authority = {
     confirm:
       writable &&
       props.authority.confirm &&
-      (requests || focused || claimedChecks(preview).length === 0),
+      (Boolean(requestId) || focused || claimedChecks(preview).length === 0),
     notYet: writable && props.authority.notYet,
   };
   return (
