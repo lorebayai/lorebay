@@ -101,8 +101,10 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
     session.page.getByRole("link", { name: new RegExp(title) }),
   ).toBeVisible();
   await expect(moved).toHaveCount(0);
-  const panel = await view.openPanel(key, title);
-  await view.closePanel(panel, `${now}/tasks`);
+  await session.page.getByRole("link", { name: new RegExp(title) }).click();
+  await expect(session.page).toHaveURL(
+    new RegExp(`/${now}/tasks/${key}$`, "u"),
+  );
   await expect(moved).toHaveCount(0);
   await view.openAt(
     `${old}/knowledge?view=review`,

@@ -15,19 +15,35 @@ const querySchema = z.object({
   q: z.string().optional(),
   agent: z.string().optional(),
   person: z.string().optional(),
+  goal: z.string().optional(),
   state: z.enum(taskStates).optional(),
   own: z.literal("1").optional(),
 });
 
 export function GET(request: Request): Promise<Response> {
   return browserRead(request, querySchema, (query) => {
-    const { namespace, space, group, cursor } = query;
+    const {
+      namespace,
+      space,
+      group,
+      cursor,
+      q,
+      agent,
+      person,
+      goal,
+      state,
+      own,
+    } = query;
     return call(listTasks, {
       namespace,
       space,
       group,
       cursor,
-      ...apiInput(tasksQuery(query), getConfig().lists.rows),
+      without_prompt: true,
+      ...apiInput(
+        tasksQuery({ q, agent, person, goal, state, own }),
+        getConfig().lists.rows,
+      ),
     });
   });
 }

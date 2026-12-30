@@ -23,8 +23,8 @@ use crate::{
     DigestAsk, DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
     NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
-    added_to, addition, delivered_result, email_quote, format_email_quote, is_erased, messages,
-    open_label, readable_fields, with_moment_facts,
+    UpdateKind, added_to, addition, delivered_result, email_quote, format_email_quote, is_erased,
+    messages, open_label, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -283,9 +283,11 @@ impl DeliveryWorker {
         let fields = serde_json::from_value::<Fields>(update.row.fields.clone()).ok()?;
         let row = (&*update.row.type_key, update.row.record_id);
         let fields = readable_fields(row, fields, &facts.names);
-        let text = self
-            .registry
-            .render(&update.row.type_key, &fields, context)?;
+        let ctx = RenderContext {
+            recipient_person_id: update.row.person_id,
+            ..context.clone()
+        };
+        let text = self.registry.render(&update.row.type_key, &fields, &ctx)?;
         Some((fields, text))
     }
 
@@ -840,10 +842,11 @@ fn readable<'a>(
 
 /// The space a row may link: the read names it only for a reader who may see it now.
 fn linkable_space(update: &StoredUpdate, facts: &NotificationFacts) -> Option<Uuid> {
-    update
-        .row
-        .space_id
-        .filter(|space| update.row.type_key != SPACES_REMOVED && facts.names.contains_key(space))
+    update.row.space_id.filter(|space| {
+        (update.row.type_key != SPACES_REMOVED
+            || update.row.kind.as_deref() == Some(UpdateKind::Org.key()))
+            && facts.names.contains_key(space)
+    })
 }
 
 fn row_paths(

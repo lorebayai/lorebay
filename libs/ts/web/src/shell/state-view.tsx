@@ -20,7 +20,7 @@ export function PageListState({
   line: ReactNode;
   action?: { label: ReactNode } & ({ onClick: () => void } | { href: string });
   actionContent?: ReactNode;
-  pose?: "empty" | "error" | "approved";
+  pose?: "empty" | "error" | "approved" | "not-found";
 }) {
   return (
     <EmptyState

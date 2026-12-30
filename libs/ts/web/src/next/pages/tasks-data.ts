@@ -14,6 +14,7 @@ import {
 import { defaultWebSettings } from "../../web-settings";
 import type {
   Task,
+  TaskDisplayGroup,
   TaskGroup,
 } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 
@@ -29,6 +30,7 @@ export function tasksQuery(search: TasksSearch) {
     q: nonempty(search.q),
     agent: nonempty(search.agent),
     person: nonempty(search.person),
+    goal: nonempty(search.goal),
     state: taskStates.find((state) => state === search.state),
     own,
     group: taskGroupNames.find((group) => group === search.group),
@@ -38,13 +40,14 @@ export function tasksQuery(search: TasksSearch) {
 export type TasksQuery = ReturnType<typeof tasksQuery>;
 
 export function apiInput(
-  { q, agent, person, state, own }: TasksQuery,
+  { q, agent, person, goal, state, own }: TasksQuery,
   rows: number = defaultWebSettings.lists.rows,
 ) {
   return {
     keyword: q,
     agent,
     person,
+    goal,
     state,
     own,
     limit: rows,
@@ -93,6 +96,7 @@ function reviewRowFields(
   | "status"
   | "waiter"
   | "waiterId"
+  | "waitingRequestKind"
   | "reason"
   | "reviewReason"
   | "minutes"
@@ -104,6 +108,7 @@ function reviewRowFields(
       status: "returned",
       reviewReason: summary.review_reason ?? undefined,
       reason: summary.review_reason ?? summary.state_reason ?? "",
+      ...stateTiming,
     };
   }
   if (
@@ -117,6 +122,7 @@ function reviewRowFields(
       status: "to review",
       waiter: request.waits_on?.name ?? undefined,
       waiterId: request.waits_on?.id ?? undefined,
+      waitingRequestKind: "result",
       reason: summary.review_words ?? summary.state_reason ?? "",
       ...timing,
     };
@@ -137,15 +143,21 @@ function reviewRowFields(
       ...stateTiming,
     };
   }
-  const waiter =
-    summary.waiting_request?.waits_on ?? summary.review_request?.waits_on;
+  const waitingRequest = summary.waiting_request;
+  const waiter = waitingRequest?.waits_on ?? summary.review_request?.waits_on;
+  const requestTiming = waitingRequest?.asked_at
+    ? ageAt(locale, waitingRequest.asked_at, now)
+    : stateTiming;
   const latest = summary.latest_checkpoint;
   const quiet = isQuietTask(summary);
   const quietFlag = quietWords(summary);
+  const isWaitingForPerson =
+    summary.group === "waiting_on_you" || summary.state === "waiting";
   return {
     status: quiet ? "quiet" : summary.state,
     waiter: waiter?.name ?? undefined,
     waiterId: waiter?.id ?? undefined,
+    waitingRequestKind: waitingRequest?.kind,
     quietFlag: quiet ? (quietFlag ?? null) : undefined,
     reason:
       (summary.state === "planned" ? blockedWords(summary) : undefined) ??
@@ -153,8 +165,12 @@ function reviewRowFields(
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??
       "",
-    minutes: stateTiming.minutes,
-    age: quietFlag ? undefined : stateTiming.age,
+    minutes: isWaitingForPerson ? requestTiming.minutes : stateTiming.minutes,
+    age: quietFlag
+      ? undefined
+      : isWaitingForPerson
+        ? requestTiming.age
+        : stateTiming.age,
   };
 }
 
@@ -196,8 +212,10 @@ export function taskRow(
 ): Task {
   const { id, name, harness, sponsor } = taskAgent(summary);
   const group = viewGroup(summary.group);
+  const displayGroup: TaskDisplayGroup = summary.group ?? "done";
   const latest = summary.latest_checkpoint;
   const updated = ageAt(locale, latest?.at, now);
+  const lastActivity = ageAt(locale, summary.last_activity_at, now);
   const stateTiming = ageAt(locale, summary.state_changed_at, now);
   const fields = reviewRowFields(locale, summary, now, stateTiming);
   const elapsed = fields.status === "quiet" ? stateTiming.age : fields.age;
@@ -207,6 +225,7 @@ export function taskRow(
     title: summary.title,
     spaceId,
     group,
+    displayGroup,
     agent: name
       ? agentName(t, name, taskOwnerSponsor(summary, sponsor), reader)
       : personLabel(t, { name: summary.person, former: summary.person_former }),
@@ -219,11 +238,11 @@ export function taskRow(
     parentId: summary.parent?.task_id,
     goal: summary.goal?.id,
     goalId: summary.goal?.id,
-    goalLabel: summary.goal
-      ? `${summary.goal.key} · ${summary.goal.title}`
-      : undefined,
+    goalLabel: summary.goal?.title,
     version: summary.attempt,
     blocker: blockedWords(summary),
+    lastActivityAt: summary.last_activity_at,
+    lastActivityMinutes: lastActivity.minutes,
     ...fields,
     checkpoint: latest
       ? {
