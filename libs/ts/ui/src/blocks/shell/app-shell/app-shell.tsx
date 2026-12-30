@@ -1,24 +1,34 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Ellipsis,
+  type LucideIcon,
+} from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
-  type FocusEvent,
   type MouseEventHandler,
   type ReactNode,
-  type UIEvent,
 } from "react";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { Badge } from "../../../primitives/badge";
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuTrigger,
+} from "../../../primitives/menu";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import { InlineOverflow } from "../../../styles/inline-overflow";
-import { revealItem, showScrollEdges } from "../../../styles/scroll-edges";
 import { TopBar } from "../top-bar";
 import styles from "./app-shell.module.css";
 
@@ -41,6 +51,7 @@ export interface AppShellLayout {
 export interface AppShellSection {
   id: string;
   label: string;
+  icon?: LucideIcon;
   href?: string;
   onClick?: MouseEventHandler<HTMLAnchorElement | HTMLButtonElement>;
   current?: boolean;
@@ -72,6 +83,8 @@ export interface AppShellProps {
   phoneWorkspaceFooter?: ReactNode;
   /** Hides the shell's phone header and space sections where the page draws, or is loading, its own header. */
   phonePage?: "full";
+  /** Marks the covered workspace inert while phone Search is open above the dock. */
+  phoneSearchOpen?: boolean;
 }
 
 function NavigationItem({
@@ -123,150 +136,104 @@ function NavigationItem({
   );
 }
 
-function useScrollRow<T extends HTMLElement>(
-  current: string | undefined,
-  edgeInset = 28,
-) {
-  const scrollport = useRef<T>(null);
-  const [edges, setEdges] = useState({ start: false, end: false });
-
-  useLayoutEffect(() => {
-    const viewport = scrollport.current;
-    const list = viewport?.firstElementChild;
-    if (!viewport || !list) return;
-
-    function sync(target: HTMLElement) {
-      showScrollEdges(target);
-      const start = target.hasAttribute("data-fade-start");
-      const end = target.hasAttribute("data-fade-end");
-      setEdges((previous) =>
-        previous.start === start && previous.end === end
-          ? previous
-          : { start, end },
-      );
-    }
-
-    function layout() {
-      if (!viewport || !list) return;
-      const active = list.querySelector('[aria-current="page"]');
-      if (active) revealItem(viewport, active, false, edgeInset);
-      sync(viewport);
-    }
-
-    layout();
-    const observer = new ResizeObserver(layout);
-    observer.observe(viewport);
-    observer.observe(list);
-    return () => {
-      observer.disconnect();
-    };
-  }, [current, edgeInset]);
-
-  function scrollByEdge(direction: "start" | "end") {
-    const viewport = scrollport.current;
-    if (!viewport) return;
-    const sign = getComputedStyle(viewport).direction === "rtl" ? -1 : 1;
-    const amount = Math.max(96, Math.round(viewport.clientWidth * 0.6));
-    viewport.scrollBy({
-      left: (direction === "end" ? 1 : -1) * sign * amount,
-      behavior:
-        document.documentElement.dataset.motion !== "reduce" &&
-        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "smooth"
-          : "instant",
-    });
-  }
-
-  return {
-    edges,
-    scrollByEdge,
-    props: {
-      ref: scrollport,
-      onScroll: (event: UIEvent<T>) => {
-        const target = event.currentTarget;
-        showScrollEdges(target);
-        const start = target.hasAttribute("data-fade-start");
-        const end = target.hasAttribute("data-fade-end");
-        setEdges((previous) =>
-          previous.start === start && previous.end === end
-            ? previous
-            : { start, end },
-        );
-      },
-      // A press that scrolled the row would move its target from under the pointer.
-      onFocus: (event: FocusEvent<T>) => {
-        if (event.target.matches(":focus-visible"))
-          revealItem(event.currentTarget, event.target, false, edgeInset);
-      },
-    },
-  };
-}
-
 /** The section links a scope shows below the phone header, for `phoneSections`. */
 export function AppShellSections({
   label,
   sections,
+  spaceName,
 }: {
   label: string;
   sections: readonly AppShellSection[];
+  spaceName?: string;
 }) {
-  // Matches `--space-2xl` edge buttons so active and focused labels clear them.
-  const row = useScrollRow<HTMLElement>(
-    sections.find(({ current }) => current)?.id,
-    48,
-  );
+  const t = useTranslations();
+  const hasOverflow = sections.length > 4;
+  const primary = hasOverflow ? sections.slice(0, 3) : sections;
+  const overflow = hasOverflow ? sections.slice(3) : [];
+  const activeOverflow = overflow.find(({ current }) => current);
 
   return (
-    <div className={styles.sectionsWrap}>
-      {row.edges.start && (
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-hidden="true"
-          className={styles.sectionsEdge}
-          data-edge="start"
-          onClick={() => {
-            row.scrollByEdge("start");
-          }}
-        >
-          <Icon icon={ChevronLeft} size="sm" />
-        </button>
-      )}
-      <nav {...row.props} aria-label={label} className={styles.sections}>
-        <div className={styles.sectionList}>
-          {sections.map(({ id, label: name, href, onClick, current }) => {
-            const props = {
-              className: styles.section,
-              "aria-current": current ? ("page" as const) : undefined,
-              onClick,
-            };
-            return href ? (
-              <a key={id} {...props} href={href}>
-                {name}
-              </a>
-            ) : (
-              <button key={id} {...props} type="button">
-                {name}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-      {row.edges.end && (
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-hidden="true"
-          className={styles.sectionsEdge}
-          data-edge="end"
-          onClick={() => {
-            row.scrollByEdge("end");
-          }}
-        >
-          <Icon icon={ChevronRight} size="sm" />
-        </button>
-      )}
-    </div>
+    <nav aria-label={label} className={styles.sections}>
+      <div className={styles.sectionList}>
+        {primary.map(({ id, label: name, href, onClick, current }) => {
+          const props = {
+            className: styles.section,
+            "aria-current": current ? ("page" as const) : undefined,
+            onClick,
+          };
+          return href ? (
+            <a key={id} {...props} href={href}>
+              <span className={styles.sectionLabel}>{name}</span>
+            </a>
+          ) : (
+            <button key={id} {...props} type="button">
+              <span className={styles.sectionLabel}>{name}</span>
+            </button>
+          );
+        })}
+        {overflow.length > 0 && (
+          <Menu presentation="sheet">
+            <MenuTrigger
+              className={styles.section}
+              data-more=""
+              aria-current={activeOverflow ? "page" : undefined}
+            >
+              <span className={styles.sectionLabel}>
+                {activeOverflow
+                  ? activeOverflow.label
+                  : t("ui.blocks.appShell.more")}
+              </span>
+              <Icon
+                icon={ChevronDown}
+                size="sm"
+                className={styles.sectionChevron}
+              />
+            </MenuTrigger>
+            <MenuContent
+              aria-label={spaceName ?? label}
+              className={styles.moreSheet}
+            >
+              <MenuGroup>
+                {spaceName && (
+                  <MenuGroupLabel className={styles.moreHeading}>
+                    {spaceName}
+                  </MenuGroupLabel>
+                )}
+                {overflow.map(
+                  ({ id, label: name, icon, href, onClick, current }) => (
+                    <MenuItem
+                      key={id}
+                      value={id}
+                      className={styles.moreItem}
+                      aria-current={current ? "page" : undefined}
+                      render={
+                        href ? (
+                          <a href={href} onClick={onClick} />
+                        ) : (
+                          <button type="button" onClick={onClick} />
+                        )
+                      }
+                    >
+                      {icon && (
+                        <span className={styles.moreIconTile}>
+                          <Icon icon={icon} size="sm" />
+                        </span>
+                      )}
+                      <span className={styles.moreLabel}>{name}</span>
+                      <Icon
+                        icon={ChevronRight}
+                        size="sm"
+                        className={styles.moreChevron}
+                      />
+                    </MenuItem>
+                  ),
+                )}
+              </MenuGroup>
+            </MenuContent>
+          </Menu>
+        )}
+      </div>
+    </nav>
   );
 }
 
@@ -295,30 +262,55 @@ export function AppShell({
   hideDesktopHeader,
   phoneWorkspaceFooter,
   phonePage,
+  phoneSearchOpen,
 }: AppShellProps) {
   const t = useTranslations();
   const frame = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
   const [compact, setCompact] = useState(false);
-  const tabRow = useScrollRow<HTMLDivElement>(
-    phoneTabs.find(({ current }) => current)?.id,
+  const hasDockOverflow = phoneTabs.length > 5;
+  const visibleTabs = hasDockOverflow ? phoneTabs.slice(0, 4) : phoneTabs;
+  const overflowTabs = hasDockOverflow ? phoneTabs.slice(4) : [];
+  const activeOverflowTab = overflowTabs.find(({ current }) => current);
+  const overflowChanged = overflowTabs.some(({ changed }) => changed);
+  const overflowCount = overflowTabs.reduce(
+    (sum, item) =>
+      sum +
+      (item.count != null && Number.isInteger(item.count) && item.count > 0
+        ? item.count
+        : 0),
+    0,
   );
 
   useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
+    const dock = dockRef.current;
+    const rootStyle = document.documentElement.style;
     const measure = () => {
-      setCompact(
+      const isCompact =
         getComputedStyle(element)
           .getPropertyValue("--app-shell-compact")
-          .trim() === "1",
-      );
+          .trim() === "1";
+      setCompact(isCompact);
+      if (isCompact && dock) {
+        const height =
+          getComputedStyle(dock).display === "none"
+            ? 0
+            : Math.round(dock.getBoundingClientRect().height);
+        rootStyle.setProperty("--app-shell-dock-height", `${String(height)}px`);
+      } else {
+        rootStyle.setProperty("--app-shell-dock-height", "0px");
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
     if (element.parentElement) observer.observe(element.parentElement);
     observer.observe(element);
+    if (dock) observer.observe(dock);
     return () => {
       observer.disconnect();
+      rootStyle.removeProperty("--app-shell-dock-height");
     };
   }, []);
 
@@ -354,6 +346,7 @@ export function AppShell({
           className={styles.workspace}
           data-footer={phoneWorkspaceFooter != null || undefined}
           data-page-frame=""
+          inert={compact && phoneSearchOpen ? true : undefined}
         >
           <TopBar
             className={hideDesktopHeader ? styles.phoneHeader : undefined}
@@ -382,16 +375,75 @@ export function AppShell({
           )}
         </div>
         <nav
+          ref={dockRef}
           className={styles.dock}
           data-shell-nav="sections"
           aria-label={phoneTabsLabel ?? t("ui.blocks.appShell.sections")}
         >
-          <div {...tabRow.props} className={styles.tabs}>
-            <div className={styles.tabList}>
-              {phoneTabs.map((item) => (
-                <NavigationItem key={item.id} item={item} phone />
-              ))}
-            </div>
+          <div className={styles.tabList}>
+            {visibleTabs.map((item) => (
+              <NavigationItem key={item.id} item={item} phone />
+            ))}
+            {overflowTabs.length > 0 && (
+              <Menu presentation="sheet">
+                <MenuTrigger
+                  className={styles.tab}
+                  data-area="more"
+                  aria-current={activeOverflowTab ? "page" : undefined}
+                >
+                  <span className={styles.itemIcon}>
+                    <Icon
+                      icon={activeOverflowTab?.icon ?? Ellipsis}
+                      size="md"
+                    />
+                    {overflowChanged && (
+                      <span className={styles.dot} aria-hidden="true" />
+                    )}
+                    {overflowCount > 0 && (
+                      <span className={styles.phoneBadge}>
+                        <Badge
+                          count={overflowCount}
+                          size="sm"
+                          placement="phone"
+                        />
+                      </span>
+                    )}
+                  </span>
+                  <span>
+                    {activeOverflowTab?.label ?? t("ui.blocks.appShell.more")}
+                  </span>
+                </MenuTrigger>
+                <MenuContent
+                  aria-label={t("ui.blocks.appShell.more")}
+                  className={styles.moreSheet}
+                >
+                  {overflowTabs.map((item) => (
+                    <MenuItem
+                      key={item.id}
+                      value={item.id}
+                      aria-current={item.current ? "page" : undefined}
+                      render={
+                        item.href ? (
+                          <a href={item.href} onClick={item.onClick} />
+                        ) : (
+                          <button type="button" onClick={item.onClick} />
+                        )
+                      }
+                    >
+                      <Icon icon={item.icon} size="sm" />
+                      <span className={styles.moreLabel}>{item.label}</span>
+                      {item.changed && <Badge variant="dot" />}
+                      <Badge count={item.count} />
+                      <Icon
+                        icon={ChevronRight}
+                        size="sm"
+                        className={styles.moreChevron}
+                      />
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            )}
           </div>
         </nav>
       </div>

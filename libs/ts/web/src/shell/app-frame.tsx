@@ -1,6 +1,6 @@
 "use client";
 
-import { FrameContext } from "./frame-context";
+import { AgentNoticeShellContext, FrameContext } from "./frame-context";
 
 import {
   AppShell,
@@ -131,6 +131,7 @@ export interface FrameSpace {
   waiting: number;
   changed: boolean;
   lead: boolean;
+  closed?: boolean;
   peopleCount?: number;
   agentCount?: number;
   /** Pinned spaces lead the switcher; the array is the saved order. */
@@ -324,6 +325,7 @@ export interface AppFrameProps {
   back?: { label: string; href: string };
   searchGroups?: readonly CommandPaletteGroup[];
   searchRecent?: CommandPaletteProps["recent"];
+  onSearchOpenChange?: (open: boolean) => void;
   onSearchQuery?: CommandPaletteProps["onQueryChange"];
   searchFound?: CommandPaletteProps["found"];
   searchPending?: boolean;
@@ -587,6 +589,7 @@ export function AppFrame({
   back,
   searchGroups,
   searchRecent,
+  onSearchOpenChange,
   onSearchQuery,
   searchFound,
   searchPending,
@@ -683,11 +686,17 @@ export function AppFrame({
       ) : undefined));
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
+  const [agentNoticeShell, setAgentNoticeShell] = useState(false);
   const [searchedPage, setSearchedPage] = useState(pageKey);
   if (searchedPage !== pageKey) {
     setSearchedPage(pageKey);
     setSearchOpen(false);
   }
+  useEffect(() => {
+    onSearchOpenChange?.(false);
+    // Sync parent open state whenever navigation changes pageKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageKey]);
   const meOrigin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);
   const [scopeMenu, setScopeMenu] = useState<{
@@ -1051,7 +1060,14 @@ export function AppFrame({
         : id === "search"
           ? undefined
           : (areaLinks[id] ?? frameHref(areaRoutes[id])),
-    current: !meOpen && !phoneMeOpen && id === area,
+    current:
+      id === "search"
+        ? searchOpen
+        : !agentNoticeShell &&
+          !searchOpen &&
+          !meOpen &&
+          !phoneMeOpen &&
+          id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
     description:
@@ -1162,7 +1178,11 @@ export function AppFrame({
           id !== "search" &&
           (restrictedTo != null || !showMe || id !== "agents"),
       )
-      .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
+      .map((item) => ({
+        ...(item.id === "spaces" ? phoneSpaceTab(item) : item),
+        current:
+          !agentNoticeShell && !meOpen && !phoneMeOpen && item.id === area,
+      })),
     ...(showMe ? [meTab] : []),
     ...routeItems("rail").map((item) => ({
       ...item,
@@ -1200,39 +1220,51 @@ export function AppFrame({
   function spaceMenuParts() {
     if (
       !inSpace ||
-      !onOpenSpaceJoinPrompt ||
       !hasSpacePages ||
       (restrictedTo != null && !allowedRoute("space_members"))
     )
       return undefined;
     const current = space;
     const { peopleCount, agentCount } = current;
-    if (peopleCount === undefined || agentCount === undefined) return undefined;
+    const onOpenSettings =
+      current.lead &&
+      isReleased("space_settings", released) &&
+      (restrictedTo == null || allowedRoute("space_settings"))
+        ? () => {
+            onNavigate(spaceSectionAddress(current.href, "space_settings"));
+          }
+        : undefined;
+    const onOpenJoinPrompt =
+      !current.closed && onOpenSpaceJoinPrompt
+        ? () => {
+            onOpenSpaceJoinPrompt(current.id);
+          }
+        : undefined;
+    const onLeave =
+      !current.closed && onLeaveSpace
+        ? () => {
+            onLeaveSpace(current.id);
+          }
+        : undefined;
+    if (!onOpenSettings && !onOpenJoinPrompt && !onLeave) return undefined;
+    const hasCounts = peopleCount !== undefined && agentCount !== undefined;
     return {
-      onOpenSettings:
-        current.lead &&
-        isReleased("space_settings", released) &&
-        (restrictedTo == null || allowedRoute("space_settings"))
-          ? () => {
-              onNavigate(spaceSectionAddress(current.href, "space_settings"));
+      onOpenSettings,
+      onOpenJoinPrompt,
+      onLeave,
+      phoneMenu:
+        hasCounts || onOpenJoinPrompt
+          ? {
+              spaceName: current.name,
+              peopleCount: hasCounts ? peopleCount : undefined,
+              agentCount: hasCounts ? agentCount : undefined,
+              onOpenMembers: () => {
+                onNavigate(spaceSectionAddress(current.href, "space_members"));
+              },
+              onOpenJoinPrompt,
+              onLeave,
             }
           : undefined,
-      menu: {
-        spaceName: current.name,
-        peopleCount,
-        agentCount,
-        onOpenMembers: () => {
-          onNavigate(spaceSectionAddress(current.href, "space_members"));
-        },
-        onOpenJoinPrompt: () => {
-          onOpenSpaceJoinPrompt(current.id);
-        },
-        onLeave:
-          onLeaveSpace &&
-          (() => {
-            onLeaveSpace(current.id);
-          }),
-      },
     };
   }
   const spaceMenu = spaceMenuParts();
@@ -1251,17 +1283,22 @@ export function AppFrame({
     return (
       <AppShellScopeSwitcher
         currentSpaceMenu={
-          compact && spaceMenu ? (
-            <SpaceMenu {...spaceMenu.menu} phone />
+          compact && spaceMenu?.phoneMenu ? (
+            <SpaceMenu {...spaceMenu.phoneMenu} phone />
           ) : undefined
         }
         currentSpaceFoot={
-          compact && spaceMenu ? (
+          spaceMenu && (
             <SpaceMenuFoot
-              onLeave={spaceMenu.menu.onLeave}
-              onOpenSettings={spaceMenu.onOpenSettings}
+              onOpenJoinPrompt={
+                compact && spaceMenu.phoneMenu
+                  ? undefined
+                  : spaceMenu.onOpenJoinPrompt
+              }
+              onLeave={spaceMenu.onLeave}
+              onOpenSettings={compact ? spaceMenu.onOpenSettings : undefined}
             />
-          ) : undefined
+          )
         }
         onArrange={
           isReleased("space_order", released) && onSpaceOrderChange
@@ -1494,11 +1531,13 @@ export function AppFrame({
     if (!sectionSearch) captureLocalSearch();
     searchOrigin.current = origin;
     setSearchOpen(true);
+    onSearchOpenChange?.(true);
   }
 
   function changeSearchOpen(open: boolean) {
     if (open && !sectionSearch) captureLocalSearch();
     setSearchOpen(open);
+    onSearchOpenChange?.(open);
     if (open) {
       const focused = document.activeElement;
       searchOrigin.current = focused instanceof HTMLElement ? focused : null;
@@ -1507,6 +1546,9 @@ export function AppFrame({
     const origin = searchOrigin.current;
     searchOrigin.current = null;
     requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // Do not steal focus back when dismissal came from tapping another shell control.
+      if (active && active !== document.body) return;
       const target = [
         origin,
         phoneSearchTrigger.current,
@@ -1687,6 +1729,7 @@ export function AppFrame({
         phonePage={
           phonePage ?? ((meOpen || phoneMeOpen) && showMe ? "full" : undefined)
         }
+        phoneSearchOpen={searchOpen}
         phoneTabs={phoneTabs}
         areasLabel={t("web.shell.frame.areas")}
         phoneTabsLabel={t("web.shell.frame.phoneNavigation")}
@@ -1694,7 +1737,8 @@ export function AppFrame({
         account={accountMenu()}
         sidebar={
           settingsNavigation?.sidebar ??
-          (area === "spaces" &&
+          (!agentNoticeShell &&
+          area === "spaces" &&
           (canSwitchSpaces || (restrictedTo == null && hasSpacePages)) ? (
             <Sidebar
               layout="shell"
@@ -1708,7 +1752,6 @@ export function AppFrame({
               header={
                 <div className={css.spaceHeader}>
                   {scopeSwitcher(selectedScope ?? allSpacesScope, false)}
-                  {spaceMenu && <SpaceMenu {...spaceMenu.menu} phone={false} />}
                 </div>
               }
             >
@@ -1744,15 +1787,20 @@ export function AppFrame({
         }
         phoneIdentity={({ compact }) =>
           compact &&
-          (inSpace && selectedScope && (restrictedTo == null || canSwitchSpaces)
+          (!agentNoticeShell &&
+          inSpace &&
+          selectedScope &&
+          (restrictedTo == null || canSwitchSpaces)
             ? scopeSwitcher(selectedScope, true)
             : namespaceIdentity(true))
         }
         phoneSections={
+          !agentNoticeShell &&
           inSpace &&
           sectionLinks.length > 0 && (
             <AppShellSections
               label={t("web.shell.frame.spaceSections", { name: space.name })}
+              spaceName={space.name}
               sections={sectionLinks}
             />
           )
@@ -1796,7 +1844,7 @@ export function AppFrame({
               ? children({ compact, openHelp: showHelp })
               : children;
           return (
-            <>
+            <AgentNoticeShellContext.Provider value={setAgentNoticeShell}>
               {canSearch && (
                 <CommandPalette
                   open={searchOpen}
@@ -1953,7 +2001,7 @@ export function AppFrame({
                     />
                   );
                 })()}
-            </>
+            </AgentNoticeShellContext.Provider>
           );
         }}
       </AppShell>

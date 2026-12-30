@@ -430,10 +430,10 @@ const longTerms: Review<"goal-terms"> = {
   },
 };
 
-const goalChange: Review<"goal"> = {
+const goalChange = {
   kind: "goal",
   change: {
-    ...stepUpRecords.goalChange.subject.review.change,
+    id: stepUpRecords.goalChange.subject.review.change.id,
     title: "Move the launch date and tighten one check",
     proposed_by: {
       agent: {
@@ -447,50 +447,24 @@ const goalChange: Review<"goal"> = {
     version: 3,
     rationale:
       "Two customers haven’t signed their quotes, and the check never said which notes to compare.",
-    fields: [
-      {
-        field: "Deadline",
-        before: "2026-12-10",
-        after: "2026-12-17",
-        tag: "makes it easier",
-      },
-      {
-        field: "Budget",
-        before: null,
-        after: "$350",
-        tag: "makes it harder",
-      },
-      {
-        field: "C-2",
-        before: quoted("Every published quote matches the interview"),
-        after: {
-          parts: [
-            { quoted: "Every published quote matches the", by: owner },
-            { inferred: "signed interview notes" },
-          ],
-        },
-        tag: "reworded · review it as making it easier",
-      },
-      {
-        field: "Constraints",
-        before: null,
-        after: "No discount codes in the launch email",
-        tag: "makes it harder",
-      },
+    termsVersion: 4,
+    freshSignIn: true,
+    difference: [
+      "Deadline: 2026-12-10 → 2026-12-17 · makes it easier",
+      "C-2: Every published quote matches the interview → Every published quote matches the [inferred: signed interview notes] · reworded · review it as making it easier",
     ],
     effects: ["C-2’s wording changes, so Tide’s pass on it clears."],
     preview: {
       health: "at_risk",
       reason: "1 of 4 checks passed, 12 d left",
-      checks: [
-        { key: "C-1", state: "passed" },
-        { key: "C-2", state: "not_checked" },
-        { key: "C-3", state: "claimed_pass" },
-        { key: "C-4", state: "failed" },
-      ],
+      checks: longTerms.terms.checks.map(({ id, key }) => ({
+        id,
+        key,
+        state: key === "C-1" ? "passed" : "not_checked",
+      })),
     },
   },
-};
+} satisfies Review<"goal">;
 
 const goalRequest = {
   goalAction: "proposal",
@@ -633,7 +607,41 @@ export const reviewRequests = {
   goalChange: {
     ...goalRequest,
     question: "Can we move the launch to Dec 17?",
+    goalAction: "change",
     review: goalChange,
+  },
+  goalDrop: {
+    ...goalRequest,
+    goalAction: "change",
+    question: goalChange.change.title,
+    review: {
+      kind: "goal",
+      change: {
+        ...goalChange.change,
+        difference: [
+          "Drop the launch · the team is merging it into the winter release",
+        ],
+        effects: [`Takes ${tide.name} off the goal`],
+        preview: null,
+        freshSignIn: false,
+      },
+    },
+  },
+  goalReversal: {
+    ...goalRequest,
+    goalAction: "dismiss",
+    question: goalChange.change.title,
+    review: {
+      kind: "goal",
+      change: {
+        ...goalChange.change,
+        proposed_by: undefined,
+        rationale: `v3's change was taken back by ${owner.name} (Not me). Review it.`,
+        difference: ["Deadline: 2026-12-17 → 2026-12-10 · makes it harder"],
+        effects: [],
+        freshSignIn: false,
+      },
+    },
   },
 } satisfies Readonly<Record<string, Partial<Request>>>;
 
