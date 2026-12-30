@@ -821,6 +821,34 @@ async fn standing_health_history_uses_grace_update_on_its_period() {
 }
 
 #[tokio::test]
+async fn standing_health_history_uses_grace_stop_update_on_its_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(3600);
+        let mut late = report(GoalHealthValue::OffTrack);
+        late.headline = Some("Export broke".into());
+        late.stopped = Some("Budget reached".into());
+        send(&state, &f.agent, late).await.unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Export broke"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn standing_health_history_keeps_update_missing_on_missed_period() {
     databases(async |f| {
         let (state, clock) = setup(f).await;

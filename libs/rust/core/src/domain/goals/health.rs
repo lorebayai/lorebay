@@ -584,9 +584,10 @@ pub(super) fn update_matches_pursuit(
     pursuit: Option<&space_goal_pursuit::Model>,
     (now, historical): (DateTime<Utc>, bool),
 ) -> bool {
-    ((historical && update.created_at > now)
-        || pursuit.is_some_and(|p| p.ended_at.is_none() && p.id == update.pursuit_id))
-        && update.stopped_reason.is_none()
+    // A grace-period closing update counts even when it also ended the pursuit with a stop reason.
+    (historical && update.created_at > now)
+        || (pursuit.is_some_and(|p| p.ended_at.is_none() && p.id == update.pursuit_id)
+            && update.stopped_reason.is_none())
 }
 
 async fn load_spend_totals(
