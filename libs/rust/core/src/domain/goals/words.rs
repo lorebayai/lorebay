@@ -362,6 +362,8 @@ pub(super) fn passed_on(
     let to = person(names, row.owner_person_id)?;
     let from = person(names, from)?;
     let reason = match cause.as_str() {
+        "accepted" => format!("{} accepted", to.name),
+        "acceptance_taken_back" => format!("{} took back the acceptance", from.name),
         "member_left" => format!("{} left the space", from.name),
         "member_removed" => format!("{} was removed from the space", from.name),
         "person_left" => format!("{} left the organization", from.name),

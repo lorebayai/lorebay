@@ -4,15 +4,17 @@ import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
-import { Card } from "@lorebay/ui/card";
-import { Icon } from "@lorebay/ui/icon";
 import { roleLabel } from "@lorebay/ui/role-picker";
 import { Tile } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Bot, ChevronRight } from "lucide-react";
+import { Bot } from "lucide-react";
+import {
+  SpaceMemberRow,
+  SpaceMemberRowGroup,
+} from "@lorebay/ui/space-member-row";
+import type { MemberDisplayColumn } from "../../../slots";
 import type { ReactNode } from "react";
 import type { HostRole } from "../../../host";
-import { filled } from "../../../slots";
 import {
   followPeopleLink,
   initials,
@@ -28,9 +30,11 @@ import styles from "./members.module.css";
 export function PersonFace({
   name,
   photo,
-}: Pick<MemberRecord, "name" | "photo">) {
+  size,
+  pale,
+}: Pick<MemberRecord, "name" | "photo"> & { size?: "lg"; pale?: boolean }) {
   return (
-    <Avatar aria-hidden="true">
+    <Avatar aria-hidden="true" size={size} variant={pale ? "pale" : undefined}>
       {photo && <AvatarImage src={photo} alt="" />}
       <AvatarFallback>{initials(name)}</AvatarFallback>
     </Avatar>
@@ -80,6 +84,8 @@ export function MemberRoster({
   phone,
   navigation,
   memberRowEnd,
+  work,
+  columns,
 }: {
   members: readonly MemberRecord[];
   namespace: string;
@@ -90,91 +96,82 @@ export function MemberRoster({
   phone: boolean;
   navigation: PeopleNavigation;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
+  work: boolean;
+  columns: readonly MemberDisplayColumn[];
 }) {
   const t = useTranslations();
   const format = useFormats();
+  function row(member: MemberRecord) {
+    const href = memberHref(namespace, member, navigation);
+    const selected =
+      selectedMemberId !== undefined
+        ? member.id === selectedMemberId
+        : member.username === selectedUsername;
+    const name = peopleText(t, member.name);
+    return (
+      <SpaceMemberRow
+        key={member.id}
+        listItem
+        phone={phone}
+        href={href}
+        onNavigate={
+          href
+            ? (event) => {
+                followPeopleLink(event, href, navigation.onNavigate);
+              }
+            : undefined
+        }
+        data-member={member.username}
+        data-member-id={member.id}
+        selected={selected}
+        mark={
+          <PersonFace
+            name={name}
+            photo={member.photo}
+            pale={Boolean(member.removed_at)}
+          />
+        }
+        name={name}
+        you={member.id === viewerId}
+        former={Boolean(member.removed_at)}
+        end={
+          member.removed_at
+            ? t("web.people.memberRoster.formerDate", {
+                left: member.left ? "yes" : "no",
+                date: memberDate(member.removed_at, format),
+              })
+            : peopleText(t, roleLabel(roles, memberRole(member, roles)))
+        }
+        work={work ? <AgentTiles member={member} /> : undefined}
+        columns={columns.map(({ id, values }) => ({
+          id,
+          content: values[member.id] && <bdi>{values[member.id]}</bdi>,
+        }))}
+        accessory={memberRowEnd?.[member.id]}
+      />
+    );
+  }
+  const former = members.filter(({ removed_at }) => removed_at);
+  const current = members.filter(({ removed_at }) => !removed_at);
+  const formerLabel = t("web.people.memberRoster.formerMembers");
   return (
-    <Card className={styles.list}>
-      <ul
-        className={styles.rows}
-        aria-label={t("web.people.memberRoster.members")}
-        data-phone={phone || undefined}
-      >
-        {members.map((member) => {
-          const href = memberHref(namespace, member, navigation);
-          const selected =
-            selectedMemberId !== undefined
-              ? member.id === selectedMemberId
-              : member.username === selectedUsername;
-          const words = (
-            <>
-              <span className={styles.rowFace}>
-                <PersonFace
-                  name={peopleText(t, member.name)}
-                  photo={member.photo}
-                />
-              </span>
-              <span className={styles.rowWords}>
-                <strong>
-                  <bdi>{peopleText(t, member.name)}</bdi>
-                  {member.id === viewerId && (
-                    <small className={styles.you}>
-                      {t("web.people.memberRoster.you")}
-                    </small>
-                  )}
-                </strong>
-                {member.removed_at && (
-                  <span>
-                    {t("web.people.memberRoster.formerDate", {
-                      left: member.left ? "yes" : "no",
-                      date: memberDate(member.removed_at, format),
-                    })}
-                  </span>
-                )}
-              </span>
-              <span className={styles.rowMeta}>
-                <span className={styles.roleMark}>
-                  {member.removed_at
-                    ? t("web.people.memberRoster.formerMember")
-                    : peopleText(
-                        t,
-                        roleLabel(roles, memberRole(member, roles)),
-                      )}
-                </span>
-                <AgentTiles member={member} />
-              </span>
-              {href && (
-                <Icon icon={ChevronRight} className={styles.rowChevron} />
-              )}
-            </>
-          );
-          const end = memberRowEnd?.[member.id];
-          return (
-            <li
-              key={member.id}
-              className={filled(end) ? styles.withEnd : undefined}
-            >
-              {href ? (
-                <a
-                  className={styles.row}
-                  href={href}
-                  data-member={member.username}
-                  data-member-id={member.id}
-                  aria-current={selected ? "page" : undefined}
-                  onClick={(event) => {
-                    followPeopleLink(event, href, navigation.onNavigate);
-                  }}
-                >
-                  {words}
-                </a>
-              ) : (
-                <span className={styles.row}>{words}</span>
-              )}
-              {end}
-            </li>
-          );
-        })}
-      </ul>
-    </Card>
+    <>
+      {current.length > 0 && (
+        <SpaceMemberRowGroup
+          listLabel={t("web.people.memberRoster.members")}
+          phone={phone}
+        >
+          {current.map(row)}
+        </SpaceMemberRowGroup>
+      )}
+      {former.length > 0 && (
+        <section className={styles.formerGroup}>
+          <h2>{formerLabel}</h2>
+          <SpaceMemberRowGroup listLabel={formerLabel} phone={phone}>
+            {former.map(row)}
+          </SpaceMemberRowGroup>
+        </section>
+      )}
+    </>
   );
 }

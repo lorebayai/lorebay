@@ -537,7 +537,10 @@ impl WaitingRequestsHead {
                 answer: count("question") + count("blocked_goal"),
                 approve: count("approval") + count("agent_join"),
                 review: count("knowledge") + count("result"),
-                decide: count("achievement") + count("goal_proposal") + count("goal_change"),
+                decide: count("ownership")
+                    + count("achievement")
+                    + count("goal_proposal")
+                    + count("goal_change"),
             },
         }
     }
@@ -564,6 +567,7 @@ pub(super) fn validate_request_filters(
     let kinds = [
         "achievement",
         "blocked_goal",
+        "ownership",
         "proposal",
         "question",
         "approval",

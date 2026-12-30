@@ -178,7 +178,7 @@ export const targetWrites = {
   accept_goal: write(goalPath + "/accept", goal.strict()),
   decline_goal: write(
     goalPath + "/decline",
-    goal.extend({ version, reason }).strict(),
+    goal.extend({ version: version.optional(), reason }).strict(),
   ),
   answer_goal: write(
     goalPath + "/answer",

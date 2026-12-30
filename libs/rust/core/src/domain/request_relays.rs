@@ -36,6 +36,7 @@ pub(super) type RelayedDecision = (
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RelayAct {
+    AcceptGoal,
     AcceptTask,
     Answer,
     AnswerGoal,
@@ -49,6 +50,7 @@ pub(super) enum RelayAct {
     DeclineRequest,
     DeclineTask,
     NotYetGoal,
+    OfferGoal,
     ReturnTask,
     SuggestTask,
     TakeBack,
@@ -72,7 +74,8 @@ impl RelayAct {
             return "dismisses it";
         }
         match self {
-            Self::AcceptTask => "accepts it",
+            Self::AcceptTask | Self::AcceptGoal => "accepts it",
+            Self::OfferGoal => "offers it",
             Self::Answer | Self::AnswerGoal | Self::NotYetGoal => "answers it",
             Self::Approve | Self::ApproveGoal | Self::ApproveRequest => "approves it",
             Self::ConfirmGoal => "confirms it",
@@ -91,7 +94,8 @@ impl RelayAct {
             return "dismissed";
         }
         match self {
-            Self::AcceptTask => "accepted",
+            Self::AcceptTask | Self::AcceptGoal => "accepted",
+            Self::OfferGoal => "offered",
             Self::Answer | Self::AnswerGoal | Self::NotYetGoal => "answered",
             Self::Approve | Self::ApproveGoal | Self::ApproveRequest => "approved",
             Self::ConfirmGoal => "confirmed",
@@ -108,6 +112,8 @@ impl RelayAct {
     fn operation(self) -> Option<&'static str> {
         match self {
             Self::AcceptTask => Some("accept_task"),
+            Self::AcceptGoal => Some("accept_goal"),
+            Self::OfferGoal => Some("offer_goal"),
             Self::Answer => Some("answer_request"),
             Self::AnswerGoal => Some("answer_goal"),
             Self::Approve => Some("approve_knowledge"),

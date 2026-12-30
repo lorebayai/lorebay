@@ -11,3 +11,7 @@
 .mark[data-mark="review"] {
   --state-chip-dot-color: var(--color-accent);
 }
+
+.mark[data-mark="fix"] {
+  --state-chip-dot-color: var(--color-on-surface-muted);
+}

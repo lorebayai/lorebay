@@ -49,6 +49,8 @@ pub(in crate::domain) use not_me_change::{
     not_me_goal_change, record_reopened_stale, reopen_goal_change,
 };
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
+pub(in crate::domain) use offer::not_me_offer;
+pub use offer::{GoalAccept, GoalOffer, accept_goal, offer_goal};
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
 };
@@ -87,6 +89,7 @@ mod block;
 mod change;
 mod chapters;
 mod history;
+mod offer;
 pub use history::{
     GoalChapterEvent, GoalChapterHeading, GoalHistory, GoalHistoryChapter, GoalHistoryInput,
     get_goal_history,
@@ -1388,6 +1391,9 @@ pub struct NewGoal {
     pub budget: Option<NewGoalBudget>,
     /// Ask-first conditions and their deciding people.
     pub gates: Vec<NewGoalGate>,
+    /// A non-Viewer person invited to own the goal; the caller owns it until acceptance.
+    #[builder(default = None)]
+    pub offer_to: Option<String>,
 }
 
 /// One check when setting a goal.
@@ -1636,6 +1642,8 @@ pub enum GoalError {
     NotReady(Message),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
+    #[error("{}", .0.english())]
+    OfferNotAllowed(Message),
     #[error("{}", self.message().english())]
     PlanChanged {
         goal: String,
@@ -1742,6 +1750,7 @@ impl GoalError {
             | Self::RelayNotAllowed(detail)
             | Self::StepUpRelay { detail, .. }
             | Self::NotDecider(detail)
+            | Self::OfferNotAllowed(detail)
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)

@@ -14,6 +14,14 @@ use super::{Ledger, record, text};
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/accept",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
     ),
     (

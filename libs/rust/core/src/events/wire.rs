@@ -163,6 +163,16 @@ pub const GOAL_DECLINED: EventKind = EventKind {
     name: "goal.declined",
     version: 1,
 };
+/// A declined ownership offer tells its offerer and the goal's current owner.
+pub const GOAL_OFFER_DECLINED: EventKind = EventKind {
+    name: "goal.offer_declined",
+    version: 1,
+};
+/// A goal is offered without transferring ownership until acceptance.
+pub const GOAL_OFFERED: EventKind = EventKind {
+    name: "goal.offered",
+    version: 1,
+};
 /// A goal passed to its next eligible owner.
 pub const GOAL_OWNER_CHANGED: EventKind = EventKind {
     name: "goal.owner_changed",
@@ -647,6 +657,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
+    GOAL_OFFER_DECLINED,
+    GOAL_OFFERED,
     GOAL_OWNER_CHANGED,
     GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
@@ -789,6 +801,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
         WriteOperation::AnswerGoal => "AnswerGoal",
+        WriteOperation::AcceptGoal => "AcceptGoal",
+        WriteOperation::OfferGoal => "OfferGoal",
         WriteOperation::BlockGoal => "BlockGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -965,6 +979,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AcceptGoal => None,
+        WriteOperation::OfferGoal => Some(GOAL_OFFERED),
         WriteOperation::AnswerGoal => Some(EventKind {
             name: "goal.unblocked",
             version: 1,
@@ -1245,6 +1261,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -1476,6 +1494,7 @@ async fn complete(
         | FILE_REPORTED
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
+        | GOAL_OFFER_DECLINED
         | GOAL_READY_TO_CONFIRM
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED

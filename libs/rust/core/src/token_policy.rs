@@ -166,7 +166,8 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::RevokeExports
         | WriteOperation::RotateJoinCode
         | WriteOperation::SetPersonalContext => return Err(token.control()),
-        WriteOperation::AcceptTask
+        WriteOperation::AcceptGoal
+        | WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddComment
         | WriteOperation::AddFinding
@@ -214,6 +215,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::NotMeRequest
         | WriteOperation::NotMeTask
         | WriteOperation::NotYetGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange

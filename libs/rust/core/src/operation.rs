@@ -3785,6 +3785,7 @@ impl<'a> Write<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteOperation {
+    AcceptGoal,
     AcceptTask,
     AddAccountEvent,
     AddCheckpoint,
@@ -3909,6 +3910,7 @@ pub enum WriteOperation {
     NotMeRequest,
     NotMeTask,
     NotYetGoal,
+    OfferGoal,
     OkAgent,
     PassPersonRequest,
     ProposeGoal,

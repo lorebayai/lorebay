@@ -3708,7 +3708,7 @@ async fn propose_and_decline(
     let decline = lorebay_core::GoalDecline {
         from_step_up_page: false,
         request: None,
-        version: 1,
+        version: Some(1),
         reason: "Too narrow".into(),
         quote: Some("Too narrow".into()),
     };
