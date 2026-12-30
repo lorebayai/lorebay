@@ -511,7 +511,7 @@ export function WaitingContents({
       ]
     : [];
   const primaryOption = options[0];
-  const secondaryOptions = phone ? [] : options.slice(1);
+  const secondaryOptions = phone ? [] : options.slice(1, 4);
   const busy = Boolean(
     first && (sendingId === first.id || refreshing?.has(first.id)),
   );
