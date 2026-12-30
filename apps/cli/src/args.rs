@@ -320,15 +320,6 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
-    /// Mark a picked-up goal suggestion addressed by a plan revision ID or D-<n> round decision.
-    Address {
-        #[arg(long, help = SPACE_HELP)]
-        space: Option<String>,
-        #[arg(help = "Suggestion key, ID or short link")]
-        suggestion: String,
-        #[arg(long, help = "Plan revision ID or D-<n> round decision key")]
-        by: String,
-    },
     /// Acknowledge a block and promise a future answer time.
     Ack {
         #[command(flatten)]
@@ -339,6 +330,15 @@ pub(crate) enum GoalCommand {
         by: String,
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Mark a picked-up goal suggestion addressed by a plan revision ID or D-<n> round decision.
+    Address {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Plan revision ID or D-<n> round decision key")]
+        by: String,
     },
     /// Answer a blocked goal as its named person.
     Answer {

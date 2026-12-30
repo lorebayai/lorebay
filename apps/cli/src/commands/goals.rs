@@ -84,7 +84,6 @@ pub(super) async fn run(
         GoalCommand::DeadEnds { target, part } => {
             context_read(store, &target, "dead-ends", part).await
         }
-        GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
         command @ (GoalCommand::Suggest(_)
         | GoalCommand::ReadBack { .. }
         | GoalCommand::Correct { .. }
@@ -457,7 +456,6 @@ async fn run_existing(
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
         | GoalCommand::DeadEnds { .. }
-        | GoalCommand::Bind { .. }
         | GoalCommand::Suggest(_)
         | GoalCommand::ReadBack { .. }
         | GoalCommand::Correct { .. }
@@ -468,6 +466,7 @@ async fn run_existing(
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
+        GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
         GoalCommand::Check(options) => check(store, options, mode).await,
         command @ (GoalCommand::Confirm { .. }
         | GoalCommand::NotYet { .. }
@@ -2110,9 +2109,7 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
         lines.push(format!("Due {due}"));
     }
     lines.push(format!("Cadence {}", display_value(&terms["cadence"])));
-    if let Some(spend) = body["spend"]["words"].as_str() {
-        lines.push(spend.to_owned());
-    }
+    lines.extend(body["spend"]["words"].as_str().map(str::to_owned));
     if !terms["budget"].is_null() {
         lines.push(attributed_text(&terms["budget"]["words"]));
     }
