@@ -118,8 +118,12 @@ pub(crate) enum AgentFileCommand {
         space: Option<String>,
         #[arg(help = "File key, ID, name, address or short link")]
         file: String,
-        #[arg(long, value_parser = parse_positive_version)]
-        version: i64,
+        #[arg(
+            long,
+            value_parser = parse_positive_version,
+            help = "Version to delete (required unless the file link names ?v=)"
+        )]
+        version: Option<i64>,
         #[arg(long)]
         reason: String,
         #[arg(long, help = "Confirm after printing the deletion preview")]
@@ -147,7 +151,10 @@ pub(crate) enum AgentFileCommand {
     List {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
-        #[arg(long, help = "Show only the files of one task, by key or ID")]
+        #[arg(
+            long,
+            help = "Show only the files of one task, by key, ID, address or short link"
+        )]
         task: Option<String>,
         #[command(flatten)]
         page: Page,
@@ -167,8 +174,13 @@ pub(crate) enum AgentFileCommand {
         space: Option<String>,
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
-        #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
-        version: i64,
+        #[arg(
+            long,
+            value_name = "N",
+            value_parser = parse_file_version_selector,
+            help = "Version to restore (required unless the file link names ?v=)"
+        )]
+        version: Option<i64>,
     },
     /// Find a task's files by name, description or text in a space.
     Search {
@@ -1008,7 +1020,7 @@ pub(crate) enum KnowledgeCommand {
             long,
             required_if_eq("reason", "duplicate"),
             requires = "reason",
-            help = "Duplicate entry key, ID or path"
+            help = "Duplicate entry key, ID, path, address or short link"
         )]
         duplicate_of: Option<String>,
         #[arg(long, help = "Optional words about the decline")]
@@ -1433,7 +1445,10 @@ pub(crate) enum PersonRequestCommand {
             help = "Reason for declining the request (optional for Approvals)"
         )]
         reason: Option<String>,
-        #[arg(long, help = "Duplicate entry for a Knowledge decline")]
+        #[arg(
+            long,
+            help = "Duplicate entry for a Knowledge decline, by key, ID, path, address or short link"
+        )]
         duplicate_of: Option<String>,
         #[arg(long, help = "Optional words for a Knowledge decline")]
         text: Option<String>,
@@ -2067,7 +2082,7 @@ pub(crate) enum TaskCommand {
         #[arg(
             long,
             required_if_eq("reason", "duplicate"),
-            help = "Duplicate task key or ID in the same space"
+            help = "Duplicate task key, ID, address or short link in the same space"
         )]
         of: Option<String>,
         #[arg(

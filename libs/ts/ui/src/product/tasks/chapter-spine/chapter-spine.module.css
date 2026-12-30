@@ -293,6 +293,13 @@
   white-space: nowrap;
 }
 
+.failedLabel {
+  color: var(--color-danger);
+  font: var(--type-label-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .date,
 .clock {
   color: var(--color-on-surface-muted);

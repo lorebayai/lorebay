@@ -5,14 +5,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CallContext, CallTarget, Caller,
-    CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput, LibraryState, NewCheckpoint,
-    PageArgument, TASK_CHECKPOINT_ADDED, TargetKind, TaskEnding, TaskError, TaskFinishInput,
-    TaskGroup, TaskInclude, TaskOutline, TaskOutlineChapterState, TaskOutlineContent,
-    TaskOutlineHeaderField, TaskOutlineInput, TaskOutlineObject, TaskResultDraft, TaskResultInput,
-    TaskReviewState, TaskState, TaskSummary, add_checkpoint, agent_join_code, answer_request,
-    ask_question, claim_task, finish_task, plan_task, read_task, read_task_history,
-    read_task_outline, rename_agent_memberships, resolve_space,
+    AGENT_RENAMED, AcceptTaskInput, AgentAdmissionInput, AllowAll, Allowance, CallContext,
+    CallTarget, Caller, CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput, LibraryState,
+    NewCheckpoint, PageArgument, ReturnTaskInput, TASK_CHECKPOINT_ADDED, TargetKind, TaskEnding,
+    TaskError, TaskFinishInput, TaskGroup, TaskInclude, TaskOutline, TaskOutlineChapterState,
+    TaskOutlineContent, TaskOutlineHeaderField, TaskOutlineInput, TaskOutlineObject, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary, accept_task,
+    add_checkpoint, agent_join_code, answer_request, ask_question, claim_task, finish_task,
+    plan_task, read_task, read_task_history, read_task_outline, rename_agent_memberships,
+    resolve_space, return_task,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -178,7 +179,70 @@ async fn check_chapters(fixture: &Fixture) {
 
     let closed = finish_with_reviews(fixture, &later, (&task, &request), &child).await;
     assert_finished(&closed);
+    assert_failure_clears_on_since(fixture, &later, &task, &closed.revision).await;
     assert_rename_resets_outline(fixture, &later, &task, &closed.revision).await;
+}
+
+async fn assert_failure_clears_on_since(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    before: &str,
+) {
+    let ret = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Needs rework".to_owned()).unwrap())
+        .build();
+    state
+        .run_write(async |w| return_task(w, &fixture.person, target(task), ret).await)
+        .await
+        .unwrap();
+    let returned = wait_for_outline("returned verdict chapter failure", async || {
+        let page = saved_outline(fixture, state, task, Some(before))
+            .await
+            .unwrap();
+        page.chapters.iter().any(|c| c.has_failure).then_some(page)
+    })
+    .await;
+    let failed_chapter = returned
+        .chapters
+        .iter()
+        .find(|c| c.has_failure)
+        .map(|c| c.number)
+        .unwrap();
+    let after_return = returned.revision;
+    claim_and_finish_v2(fixture, state, task).await;
+    state
+        .run_write(async |w| {
+            accept_task(
+                w,
+                &fixture.person,
+                target(task),
+                AcceptTaskInput::builder().version(2).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let cleared = wait_for_outline("accepted v2 clears earlier failure", async || {
+        let page = saved_outline(fixture, state, task, Some(&after_return))
+            .await
+            .unwrap();
+        page.chapters
+            .iter()
+            .any(|c| c.number == failed_chapter && !c.has_failure)
+            .then_some(page)
+    })
+    .await;
+    assert!(cleared.chapters.iter().all(|c| !c.has_failure));
+}
+
+async fn claim_and_finish_v2(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) {
+    state
+        .run_write(async |w| claim_task(w, &fixture.agent, target(task)).await)
+        .await
+        .unwrap();
+    finish(fixture, state, task).await;
 }
 
 async fn assert_rename_resets_outline(

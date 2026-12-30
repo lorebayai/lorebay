@@ -58,15 +58,13 @@ function TaskTitle({ task }: { task: TaskStripTask }) {
     <p className={styles.title}>
       {task.href ? (
         <ObjectRef
-          variant="key"
+          variant="title"
           href={task.href}
           title={task.title}
           objectKey={task.taskKey}
         />
       ) : (
-        <>
-          <span className={styles.taskKey}>{task.taskKey}</span> {task.title}
-        </>
+        task.title
       )}
     </p>
   );

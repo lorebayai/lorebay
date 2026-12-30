@@ -65,6 +65,7 @@ pub struct GoalChapterHeading {
     pub plan_change: String,
     /// The latest reports known at this chapter's close, totaled by unit.
     pub spend: Vec<GoalAmount>,
+    pub has_failure: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -268,6 +269,7 @@ fn heading(chapter: &Chapter, records: &Records) -> Result<GoalChapterHeading, G
         ended_at: chapter.end.map(api_time),
         plan_change: records.plan_change(chapter),
         spend: records.spend(chapter),
+        has_failure: records.has_failure(chapter),
     })
 }
 

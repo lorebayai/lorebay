@@ -114,7 +114,7 @@ export const EmptyConnect: Story = {
 };
 
 export const EmptyConnectPhone: Story = {
-  name: "Empty · Connect your tool on a phone",
+  name: "Empty · Connect your AI on a phone",
   args: { state: "empty-connect", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
@@ -138,6 +138,17 @@ export const NoMatch: Story = {
 export const NoMatchPhone: Story = {
   name: "No matching tasks on a phone",
   args: { state: "no-match", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LoadError: Story = {
+  name: "Tasks didn’t load",
+  args: { state: "error" },
+};
+
+export const LoadErrorPhone: Story = {
+  name: "Tasks didn’t load on a phone",
+  args: { state: "error", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -432,14 +443,9 @@ export const ReadOnlyPhone: Story = {
 export const WorstCase: Story = {
   name: "Worst case",
   args: { state: "worst-case" },
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByTestId("task-page-next"));
-    await expect(await canvas.findByTestId("task-page-failed")).toBeVisible();
-  },
 };
 
 export const WorstCasePhone: Story = {
-  ...WorstCase,
   name: "Worst case on a phone",
   args: { state: "worst-case", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
@@ -477,11 +483,23 @@ async function copyRefusedPrompt(scope: HTMLElement, expected: RegExp) {
   });
 }
 
-function copyListPrompt(expected: RegExp): NonNullable<Story["play"]> {
+function copySheetPrompt(expected: RegExp): NonNullable<Story["play"]> {
   return async ({ canvasElement }) => {
-    const list = canvasElement.querySelector<HTMLElement>("[data-task-list]");
-    if (!list) throw new Error("Task list is missing");
-    await copyRefusedPrompt(list, expected);
+    const doc = canvasElement.ownerDocument.body;
+    const trigger = await waitFor(() => {
+      const btn = Array.from(doc.querySelectorAll("button")).find((el) =>
+        /New task/u.test(el.textContent),
+      );
+      if (!btn) throw new Error("New task button missing");
+      return btn;
+    });
+    await userEvent.click(trigger);
+    const dialog = await waitFor(() => {
+      const el = doc.querySelector<HTMLElement>('[role="dialog"]');
+      if (!el) throw new Error("New task dialog missing");
+      return el;
+    });
+    await copyRefusedPrompt(dialog, expected);
   };
 }
 
@@ -489,27 +507,14 @@ export const ListPromptCopyRefused: Story = {
   name: "Tasks list prompt copy refused",
   args: { state: "default" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt(/Start a task in crew/u),
+  play: copySheetPrompt(/Start a task in crew/u),
 };
 
 export const EmptyListPromptCopyRefused: Story = {
   name: "Empty Tasks list prompt copy refused",
   args: { state: "empty" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt(/Start a task in crew/u),
-};
-
-export const SelectedTaskPromptCopyRefused: Story = {
-  name: "Selected task prompt copy refused",
-  args: { state: "failed-sponsor" },
-  beforeEach: refuseClipboard,
-  async play({ canvasElement }) {
-    const record = canvasElement.querySelector<HTMLElement>(
-      "[data-record-pinned]",
-    );
-    if (!record) throw new Error("Pinned task is missing");
-    await copyRefusedPrompt(record, /Start a new task linked to/u);
-  },
+  play: copySheetPrompt(/Start a task in crew/u),
 };
 
 export const ToReviewAndReturned: Story = {

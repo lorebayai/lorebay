@@ -1,14 +1,20 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
+import { Mark } from "@lorebay/ui/mark";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
+import { personInitials } from "@lorebay/ui/person-initials";
+import { Tile } from "@lorebay/ui/tile";
+import { ToolBadge } from "@lorebay/ui/vendor-mark";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { BellRing, CircleAlert, MailOpen } from "lucide-react";
+import { BellRing, ChevronRight, CircleAlert, MailOpen } from "lucide-react";
 import { useContext, type RefObject, type ReactNode } from "react";
 import { RequestPane } from "@lorebay/ui/request-pane";
 import {
@@ -16,7 +22,8 @@ import {
   type Activity,
   type ReadActivityTime,
 } from "./activity";
-import { KindMark, kindIcons, type KindActor } from "@lorebay/ui/kind-mark";
+import { kindIcons, type KindActor } from "@lorebay/ui/kind-mark";
+import { requestActor } from "./waiting-list";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -32,6 +39,7 @@ import {
   verbLabel,
   verbSelectKey,
 } from "./inbox-model";
+import { defaultInboxDisplay, type InboxDisplayChoice } from "./inbox-controls";
 import css from "./all.module.css";
 import { isolateValues, DotValues } from "@lorebay/ui/ltr-value";
 
@@ -212,12 +220,89 @@ const openWordKeys = {
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const lorebayActor: KindActor = { name: "Lorebay", type: "org" };
+const actorTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
+function stripQuotes(text: string): string {
+  return text.startsWith("“") && text.endsWith("”") ? text.slice(1, -1) : text;
+}
+
+function ActivityActorMark({
+  actor,
+  size = "row",
+}: {
+  actor: KindActor;
+  size?: "row" | "card";
+}) {
+  const trimmed = actor.name.trim();
+  const letter = actor.initial ?? Array.from(trimmed)[0] ?? "";
+  const tileSize = size === "card" ? "lg" : "md";
+  const tileClass = size === "card" ? css.cardTile : css.compactTile;
+  const wrapClass = size === "card" ? css.cardMark : css.compactMark;
+  const badgeClass = size === "card" ? css.cardToolBadge : css.compactToolBadge;
+  const glyphClass = size === "card" ? css.cardToolGlyph : css.compactToolGlyph;
+  let inner: ReactNode;
+  if (actor.type === "org") {
+    if (actor.logo) {
+      inner = (
+        <Tile
+          size={tileSize}
+          tone="inverse"
+          variant="label"
+          className={tileClass}
+          image={{ src: actor.logo, fallbackLetter: letter }}
+        />
+      );
+    } else if (trimmed !== "Lorebay" && letter) {
+      inner = (
+        <Tile
+          size={tileSize}
+          tone="inverse"
+          variant="label"
+          className={tileClass}
+          letter={letter}
+        />
+      );
+    } else {
+      inner = <Mark className={tileClass} />;
+    }
+  } else if (actor.type === "agent") {
+    inner = (
+      <Tile
+        size={tileSize}
+        tone={actorTones[actor.tint ?? 1]}
+        letter={letter}
+        className={tileClass}
+      />
+    );
+  } else {
+    inner = (
+      <Avatar size={tileSize} className={tileClass}>
+        <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
+      </Avatar>
+    );
+  }
+  return (
+    <span className={wrapClass} aria-hidden="true">
+      {inner}
+      {actor.type === "agent" && actor.harness && (
+        <ToolBadge
+          vendor={actor.harness}
+          className={badgeClass}
+          glyphClassName={glyphClass}
+        />
+      )}
+    </span>
+  );
+}
 
 function rowActor(
   item: Activity,
   actors: Readonly<Record<string, KindActor>>,
   org?: KindActor,
 ): KindActor {
+  if (item.request && !item.receipt) {
+    return requestActor(item.request, actors);
+  }
   const name =
     item.actorType === "agent" && !item.receipt
       ? (item.request?.asker ?? item.actor)
@@ -274,6 +359,7 @@ export function ActivityRow({
   onNavigate,
   titleTask,
   phone,
+  display = defaultInboxDisplay,
 }: {
   item: Activity;
   actors: Readonly<Record<string, KindActor>>;
@@ -292,8 +378,10 @@ export function ActivityRow({
   onNavigate?: RouteNavigation["onNavigate"];
   titleTask?: boolean;
   phone?: boolean;
+  display?: InboxDisplayChoice;
 }) {
   const t = useTranslations();
+  const fmt = useFormats();
   const time = readTime(item.minutes);
   const spaceName = (item.space && spaces[item.space]?.name) || item.spaceName;
   const taskRequest = titleTask && item.taskRequest;
@@ -302,7 +390,10 @@ export function ActivityRow({
     : titleTask && item.taskActivity && item.title;
   const taskActivity = taskTitle && item.taskActivity;
   const otherSpace =
-    !item.spaceInText && spaceName !== item.object && spaceName;
+    display.space &&
+    !item.spaceInText &&
+    spaceName !== item.object &&
+    spaceName;
   // The server sends the note as one string of values.
   const actor = item.actorIsYou
     ? t("web.catchUp.inbox.you")
@@ -365,11 +456,24 @@ export function ActivityRow({
     : held || (taskRequest && item.receipt) || verdict
       ? undefined
       : shownState;
-  const heading =
-    phone && item.request?.question
+  const heading = stripQuotes(
+    item.request?.question
       ? item.request.question
       : taskTitle ||
-        (item.title ?? item.text ?? capital(requestObject(t, item)));
+          (item.title ?? item.text ?? capital(requestObject(t, item))),
+  );
+  const phoneExtra = [
+    display.space && spaceName ? spaceName : undefined,
+    display.kind && item.kind ? kindLabel(t, item.kind) : undefined,
+    display.age
+      ? item.minutes >= 1440
+        ? fmt.age(item.minutes, "words")
+        : time.label
+      : undefined,
+  ].filter(Boolean) as string[];
+  const phoneContext = held
+    ? [t("web.catchUp.inbox.openToUndo")]
+    : [...phoneExtra, ...(takenBack && rowState ? [rowState] : [])];
   const undoName = item.request?.question.trim() || heading.trim();
   const hasContext = Boolean(context.length || rowState);
   const words = (
@@ -413,16 +517,14 @@ export function ActivityRow({
       data-layout-columns
     >
       <span className={css.activityDot} aria-hidden="true" />
-      {item.kind && (
-        <KindMark
-          className={css.activityMark}
-          title={
-            item.updateId && item.actorType === "agent" ? item.actor : undefined
-          }
-          actor={rowActor(item, actors, org)}
-          kind={item.kind}
-        />
-      )}
+      <span
+        className={css.activityMark}
+        title={
+          item.updateId && item.actorType === "agent" ? item.actor : undefined
+        }
+      >
+        <ActivityActorMark actor={rowActor(item, actors, org)} />
+      </span>
       {/* The cut line takes its direction from here, not from a child. */}
       <span className={css.activitySentence} aria-hidden="true" dir="auto">
         <strong>{isolateValues(heading)}</strong>
@@ -434,6 +536,17 @@ export function ActivityRow({
             {error}
           </span>
         </span>
+      ) : phone ? (
+        phoneContext.length > 0 && (
+          <span className={css.activityContext} aria-hidden="true">
+            <span
+              className={css.activitySpace}
+              data-wraps={held ? true : undefined}
+            >
+              <DotValues values={phoneContext} leads />
+            </span>
+          </span>
+        )
       ) : (
         hasContext && (
           <span className={css.activityContext} aria-hidden="true">
@@ -456,13 +569,44 @@ export function ActivityRow({
           </span>
         )
       )}
-      <time
-        className={css.activityWhen}
-        dateTime={time.dateTime}
-        aria-hidden="true"
-      >
-        {time.label}
-      </time>
+      {(display.age ||
+        item.minutes >= 1440 ||
+        (display.kind && item.kind) ||
+        (phone && item.waiting) ||
+        phone) && (
+        <span className={css.activityEnd}>
+          {phone && item.waiting && (
+            <span
+              className={css.waitingDotOnly}
+              role="img"
+              aria-label={t("web.catchUp.inbox.waitingOnYou")}
+            />
+          )}
+          {!phone && display.kind && item.kind && (
+            <span className={css.activityKindTag}>
+              {kindLabel(t, item.kind)}
+            </span>
+          )}
+          {(display.age || item.minutes >= 1440) && !(phone && display.age) && (
+            <time
+              className={css.activityWhen}
+              dateTime={time.dateTime}
+              aria-hidden="true"
+            >
+              {item.minutes >= 1440
+                ? fmt.age(item.minutes, "words")
+                : time.label}
+            </time>
+          )}
+          {phone && (
+            <Icon
+              icon={ChevronRight}
+              size="sm"
+              className={css.activityChevron}
+            />
+          )}
+        </span>
+      )}
       {href ? (
         <a
           className={css.activityTrigger}
@@ -531,6 +675,7 @@ export function ActivityRow({
 export function AllList({
   rows,
   phone,
+  display = defaultInboxDisplay,
   actors,
   org,
   spaces,
@@ -550,6 +695,7 @@ export function AllList({
 }: {
   rows: readonly Activity[];
   phone: boolean;
+  display?: InboxDisplayChoice;
   actors: Readonly<Record<string, KindActor>>;
   org?: KindActor;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
@@ -604,6 +750,7 @@ export function AllList({
                 onNavigate={onNavigate}
                 titleTask
                 phone={phone}
+                display={display}
               />
             ))}
           </ul>
@@ -719,13 +866,15 @@ export function ActivityDetail({
         <time dateTime={time.dateTime}>{time.label}</time>
       </div>
       <div className={css.activityIdentity}>
-        {item.kind && (
-          <KindMark actor={rowActor(item, actors, org)} kind={item.kind} />
-        )}
+        <ActivityActorMark actor={rowActor(item, actors, org)} size="card" />
         <h2 className={css.activityTitle} data-pane-heading tabIndex={-1}>
           {/* The server's full sentence names a task by key; a titled record below names it better. */}
           {item.taskActivity && item.records?.some(({ title }) => title) ? (
             item.taskActivity
+          ) : item.kind === "Result" && item.object && item.actor ? (
+            t("web.catchUp.inbox.deliveredResult", {
+              actor: `\u2068${item.actor}\u2069`,
+            })
           ) : (
             <Sentence item={item} />
           )}

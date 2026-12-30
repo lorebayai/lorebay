@@ -30,16 +30,12 @@ import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-a
 type PanelFile = { id: string; title: string };
 
 const SpacePanelKeptContext = createContext<{
-  keptRecord: string | undefined;
-  clearKeptRecord: () => void;
   panelOpen: boolean;
   activeFileId: string | undefined;
   activeFilePath: string | undefined;
   reportActiveFile: (file: PanelFile) => void;
   knowledgeFocus: KnowledgeFocusStore | undefined;
 }>({
-  keptRecord: undefined,
-  clearKeptRecord: () => undefined,
   panelOpen: false,
   activeFileId: undefined,
   activeFilePath: undefined,
@@ -63,23 +59,12 @@ function interceptedRecord(t: Translate, segments: readonly string[]) {
   if (index < 0) return undefined;
   const route = segments[index];
   const rest = segments.slice(index + 1);
-  if (rest.length === 0) return undefined;
-  if (route === "(.)files") {
-    const joined = rest.join("/");
-    return {
-      key: `file:${joined}`,
-      contentKey: joined,
-      label: t("web.spaces.spacePanel.fileFallback"),
-      kept: undefined,
-    };
-  }
-  const key = rest[0];
-  if (!key) return undefined;
+  if (rest.length === 0 || route !== "(.)files") return undefined;
+  const joined = rest.join("/");
   return {
-    key: `task:${key}`,
-    contentKey: key,
-    label: t("web.spaces.spacePanel.taskLabel", { key }),
-    kept: key,
+    key: `file:${joined}`,
+    contentKey: joined,
+    label: t("web.spaces.spacePanel.fileFallback"),
   };
 }
 
@@ -130,22 +115,12 @@ export function SpacePanel({
     [],
   );
   const leaving = useRef(false);
-  const [previous, setPrevious] = useState(active);
-  const [keptRecord, setKeptRecord] = useState<string>();
-  if (active?.key !== previous?.key) {
-    setPrevious(active);
-    setKeptRecord(active ? undefined : previous?.kept);
-  }
   useEffect(() => {
     leaving.current = false;
   }, [active?.key]);
   return (
     <SpacePanelKeptContext.Provider
       value={{
-        keptRecord: active ? undefined : keptRecord,
-        clearKeptRecord: () => {
-          setKeptRecord(undefined);
-        },
         panelOpen,
         activeFileId: activeFile?.id,
         activeFilePath,

@@ -487,7 +487,7 @@ fn verdict_output(body: Value) -> Outcome {
 }
 
 async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
-    let (space, task, verb, payload) = match command {
+    let (space, task, verb, mut payload) = match command {
         TaskCommand::Accept {
             space,
             task,
@@ -538,6 +538,10 @@ async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
         _ => return Err(Failure::local(CLI_USAGE, "Unknown task verdict command.")),
     };
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    if let Some(of) = payload["of"].as_str().map(str::to_owned) {
+        let resolved = records::same_space_item(&space, &of, RecordKind::Task, "--of").await?;
+        payload["of"] = json!(resolved);
+    }
     post_verdict(&space, &task, verb, payload).await
 }
 
