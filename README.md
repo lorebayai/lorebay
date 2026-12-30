@@ -51,8 +51,9 @@ Every pull request must pass these jobs, then pass them again in the merge queue
   [the workflow](.github/workflows/pull-request.yml) when a Rust test task is affected.
 - `build` runs web `:build` and `:build-storybook` tasks (`language!=rust`) and the action lockfile check.
 - `lint-crates` runs workspace Clippy on Rust changes, plus `crate-layers` and `request-card`.
-- `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm key-management SDK ban)
-  and affected non-Rust `:lint`, `:check`, `:plugin` and `:stylelint` tasks outside `libs/ts`, whose
+- `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint,
+  case-only path collisions, npm key-management SDK ban) and affected non-Rust
+  `:lint`, `:check`, `:plugin` and `:stylelint` tasks outside `libs/ts`, whose
   `:lint` and `:stylelint` run in `lint-web`.
 - `entities` runs affected `root:entities-check-*` tasks on Postgres 18.
 - `integration-shard` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
