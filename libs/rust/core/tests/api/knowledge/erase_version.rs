@@ -559,37 +559,10 @@ async fn erase_version_erases_approved_proposal_text() {
 
 async fn erases_approved_proposal(f: &Fixture) {
     f.space().await;
-    let draft = submit_and_approve(
-        f,
-        PersonRequestContent::Create {
-            entry: NewKnowledgeEntry::new(
-                "Guide".into(),
-                None,
-                "Initial summary".into(),
-                "Initial body".into(),
-            )
-            .unwrap(),
-            rationale: Some("Initial rationale".into()),
-        },
-        0,
-    )
-    .await;
-    let update = submit_and_approve_revised(
-        f,
-        PersonRequestContent::Change {
-            target: VersionedKnowledgeTarget::new(target().unwrap(), 1).unwrap(),
-            changes: KnowledgeChanges::new(
-                None,
-                DisplayNameChange::Keep,
-                Some("Secret summary".into()),
-                Some("Secret body".into()),
-                None,
-            )
-            .unwrap(),
-            rationale: Some("Secret rationale".into()),
-        },
-    )
-    .await;
+    let draft = submit_and_approve(f, create_guide_proposal(), 0).await;
+    let update =
+        submit_and_approve_revised(f, change_guide_proposal("Secret summary", "Secret body", 1))
+            .await;
     change(&f.state, &f.person, Some("Keep v3"), None, 2)
         .await
         .unwrap();
@@ -602,27 +575,7 @@ async fn erases_approved_proposal(f: &Fixture) {
         },
     )
     .await;
-    let Err(KnowledgeError::EraseConfirm(preview)) = f
-        .state
-        .run_write(async |w| {
-            erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target().unwrap()),
-                    proposal: None,
-                    version: Some(2),
-                    confirm: false,
-                    name: None,
-                },
-            )
-            .await
-        })
-        .await
-    else {
-        panic!("expected preview");
-    };
+    let preview = preview_version_erasure(f, 2).await;
     assert_eq!((preview.proposals, preview.comments), (1, 1));
     erase(f, 2).await.unwrap();
     assert_proposal_erased_after_version(f, &update.person_request.details.id, child_id).await;
@@ -656,6 +609,80 @@ async fn erases_batch_and_pre_erased(f: &Fixture) {
     create(&f.state, &f.person, "Sibling", "Keep", "Sibling body")
         .await
         .unwrap();
+    let batch = submit_and_approve_batch(f).await;
+    let pre = submit_and_approve(f, change_guide_proposal("Pre summary", "Third", 2), 0).await;
+    let pre_id = &pre.0.person_request.details.proposals[0].id;
+    super::erase_proposal::erase_text(&f.state, &f.person, (pre_id, "Guide"))
+        .await
+        .unwrap();
+    assert_eq!(preview_version_erasure(f, 3).await.proposals, 0);
+    erase(f, 3).await.unwrap();
+    erase(f, 2).await.unwrap();
+    let after = read_person_request(&f.state, &f.person, SPACE, &batch.person_request.details.id)
+        .await
+        .unwrap();
+    assert!(after.details.proposals[0].erased.is_some());
+    assert!(after.details.proposals[1].erased.is_none());
+    assert_eq!(
+        after.details.proposals[1].new_content.as_deref(),
+        Some("Keep sibling")
+    );
+}
+
+fn create_guide_proposal() -> PersonRequestContent {
+    PersonRequestContent::Create {
+        entry: NewKnowledgeEntry::new(
+            "Guide".into(),
+            None,
+            "Initial summary".into(),
+            "Initial body".into(),
+        )
+        .unwrap(),
+        rationale: Some("Initial rationale".into()),
+    }
+}
+
+fn change_guide_proposal(summary: &str, body: &str, base: i64) -> PersonRequestContent {
+    PersonRequestContent::Change {
+        target: VersionedKnowledgeTarget::new(target().unwrap(), base).unwrap(),
+        changes: KnowledgeChanges::new(
+            None,
+            DisplayNameChange::Keep,
+            Some(summary.into()),
+            Some(body.into()),
+            None,
+        )
+        .unwrap(),
+        rationale: Some("Secret rationale".into()),
+    }
+}
+
+async fn preview_version_erasure(f: &Fixture, version: i64) -> lorebay_core::EraseKnowledgePreview {
+    let Err(KnowledgeError::EraseConfirm(preview)) = f
+        .state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: Some(target().unwrap()),
+                    proposal: None,
+                    version: Some(version),
+                    confirm: false,
+                    name: None,
+                },
+            )
+            .await
+        })
+        .await
+    else {
+        panic!("expected preview");
+    };
+    preview
+}
+
+async fn submit_and_approve_batch(f: &Fixture) -> lorebay_core::SubmittedPersonRequest {
     let batch = f
         .state
         .run_write(async |w| {
@@ -664,18 +691,7 @@ async fn erases_batch_and_pre_erased(f: &Fixture) {
                 &f.agent,
                 PersonRequestSource::Space(SPACE),
                 vec![
-                    PersonRequestContent::Change {
-                        target: VersionedKnowledgeTarget::new(target().unwrap(), 1).unwrap(),
-                        changes: KnowledgeChanges::new(
-                            None,
-                            DisplayNameChange::Keep,
-                            Some("Batch secret".into()),
-                            Some("Batch body".into()),
-                            None,
-                        )
-                        .unwrap(),
-                        rationale: Some("Update guide".into()),
-                    },
+                    change_guide_proposal("Batch secret", "Batch body", 1),
                     PersonRequestContent::Change {
                         target: VersionedKnowledgeTarget::new(
                             KnowledgeTarget::from_reference("K-2".into()).unwrap(),
@@ -716,60 +732,7 @@ async fn erases_batch_and_pre_erased(f: &Fixture) {
             .await
             .unwrap();
     }
-    let pre = submit_and_approve(
-        f,
-        PersonRequestContent::Change {
-            target: VersionedKnowledgeTarget::new(target().unwrap(), 2).unwrap(),
-            changes: KnowledgeChanges::new(
-                None,
-                DisplayNameChange::Keep,
-                None,
-                Some("Third".into()),
-                None,
-            )
-            .unwrap(),
-            rationale: Some("Pre-erased update".into()),
-        },
-        0,
-    )
-    .await;
-    let pre_id = &pre.0.person_request.details.proposals[0].id;
-    super::erase_proposal::erase_text(&f.state, &f.person, (pre_id, "Guide"))
-        .await
-        .unwrap();
-    let Err(KnowledgeError::EraseConfirm(preview)) = f
-        .state
-        .run_write(async |w| {
-            erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target().unwrap()),
-                    proposal: None,
-                    version: Some(3),
-                    confirm: false,
-                    name: None,
-                },
-            )
-            .await
-        })
-        .await
-    else {
-        panic!("expected preview");
-    };
-    assert_eq!(preview.proposals, 0);
-    erase(f, 3).await.unwrap();
-    erase(f, 2).await.unwrap();
-    let after = read_person_request(&f.state, &f.person, SPACE, &batch.person_request.details.id)
-        .await
-        .unwrap();
-    assert!(after.details.proposals[0].erased.is_some());
-    assert!(after.details.proposals[1].erased.is_none());
-    assert_eq!(
-        after.details.proposals[1].new_content.as_deref(),
-        Some("Keep sibling")
-    );
+    batch
 }
 
 async fn submit_and_approve(

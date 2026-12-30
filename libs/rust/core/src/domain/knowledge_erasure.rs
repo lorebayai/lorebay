@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::iter::once;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -426,7 +427,7 @@ impl KnowledgeVersionErasure {
         entry: &entry::Model,
     ) -> anyhow::Result<Uuid> {
         let journal = write.personal_context_erasure()?;
-        let erasures = std::iter::once(Scope {
+        let erasures = once(Scope {
             kind: ScopeKind::Version,
             id: self.version,
         })

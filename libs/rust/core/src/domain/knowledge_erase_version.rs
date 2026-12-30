@@ -180,20 +180,51 @@ pub(super) async fn preview_version(
     })
 }
 
+async fn erase_matched_proposals(
+    write: &mut Write<'_>,
+    selected: &version::Model,
+    entry: &entry::Model,
+    (by, at): (Uuid, DateTime<Utc>),
+) -> Result<Vec<Uuid>, KnowledgeError> {
+    let candidates = matched_approved_proposals(write.transaction(), selected).await?;
+    let proposals =
+        lock_approved_proposals(write.transaction(), entry.tenant_id, &candidates).await?;
+    for &proposal in &proposals {
+        ProposalTextErasure::new(
+            entry.tenant_id,
+            entry.space_id,
+            proposal,
+            by,
+            at.fixed_offset(),
+        )
+        .apply(write.transaction())
+        .await?;
+    }
+    Ok(proposals)
+}
+
+async fn lock_selected_version(
+    tx: &DatabaseTransaction,
+    entry: &entry::Model,
+    number: i64,
+) -> Result<version::Model, KnowledgeError> {
+    let selected = selected_version(tx, entry, Some(number))
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    version::Entity::find_by_id(selected.id)
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .ok_or(KnowledgeError::NotFound)
+}
+
 pub(super) async fn erase_version(
     write: &mut Write<'_>,
     caller: &Caller,
     entry: entry::Model,
     number: i64,
 ) -> Result<EraseKnowledgeResult, KnowledgeError> {
-    let selected = selected_version(write.transaction(), &entry, Some(number))
-        .await?
-        .ok_or(KnowledgeError::NotFound)?;
-    let selected = version::Entity::find_by_id(selected.id)
-        .lock_exclusive()
-        .one(write.transaction())
-        .await?
-        .ok_or(KnowledgeError::NotFound)?;
+    let selected = lock_selected_version(write.transaction(), &entry, number).await?;
     if remaining_content(write.transaction(), selected.knowledge_id, selected.version)
         .await?
         .is_none()
@@ -217,26 +248,11 @@ pub(super) async fn erase_version(
         None,
     )
     .await?;
-    let candidate_proposals = matched_approved_proposals(write.transaction(), &selected).await?;
-    let approved_proposals =
-        lock_approved_proposals(write.transaction(), entry.tenant_id, &candidate_proposals).await?;
-    let replay = KnowledgeVersionErasure::new(
-        &selected,
-        &entry,
-        require_stored_id(caller.person_id())?,
-        approved_proposals.clone(),
-    );
-    for proposal in approved_proposals {
-        ProposalTextErasure::new(
-            entry.tenant_id,
-            entry.space_id,
-            proposal,
-            replay.by,
-            replay.at.fixed_offset(),
-        )
-        .apply(write.transaction())
-        .await?;
-    }
+    let by = require_stored_id(caller.person_id())?;
+    let at = Utc::now();
+    let approved_proposals = erase_matched_proposals(write, &selected, &entry, (by, at)).await?;
+    let mut replay = KnowledgeVersionErasure::new(&selected, &entry, by, approved_proposals);
+    replay.at = at;
     let notice = erase_version_rows(
         write.transaction(),
         &selected,

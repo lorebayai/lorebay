@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::take;
 use std::time::{Duration, SystemTime};
 
 use anyhow::anyhow;
@@ -621,7 +622,7 @@ async fn apply_entry(
                 }
                 replay_part(tx, registry, name, part).await?;
             }
-            Ok::<_, StorageError>(REPLAY_ERASURES.with(|cell| std::mem::take(&mut *cell.borrow_mut())))
+            Ok::<_, StorageError>(REPLAY_ERASURES.with(|cell| take(&mut *cell.borrow_mut())))
         })
         .await?;
     merge_replay_erasures(registry, &mut erasures, extra)?;
