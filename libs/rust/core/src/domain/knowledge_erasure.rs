@@ -49,10 +49,8 @@ pub(super) struct KnowledgeErasure {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct KnowledgeVersionErasure {
     version: Uuid,
-    #[serde(default)]
-    tenant: Option<Uuid>,
-    #[serde(default)]
-    space: Option<Uuid>,
+    tenant: Uuid,
+    space: Uuid,
     #[serde(default)]
     proposals: Vec<Uuid>,
     pub(super) by: Uuid,
@@ -413,8 +411,8 @@ impl KnowledgeVersionErasure {
     ) -> Self {
         Self {
             version: version.id,
-            tenant: Some(entry.tenant_id),
-            space: Some(entry.space_id),
+            tenant: entry.tenant_id,
+            space: entry.space_id,
             proposals,
             by,
             at: Utc::now(),
@@ -454,16 +452,9 @@ impl KnowledgeVersionErasure {
 
     async fn replay(&self, tx: &DatabaseTransaction, rules_limit: u64) -> anyhow::Result<()> {
         for &id in &self.proposals {
-            let (tenant, space) = match (self.tenant, self.space) {
-                (Some(tenant), Some(space)) => (tenant, space),
-                _ => match proposal::Entity::find_by_id(id).one(tx).await? {
-                    Some(row) => (row.tenant_id, row.space_id),
-                    None => continue,
-                },
-            };
             super::knowledge_proposal_erase::ProposalTextErasure::new(
-                tenant,
-                space,
+                self.tenant,
+                self.space,
                 id,
                 self.by,
                 self.at.fixed_offset(),
