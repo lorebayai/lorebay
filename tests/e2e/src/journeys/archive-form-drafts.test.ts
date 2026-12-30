@@ -174,11 +174,13 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
       surface.getByRole("button", { name: "Decline approval", exact: true }),
     ).toBeDisabled();
   await expect(
-    failed.getByText("We also need a larger print size.", { exact: true }),
-  ).toBeVisible();
-  await expect(
     failed.getByRole("button", { name: "Try again", exact: true }),
   ).toHaveCount(0);
+  const keptReason = failed.getByText("We also need a larger print size.", {
+    exact: true,
+  });
+  await expect(keptReason).toHaveCount(1);
+  await expect(keptReason).toBeVisible();
   await expect(failed.getByText(/Reconnect and try again/u)).toHaveCount(0);
 });
 
