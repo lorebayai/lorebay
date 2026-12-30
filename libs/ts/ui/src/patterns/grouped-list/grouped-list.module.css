@@ -371,6 +371,35 @@
   align-items: center;
 }
 
+.sheetRow[data-layout="fit"] {
+  flex-wrap: wrap;
+}
+
+.sheetRow[data-layout="fit"] .rowTitle {
+  flex: 1 1 8rem;
+  min-inline-size: 6rem;
+}
+
+.sheetRow[data-layout="fit"] .rowFacts {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  block-size: auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  font: var(--type-body-md);
+}
+
+.sheetRow[data-layout="fit"] .rowReason {
+  flex: none;
+  max-inline-size: 100%;
+  font: var(--type-body-md);
+}
+
+.sheetRow[data-layout="fit"] .rowTrailing {
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+}
+
 .sheetFooter {
   border-top: var(--space-border) solid var(--color-outline-subtle);
 }

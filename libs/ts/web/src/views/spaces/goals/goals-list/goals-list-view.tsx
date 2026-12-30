@@ -794,6 +794,7 @@ function ScopedGoalsList({
       <li key={goal.id} className={css.listItem} data-row-id={goal.id}>
         <GroupedListRow
           className={css.row}
+          layout="fit"
           href={href}
           onOpen={onOpen}
           title={
