@@ -726,6 +726,7 @@ export function approvedRemovals(row: {
 export const requestDetail = z.object({
   id: z.string(),
   key: z.string().nullable(),
+  short_link: z.string().nullable().optional(),
   status: z.enum([
     "approved",
     "dismissed",
