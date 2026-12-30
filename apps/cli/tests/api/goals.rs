@@ -1858,7 +1858,7 @@ async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_fr
         .await;
     assert_success(&s1);
     let withdrawn = server
-        .run(&["goal", "withdraw", "S-1", "--space", &space])
+        .run(&["goal", "withdraw", body(&s1)["short_link"].as_str().unwrap()])
         .await;
     assert_success(&withdrawn);
     assert!(String::from_utf8_lossy(&withdrawn.stdout).contains("withdrawn"));

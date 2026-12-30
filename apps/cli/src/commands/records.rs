@@ -434,7 +434,7 @@ async fn named_address(
         | (RecordKind::Entry, Target::Knowledge(item))
         | (RecordKind::File, Target::File(item))
         | (RecordKind::Goal, Target::Goal(item)) => item,
-        (RecordKind::Suggestion, Target::Task(_)) => {
+        (RecordKind::Suggestion, Target::Goal(_) | Target::Task(_)) => {
             let fragment = fragment.ok_or_else(|| kind.wrong_kind())?;
             key_or_uuid(fragment, 'S')?
         }
