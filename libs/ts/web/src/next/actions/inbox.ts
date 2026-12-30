@@ -508,12 +508,13 @@ async function approvedGoalTerms(
       goal.space.id === space.id &&
       goal.terms?.version === 1 &&
       goal.terms.made.at === resolution.resolved_at &&
-      goal.owner
+      resolution.by
     )
       return {
         kind: "goal-terms" as const,
         terms: goal.terms,
-        owner: goal.owner,
+        // Ownership can pass on without a new version; only the owner then could approve.
+        owner: resolution.by,
       };
   } catch (error) {
     // 409: the request was withdrawn or went stale.
