@@ -1116,7 +1116,11 @@ export function KnowledgeProposal({
         movesTo: undefined,
         effects: undefined,
         title: !before ? undefined : rawFacts.title,
-        rule: rawFacts.rule === "changes" ? undefined : rawFacts.rule,
+        removes: false,
+        rule:
+          rawFacts.rule === "changes" || (!entry && rawFacts.rule === "stops")
+            ? undefined
+            : rawFacts.rule,
       }
     : listedRuleSheet
       ? {
@@ -1340,7 +1344,7 @@ export function KnowledgeProposal({
                     <ReviewLink {...context} url={proposal.entry.short_link}>
                       {proposal.entry.key}
                     </ReviewLink>
-                    {!isMoved && (
+                    {!(sheet && isMoved) && (
                       <>
                         {keepTogether(" · ")}
                         <LtrValue>{proposal.entry.path}</LtrValue>

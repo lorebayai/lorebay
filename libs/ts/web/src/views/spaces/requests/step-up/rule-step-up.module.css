@@ -1,9 +1,12 @@
-.rulePage {
+.rulePage.rulePage[data-appearance="sheet"] {
   --sheet-pad: var(--space-lg);
 }
 
-.rulePage [data-slot="focused-page-description"],
-.rulePage [data-slot="focused-page-card"] > div:has(> p):first-of-type {
+.rulePage.rulePage[data-appearance="sheet"]
+  [data-slot="focused-page-description"],
+.rulePage.rulePage[data-appearance="sheet"]
+  [data-slot="focused-page-card"]
+  > div:has(> p):first-of-type {
   font: var(--type-label-button-touch);
   font-weight: 400;
 }
@@ -14,23 +17,31 @@
   letter-spacing: var(--type-task-phone-question-tracking);
 }
 
-.rulePage [data-slot="collapsible-trigger"][data-variant="detail"] {
+.rulePage.rulePage [data-slot="collapsible-trigger"][data-variant="detail"] {
   justify-content: flex-start;
   inline-size: fit-content;
+  font: var(--type-label-button-touch);
+  font-weight: 400;
 }
 
-.rulePage [data-slot="collapsible-trigger"][data-variant="detail"] > span {
+.rulePage.rulePage
+  [data-slot="collapsible-trigger"][data-variant="detail"]
+  > span {
   flex: 0 0 auto;
 }
 
-.rulePage input[type="password"],
-.rulePage input[type="text"][autocomplete="current-password"] {
+.rulePage.rulePage label {
+  font: var(--type-label-button-touch);
+}
+
+.rulePage.rulePage input[type="password"],
+.rulePage.rulePage input[type="text"][autocomplete="current-password"] {
   min-block-size: var(--space-target-touch);
 }
 
-.rulePage [data-slot="focused-page-actions"] button,
-.rulePage .confirmForm button[type="submit"],
-.rulePage .confirmForm button[type="button"] {
+.rulePage.rulePage footer button,
+.rulePage.rulePage .confirmForm button[type="submit"],
+.rulePage.rulePage .confirmForm button[type="button"] {
   font: var(--type-label-button-touch);
 }
 
@@ -84,13 +95,22 @@
 }
 
 @container (width > 640px) {
-  .rulePage [data-slot="focused-page-head"] {
+  .rulePage.rulePage[data-appearance="sheet"]
+    [data-slot="focused-page-layout"] {
+    grid-template-rows: 1fr;
+    gap: 0;
+  }
+
+  .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-head"] {
     display: none;
   }
 }
 
 @container (width <= 640px) {
-  .rulePage [data-slot="focused-page-layout"] {
+  .rulePage.rulePage[data-appearance="sheet"]
+    [data-slot="focused-page-layout"] {
+    --sheet-pad: 20px;
+
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
@@ -99,34 +119,38 @@
     background: var(--color-surface);
   }
 
-  .rulePage [data-slot="focused-page-head"] {
+  .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-head"] {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--space-xs) 20px 0;
+    padding: var(--space-xs) max(20px, env(safe-area-inset-right)) 0
+      max(20px, env(safe-area-inset-left));
     border-block-end: 0;
   }
 
-  .rulePage [data-slot="focused-page-center"],
-  .rulePage [data-slot="focused-page-tray"] {
+  .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-center"],
+  .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-tray"] {
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
     align-items: stretch;
   }
 
-  .rulePage [data-slot="focused-page-card"] {
+  .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-card"] {
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
-    padding-inline: 20px;
+    padding-inline: max(20px, env(safe-area-inset-left))
+      max(20px, env(safe-area-inset-right));
     padding-block-start: var(--space-md);
     padding-block-end: max(var(--space-lg), env(safe-area-inset-bottom));
     background: transparent;
     box-shadow: none;
   }
 
-  .rulePage [data-slot="focused-page-card"] > div:last-of-type {
+  .rulePage.rulePage[data-appearance="sheet"]
+    [data-slot="focused-page-card"]
+    > div:last-of-type {
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
@@ -135,6 +159,11 @@
   .change:last-child,
   .change:last-child > .confirmForm {
     flex: 1 0 auto;
+  }
+
+  .change:last-child > footer,
+  .change:last-child > .confirmForm > footer {
+    margin-block-start: auto;
   }
 
   .change:last-child > .confirmForm > [data-decision-reason],
@@ -146,9 +175,8 @@
 }
 
 @media (width <= 640px) {
-  .rulePage {
+  .rulePage.rulePage[data-appearance="sheet"] {
     --sheet-pad: 20px;
-    --focused-page-sheet-phone-padding: 20px;
 
     display: flex;
     flex: 1 0 auto;
