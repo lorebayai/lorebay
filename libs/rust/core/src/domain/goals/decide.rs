@@ -794,7 +794,7 @@ async fn lock_proposal_decision(
         });
     }
     if request.status == "resolved"
-        && input.edit.has_edits()
+        && (input.edit.has_edits() || input.version != request.target_version)
         && !super::edit_review::repeats_edits(
             (write.transaction(), write.state(), caller),
             (space, row, &request),

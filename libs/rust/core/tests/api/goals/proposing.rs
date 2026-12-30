@@ -680,8 +680,11 @@ async fn owner_edits_then_approves() {
         assert!(saved.terms.made.edited.as_ref().unwrap().contains("before approving"));
         assert!(matches!(f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval.clone()).await).await.unwrap(), lorebay_core::ConfirmGoalOutcome::Done(_)));
         approval.edit.due = Some("2099-12-29".into());
-        let refused = f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval).await).await.unwrap_err();
-        assert_eq!(refused.problem().unwrap().code.code, "request.already_decided");
+        for edit in [approval.edit.clone(), Default::default()] {
+            approval.edit = edit;
+            let refused = f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval.clone()).await).await.unwrap_err();
+            assert_eq!(refused.problem().unwrap().code.code, "request.already_decided");
+        }
     }).await;
 }
 

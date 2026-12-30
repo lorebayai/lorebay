@@ -1546,16 +1546,19 @@ async fn assert_repeated_goal_edit(
     ));
     let mut changed = approval;
     changed.edit.due = Some("2099-12-29".into());
-    assert_eq!(
-        approve_edit(state, caller, changed)
-            .await
-            .unwrap_err()
-            .problem()
-            .unwrap()
-            .code
-            .code,
-        "request.already_decided"
-    );
+    for edit in [changed.edit.clone(), Default::default()] {
+        changed.edit = edit;
+        assert_eq!(
+            approve_edit(state, caller, changed.clone())
+                .await
+                .unwrap_err()
+                .problem()
+                .unwrap()
+                .code
+                .code,
+            "request.already_decided"
+        );
+    }
     outcome
 }
 
