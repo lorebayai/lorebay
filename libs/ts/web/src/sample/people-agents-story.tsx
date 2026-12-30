@@ -1332,7 +1332,12 @@ export function PeopleAgentsStory({
     />
   );
   const framed = me.linksToMe(
-    <AppFrame {...mountedFrame} area="agents" hideDesktopHeader>
+    <AppFrame
+      {...mountedFrame}
+      area="agents"
+      hideDesktopHeader
+      phonePage={phone ? "full" : undefined}
+    >
       {view}
     </AppFrame>,
   );

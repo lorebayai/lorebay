@@ -4,47 +4,46 @@ The My agents screen's text wireframes, one state per heading. [Agents screens](
 
 ## My agents
 
-Lark’s question about the launch note leads the roster at
-`/agents`. Each row starts with the agent’s tile, tool mark and name.
-The line below carries its current activity or waiting question. Today’s
-shared writes sit at the right on one scale, and spend appears in the
-opened record. The header menu holds Disconnect all in Rowanfield.
+Centered 880px column at `/agents`. The title row holds `My agents` (28px
+Fraunces), `Display` (`listKind: "my-agents"`, facts `Space`, `Tool`,
+`Last seen`, `Disconnected`, all off by default), `Add an agent` (bordered
+secondary while a waiting or failed card shows, primary otherwise; opens the
+join sheet), and `⋯` (`Disconnect all in {namespace}…`).
 
-Opening Lark’s question keeps the task name on the row and shows the
-exact question with the Inbox answers below it. A preset answer stays
-held for 10 seconds with Undo. The disconnected group shows Briar and
-the action Bring Briar back, which opens
-[Copy the join prompt](../join-prompt/wireframes.md#copy-the-join-prompt).
+At most two attention cards stand above the list, waiting questions first and
+then failed tasks; extra items collapse to a quiet row (`"{count} more waiting
+on you"` when all remaining wait on you, or `"{count} more"` when mixed).
+- Waiting question card: 32px mark with 16px corner tool logo, `"{agent} asks"`,
+  space name, 20px Fraunces question, recommended option as filled primary
+  button (one press submits with the 10-second Undo receipt in place) plus
+  `More answers` opening the full question dialog (or `Answer` / `Review` when
+  no preset option is recommended or the request is an approval/step-up).
+- Failed task card: red dot, linked `"{task} failed"` title (opening clears
+  Failed on the server), agent name (age omitted unless the timestamp belongs
+  to that failed task), failure reason, and `Copy prompt` opening the copy
+  sheet titled `"Paste this into {tool}"`.
+
+Below the attention cards, quiet 50px rows sit in one raised card (32px mark
+with 16px corner tool logo, medium name, muted inline current work, optional
+Display facts, single 7px dot and state word, chevron). Each row keeps the
+agent’s real server state even while a prior failed-task card sits above.
+Fewer than six agents sort A to Z without search, filter, or Sort controls.
+From six agents (or while narrowed), search and one `Filter` menu button sit
+above the list, with status counts inside the menu (no chip strip). Row `⋯`
+holds `Disconnect {name}…`. Refusal lines (`agentRefusalEnd`) and `PluginHint`
+sit directly under their row. Disconnected agents from the last 30 days sit
+below the list when Display `Disconnected` is on (or when zero live agents
+remain).
 
 While a live Claude Code or Codex sign-in of yours hasn’t run the plugin,
 its agent’s row says “Suggested: add the plugin”. It opens the
 [join control’s block](../join-prompt/wireframes.md#copy-the-join-prompt),
-with “Added it already? Start a new chat.” (For Codex it adds that if Codex
-keeps Lorebay’s sign-in outside a file or the macOS Keychain, the suggestion
-stays because Lorebay hasn’t heard from the plugin.)
-
-An opened record gives each of your live sign-ins “· Receives Personal
-context” or “· No Personal context” after when it was used. It also gives
-each live sign-in the note “If where the tool posts changes, disconnect
-it and connect it again.” beside its Disconnect control when one is
-shown. When the agent has one sign-in, the note sits beside “Disconnect
-{name}…”. Ended sign-ins carry neither.
+with “Added it already? Start a new chat.”
 
 Where track record is released, it adds "7 of 9 first time" to the
-opened record and a Track record section before its controls, including
-on a phone. The band holds Agent spend (M) and Connected tools (S), and
-adds Returned and failed (M) where it is released, with your agents as
-their subject. The band's start is its `myAgentsBand` place, where a server
-may add a widget about your agents. A row whose agent a server's own limit
-refuses gives the server's limit line and ends in its `agentRefusalEnd`
-place, where the server may add a way to ask past it.
-
-From six agents, the roster adds group headings, the count strip, filters,
-sort and search. The default order is by what needs the reader’s attention,
-then A to Z within each group. On a phone, the count sits under the title at
-full width; each row shows its agent, one line and status without meta,
-sponsor or activity, and opens either its request (with Agent details) or
-its agent page.
+agent’s Details section. The band holds Agent spend (M) and Connected tools
+(S), and adds Returned and failed (M) where released. Its start is the
+`myAgentsBand` slot.
 
 Stories in Storybook
 
@@ -57,6 +56,8 @@ Stories in Storybook
 - Recently disconnected
 - Plugin suggested
 - Plugin suggested on a phone
+- Failed and blocked agents
+- Failed and blocked agents on a phone
 
 ## Agents in other tenants
 
@@ -77,14 +78,13 @@ Stories in Storybook
 
 ## My agents with no agents yet
 
-The setup card, as [Get started](../../spaces/spaces/get-started/wireframes.md#get-started-1) draws
-it, leads, with steps 1 and 2 required here and the goal step optional.
-When the first agent joins, its row shows below the heading and the card
-leaves, its required steps done. While a
-request waits on the reader and no row here holds it, the line "3 waiting
-on you · Open" sits directly above the card. Each widget is a dashed
-figure until its first record. The card's place is its `myAgentsSetupLine`
-place, where a server's own line takes the card's place.
+When spaces exist, a centered empty state shows the 112px seal, `"No agents
+yet"`, `"Connect the AI tool you already use."`, and primary `"Add an agent"`
+(omitted for viewers who see `"Your agents can only read in {namespace}."`).
+`setupCardLine` sits inside the empty state when provided, and
+`myAgentsSetupLine` replaces it when supplied by the server. While a request
+waits on the reader and no row here holds it, `"3 waiting on you · Open"` sits
+above.
 
 Stories in Storybook
 
@@ -127,16 +127,13 @@ Stories in Storybook
 
 ## My agents on a phone
 
-The Me tab, in the desktop’s order.
-The chevron opens the agent. Each row’s chevron and ⋯ menu are 44×44 and
-sit side by side without overlapping. The dock opens either the join
-sheet or the waiting decision pane, with answers pinned at the foot. The
-list ends in the workspace footer, so its last card scrolls fully above
-the Review dock. An opened record keeps the same Personal context label
-and reconnect note on a phone.
-
-From six agents, chips in words, such as "1 to answer", "1 failed" and "4
-working", sit above the rows, with the group headings.
+Full-page phone header `← My agents [⋯]`; `⋯` holds `Display`, `Add an agent`,
+and `Disconnect all in {namespace}…`. Waiting question card sits on top with
+stacked buttons (recommended option primary, `More answers` below). Failed
+tasks collapse to one quiet card row (`● {count} task failed`) opening a sheet
+listing each failed task with linked title, reason, and `Copy prompt`. Below,
+flat 56px rows show mark, name, single dot and state word, and chevron with no
+inline work line or buttons.
 
 Stories in Storybook
 

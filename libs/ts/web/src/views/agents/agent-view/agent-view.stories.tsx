@@ -45,7 +45,9 @@ export const Failed: Story = {
   ...story("failed"),
   name: "Failed agent",
   play: async ({ canvas }) => {
-    await expect(canvas.getByText("Failed", { exact: true })).toBeVisible();
+    const failed = canvas.getAllByText("Failed", { exact: true });
+    await expect(failed.length).toBeGreaterThanOrEqual(1);
+    await expect(failed[0]).toBeVisible();
   },
 };
 
@@ -76,6 +78,9 @@ export const PluginSuggested: Story = {
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
+      await page.findByRole("button", { name: /Sign-ins/u }),
+    );
+    await userEvent.click(
       await page.findByRole("button", { name: "Suggested: add the plugin" }),
     );
     await userEvent.click(
@@ -87,9 +92,25 @@ export const PluginSuggested: Story = {
   },
 };
 export const PluginSuggestedPhone: Story = {
-  ...PluginSuggested,
   ...story("plugin-suggested", true),
   name: "Plugin suggested on a phone",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Spaces, sign-ins, details" }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: /Sign-ins/u }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Suggested: add the plugin" }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "What it does" }),
+    );
+    const added = await page.findByText("Added it already? Start a new chat.");
+    await waitFor(() => expect(added).toBeVisible());
+  },
 };
 export const AsPage: Story = { ...story("as-page"), name: "As a page" };
 export const AsPagePhone: Story = {
@@ -237,9 +258,7 @@ export const AgentPromptCopyRefused: Story = {
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", {
-        name: "Copy a prompt for \u2068Lark\u2069",
-      }),
+      await page.findByRole("button", { name: "Copy prompt" }),
     );
     await userEvent.click(
       await page.findByRole("menuitem", { name: "Copy a rename prompt" }),

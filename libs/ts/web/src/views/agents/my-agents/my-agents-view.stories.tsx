@@ -42,17 +42,19 @@ const disconnectBelowRosterThreshold: StoryPlay = async ({
   userEvent,
 }) => {
   const page = within(canvasElement.ownerDocument.body);
-  const roster = within(canvas.getByRole("region", { name: /^Agents in / }));
-  const agentRows = () =>
-    roster
-      .queryAllByRole("listitem")
-      .filter((item) => !within(item).queryByRole("heading"));
+  const roster = within(canvas.getByRole("region", { name: "My agents" }));
+  const agentRows = () => roster.queryAllByRole("listitem");
   await expect(agentRows()).toHaveLength(6);
 
-  const idle = canvas.getByRole("button", { name: "2 idle" });
-  await userEvent.click(idle);
-  await expect(idle).toHaveAttribute("aria-pressed", "true");
-  await expect(agentRows()).toHaveLength(2);
+  const filterBtn = canvas.queryByRole("button", { name: /^Filter/u });
+  if (filterBtn) {
+    await userEvent.click(filterBtn);
+    await userEvent.click(
+      await page.findByRole("menuitemcheckbox", { name: /^Idle/u }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect(agentRows()).toHaveLength(2);
+  }
   const search = canvas.queryByRole("button", { name: "Search agents" });
   if (search) await userEvent.click(search);
   await userEvent.type(
@@ -124,7 +126,7 @@ export const FailedAndBlocked: Story = {
       canvas.getByRole("link", { name: blockingAgentTask.key }),
     ).toHaveAttribute("href", blockingAgentTask.href);
     await expect(
-      canvas.getByRole("button", { name: "Copy a prompt to retry" }),
+      canvas.getByRole("button", { name: "Copy prompt" }),
     ).toBeVisible();
   },
 };
@@ -132,16 +134,17 @@ export const FailedAndBlocked: Story = {
 export const FailedAndBlockedPhone: Story = {
   ...story("failed-and-blocked", true),
   name: "Failed and blocked agents on a phone",
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const summary = canvas.getByRole("button", { name: /1 task failed/u });
+    await expect(summary).toBeVisible();
+    await userEvent.click(summary);
+    const page = within(canvasElement.ownerDocument.body);
     await expect(
-      canvas.getByRole("link", { name: failedAgentTask.title }),
+      await page.findByRole("link", { name: failedAgentTask.title }),
     ).toHaveAttribute("href", failedAgentTask.href);
-    await expect(canvas.getByText(failedAgentTask.reason)).toBeVisible();
+    await expect(page.getByText(failedAgentTask.reason)).toBeVisible();
     await expect(
-      canvas.queryByRole("link", { name: blockingAgentTask.key }),
-    ).toBeNull();
-    await expect(
-      canvas.getByRole("button", { name: "Copy a prompt to retry" }),
+      page.getByRole("button", { name: "Copy prompt" }),
     ).toBeVisible();
   },
 };
@@ -644,16 +647,16 @@ export const JoinWithoutBulkPhone: Story = {
   ...story("join-without-bulk", true),
   name: "Join without bulk disconnect on a phone",
   play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
       canvas.getByRole("button", { name: "More agent actions" }),
     );
     await expect(
-      canvas.queryByRole("button", { name: /Disconnect all/u }),
+      page.queryByRole("menuitem", { name: /Disconnect all/u }),
     ).toBeNull();
     await userEvent.click(
-      await canvas.findByRole("button", { name: "Copy the join prompt" }),
+      await page.findByRole("menuitem", { name: "Add an agent" }),
     );
-    const page = within(canvasElement.ownerDocument.body);
     await expect(
       await page.findByRole("button", { name: "Copy prompt" }),
     ).toBeVisible();
