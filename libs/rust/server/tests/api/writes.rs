@@ -250,17 +250,20 @@ async fn rebuild_accounts_server(
     closable_server(Server::builder(fixture.config.clone()).caller_policy(policy.clone())).await
 }
 
-async fn closable_server(builder: ServerBuilder) -> (Router, DatabaseConnection) {
-    let (send, receive) = oneshot::channel();
-    let router = builder
-        .initialize(move |state: &AppState| {
-            let _ = send.send(AuthState::from_ref(state).database.connection().clone());
-            Ok(())
-        })
-        .build()
-        .await
-        .unwrap();
-    (router, receive.await.unwrap())
+fn closable_server(builder: ServerBuilder) -> BoxFuture<'static, (Router, DatabaseConnection)> {
+    async move {
+        let (send, receive) = oneshot::channel();
+        let router = builder
+            .initialize(move |state: &AppState| {
+                let _ = send.send(AuthState::from_ref(state).database.connection().clone());
+                Ok(())
+            })
+            .build()
+            .await
+            .unwrap();
+        (router, receive.await.unwrap())
+    }
+    .boxed()
 }
 
 // A dropped router closes SQLite later, and an open meeting that close fails as "database is locked".
