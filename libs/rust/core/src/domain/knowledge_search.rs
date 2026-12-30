@@ -313,21 +313,23 @@ impl KnowledgeSearch {
             return None;
         }
         let mut triggered = false;
-        let mut best: Option<((usize, i64, usize), &'a str, &'a SearchTerm)> = None;
+        let mut best: Option<(&'a str, LineMatch<'a>)> = None;
         for line in content.lines() {
             let folded = fold_letters(line);
             let (line_triggers, candidate) = self.score_line(rarity, &body_only, &folded);
             triggered |= line_triggers;
-            if let Some((rank, anchor)) = candidate
-                && best.as_ref().is_none_or(|(prev, _, _)| rank > *prev)
+            if let Some(matched) = candidate
+                && best
+                    .as_ref()
+                    .is_none_or(|(_, prev)| matched.rank > prev.rank)
             {
-                best = Some((rank, line, anchor));
+                best = Some((line, matched));
             }
         }
         triggered
             .then_some(best)
             .flatten()
-            .map(|(_, line, term)| (line, term))
+            .map(|(line, matched)| (line, matched.anchor))
     }
 
     fn score_line(
@@ -335,7 +337,7 @@ impl KnowledgeSearch {
         rarity: &Rarity,
         body_only: &[bool],
         folded: &str,
-    ) -> (bool, Option<((usize, i64, usize), &SearchTerm)>) {
+    ) -> (bool, Option<LineMatch<'_>>) {
         let (mut finding_count, mut weight_sum, mut strong_count) = (0_usize, 0_i64, 0_usize);
         let mut line_triggers = false;
         let mut anchor: Option<((i64, usize, MatchKind), &SearchTerm)> = None;
@@ -360,9 +362,17 @@ impl KnowledgeSearch {
         let candidate = (finding_count > 0)
             .then_some(anchor)
             .flatten()
-            .map(|(_, term)| ((finding_count, weight_sum, strong_count), term));
+            .map(|(_, term)| LineMatch {
+                anchor: term,
+                rank: (finding_count, weight_sum, strong_count),
+            });
         (line_triggers, candidate)
     }
+}
+
+struct LineMatch<'a> {
+    anchor: &'a SearchTerm,
+    rank: (usize, i64, usize),
 }
 
 fn pack_sort_key(all_plain: bool, (matched, strong, near, plain): (i64, i64, i64, i64)) -> i64 {
