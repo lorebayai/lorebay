@@ -1804,7 +1804,8 @@ pub(super) async fn hydrate_suggestions(
             });
             let corrects = row
                 .corrects_id
-                .and_then(|id| corrects_keys.get(&id).cloned());
+                .and_then(|id| corrects_keys.get(&id))
+                .cloned();
             Some(suggestion_record(
                 state,
                 owner,
