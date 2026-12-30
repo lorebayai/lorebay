@@ -970,13 +970,6 @@ async fn perform_prepared(
         _ if asking => StatusCode::CREATED,
         _ => StatusCode::OK,
     };
-    let is_decision = matches!(
-        operation,
-        WriteOperation::AnswerRequest
-            | WriteOperation::ApproveRequest
-            | WriteOperation::DeclineRequest
-            | WriteOperation::NotMeRequest
-    );
     if let Action::Approve(input) = &action {
         let target = match space.as_deref() {
             Some(space) => PersonRequestTarget::Space {
@@ -985,13 +978,7 @@ async fn perform_prepared(
             },
             None => PersonRequestTarget::Id(&request),
         };
-        if let Err(error) =
-            prepare_control_approval(state, caller, target, keyed.as_ref(), input).await
-        {
-            let problem: ApiProblem = error.into();
-            keep_refusal(state, caller, keyed.as_ref(), &problem).await;
-            return Err(problem);
-        }
+        prepare_decision_approval(state, caller, target, keyed.as_ref(), input).await?;
     }
     let written = write_once(state, call, async |write| {
         let (result, erasure_entry_id) = action
@@ -1011,10 +998,37 @@ async fn perform_prepared(
         Ok::<_, ApproveExit>((result, outcome))
     })
     .await;
-    if is_decision && let Err(ApproveExit::Problem(problem)) = &written {
+    if is_request_decision(operation)
+        && let Err(ApproveExit::Problem(problem)) = &written
+    {
         keep_refusal(state, caller, keyed.as_ref(), problem).await;
     }
     finish_action(state, caller, (status, operation), written).await
+}
+
+async fn prepare_decision_approval(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+    keyed: Option<&lorebay_http::KeyedWrite>,
+    input: &RequestApproval,
+) -> Result<(), ApiProblem> {
+    if let Err(error) = prepare_control_approval(state, caller, target, keyed, input).await {
+        let problem: ApiProblem = error.into();
+        keep_refusal(state, caller, keyed, &problem).await;
+        return Err(problem);
+    }
+    Ok(())
+}
+
+fn is_request_decision(operation: WriteOperation) -> bool {
+    matches!(
+        operation,
+        WriteOperation::AnswerRequest
+            | WriteOperation::ApproveRequest
+            | WriteOperation::DeclineRequest
+            | WriteOperation::NotMeRequest
+    )
 }
 
 /// A withdrawn request refuses an approval, so only this one can have withdrawn it.

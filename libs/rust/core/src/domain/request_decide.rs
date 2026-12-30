@@ -2329,22 +2329,7 @@ fn validate_answer_shape(
             message!(messages, "core-validation-failed-quote-not-relaying"),
         ));
     }
-    if input
-        .held
-        .as_deref()
-        .is_some_and(|id| stored_id(id).is_none())
-    {
-        return Err(invalid(
-            "held",
-            message!(messages, "core-validation-failed-held-id"),
-        ));
-    }
-    if input.hold == Some(true) && input.held.is_some() {
-        return Err(invalid(
-            "held",
-            message!(messages, "core-validation-failed-hold-and-held"),
-        ));
-    }
+    validate_held_field(input)?;
     if operation != WriteOperation::AnswerRequest {
         return Ok(());
     }
@@ -2371,6 +2356,26 @@ fn validate_answer_shape(
         return Err(invalid(
             "option",
             message!(messages, "core-validation-failed-one-answer"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_held_field(input: &RequestAnswer) -> Result<(), PersonRequestError> {
+    if input
+        .held
+        .as_deref()
+        .is_some_and(|id| stored_id(id).is_none())
+    {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    if input.hold == Some(true) && input.held.is_some() {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-hold-and-held"),
         ));
     }
     Ok(())

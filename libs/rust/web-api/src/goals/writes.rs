@@ -723,14 +723,6 @@ async fn write_goal<S: WebApiState>(
     let apply = async |write: &mut Write<'_>| {
         apply_goal_action(write, &caller, (&space, &goal), action).await
     };
-    let records_refusal = matches!(
-        operation,
-        WriteOperation::ApproveGoal
-            | WriteOperation::DeclineGoal
-            | WriteOperation::ConfirmGoal
-            | WriteOperation::NotYetGoal
-            | WriteOperation::AnswerGoal
-    );
     let written = match write_once(state.library(), call, apply.clone()).await {
         Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
@@ -740,7 +732,7 @@ async fn write_goal<S: WebApiState>(
         Ok(value) => value,
         Err(error) => {
             let problem = record_relay_opener(state, &caller, error).await;
-            if records_refusal {
+            if is_goal_decision(operation) {
                 keep_refusal(state.library(), &caller, keyed.as_ref(), &problem).await;
             }
             return Err(problem);
@@ -750,20 +742,7 @@ async fn write_goal<S: WebApiState>(
         Written::First(applied) => applied,
         // A wait records no words, so its repeat asks again and reads them as the goal stands.
         Written::Repeated(outcome) if outcome.status == StatusCode::ACCEPTED.as_u16() => {
-            let again = WriteCall {
-                caller: &caller,
-                keyed: None,
-                operation,
-                target,
-            };
-            match write_once(state.library(), again, apply).await {
-                Err(GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait)) => {
-                    return Ok(waiting_response(*wait));
-                }
-                Err(error) => return Err(record_relay_opener(state, &caller, error).await),
-                Ok(Written::First(applied)) => applied,
-                Ok(Written::Repeated(_)) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
-            }
+            return repeat_waiting_goal(state, &caller, (operation, target), apply).await;
         }
         Written::Repeated(outcome) => recorded_goal(state, &caller, &space, outcome).await?,
     };
@@ -771,6 +750,43 @@ async fn write_goal<S: WebApiState>(
         record_cli_opener(state, &caller, wait).await?;
     }
     applied_response(state, &caller, operation, applied).await
+}
+
+async fn repeat_waiting_goal<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (operation, target): (WriteOperation, CallTarget<'_>),
+    apply: impl AsyncFnOnce(&mut Write<'_>) -> Result<(Applied, RecordedOutcome), GoalWriteExit> + Clone,
+) -> Result<Response, ApiProblem> {
+    let again = WriteCall {
+        caller,
+        keyed: None,
+        operation,
+        target,
+    };
+    let applied = match write_once(state.library(), again, apply).await {
+        Err(GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait)) => {
+            return Ok(waiting_response(*wait));
+        }
+        Err(error) => return Err(record_relay_opener(state, caller, error).await),
+        Ok(Written::First(applied)) => applied,
+        Ok(Written::Repeated(_)) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
+    };
+    if let Applied::Waiting(wait) = &applied {
+        record_cli_opener(state, caller, wait).await?;
+    }
+    applied_response(state, caller, operation, applied).await
+}
+
+fn is_goal_decision(operation: WriteOperation) -> bool {
+    matches!(
+        operation,
+        WriteOperation::ApproveGoal
+            | WriteOperation::DeclineGoal
+            | WriteOperation::ConfirmGoal
+            | WriteOperation::NotYetGoal
+            | WriteOperation::AnswerGoal
+    )
 }
 
 async fn apply_goal_action(

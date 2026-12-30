@@ -1021,13 +1021,22 @@ pub async fn not_me_request(
         None if step == NotMeStep::Undo => latest_hold_relay(write, caller, &observed).await?,
         None => latest_relay_for_void(write, caller, &observed).await?,
     };
+    dispatch_not_me(write, caller, target, (&observed, &relay, step, input)).await
+}
+
+async fn dispatch_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    target: super::PersonRequestTarget<'_>,
+    (observed, relay, step, input): (&request::Model, &relay::Model, NotMeStep, NotMeRequestInput),
+) -> Result<super::DecidedRequest, PersonRequestError> {
     if observed.kind == "goal_proposal"
         && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
     {
         return Box::pin(super::goals::not_me_goal_proposal(
             write,
             caller,
-            (&observed, &relay, step, input),
+            (observed, relay, step, input),
         ))
         .await;
     }
@@ -1035,12 +1044,12 @@ pub async fn not_me_request(
         return Box::pin(super::goals::not_me_goal_change(
             write,
             caller,
-            (&observed, &relay, step, input),
+            (observed, relay, step, input),
         ))
         .await;
     }
     if observed.kind == "result" {
-        return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
+        return super::verdict_not_me::not_me_verdict(write, caller, target, (relay, step, input))
             .await;
     }
     if relay.operation == "confirm_goal" {
@@ -1048,27 +1057,27 @@ pub async fn not_me_request(
             write,
             caller,
             target,
-            (&relay, step, input),
+            (relay, step, input),
         ))
         .await;
     }
     if observed.take_option_id.is_some() {
-        return not_me_offer(write, caller, target, (&relay, step, input)).await;
+        return not_me_offer(write, caller, target, (relay, step, input)).await;
     }
     if observed.kind != "knowledge" {
         return not_me_decision(
             write,
             caller,
             target,
-            (&relay, step, input.quote, input.held.as_deref()),
+            (relay, step, input.quote, input.held.as_deref()),
         )
         .await;
     }
     not_me_proposal(
         write,
         caller,
-        &observed,
-        (&relay, step, input.quote, input.held.as_deref()),
+        observed,
+        (relay, step, input.quote, input.held.as_deref()),
     )
     .await
 }
