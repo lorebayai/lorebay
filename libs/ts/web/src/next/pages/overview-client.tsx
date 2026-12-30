@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
@@ -42,9 +43,13 @@ import {
   type OverviewWidget,
   type SpaceOverviewViewProps,
 } from "../../views/spaces/spaces/space-overview/space-overview-view";
-import type { OverviewQuestionReceipt } from "../../views/spaces/spaces/space-overview/overview-widgets";
+import {
+  overviewQuestionSubject,
+  type OverviewQuestionReceipt,
+} from "../../views/spaces/spaces/space-overview/overview-widgets";
 import { overviewWidgetCode, type OverviewSource } from "../../widgets";
 import { newIdempotencyKey } from "../../shell/action-result";
+import { addSpaceWidgetToHomeAction } from "../actions/home";
 import { answerRequestAction } from "../actions/request";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
@@ -285,6 +290,13 @@ export function OverviewClient(props: OverviewClientProps) {
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [waitingReceipt, setWaitingReceipt] =
     useState<OverviewQuestionReceipt>();
+  const [receipt, setReceipt] = useState<string>();
+  const [addedToHome, setAddedToHome] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [addingToHome, setAddingToHome] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // A request can open without `onNavigate`, from search or history.
   if (props.requestOpen && panel) setPanel(undefined);
   const navigation: RouteNavigation = {
@@ -396,6 +408,64 @@ export function OverviewClient(props: OverviewClientProps) {
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const leadWaiting = own[0];
+  const leadHold = leadWaiting?.request.hold;
+  useEffect(() => {
+    if (!leadHold) return;
+    const waitMs = Math.max(0, leadHold.untilMs - Date.now());
+    const timer = window.setTimeout(() => {
+      refresh();
+    }, waitMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [leadHold, refresh]);
+  const makeAddToHome = (
+    homeCode: "latest_results" | "since_you_looked" | "feed",
+    title: string,
+  ) => {
+    if (
+      props.readOnly ||
+      !navigation.released.has("home") ||
+      addedToHome.has(homeCode) ||
+      addingToHome.has(homeCode)
+    )
+      return undefined;
+    return () => {
+      setAddingToHome((prev) => new Set([...prev, homeCode]));
+      void addSpaceWidgetToHomeAction({
+        namespace: props.namespaceId,
+        kind: homeCode,
+        from_space: space.id,
+      })
+        .then((result) => {
+          if (result.ok) {
+            setAddedToHome((prev) => new Set([...prev, homeCode]));
+            setReceipt(
+              result.alreadyExists
+                ? t("web.spaceOverview.overview.alreadyOnHome", {
+                    widget: title,
+                  })
+                : t("web.spaceOverview.overview.addedToHome", {
+                    widget: title,
+                  }),
+            );
+          } else {
+            setReceipt(
+              t("web.spaceOverview.overview.addToHomeFailed", {
+                widget: title,
+              }),
+            );
+          }
+        })
+        .finally(() => {
+          setAddingToHome((prev) => {
+            const next = new Set(prev);
+            next.delete(homeCode);
+            return next;
+          });
+        });
+    };
+  };
   const only = own.length === 1 ? own[0] : undefined;
   const onlyHref =
     only && peopleRequestHref(webBase, navigation, only.request, only.href);
@@ -475,24 +545,30 @@ export function OverviewClient(props: OverviewClientProps) {
       },
       empty: !atWork.records.length && !atWork.presence.length,
     }),
-    results: widget(["results"], {
-      title: t("web.spaceOverview.client.latestResults"),
-      icon: Folder,
-      content: {
-        type: "results",
-        data: {
-          results: answers.results?.rows ?? [],
-          atLeast: answers.results && !answers.results.complete,
-          today,
-          arrivals: false,
-          readerId: viewer.id,
-          spaceId: space.id,
-          orders: ["newest-delivered", "for-me-first"],
-          seeAll: { href: routePath("files", params) },
+    results: {
+      ...widget(["results"], {
+        title: t("web.spaceOverview.client.latestResults"),
+        icon: Folder,
+        content: {
+          type: "results",
+          data: {
+            results: answers.results?.rows ?? [],
+            atLeast: answers.results && !answers.results.complete,
+            today,
+            arrivals: false,
+            readerId: viewer.id,
+            spaceId: space.id,
+            orders: ["newest-delivered", "for-me-first"],
+            seeAll: { href: routePath("files", params) },
+          },
         },
-      },
-      empty: !(answers.results?.rows.length ?? 0),
-    }),
+        empty: !(answers.results?.rows.length ?? 0),
+      }),
+      addToHome: makeAddToHome(
+        "latest_results",
+        t("web.spaceOverview.client.latestResults"),
+      ),
+    },
     returned: widget(["returned"], {
       title: t("web.spaceOverview.client.returnedAndFailed"),
       icon: Undo2,
@@ -526,36 +602,45 @@ export function OverviewClient(props: OverviewClientProps) {
       empty: !spendRecords.length,
       panel: spendRecords.length ? "spend" : undefined,
     }),
-    changes: widget(["seen"], {
-      title: t("web.spaceOverview.client.sinceYouLooked"),
-      icon: History,
-      content: {
-        type: "since",
-        data: {
-          space,
-          changes: answers.seen
-            ? [{ id: space.id, name: space.name, counts: answers.seen }]
-            : [],
-          orders: [],
+    changes: {
+      ...widget(["seen"], {
+        title: t("web.spaceOverview.client.sinceYouLooked"),
+        icon: History,
+        content: {
+          type: "since",
+          data: {
+            space,
+            changes: answers.seen
+              ? [{ id: space.id, name: space.name, counts: answers.seen }]
+              : [],
+            orders: [],
+            seeAll: seeFeed,
+          },
+        },
+        empty:
+          !answers.seen ||
+          Object.values(answers.seen).every((count) => count === 0),
+      }),
+      addToHome: makeAddToHome(
+        "since_you_looked",
+        t("web.spaceOverview.client.sinceYouLooked"),
+      ),
+    },
+    feed: {
+      ...widget(["feed"], {
+        title: t("web.spaceOverview.client.feed"),
+        icon: Newspaper,
+        content: {
+          type: "rows",
+          empty: t("web.spaceOverview.client.nothingHappenedYet"),
+          rows: feed,
+          limit: feedRows[phone ? "phone" : feedSize],
           seeAll: seeFeed,
         },
-      },
-      empty:
-        !answers.seen ||
-        Object.values(answers.seen).every((count) => count === 0),
-    }),
-    feed: widget(["feed"], {
-      title: t("web.spaceOverview.client.feed"),
-      icon: Newspaper,
-      content: {
-        type: "rows",
-        empty: t("web.spaceOverview.client.nothingHappenedYet"),
-        rows: feed,
-        limit: feedRows[phone ? "phone" : feedSize],
-        seeAll: seeFeed,
-      },
-      empty: !feed.length,
-    }),
+        empty: !feed.length,
+      }),
+      addToHome: makeAddToHome("feed", t("web.spaceOverview.client.feed")),
+    },
     deadlines: widget(["waiting"], {
       title: t("web.spaceOverview.client.deadlines"),
       icon: Hourglass,
@@ -716,17 +801,59 @@ export function OverviewClient(props: OverviewClientProps) {
                   <>
                     <AgentMark {...spaceActor(leadWaiting.request.asker)} />
                     <span>
-                      {leadWaiting.request.askerLabel ??
-                        leadWaiting.request.asker}
+                      {leadWaiting.request.kind === "Question"
+                        ? t("web.spaceOverview.overview.asksLabel", {
+                            name:
+                              leadWaiting.request.askerLabel ??
+                              leadWaiting.request.asker,
+                          })
+                        : (leadWaiting.request.askerLabel ??
+                          leadWaiting.request.asker)}
                     </span>
                   </>
                 ) : (
-                  (leadWaiting.request.askerLabel ?? leadWaiting.request.asker)
+                  <>
+                    <Avatar size="sm" aria-hidden="true">
+                      <AvatarFallback>
+                        {Array.from(leadWaiting.request.asker)[0] ?? ""}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span>
+                      {leadWaiting.request.kind === "Question"
+                        ? t("web.spaceOverview.overview.asksLabel", {
+                            name:
+                              leadWaiting.request.askerLabel ??
+                              leadWaiting.request.asker,
+                          })
+                        : (leadWaiting.request.askerLabel ??
+                          leadWaiting.request.asker)}
+                    </span>
+                  </>
                 ),
                 inLayout: waitingCardVisible,
                 open: waitingOpen,
                 onOpenChange: setWaitingOpen,
-                outcome: waitingReceipt,
+                outcome:
+                  waitingReceipt ??
+                  (() => {
+                    const hold = leadWaiting.request.hold;
+                    if (!hold) return undefined;
+                    const subject = overviewQuestionSubject(
+                      props.namespaceId,
+                      space.id,
+                      leadWaiting.request,
+                    );
+                    if (!subject) return undefined;
+                    return {
+                      subject,
+                      state: "held" as const,
+                      optionId: hold.optionId,
+                      outcome: {
+                        verb: "Answered",
+                        answer: hold.optionLabel,
+                      },
+                    };
+                  })(),
                 decide: async (subject, text, optionId) => {
                   const version = leadWaiting.request.answerVersion;
                   if (version === undefined) {
@@ -806,6 +933,7 @@ export function OverviewClient(props: OverviewClientProps) {
             : undefined
         }
         unansweredNotice={unansweredNotice}
+        receipt={receipt}
         layout={editor.layout(unpinList)}
         widgets={widgets}
         record={record}

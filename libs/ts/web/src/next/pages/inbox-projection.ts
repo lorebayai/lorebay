@@ -512,6 +512,25 @@ export function requestView(
         ? raw
         : undefined;
     })(),
+    hold:
+      row.state === "open" &&
+      row.hold?.kind === "pick" &&
+      row.hold.state === "held"
+        ? {
+            state: "held" as const,
+            optionId: row.hold.option.id,
+            optionLabel: row.hold.option.label,
+            deadline: row.hold.deadline,
+            serverTime: row.hold.server_time,
+            untilMs:
+              now +
+              Math.max(
+                0,
+                Date.parse(row.hold.deadline) -
+                  Date.parse(row.hold.server_time),
+              ),
+          }
+        : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,
     review:
       focus?.review && "value" in focus.review ? focus.review.value : undefined,

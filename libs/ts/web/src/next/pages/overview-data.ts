@@ -177,10 +177,11 @@ async function readWaiting(context: OverviewContext) {
     const repeatedTarget =
       Boolean(view.target.title) &&
       (!view.question || view.question === view.target.title);
+    const fullTitle = view.question || view.target.title;
     const question = repeatedTarget ? kindLabel(t, view.kind) : view.question;
     const target = { ...view.target, href: requestPage(row, context) };
     return {
-      request: { ...view, question, target },
+      request: { ...view, question, fullTitle, target },
       waitsOnId: row.waits_on?.id,
       // The server lists a decision here only for a reader who may take it.
       canDecide: row.decisions.length > 0,

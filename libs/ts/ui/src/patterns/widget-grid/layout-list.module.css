@@ -49,9 +49,17 @@
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  min-block-size: var(--space-control-md);
+  min-block-size: var(--space-control-sm);
   padding-inline: var(--space-xs);
   border-radius: var(--radius-md);
+}
+
+.sheetTopActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-inline: var(--space-sm);
 }
 
 .rowLabel {

@@ -27,11 +27,7 @@ import {
   PopoverTrigger,
 } from "../../primitives/popover";
 import { Switch, SwitchThumb } from "../../primitives/switch";
-import {
-  PhoneSheet,
-  PhoneSheetAction,
-  PhoneSheetContent,
-} from "../phone-sheet";
+import { PhoneSheet, PhoneSheetContent } from "../phone-sheet";
 import { SortableList, type SortableListEntry } from "../sortable-list";
 import css from "./layout-list.module.css";
 
@@ -498,17 +494,6 @@ export function LayoutList({
         </Button>
       </div>
     </>
-  ) : phone ? (
-    <div className={css.sheetDone}>
-      <PhoneSheetAction
-        variant="primary"
-        onClick={() => {
-          setOpen(false);
-        }}
-      >
-        {t("ui.widgetPatterns.widgetGrid.done")}
-      </PhoneSheetAction>
-    </div>
   ) : null;
 
   if (phone) {
@@ -529,19 +514,36 @@ export function LayoutList({
           finalFocus={() => buttonRef.current}
         >
           <div className={css.sheetBody}>
-            {view === "sets" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                leadingIcon={ChevronLeft}
-                onClick={() => {
-                  setView("list");
-                  setPreviewSetId(null);
-                  setPreviewingReset(false);
-                }}
-              >
-                {heading}
-              </Button>
+            {(view === "sets" || mode === "instant") && (
+              <div className={css.sheetTopActions}>
+                {view === "sets" ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={ChevronLeft}
+                    onClick={() => {
+                      setView("list");
+                      setPreviewSetId(null);
+                      setPreviewingReset(false);
+                    }}
+                  >
+                    {heading}
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                {mode === "instant" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setOpen(false);
+                    }}
+                  >
+                    {t("ui.widgetPatterns.widgetGrid.done")}
+                  </Button>
+                )}
+              </div>
             )}
             {error && <div className={css.error}>{error}</div>}
             <div className={css.sheetScroll}>{body}</div>

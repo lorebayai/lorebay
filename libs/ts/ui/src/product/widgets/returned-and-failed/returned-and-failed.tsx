@@ -17,6 +17,7 @@ import {
   type WidgetFrameProps,
   type WidgetFrameSeeAll,
 } from "../../../patterns/widget-frame";
+import { Tag } from "../../../primitives/tag";
 import { cx } from "../../../styles/cx";
 import styles from "./returned-and-failed.module.css";
 
@@ -273,34 +274,49 @@ function compareRecords(
   );
 }
 
+const kindKeys = [
+  ["checksFailed", "ui.widgets.returnedAndFailed.checksFailed"],
+  ["resultsReturned", "ui.widgets.returnedAndFailed.resultsReturned"],
+  ["resultsDeclined", "ui.widgets.returnedAndFailed.resultsDeclined"],
+  ["tasksFailed", "ui.widgets.returnedAndFailed.tasksFailed"],
+] as const;
+
+function kindText(t: Translate, kinds: OutcomeCounts) {
+  return kindKeys
+    .filter(([key]) => kinds[key] > 0)
+    .map(([key, message]) => t(message, { count: kinds[key] }))
+    .join(" · ");
+}
+
 function goalBar(t: Translate, record: ReturnedAndFailedRecord): BarListRow {
-  const counts = record.currentKinds
-    ? [
-        ["resultsReturned", "ui.widgets.returnedAndFailed.resultsReturned"],
-        ["resultsDeclined", "ui.widgets.returnedAndFailed.resultsDeclined"],
-        ["tasksFailed", "ui.widgets.returnedAndFailed.tasksFailed"],
-      ]
-        .filter(
-          ([key]) =>
-            (record.currentKinds?.[key as keyof OutcomeCounts] ?? 0) > 0,
-        )
-        .map(([key, msg]) =>
-          t(msg as Parameters<Translate>[0], {
-            count: record.currentKinds?.[key as keyof OutcomeCounts] ?? 0,
-          }),
-        )
-        .join(" · ")
+  const current = record.currentKinds
+    ? kindText(t, record.currentKinds)
     : record.kinds;
-  const reasons = record.reasons?.length
-    ? [...new Set(record.reasons)].join(" · ")
-    : undefined;
+  const previous = record.previousKinds && kindText(t, record.previousKinds);
+  const kinds = [
+    current,
+    previous &&
+      t("ui.widgets.returnedAndFailed.kindsInDaysBefore", { kinds: previous }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const reasons = record.reasons ? [...new Set(record.reasons)] : [];
   return {
     id: record.id,
     label: record.goal ?? t("ui.widgets.atWorkNow.unfiled"),
     value: record.current,
     previousValue: record.previous,
-    sublabel: counts ? `· ${counts}` : undefined,
-    detail: reasons ? { text: `· ${reasons}`, content: reasons } : undefined,
+    sublabel: kinds ? `· ${kinds}` : undefined,
+    detail: reasons.length
+      ? {
+          text: `· ${reasons.join(" · ")}`,
+          content: reasons.map((reason) => (
+            <Tag key={reason} className={styles.reason}>
+              {reason}
+            </Tag>
+          )),
+        }
+      : undefined,
   };
 }
 

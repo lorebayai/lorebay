@@ -330,7 +330,10 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     null,
   );
   const [waitingVisible, setWaitingVisible] = useState(true);
-  const [undoError, setUndoError] = useState<string>();
+  const [undoFailure, setUndoFailure] = useState<{
+    key: string;
+    message: string;
+  }>();
   const candidate = props.waiting;
   const subject =
     candidate &&
@@ -385,6 +388,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     };
   }, [waitingAnchor]);
 
+  const activeUndoKey = waiting
+    ? `${waiting.request.id}:${waiting.request.hold?.deadline ?? ""}`
+    : "";
+  const undoError =
+    undoFailure && undoFailure.key === activeUndoKey
+      ? undoFailure.message
+      : undefined;
   const editing = Boolean(layout.edit);
   const editTriggerRef = useRef<HTMLButtonElement | null>(null);
   const visibleRoute = (
@@ -696,16 +706,25 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           ) : (
             heading
           )}
-          {invite && setupInvite.showInPeopleCount ? (
-            <div className={css.setupInvite}>
-              {props.counts}
-              {invite}
-            </div>
-          ) : (
-            props.counts
-          )}
-          {!props.phone && (editButton || layoutEditorNode || setupMenu) && (
+          {props.phone &&
+            (invite && setupInvite.showInPeopleCount ? (
+              <div className={css.setupInvite}>
+                {props.counts}
+                {invite}
+              </div>
+            ) : (
+              props.counts
+            ))}
+          {!props.phone && (
             <div className={css.edit}>
+              {invite && setupInvite.showInPeopleCount ? (
+                <div className={css.setupInvite}>
+                  {props.counts}
+                  {invite}
+                </div>
+              ) : (
+                props.counts
+              )}
               {layoutEditorNode ?? editButton}
               {setupMenu}
             </div>
@@ -736,7 +755,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 {waiting ? (
                   <>
                     {waiting.actor}
-                    <span>{waiting.request.question}</span>
+                    <span>
+                      {waiting.request.fullTitle ?? waiting.request.question}
+                    </span>
                     {waiting.request.blocking && (
                       <span className={css.waitingFirstMeta}>
                         {t("web.spaceOverview.overview.blocking")}
@@ -749,7 +770,17 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   })
                 )}
               </span>
-              {waiting && !waiting.outcome ? (
+              {waiting && waiting.outcome ? (
+                <Button
+                  variant="secondary"
+                  size={props.phone ? "touch" : "sm"}
+                  onClick={() => {
+                    waiting.onOpenChange(true);
+                  }}
+                >
+                  {waiting.outcome.outcome.answer}
+                </Button>
+              ) : waiting && !waiting.outcome ? (
                 waiting.canInlineAnswer ? (
                   <Button
                     variant="primary"
@@ -985,7 +1016,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 backLabel={t("web.spaceOverview.overview.backToOverview")}
                 phone={props.phone}
                 onClose={() => {
-                  setUndoError(undefined);
+                  setUndoFailure(undefined);
                   shown.onOpenChange(false);
                 }}
               >
@@ -1015,7 +1046,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                         !matchedQuestion(waitingSubject, shownSubject, optionId)
                       )
                         return;
-                      setUndoError(undefined);
+                      setUndoFailure(undefined);
                       return questionActions.answer(shownSubject, () =>
                         shown.decide(shownSubject, text, optionId),
                       );
@@ -1041,19 +1072,22 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                                 pick.optionId,
                               )
                             ) {
-                              setUndoError(undefined);
+                              const attemptKey = activeUndoKey;
+                              setUndoFailure(undefined);
                               void Promise.resolve(
                                 questionActions.undo(pick.subject, () =>
                                   undo(pick),
                                 ),
                               ).catch((error: unknown) => {
-                                setUndoError(
-                                  error instanceof Error && error.message
-                                    ? error.message
-                                    : t(
-                                        "web.spaceOverview.overview.undoFailed",
-                                      ),
-                                );
+                                setUndoFailure({
+                                  key: attemptKey,
+                                  message:
+                                    error instanceof Error && error.message
+                                      ? error.message
+                                      : t(
+                                          "web.spaceOverview.overview.undoFailed",
+                                        ),
+                                });
                               });
                             }
                           }
