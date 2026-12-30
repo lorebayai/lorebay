@@ -320,69 +320,35 @@ export function FileClient({
   const markReportAttempt = () => {
     attemptSeq.current += 1;
   };
-  const refreshScope = JSON.stringify([url.href, readRevision, readAt]);
-  const mountedRead = useRef<{
-    scope: string;
-    data: Awaited<ReturnType<typeof readFileDetail>>;
-    seq: number;
-    reportRead: number;
-  }>(undefined);
-  const keepOnTransient = useRef<string | undefined>(undefined);
   const [refreshRevision, setRefreshRevision] = useState(0);
+  const refreshScope = JSON.stringify([
+    url.href,
+    readRevision,
+    readAt,
+    refreshRevision,
+  ]);
+  const keepOnTransient = useRef<string | undefined>(undefined);
   const refreshInPlace = (reportCheck = false) => {
-    keepOnTransient.current = reportCheck ? refreshScope : undefined;
-    setRefreshRevision((revision) => revision + 1);
+    const next = refreshRevision + 1;
+    keepOnTransient.current = reportCheck
+      ? JSON.stringify([url.href, readRevision, readAt, next])
+      : undefined;
+    setRefreshRevision(next);
   };
-  useEffect(() => {
-    const clearMounted = () => {
-      if (document.visibilityState === "hidden") {
-        mountedRead.current = undefined;
-        keepOnTransient.current = undefined;
-      }
-    };
-    const clearHidden = () => {
-      mountedRead.current = undefined;
-      keepOnTransient.current = undefined;
-    };
-    window.addEventListener("pagehide", clearHidden);
-    document.addEventListener("visibilitychange", clearMounted);
-    return () => {
-      window.removeEventListener("pagehide", clearHidden);
-      document.removeEventListener("visibilitychange", clearMounted);
-    };
-  }, []);
   const readResult = useFreshRead(
     active ? JSON.stringify([url.href, readRevision]) : undefined,
     JSON.stringify([readAt, refreshRevision]),
     async (signal) => {
       const startedForAttempt = attemptSeq.current;
-      const keepScope = keepOnTransient.current;
-      keepOnTransient.current = undefined;
-      try {
-        const result = {
-          data: await readFileDetail(url, signal),
-          seq: ++readSeq.current,
-          reportRead: startedForAttempt,
-        };
-        mountedRead.current = { scope: refreshScope, ...result };
-        return result;
-      } catch (error) {
-        const current = mountedRead.current;
-        if (
-          keepScope === refreshScope &&
-          current?.scope === refreshScope &&
-          document.visibilityState !== "hidden" &&
-          isTransientReadError(error)
-        )
-          return {
-            data: current.data,
-            seq: current.seq,
-            reportRead: current.reportRead,
-          };
-        mountedRead.current = undefined;
-        throw error;
-      }
+      const data = await readFileDetail(url, signal);
+      return {
+        data,
+        seq: signal.aborted ? readSeq.current : ++readSeq.current,
+        reportRead: startedForAttempt,
+      };
     },
+    (error) =>
+      keepOnTransient.current === refreshScope && isTransientReadError(error),
   );
   const detail = readResult ? readResult.data : readResult;
   const detailSeq = readResult?.seq ?? 0;
