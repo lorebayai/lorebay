@@ -18,6 +18,7 @@ hand_off
 oauth_client
 oauth_code
 operator_act
+operator_act_recipient
 person_sign_in
 refresh_token_history
 session
