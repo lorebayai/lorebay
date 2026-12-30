@@ -606,8 +606,7 @@ async fn capture_reason(
         .pop()
         .filter(|p| p.ended_at.is_none());
     if let Some(update) = ctx.update.filter(|u| {
-        pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id)
-            && u.stopped_reason.is_none()
+        health::update_matches_pursuit(u, pursuit.as_ref(), (ctx.now, ctx.period.is_some()))
             && health::update_is_current(u, ctx.reset_at)
     }) {
         return snapshot_statement(write, row, update).await;

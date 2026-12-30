@@ -400,9 +400,7 @@ pub(super) fn apply_periods(
     if row.state == "active" {
         let active = super::periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         let update = update.filter(|u| {
-            latest.is_some_and(|p| p.ended_at.is_none() && p.id == u.pursuit_id)
-                && u.created_at >= row.active_since
-                && u.stopped_reason.is_none()
+            update_matches_pursuit(u, latest, (now, historical)) && u.created_at >= row.active_since
         });
         let ready = active.first().is_some_and(|p| p.due_at <= now);
         derived.ready = ready;
@@ -578,6 +576,17 @@ pub(super) fn update_is_current(
     reset_at: Option<DateTime<chrono::FixedOffset>>,
 ) -> bool {
     reset_at.is_none_or(|at| update.created_at >= at)
+}
+
+/// Whether `update` counts toward health for `pursuit` at `now`, allowing a historical grace close.
+pub(super) fn update_matches_pursuit(
+    update: &space_goal_update::Model,
+    pursuit: Option<&space_goal_pursuit::Model>,
+    (now, historical): (DateTime<Utc>, bool),
+) -> bool {
+    ((historical && update.created_at > now)
+        || pursuit.is_some_and(|p| p.ended_at.is_none() && p.id == update.pursuit_id))
+        && update.stopped_reason.is_none()
 }
 
 async fn load_spend_totals(

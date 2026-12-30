@@ -792,13 +792,17 @@ async fn standing_health_history_keeps_dated_record_before_due_time_when_task_en
 async fn standing_health_history_uses_grace_update_on_its_period() {
     databases(async |f| {
         let (state, clock) = setup(f).await;
+        let replacement = f.agent_named(&f.person, "Replacement").await;
+        f.join_agent(&replacement, SPACE).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
         clock.advance(FIRST_DUE - 1800);
         super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
         clock.advance(3600);
+        release(&state, &f.person, "G-1", "Hand off").await.unwrap();
+        pursue(&state, &replacement, "G-1").await.unwrap();
         let mut late = report(GoalHealthValue::OffTrack);
         late.headline = Some("Grace update".into());
-        send(&state, &f.agent, late).await.unwrap();
+        send(&state, &replacement, late).await.unwrap();
         let goal = read(&state, &f.person, "G-1").await;
         assert_eq!(
             goal.health.history[0].health,
@@ -807,7 +811,8 @@ async fn standing_health_history_uses_grace_update_on_its_period() {
             goal.health.history[0]
         );
         assert!(
-            goal.health.history[0].reason.contains("Grace update"),
+            goal.health.history[0].reason.contains("Grace update")
+                && goal.health.history[0].reason.contains("Replacement"),
             "{}",
             goal.health.history[0].reason
         );
