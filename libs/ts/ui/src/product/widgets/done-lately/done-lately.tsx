@@ -108,20 +108,28 @@ function WeekCounts({
       count: resultsAccepted,
     }),
   };
+  if (!goals) {
+    return (
+      <StatFigure
+        className={styles.pair}
+        name={results.label}
+        value={results.value}
+        label={results.label}
+        comparison={t("ui.homeOnlyWidgets.doneLately.thisWeekSinceMonday")}
+        data-muted={stale || undefined}
+      />
+    );
+  }
   return (
     <StatFigure
       className={styles.pair}
-      name={
-        goalsAchieved !== undefined
-          ? t("ui.homeOnlyWidgets.doneLately.weekCountsName", {
-              goalsCount: goalsAchieved,
-              resultsCount: resultsAccepted,
-            })
-          : results.label
-      }
+      name={t("ui.homeOnlyWidgets.doneLately.weekCountsName", {
+        goalsCount: goalsAchieved ?? 0,
+        resultsCount: resultsAccepted,
+      })}
       variant="pair"
       comparison={t("ui.homeOnlyWidgets.doneLately.thisWeekSinceMonday")}
-      items={goals ? [goals, results] : [results]}
+      items={[goals, results]}
       data-muted={stale || undefined}
     />
   );
