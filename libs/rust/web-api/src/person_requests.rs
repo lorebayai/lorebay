@@ -291,7 +291,7 @@ pub(crate) struct DecisionRequest {
     #[serde(default)]
     #[schema(nullable = false)]
     hash: Option<String>,
-    /// Quoted text from the proposal; cannot be combined with `all`.
+    /// The person's exact words, when their agent relays the approval; cannot be combined with `all`.
     #[serde(default)]
     #[builder(default = None)]
     quote: Option<String>,
