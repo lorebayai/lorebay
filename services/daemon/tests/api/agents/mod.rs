@@ -889,7 +889,8 @@ fn assert_resolved_join_words(item: &Value, space: &Value, agent_name: &str) {
                 {"name": "Agent", "value": agent_name},
                 {"name": "Sponsor", "value": "alice"},
                 {"name": "Tool", "value": "Resolved Joins Tool · nothing checked this: the tool named itself"},
-            ]
+            ],
+            "server_acted": true,
         }))
     );
 }

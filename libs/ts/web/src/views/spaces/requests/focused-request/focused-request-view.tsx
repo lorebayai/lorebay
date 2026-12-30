@@ -15,6 +15,7 @@ import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { PhonePane } from "@lorebay/ui/request-pane";
+import { useReadRestLabel } from "@lorebay/ui/read-first";
 import { ArrowLeft, X } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
 import { FrameSingleKeys } from "../../../../shell/app-frame";
@@ -278,6 +279,7 @@ export function FocusedRequestView({
   closedQuestion,
 }: FocusedRequestViewProps) {
   const t = useTranslations();
+  const readRestLabel = useReadRestLabel();
   const singleKeys = useContext(FrameSingleKeys);
   const answerScope = useRef<HTMLDivElement>(null);
   const [viewed, setViewed] = useState<readonly string[]>([]);
@@ -291,8 +293,7 @@ export function FocusedRequestView({
       : t("web.focusedRequest.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
-  const detailSpace =
-    noAccess || (variant === "page" && back) ? undefined : space;
+  const detailSpace = noAccess ? undefined : space;
 
   const detail = (
     <RequestDetail
@@ -327,6 +328,7 @@ export function FocusedRequestView({
       recovery={recovery}
       readOnlyHint={readOnlyHint}
       knowledgeReview={knowledgeReview}
+      restLabel={variant === "page" ? readRestLabel : undefined}
       closed={closedQuestion}
     />
   );
