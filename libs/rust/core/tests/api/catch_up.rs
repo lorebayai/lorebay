@@ -3282,7 +3282,7 @@ async fn feed_plan_result(f: &Fixture, goal: &str) -> String {
     task.task.task_id.expose().clone()
 }
 
-async fn index_goal_events(f: &Fixture, last_kind: &str, minimum: usize) {
+pub(crate) async fn index_goal_events(f: &Fixture, last_kind: &str, minimum: usize) {
     wait_for_events(&f.database, minimum, |event| event.kind == last_kind)
         .await
         .unwrap();

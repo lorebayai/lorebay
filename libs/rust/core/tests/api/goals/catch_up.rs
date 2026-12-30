@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::offers::{accept, offer};
 use super::{databases, input, member, set};
-use crate::catch_up::{index_change_at, index_feed, mark};
+use crate::catch_up::{index_change_at, index_goal_events, mark};
 use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, org_member, wait_for_events};
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
@@ -33,7 +33,7 @@ async fn list_feed_shows_set_goal_to_readers_until_goal_is_opened() {
         .await;
         let outsider = reader(outsider);
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-        index(f, "goal.set", 1).await;
+        index_goal_events(f, "goal.set", 1).await;
         let (state, _) = seen_state(f);
         let page = feed(&state, &ana, None, None).await;
         assert_eq!((page.total, page.items.len()), (1, 1));
@@ -67,7 +67,7 @@ async fn list_feed_shows_accepted_handover_once_as_goal_update() {
         let dana = member(f, "dana", SpaceRole::Contributor).await;
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         let offered = offer(&f.state, &f.person, &dana, None).await.unwrap();
-        index(f, "request.created", 1).await;
+        index_goal_events(f, "request.created", 1).await;
         let (state, clock) = seen_state(f);
         open(&state, &ana, &offered).await;
         clock.advance(1);
@@ -167,7 +167,7 @@ async fn list_feed_groups_goals_passed_on_after_owner_leaves_into_one_space_card
         let ana = reader(member(f, "ana", SpaceRole::Contributor).await);
         let first = set(f, &bob, SPACE, input()).await.unwrap();
         let second = set(f, &bob, SPACE, input()).await.unwrap();
-        index(f, "goal.set", 2).await;
+        index_goal_events(f, "goal.set", 2).await;
         let (state, clock) = seen_state(f);
         open(&state, &ana, &first).await;
         open(&state, &ana, &second).await;
@@ -252,16 +252,6 @@ fn seen_state(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
         ..Default::default()
     });
     (state, clock)
-}
-
-async fn index(f: &Fixture, kind: &str, minimum: usize) {
-    wait_for_events(&f.database, minimum, |event| event.kind == kind)
-        .await
-        .unwrap();
-    index_feed(f, 1, |record| {
-        matches!(record.kind.as_str(), "goal" | "request")
-    })
-    .await;
 }
 
 async fn index_at(f: &Fixture, kind: &str, minimum: usize, at: DateTime<Utc>) {
