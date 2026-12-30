@@ -37,6 +37,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
     ),
     (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}",
+    ),
+    (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
     ),

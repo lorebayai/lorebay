@@ -27,7 +27,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
-use super::knowledge_diff::{ProposalDifference, proposal_difference};
+use super::knowledge_diff::{ProposalDifference, find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
@@ -239,6 +239,10 @@ pub struct ApprovalWords {
     #[builder(default = false)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub server_worded: bool,
+    /// Lorebay or its host performs an action itself when this approval is granted.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_acted: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -2901,20 +2905,22 @@ impl RequestProjection<'_> {
         entry: &entry::Model,
         row: &space_person_request::Model,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
-        let base_version = self
-            .versions
-            .iter()
-            .filter(|v| {
-                v.knowledge_id == child.knowledge_id
-                    && Some(v.version) <= child.base_version
-                    && v.kind == "content"
-            })
-            .max_by_key(|v| v.version);
+        let base_version =
+            find_content_version(self.versions, child.knowledge_id, child.base_version);
         let (hash, proposed_title) = if child.erased_at.is_some() {
             (String::new(), String::new())
         } else {
+            let hash = if base_version.is_none()
+                && child.base_version.is_some()
+                && child.status != "pending"
+                && child.action == "change"
+            {
+                String::new()
+            } else {
+                super::knowledge_hash::proposal_hash(child, entry, base_version)?
+            };
             (
-                super::knowledge_hash::proposal_hash(child, entry, base_version)?,
+                hash,
                 super::knowledge_hash::resolved_proposal_title(child, entry, base_version),
             )
         };
@@ -3327,6 +3333,7 @@ impl RequestProjection<'_> {
             meanwhile: None,
             leave_handoffs: None,
             server_worded: false,
+            server_acted: true,
         }))
     }
 
@@ -3915,6 +3922,7 @@ fn request_words(
             meanwhile: row.meanwhile.clone(),
             leave_handoffs: super::control_members::leave_handoffs(row),
             server_worded: false,
+            server_acted: row.host_kind.is_some() || row.operation.is_some(),
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,
