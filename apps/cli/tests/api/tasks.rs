@@ -1004,6 +1004,11 @@ async fn assert_cli_decline_and_next_attempt(
     agent: &Value,
     (key, dup_key): (&str, &str),
 ) {
+    let dup = server
+        .run(&["task", "show", dup_key, "--space", space, "--json"])
+        .await;
+    assert_success(&dup);
+    let dup_link = body(&dup)["short_link"].as_str().unwrap().to_owned();
     let declined = server
         .run(&[
             "task",
@@ -1014,7 +1019,7 @@ async fn assert_cli_decline_and_next_attempt(
             "--reason",
             "duplicate",
             "--of",
-            dup_key,
+            &dup_link,
             "--after",
             "2",
             "--space",

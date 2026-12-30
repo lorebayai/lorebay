@@ -157,6 +157,33 @@ pub(super) async fn named(
     named_address(&store, &address, &api, kind).await
 }
 
+/// Resolves a record argument that must live in `space`, accepting keys, IDs, addresses and short links.
+pub(super) async fn same_space_item(
+    space: &Space,
+    input: &str,
+    kind: RecordKind,
+    flag: &str,
+) -> Result<String> {
+    let named = named(&space.session.store, None, input, kind).await?;
+    let (other, item) = match (named.space.as_deref(), named.item.split_once('#')) {
+        (Some(other), _) => (Some(other), named.item.as_str()),
+        (None, Some((prefix, item))) if is_qualified_reference(&named.item) => (Some(prefix), item),
+        _ => (None, named.item.as_str()),
+    };
+    if let Some(other) = other {
+        let other = Space::resolve(&named.store, other, kind.group()).await?;
+        let left = super::spaces::read(space, true).await?;
+        let right = super::spaces::read(&other, true).await?;
+        if !left.body["id"].is_string() || left.body["id"] != right.body["id"] {
+            return Err(Failure::local(
+                CLI_USAGE,
+                format!("{flag} must name a record in the same space."),
+            ));
+        }
+    }
+    Ok(item.to_owned())
+}
+
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
 pub(super) fn is_qualified_reference(input: &str) -> bool {
     input
