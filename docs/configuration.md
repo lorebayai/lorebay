@@ -348,7 +348,7 @@ retention setting deletes older records at the next cleanup pass.
 | `capacity.advanced.exports_at_once` | `2` | `1` to `16` | Concurrent workspace exports built by one process. |
 | `capacity.advanced.unknown_fields_named` | `16` | `1` to `100` | Maximum unknown MCP argument names listed in one refusal. |
 | `capacity.advanced.filter_ids` | `100` | `100` to `500` | Maximum IDs accepted in people filters, Feed reads and preview batches. |
-| `capacity.advanced.database.write_time` | `1s` | `100ms` to `5s` | Time limit for one database write transaction (must match across processes on one database; stop every process before raising it, keep `capacity.request_timeout` above it, and above `1s` it can outlast the plugin hook's `2.5s` timeout). |
+| `capacity.advanced.database.write_time` | `1s` | `100ms` to `5s` | Time limit for one database write transaction (must match across processes on one database; stop every process before raising it, keep `capacity.request_timeout` above it, and values near `5s` can outlast the plugin hook's `5s` deadline). |
 | `capacity.advanced.database.wait` | `30s` | `1s` to `10m`, at most `capacity.request_timeout` | Longest wait for a pooled database connection (unset: smaller of `30s` and `capacity.request_timeout`). |
 | `capacity.advanced.body.limit` | `1MiB` | `64KiB` to `64MiB` | Default maximum request body unless a route sets its own. |
 | `capacity.advanced.body.idle` | `30s` | `1s` to `3650d`, at most `body.time` | Longest wait between body chunks (unset: smaller of `30s` and `body.time`). |
