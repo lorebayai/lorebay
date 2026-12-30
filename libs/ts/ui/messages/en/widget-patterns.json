@@ -86,7 +86,9 @@
     "inUse": "In use",
     "versions": "Versions",
     "spacesCount": "{count, plural, one {# space} other {# spaces}}",
-    "setChanges": "{count, plural, one {# card changes.} other {# cards change.}}"
+    "setChanges": "{count, plural, one {# card changes.} other {# cards change.}}",
+    "moreCards": "{count, plural, one {# more card} other {# more cards}}",
+    "resetConfirm": "Reset cards to this set?"
   },
   "widgetGallery": {
     "suggested": "Suggested widget",

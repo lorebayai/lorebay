@@ -2034,6 +2034,9 @@ components:
   overview-page: {width: 1080px}
   card-grid: {height: 272px}
   card-grid-gap: {size: 20px}
+  layout-list: {width: 348px}
+  layout-list-scope: {width: 136px}
+  layout-list-space-menu: {width: 240px}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
   answer-options-row-phone: {height: 48px, padding: 10px}

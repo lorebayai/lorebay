@@ -26,7 +26,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "../../primitives/popover";
-import { Switch } from "../../primitives/switch";
+import { Switch, SwitchThumb } from "../../primitives/switch";
 import {
   PhoneSheet,
   PhoneSheetAction,
@@ -83,6 +83,8 @@ export interface LayoutListProps {
   mode: "instant" | "manual";
   onCancel?: () => void;
   onSave?: () => void;
+  /** Notice shown directly above the manual Cancel/Save footer (e.g. shared space scope). */
+  footerNotice?: ReactNode;
   /** Shown when adding is disabled by the card limit. */
   limitReached?: string;
   /** Custom trigger element; defaults to the grid-icon "Edit layout" button. */
@@ -106,7 +108,7 @@ function ScopePicker({
   const allLabel = t("ui.widgetPatterns.widgetGrid.allSpaces");
   const currentLabel =
     selected.size === 0
-      ? (entry.scopeLabel ?? allLabel)
+      ? undefined
       : selected.size === 1
         ? (spaces.find((s) => selected.has(s.id))?.name ??
           entry.scopeLabel ??
@@ -119,18 +121,29 @@ function ScopePicker({
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
         render={
-          <Button
-            variant="ghost"
-            size="sm"
-            className={css.scopeButton}
-            trailingIcon={ChevronRight}
-            disabled={disabled}
-            aria-label={t("ui.widgetPatterns.widgetGrid.spacesFor", {
-              widget: entry.label,
-            })}
-          >
-            {currentLabel}
-          </Button>
+          currentLabel ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={css.scopeButton}
+              trailingIcon={ChevronRight}
+              disabled={disabled}
+              aria-label={t("ui.widgetPatterns.widgetGrid.spacesFor", {
+                widget: entry.label,
+              })}
+            >
+              {currentLabel}
+            </Button>
+          ) : (
+            <IconButton
+              size="sm"
+              icon={ChevronRight}
+              disabled={disabled}
+              label={t("ui.widgetPatterns.widgetGrid.spacesFor", {
+                widget: entry.label,
+              })}
+            />
+          )
         }
       />
       <MenuContent align="end" className={css.spaceMenu}>
@@ -183,6 +196,7 @@ export function LayoutList({
   mode,
   onCancel,
   onSave,
+  footerNotice,
   limitReached,
   trigger,
   triggerRef,
@@ -191,6 +205,8 @@ export function LayoutList({
   const [internalOpen, setInternalOpen] = useState(false);
   const [view, setView] = useState<"list" | "sets">("list");
   const [previewSetId, setPreviewSetId] = useState<string | null>(null);
+  const [previewingReset, setPreviewingReset] = useState(false);
+  const [showAllOff, setShowAllOff] = useState(false);
   const localTriggerRef = useRef<HTMLButtonElement | null>(null);
   const buttonRef = triggerRef ?? localTriggerRef;
 
@@ -200,6 +216,8 @@ export function LayoutList({
     if (!next) {
       setView("list");
       setPreviewSetId(null);
+      setPreviewingReset(false);
+      setShowAllOff(false);
     }
     if (isControlled) controlledOnOpenChange?.(next);
     else setInternalOpen(next);
@@ -209,8 +227,14 @@ export function LayoutList({
   const controlsDisabled = disabled || saving;
   const onEntries = entries.filter((e) => e.on);
   const offEntries = entries.filter((e) => !e.on);
+  const visibleOffEntries =
+    phone && !showAllOff && offEntries.length > 2
+      ? offEntries.slice(0, 2)
+      : offEntries;
+  const hiddenOffCount = offEntries.length - visibleOffEntries.length;
   const hasSets = Boolean(sets?.length || onReset || onVersions);
   const previewSet = sets?.find((s) => s.id === previewSetId);
+  const confirming = Boolean(previewSet || previewingReset);
 
   const sortableEntries: SortableListEntry[] = onEntries.map((entry) => ({
     id: entry.id,
@@ -226,7 +250,9 @@ export function LayoutList({
           onCheckedChange={(checked) => {
             if (!checked && !entry.lockedOn) onToggle(entry.id, false);
           }}
-        />
+        >
+          <SwitchThumb />
+        </Switch>
       </span>
     ),
   }));
@@ -234,7 +260,42 @@ export function LayoutList({
   const body =
     view === "sets" && hasSets ? (
       <div className={css.section}>
-        {previewSet ? (
+        {previewingReset ? (
+          <div className={css.setCard}>
+            <div className={css.setHead}>
+              <strong className={css.setName}>
+                {t("ui.widgetPatterns.widgetGrid.resetToTemplate")}
+              </strong>
+            </div>
+            <p className={css.setMeta}>
+              {t("ui.widgetPatterns.widgetGrid.resetConfirm")}
+            </p>
+            <div className={css.setActions}>
+              <Button
+                variant="ghost"
+                size={phone ? "touch" : "sm"}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setPreviewingReset(false);
+                }}
+              >
+                {t("ui.widgetPatterns.widgetGrid.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                size={phone ? "touch" : "sm"}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  onReset?.();
+                  setPreviewingReset(false);
+                  setView("list");
+                }}
+              >
+                {t("ui.widgetPatterns.widgetGrid.reset")}
+              </Button>
+            </div>
+          </div>
+        ) : previewSet ? (
           <div className={css.setCard}>
             <div className={css.setHead}>
               <strong className={css.setName}>{previewSet.name}</strong>
@@ -313,8 +374,7 @@ export function LayoutList({
                 leadingIcon={RotateCcw}
                 disabled={controlsDisabled}
                 onClick={() => {
-                  onReset();
-                  setView("list");
+                  setPreviewingReset(true);
                 }}
               >
                 {t("ui.widgetPatterns.widgetGrid.resetToTemplate")}
@@ -355,7 +415,7 @@ export function LayoutList({
         )}
         {offEntries.length > 0 && (
           <div className={css.section}>
-            {offEntries.map((entry) => (
+            {visibleOffEntries.map((entry) => (
               <div key={entry.id} className={css.row}>
                 <span className={css.rowLabel}>{entry.label}</span>
                 <span className={css.rowActions}>
@@ -366,10 +426,27 @@ export function LayoutList({
                     onCheckedChange={(checked) => {
                       if (checked && !limitReached) onToggle(entry.id, true);
                     }}
-                  />
+                  >
+                    <SwitchThumb />
+                  </Switch>
                 </span>
               </div>
             ))}
+            {hiddenOffCount > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={css.moreOff}
+                trailingIcon={ChevronRight}
+                onClick={() => {
+                  setShowAllOff(true);
+                }}
+              >
+                {t("ui.widgetPatterns.widgetGrid.moreCards", {
+                  count: hiddenOffCount,
+                })}
+              </Button>
+            )}
             {limitReached && <p className={css.setMeta}>{limitReached}</p>}
           </div>
         )}
@@ -393,8 +470,9 @@ export function LayoutList({
       </>
     );
 
-  const footer =
-    mode === "manual" ? (
+  const footer = confirming ? null : mode === "manual" ? (
+    <>
+      {footerNotice && <p className={css.footerNotice}>{footerNotice}</p>}
       <div className={css.footer}>
         <Button
           variant="ghost"
@@ -419,18 +497,19 @@ export function LayoutList({
           {t("ui.widgetPatterns.widgetGrid.save")}
         </Button>
       </div>
-    ) : phone ? (
-      <div className={css.sheetDone}>
-        <PhoneSheetAction
-          variant="primary"
-          onClick={() => {
-            setOpen(false);
-          }}
-        >
-          {t("ui.widgetPatterns.widgetGrid.done")}
-        </PhoneSheetAction>
-      </div>
-    ) : null;
+    </>
+  ) : phone ? (
+    <div className={css.sheetDone}>
+      <PhoneSheetAction
+        variant="primary"
+        onClick={() => {
+          setOpen(false);
+        }}
+      >
+        {t("ui.widgetPatterns.widgetGrid.done")}
+      </PhoneSheetAction>
+    </div>
+  ) : null;
 
   if (phone) {
     return (
@@ -458,6 +537,7 @@ export function LayoutList({
                 onClick={() => {
                   setView("list");
                   setPreviewSetId(null);
+                  setPreviewingReset(false);
                 }}
               >
                 {heading}
@@ -512,6 +592,7 @@ export function LayoutList({
                 onClick={() => {
                   setView("list");
                   setPreviewSetId(null);
+                  setPreviewingReset(false);
                 }}
               />
             )}
