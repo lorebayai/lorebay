@@ -1356,28 +1356,6 @@ export const FollowUpStartedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const Panel: Story = {
-  name: "Side panel · result",
-  args: { state: "panel" },
-};
-
-export const PanelPhone: Story = {
-  name: "Side panel · result on a phone",
-  args: { state: "panel", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
-export const PanelWorking: Story = {
-  name: "Side panel · working",
-  args: { state: "panel-working" },
-};
-
-export const PanelWorkingPhone: Story = {
-  name: "Side panel · working on a phone",
-  args: { state: "panel-working", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 export const FileComments: Story = {
   name: "Comments on a file",
   args: { state: "file-comments" },
@@ -3341,40 +3319,11 @@ export const ReviewAsViewer: Story = {
   },
 };
 
-export const ReviewAsViewerPanel: Story = {
-  name: "Review as a Viewer · panel",
-  args: { state: "served-viewer-panel" },
-  async play({ canvasElement, userEvent }) {
-    const view = within(canvasElement);
-    await waitFor(async () => {
-      await expect(view.getByText("Miles Carter checked this")).toBeVisible();
-      await expect(view.getByText(/says it passes/u)).toBeVisible();
-    });
-    await userEvent.click(
-      view.getByRole("button", {
-        name: /Sidebar navigation order matches help center index/u,
-      }),
-    );
-    await waitFor(async () => {
-      await expect(view.getByText("Miles Carter")).toBeVisible();
-    });
-    await expect(
-      view.queryByRole("button", { name: "Check this" }),
-    ).not.toBeInTheDocument();
-  },
-};
-
 export const ReviewAsViewerPhone: Story = {
   name: "Review as a Viewer on a phone",
   args: { state: "served-viewer", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   play: ReviewAsViewer.play,
-};
-
-export const PanelNoReviewer: Story = {
-  ...NoReviewer,
-  name: "Side panel · no reviewer eligible",
-  args: { state: "served-panel-no-reviewer" },
 };
 
 export const NothingTested: Story = {

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { GroupedList } from "./grouped-list";
+import { GroupedList, GroupedListRow } from "./grouped-list";
 import styles from "./grouped-list-stories.module.css";
 
 const meta = {
@@ -114,5 +114,48 @@ export const Disabled: Story = {
 
 export const Phone: Story = {
   args: { className: styles.phonePattern },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const sampleSheetTitles = [
+  "Launch note",
+  "Crew FAQ and answers",
+  "Launch FAQ answers",
+  "Review partner invoice terms",
+  "Escalation list",
+];
+
+export const Sheet: Story = {
+  args: {
+    variant: "sheet",
+    columns: undefined,
+    groups: [
+      {
+        id: "waiting",
+        title: "Waiting on you",
+        band: "header",
+        collapsible: false,
+        badgeCount: "5+",
+        rows: sampleSheetTitles.map((title) => (
+          <GroupedListRow key={title} title={title} reason="Asks a question" />
+        )),
+        footer: <button type="button">Show more</button>,
+      },
+      {
+        id: "planned",
+        title: "Planned",
+        band: "closed",
+        defaultOpen: false,
+        collapsible: true,
+        count: 1,
+        rows: [<GroupedListRow key="planned-1" title="Supplier list" />],
+      },
+    ],
+  },
+};
+
+export const SheetPhone: Story = {
+  ...Sheet,
+  args: { ...Sheet.args, phone: true, className: styles.phonePattern },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
