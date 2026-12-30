@@ -979,17 +979,13 @@ async fn space_export_names_the_verdict_on_a_review_request() {
             .find(|line| line.starts_with("Started: "))
             .unwrap();
         assert!(!started_line.contains(" by "));
-        assert_returned_review(store, &state, &owner, (&task.key, &review.id)).await;
         state
             .run_write(async |write| {
                 accept_task(
                     write,
                     &owner,
                     super::space_target(&task.key),
-                    AcceptTaskInput::builder()
-                        .version(1)
-                        .review_revision(1)
-                        .build(),
+                    AcceptTaskInput::builder().version(1).build(),
                 )
                 .await
             })
@@ -1008,29 +1004,41 @@ async fn space_export_names_the_verdict_on_a_review_request() {
     .await;
 }
 
-async fn assert_returned_review(
-    store: &StoreFixture,
-    state: &LibraryState,
-    owner: &Caller,
-    (task, review): (&str, &str),
-) {
-    let reason = "Include the migration notes.";
-    state
-        .run_write(async |write| {
-            return_task(
-                write,
-                owner,
-                super::space_target(task),
-                ReturnTaskInput::builder()
-                    .version(1)
-                    .reason(TaskReason::try_from(reason.to_owned()).unwrap())
-                    .build(),
-            )
+#[tokio::test]
+async fn space_export_keeps_return_reason_on_a_review_request() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task =
+            super::finish_and_ask_review_on_delivered(&state, &store.fixture, &owner.person_id)
+                .await;
+        let task_read = read_task(&state, &owner, SPACE, &task.key, None)
             .await
-        })
-        .await
-        .unwrap();
-    assert_exported_verdict(store, state, owner, review, ("Returned", reason)).await;
+            .unwrap()
+            .task;
+        let Some(RequestRead::Full(review)) = task_read.review_request else {
+            panic!("expected a review request");
+        };
+        let reason = "Include the migration notes.";
+        state
+            .run_write(async |write| {
+                return_task(
+                    write,
+                    &owner,
+                    super::space_target(&task.key),
+                    ReturnTaskInput::builder()
+                        .version(1)
+                        .reason(TaskReason::try_from(reason.to_owned()).unwrap())
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_exported_verdict(store, &state, &owner, &review.id, ("Returned", reason)).await;
+    })
+    .await;
 }
 
 async fn assert_exported_verdict(

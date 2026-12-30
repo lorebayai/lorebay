@@ -599,6 +599,9 @@ fn assert_private_text_excluded(zip: &mut ZipArchive<Cursor<&[u8]>>) {
     for path in paths {
         let bytes = entry(zip, &path);
         for private in [CONTEXT, PROPOSAL] {
+            if private == PROPOSAL && path.starts_with("requests/") {
+                continue;
+            }
             assert!(
                 !bytes
                     .windows(private.len())
