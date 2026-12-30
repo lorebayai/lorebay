@@ -653,6 +653,7 @@ const CORE_KINDS: &[EventKind] = &[
     SPEND_REPORT_ADDED,
     GOAL_UPDATE_ADDED,
     GOAL_UPDATE_MISSED,
+    GOAL_PERIOD_ENDED,
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
@@ -798,6 +799,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
+        WriteOperation::MakeGoalStanding => "MakeGoalStanding",
+        WriteOperation::AddGoalPeriods => "AddGoalPeriods",
         WriteOperation::ChangeGoal => "ChangeGoal",
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
@@ -980,7 +983,10 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordStepUpOpener => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
-        WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::MakeGoalStanding
+        | WriteOperation::ChangeGoal
+        | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::AddGoalPeriods => Some(GOAL_PERIOD_ENDED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
@@ -1253,6 +1259,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddPin
+        | WriteOperation::MakeGoalStanding
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
@@ -2284,5 +2292,11 @@ pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
 /// A pursued update period passed its grace time without an update.
 pub const GOAL_UPDATE_MISSED: EventKind = EventKind {
     name: "goal.update_missed",
+    version: 1,
+};
+
+/// A standing goal period settled after its due time.
+pub const GOAL_PERIOD_ENDED: EventKind = EventKind {
+    name: "goal.period_ended",
     version: 1,
 };

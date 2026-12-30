@@ -28,6 +28,8 @@ pub(crate) struct AgentEnding {
     pub reason: String,
     pub actor: Option<Uuid>,
     pub channel: ActorChannel,
+    #[builder(default = None)]
+    pub operator_act: Option<Uuid>,
 }
 
 impl AgentEnding {
@@ -37,10 +39,15 @@ impl AgentEnding {
             reason: reason.into(),
             actor,
             channel: ActorChannel::WebApi,
+            operator_act: None,
         }
     }
     pub(crate) fn with_channel(mut self, channel: Option<ActorChannel>) -> Self {
         self.channel = channel.unwrap_or(ActorChannel::WebApi);
+        self
+    }
+    pub(crate) fn with_operator_act(mut self, operator_act: Option<Uuid>) -> Self {
+        self.operator_act = operator_act;
         self
     }
 }
