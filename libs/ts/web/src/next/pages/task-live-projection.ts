@@ -2,7 +2,7 @@ import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
-import { formatLinkReports } from "@lorebay/ui/link-card";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";

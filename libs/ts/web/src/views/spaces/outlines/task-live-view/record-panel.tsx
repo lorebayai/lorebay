@@ -173,7 +173,13 @@ export function SelectedRecordPanel({
             <RecordRow
               key={file.id}
               title={file.title}
-              line={test ? file.filename : fileDetail(t, file)}
+              line={
+                test
+                  ? file.filename
+                  : [fileDetail(t, file), file.cantOpenNotice]
+                      .filter(Boolean)
+                      .join(" · ")
+              }
               mark={<TaskFileCover file={file} />}
               onClick={() => {
                 view.open({ kind: "file", id: file.id, version: file.version });

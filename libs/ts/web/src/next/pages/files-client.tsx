@@ -4,7 +4,7 @@ import { useTranslations } from "#translator";
 import { useDisplayChoice } from "@lorebay/ui/display-menu";
 import type { FileCoverPreview } from "@lorebay/ui/file-thumbnail";
 import { useFormats } from "@lorebay/ui/format";
-import { formatLinkReports } from "@lorebay/ui/link-card";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { useRouter, useSearchParams } from "next/navigation";

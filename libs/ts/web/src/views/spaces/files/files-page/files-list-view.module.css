@@ -176,12 +176,12 @@ button.phoneRow:focus-visible {
 
 .cantOpenGroup {
   display: grid;
-  gap: 0.1rem;
+  gap: var(--space-3xs);
   min-inline-size: 0;
 }
 
 .cantOpenDetail {
-  font-size: 0.75rem;
+  font: var(--type-body-xs);
   color: var(--color-on-surface-muted);
   overflow-wrap: anywhere;
 }

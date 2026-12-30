@@ -1525,6 +1525,8 @@ async fn collect_ranked_page(
     })
 }
 
+const RANKED_FILE_CURSOR_VERSION: u16 = 2;
+
 async fn list_ranked_file_page(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -1540,7 +1542,7 @@ async fn list_ranked_file_page(
     let bind_scope = serde_json::to_string(&(scope, &resolved)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(
         format!("space-files-ranked:{}", sha256_hex(&bind_scope)),
-        2,
+        RANKED_FILE_CURSOR_VERSION,
         caller,
     );
     let after = ranked_file_after(&binding, options.cursor.as_deref())?;
@@ -2010,14 +2012,14 @@ mod tests {
             .caller("person:00000000-0000-0000-0000-000000000001")
             .version(1u16)
             .build();
-        let v2 = CursorBinding::builder()
+        let current = CursorBinding::builder()
             .list("space-files-ranked:abc")
             .caller("person:00000000-0000-0000-0000-000000000001")
-            .version(2u16)
+            .version(RANKED_FILE_CURSOR_VERSION)
             .build();
         let cursor = encode_keyset(&v1, SortKey::Text("1:1000".to_owned()), Uuid::nil());
         assert!(matches!(
-            ranked_file_after(&v2, Some(&cursor)),
+            ranked_file_after(&current, Some(&cursor)),
             Err(AgentFileError::InvalidCursor)
         ));
     }

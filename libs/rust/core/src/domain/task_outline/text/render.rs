@@ -1038,8 +1038,7 @@ fn format_link_reports_line(reports: &[LinkReport], zone: &TimeZone) -> Option<S
         .collect();
     let mut dates = Vec::new();
     for report in reports {
-        let at = DateTime::from_timestamp_millis(report.reported_at).unwrap_or_default();
-        let day = Timestamp::from_millisecond(at.timestamp_millis())
+        let day = Timestamp::from_millisecond(report.reported_at)
             .unwrap_or(Timestamp::UNIX_EPOCH)
             .to_zoned_datetime(zone.clone())
             .strftime("%b %-d")

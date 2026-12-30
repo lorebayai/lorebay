@@ -235,8 +235,21 @@ export function HomeLatestResults({
                     className={css.resultCantOpenMark}
                     object="file"
                     state="cant-open"
-                    title={record.cantOpenNotice}
+                    title={phone ? record.cantOpenNotice : undefined}
                   />
+                )}
+                {!fullList && !phone && record.cantOpenNotice && (
+                  <span
+                    className={[
+                      css.resultCantOpenNotice,
+                      css.resultCantOpenWrap,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    <Link2Off size={12} aria-hidden="true" />
+                    <span>{record.cantOpenNotice}</span>
+                  </span>
                 )}
               </span>
               {fullList && (

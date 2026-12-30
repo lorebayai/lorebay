@@ -5,7 +5,7 @@ import "server-only";
 import { host } from "@host";
 import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
 import { formats } from "@lorebay/ui/format";
-import { formatLinkReports } from "@lorebay/ui/link-card";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import { unstable_rethrow } from "next/navigation";
 
 import type { ListedAgent } from "../../api/agents";
@@ -506,6 +506,9 @@ function resultCard(
 ): ProjectedResult | undefined {
   const [file] = result.files;
   if (!file) return undefined;
+  const reported = result.files.find(
+    (item) => (item.link?.reports.length ?? 0) > 0,
+  );
   const scope = { namespace: context.namespace, space: result.space.slug };
   const path = routePath("task", { ...scope, key: result.task.key });
   const minutes = agePast(result.delivered_at, context.nowMs);
@@ -533,11 +536,11 @@ function resultCard(
     ),
     file: file.title,
     version: file.version ? `v${String(file.version)}` : undefined,
-    cantOpenNotice: file.link
+    cantOpenNotice: reported?.link
       ? formatLinkReports(
           context.t,
           formats(context.locale, context.timeZone),
-          file.link.reports,
+          reported.link.reports,
         )
       : undefined,
   };

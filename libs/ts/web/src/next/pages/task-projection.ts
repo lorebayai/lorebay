@@ -1,7 +1,7 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { agentName } from "../../agent-name";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
-import { formatLinkReports } from "@lorebay/ui/link-card";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
@@ -534,11 +534,6 @@ function formatDeliverable(
   clock?: TaskClock,
 ): string {
   if (item.link) {
-    const line = t("web.tasks.taskPage.deliverableLink", {
-      key: item.key,
-      title: item.title,
-      address: item.link.address,
-    });
     const cantOpen = clock
       ? formatLinkReports(
           t,
@@ -546,7 +541,19 @@ function formatDeliverable(
           item.link.reports,
         )
       : undefined;
-    return cantOpen ? `${line} (${cantOpen})` : line;
+    if (cantOpen) {
+      return t("web.tasks.taskPage.deliverableLinkReported", {
+        key: item.key,
+        title: item.title,
+        address: item.link.address,
+        notice: cantOpen,
+      });
+    }
+    return t("web.tasks.taskPage.deliverableLink", {
+      key: item.key,
+      title: item.title,
+      address: item.link.address,
+    });
   }
   return t("web.tasks.taskPage.deliverableFile", {
     key: item.key,

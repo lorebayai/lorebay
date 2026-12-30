@@ -360,9 +360,9 @@ export function FilesListStory({
         hitGroups={sampleHits}
         matchCounts={[
           { taskId: "task-12", key: "T-12", count: 1 },
-          { taskId: "task-15", key: "T-15", count: 1 },
+          { taskId: "task-15", key: "T-15", count: 2 },
         ]}
-        paging={{ rangeLabel: "1–2", canPrev: false, canNext: false }}
+        paging={{ rangeLabel: "1–3", canPrev: false, canNext: false }}
       />
     ) : state === "no-match" ? (
       <FilesListView

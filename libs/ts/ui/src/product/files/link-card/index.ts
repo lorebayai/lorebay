@@ -11,8 +11,10 @@ export { LinkGlyph } from "./link-glyph";
 export {
   formatLinkReports,
   linkReportDisplayName,
+  type LinkReportEntry,
+} from "./link-report-format";
+export {
   type LinkAccessReports,
   type LinkReportAction,
-  type LinkReportEntry,
   type LinkReporter,
 } from "./link-reports";

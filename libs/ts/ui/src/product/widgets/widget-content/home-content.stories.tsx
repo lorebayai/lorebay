@@ -186,6 +186,21 @@ export const LatestResults: Story = {
     </Surface>
   ),
 };
+export const LatestResultsFullList: Story = {
+  render: () => (
+    <Surface title="Latest results (all)">
+      <HomeLatestResults
+        {...shared}
+        fullList
+        data={{
+          latestResults,
+          today: storyLatestResultsInput.today,
+          historicalArrivals: storyLatestResultsInput.historicalArrivals,
+        }}
+      />
+    </Surface>
+  ),
+};
 export const ThisWeek: Story = {
   render: () => (
     <Surface title="This week">

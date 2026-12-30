@@ -91,8 +91,10 @@ const originals = [
     sourceMark: "R",
     url: "https://sheets.rowanfield.example/crew/plan",
     live: true,
-    ...(world.people[0]
-      ? { cantOpenNotice: `${world.people[0].name} can’t open this · Nov 18` }
+    ...(world.people[0] && world.people[1]
+      ? {
+          cantOpenNotice: `${world.people[0].name} and ${world.people[1].name} can’t open this · reported Nov 23, Nov 24`,
+        }
       : {}),
   },
 ] satisfies [

@@ -508,6 +508,10 @@ button.nextDeadline:focus-visible {
   margin-block-start: 0.15em;
 }
 
+.resultCantOpenWrap {
+  flex-basis: 100%;
+}
+
 .resultState {
   display: inline-flex;
   align-items: baseline;

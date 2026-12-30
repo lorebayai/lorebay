@@ -26,7 +26,6 @@ export function fileDetail(t: Translate, file: TaskLiveFile) {
   return [
     versionText(t, file),
     file.asOf && t("web.outlines.files.asOf", { when: file.asOf }),
-    file.cantOpenNotice,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -70,7 +69,9 @@ export function FileRows({
         <RecordRow
           key={file.id}
           title={file.title}
-          line={[fileDetail(t, file), file.summary].filter(Boolean).join(" · ")}
+          line={[fileDetail(t, file), file.summary, file.cantOpenNotice]
+            .filter(Boolean)
+            .join(" · ")}
           mark={<TaskFileCover file={file} />}
           onClick={() => {
             view.open({ kind: "file", id: file.id });
