@@ -63,7 +63,6 @@ import {
   groupLabel,
   order,
   sortTasksInDisplayGroup,
-  subtaskRows,
   taskActorKey,
   taskDisplayGroup,
   type Task,
@@ -149,6 +148,7 @@ interface TasksListCommonProps extends SceneNavigation {
   renderRecordActions?: (task: Task) => ReactNode;
   renderRowControls?: (task: Task) => ReactNode;
   onAddress: (address: TasksListAddress) => void;
+  onClearUrlView?: () => void;
   onOpen?: (id: string) => void;
   onAcceptBatch?: (results: readonly TaskResultBinding[]) => void;
   onChanges?: () => void;
@@ -346,9 +346,14 @@ const defaultDesktopChoice = {
 };
 
 const defaultPhoneChoice = {
+  view: "list",
   sort: "longest_wait",
   facts: {
-    alsoShow: false,
+    goal: false,
+    agentName: false,
+    doingNow: false,
+    forWhom: false,
+    lastChange: false,
     done: false,
   },
 };
@@ -527,6 +532,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     dataChanges,
     goal,
     onAddress,
+    onClearUrlView,
     onOpen,
     onChanges,
     onRetry,
@@ -547,8 +553,11 @@ function ScopedTasksList(props: TasksListViewProps) {
     allowedGroups,
     allowedSorts,
   });
-  // Phone "Also show" radio stays in local state keyed by person/listKind via localStorage fallback.
-  const [phoneAlsoShow, setPhoneAlsoShow] = useState<string>("nothing");
+  const phoneAlsoShow = phone
+    ? ((
+        ["goal", "agentName", "doingNow", "forWhom", "lastChange"] as const
+      ).find((id) => Boolean(choice.facts[id])) ?? "nothing")
+    : "nothing";
   const [phoneMoreOpen, setPhoneMoreOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
@@ -686,6 +695,20 @@ function ScopedTasksList(props: TasksListViewProps) {
   const groupFilter = order.find(
     (key) => key === address.filters.group?.at(-1),
   );
+  const displayGroupFilter: TaskDisplayGroup | undefined =
+    groupFilter === "waiting"
+      ? "waiting_on_you"
+      : groupFilter === "failed" ||
+          groupFilter === "returned" ||
+          groupFilter === "review"
+        ? "needs_a_look"
+        : groupFilter === "canceled"
+          ? "done"
+          : groupFilter;
+  const subGroupNarrowed =
+    groupFilter === "returned" ||
+    groupFilter === "review" ||
+    groupFilter === "canceled";
   const explicitDoneFilter =
     groupFilter === "done" ||
     groupFilter === "canceled" ||
@@ -721,6 +744,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   }
 
   const hasUnopened = byDisplay.done.some((task) => task.unopened);
+  const hasPastDone = byDisplay.done.some((task) => task.pastDone);
   const hasSearchQuery = Boolean(address.query.trim());
   const onlyFinished =
     filteredTasks.length > 0 &&
@@ -729,17 +753,44 @@ function ScopedTasksList(props: TasksListViewProps) {
     byDisplay.working.length === 0 &&
     byDisplay.planned.length === 0 &&
     byDisplay.done.length > 0;
+  const totalDoneCount =
+    displayGroupFilter && displayGroupFilter !== "done"
+      ? 0
+      : subGroupNarrowed
+        ? byDisplay.done.length
+        : Math.max(served?.displayCounts?.done ?? 0, byDisplay.done.length);
+  const totalPlannedCount =
+    displayGroupFilter && displayGroupFilter !== "planned"
+      ? 0
+      : (served?.displayCounts?.planned ?? byDisplay.planned.length);
+  const visibleDoneCount = hasPastDone ? undefined : totalDoneCount;
   const showDoneGroup =
-    showDoneSwitch ||
+    (!displayGroupFilter || displayGroupFilter === "done") &&
+    (showDoneSwitch ||
+      hasUnopened ||
+      explicitDoneFilter ||
+      hasSearchQuery ||
+      onlyFinished ||
+      totalDoneCount > 0);
+  const openDoneByDefault =
     hasUnopened ||
-    explicitDoneFilter ||
+    Boolean(explicitDoneFilter) ||
     hasSearchQuery ||
     onlyFinished;
-
-  const totalDoneCount = served?.displayCounts?.done ?? byDisplay.done.length;
-  const totalPlannedCount =
-    served?.displayCounts?.planned ?? byDisplay.planned.length;
   const hasServerRowsInClosed = totalPlannedCount > 0 || totalDoneCount > 0;
+  const scopedDisplayCounts:
+    Partial<Record<TaskDisplayGroup, number>> | undefined =
+    served?.displayCounts
+      ? displayGroupFilter
+        ? subGroupNarrowed
+          ? { [displayGroupFilter]: byDisplay[displayGroupFilter].length }
+          : served.displayCounts[displayGroupFilter] !== undefined
+            ? {
+                [displayGroupFilter]: served.displayCounts[displayGroupFilter],
+              }
+            : {}
+        : served.displayCounts
+      : undefined;
   const isEmptySpace =
     !narrowed &&
     !served?.filtered &&
@@ -804,6 +855,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     value: effectiveGroup,
     onChange: (next: string) => {
       updateChoice({ group: next });
+      onClearUrlView?.();
       if (next === "status" || next === "goal" || next === "agent") {
         onAddress({ ...address, groupBy: next });
       }
@@ -831,6 +883,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         value: effectiveView,
         onChange: (next: string) => {
           updateChoice({ view: next });
+          onClearUrlView?.();
           if (next === "list" || next === "board") {
             onAddress({ ...address, mode: next });
           }
@@ -840,7 +893,7 @@ function ScopedTasksList(props: TasksListViewProps) {
 
   const handleResetDisplay = () => {
     resetChoice();
-    setPhoneAlsoShow("nothing");
+    onClearUrlView?.();
     onAddress({ ...address, mode: "list", groupBy: "status" });
   };
 
@@ -868,8 +921,15 @@ function ScopedTasksList(props: TasksListViewProps) {
               options: alsoShowOptions,
               value: phoneAlsoShow,
               onChange: (next) => {
-                setPhoneAlsoShow(next);
-                updateChoice({ facts: { alsoShow: next !== "nothing" } });
+                updateChoice({
+                  facts: {
+                    goal: next === "goal",
+                    agentName: next === "agentName",
+                    doingNow: next === "doingNow",
+                    forWhom: next === "forWhom",
+                    lastChange: next === "lastChange",
+                  },
+                });
               },
             }
           : undefined
@@ -944,6 +1004,7 @@ function ScopedTasksList(props: TasksListViewProps) {
                 const next = effectiveView === "board" ? "list" : "board";
                 setPhoneMoreOpen(false);
                 updateChoice({ view: next });
+                onClearUrlView?.();
                 onAddress({ ...address, mode: next });
               }}
             >
@@ -1028,13 +1089,24 @@ function ScopedTasksList(props: TasksListViewProps) {
     ) : undefined;
     const href = sceneRouteHref(webBase, props, "task", task.key);
     const isOpenable = openable(task.key);
+    const canceledLabel =
+      task.status === "canceled"
+        ? t("web.tasks.appearance.status", { state: "canceled" })
+        : undefined;
     return (
       <GroupedListRow
         key={task.id}
         data-row-id={task.id}
         phone={phone}
         mark={<TaskMark task={task} readerId={readerId} />}
-        title={<span dir="auto">{task.title}</span>}
+        title={
+          <span dir="auto">
+            {task.title}
+            {canceledLabel && (
+              <span className={css.visuallyHidden}> {canceledLabel}</span>
+            )}
+          </span>
+        }
         facts={optionalFacts}
         reason={reasonNode}
         trailing={renderTrailing(task)}
@@ -1053,6 +1125,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   };
 
   const renderGroupFooter = (group: TaskDisplayGroup): ReactNode => {
+    if (displayGroupFilter && group !== displayGroupFilter) return undefined;
     const hasMore = served?.moreByDisplay?.has(group);
     const isLoading = served?.loadingDisplay === group;
     const isFailed = served?.failedDisplay === group;
@@ -1153,6 +1226,10 @@ function ScopedTasksList(props: TasksListViewProps) {
       ? format.number(waitingTotal, { useGrouping: false })
       : undefined;
 
+  const visibleDisplayGroups = displayGroupFilter
+    ? [displayGroupFilter]
+    : displayGroupOrder;
+
   const groupedSheetGroups =
     effectiveGroup === "goal" || effectiveGroup === "agent"
       ? (() => {
@@ -1181,7 +1258,22 @@ function ScopedTasksList(props: TasksListViewProps) {
             if (b[0] === "unfiled") return -1;
             return format.compare(a[1].label, b[1].label);
           });
-          const groups = sorted.map(([id, entry]) => ({
+          const activeFooters = (
+            ["waiting_on_you", "needs_a_look", "working", "planned"] as const
+          )
+            .map((key) => ({ key, node: renderGroupFooter(key) }))
+            .filter((entry) => entry.node !== undefined);
+          const groups: {
+            id: string;
+            title: string;
+            band: "header" | "closed";
+            defaultOpen: boolean;
+            collapsible: boolean;
+            count?: number;
+            rows: ReactNode[];
+            footer?: ReactNode;
+            showWhenEmpty?: boolean;
+          }[] = sorted.map(([id, entry]) => ({
             id,
             title: entry.label,
             band: "header" as const,
@@ -1189,42 +1281,68 @@ function ScopedTasksList(props: TasksListViewProps) {
             collapsible: false,
             rows: entry.items.map(renderRow),
           }));
+          if (activeFooters.length > 0) {
+            const last = groups.at(-1);
+            const footerNode = (
+              <>
+                {activeFooters.map(({ key, node }) => (
+                  <div key={key}>{node}</div>
+                ))}
+              </>
+            );
+            if (last) {
+              last.footer = footerNode;
+            } else {
+              groups.push({
+                id: "more",
+                title: t("web.tasks.list.title"),
+                band: "header",
+                defaultOpen: true,
+                collapsible: false,
+                rows: [],
+                footer: footerNode,
+                showWhenEmpty: true,
+              });
+            }
+          }
           if (showDoneGroup) {
             groups.push({
               id: "done",
               title: displayGroupTitle(t, "done"),
-              band: "header" as const,
-              defaultOpen: false,
+              band: "closed",
+              defaultOpen: openDoneByDefault,
               collapsible: true,
+              count: visibleDoneCount,
               rows: byDisplay.done.map(renderRow),
+              footer: renderGroupFooter("done"),
+              showWhenEmpty: true,
             });
           }
           return groups;
         })()
-      : displayGroupOrder
+      : visibleDisplayGroups
           .filter((key) => key !== "done" || showDoneGroup)
           .map((key) => {
             const items = byDisplay[key];
-            const under = subtaskRows(items);
-            const nestedIds = new Set(
-              [...under.values()].flat().map((task) => task.id),
-            );
-            const topRows = items.filter((task) => !nestedIds.has(task.id));
             const closed = key === "planned" || key === "done";
             const footer = renderGroupFooter(key);
+            const count =
+              key === "done"
+                ? visibleDoneCount
+                : key === "planned"
+                  ? totalPlannedCount
+                  : undefined;
             return {
               id: key,
               title: displayGroupTitle(t, key),
               band: closed ? ("closed" as const) : ("header" as const),
-              defaultOpen: !closed,
+              defaultOpen: !closed || (key === "done" && openDoneByDefault),
               collapsible: closed,
               badgeCount: key === "waiting_on_you" ? waitingBadge : undefined,
-              count: closed
-                ? (served?.displayCounts?.[key] ?? items.length)
-                : undefined,
-              rows: topRows.map(renderRow),
+              count,
+              rows: items.map(renderRow),
               footer,
-              showWhenEmpty: Boolean(footer),
+              showWhenEmpty: Boolean(footer) || key === "done",
             };
           });
 
@@ -1238,6 +1356,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     <section
       className={css.page}
       data-phone={phone || undefined}
+      data-view={effectiveView}
       data-presentation={props.presentation ?? "page"}
       data-task-list=""
     >
@@ -1335,6 +1454,7 @@ function ScopedTasksList(props: TasksListViewProps) {
           {isNoMatch ? (
             <div className={css.centeredState}>
               <PageListState
+                pose="not-found"
                 title={
                   hasSearchQuery
                     ? t("web.tasks.display.noMatchQueryTitle", {
@@ -1370,7 +1490,7 @@ function ScopedTasksList(props: TasksListViewProps) {
               sort={effectiveSort}
               showGoal={Boolean(choice.facts.goal)}
               showDone={showDoneGroup}
-              displayCounts={served?.displayCounts}
+              displayCounts={scopedDisplayCounts}
               hasFailed={served?.hasFailed}
               served={Boolean(served)}
               currentReader={reader}

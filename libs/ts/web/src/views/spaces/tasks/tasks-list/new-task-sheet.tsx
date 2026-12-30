@@ -90,8 +90,12 @@ export function NewTaskSheet({
           variant="question"
           finalFocus={finalFocus}
           title={t("web.tasks.newTaskSheet.title")}
-          context={hint}
-          detail={body}
+          detail={
+            <>
+              <p className={css.hint}>{hint}</p>
+              {body}
+            </>
+          }
         >
           <div className={css.phoneActions}>
             {copyControl}

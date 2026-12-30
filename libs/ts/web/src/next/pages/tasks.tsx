@@ -4,6 +4,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { listInbox } from "../../api/notifications";
+import { getGoal } from "../../api/objects";
 import { listPeople } from "../../api/people";
 import {
   listTaskOutcomes,
@@ -150,6 +151,27 @@ async function readChosenPerson(
   return { value, label: label ?? t("web.tasks.listFilters.unknownPerson") };
 }
 
+async function readChosenGoal(
+  namespace: string,
+  space: string,
+  value: string | undefined,
+  { items }: TasksAnswer,
+  address: string,
+) {
+  if (!value) return undefined;
+  const matched = items.find(
+    (item) => item.goal && (item.goal.id === value || item.goal.key === value),
+  )?.goal;
+  if (matched) return { value: matched.id, label: matched.title };
+  const goal = await call(getGoal, { namespace, space, goal: value })
+    .then((answer) => ({ value: answer.id, label: answer.title }))
+    .catch((error: unknown) => {
+      endSessionOnRefusal(error, address);
+      return undefined;
+    });
+  return goal;
+}
+
 function urlViewOverride(
   search: TasksSearch,
 ): "list" | "board" | "map" | undefined {
@@ -166,12 +188,16 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
     call(listTasks, { ...scope, ...apiInput(query, rows) }),
     host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
-  const chosenPerson = await readChosenPerson(
-    scope.namespace,
-    query.person,
-    answer,
-    address,
-  );
+  const [chosenPerson, chosenGoal] = await Promise.all([
+    readChosenPerson(scope.namespace, query.person, answer, address),
+    readChosenGoal(
+      page.namespace.id,
+      page.space.id,
+      query.goal,
+      answer,
+      address,
+    ),
+  ]);
   const finished = isReleased("inbox", page.navigation.released)
     ? await readUnopened(
         page.namespace.id,
@@ -190,6 +216,7 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
     urlViewOverride: urlViewOverride(search),
     answer,
     chosenPerson,
+    chosenGoal,
     discovery,
     readAt: Date.now(),
   } as const;
@@ -290,7 +317,8 @@ async function TasksPage({
     navigation,
     readAt,
   } = result.value;
-  const { chosenPerson, unopened, moreUnopened, discovery } = result.value;
+  const { chosenPerson, chosenGoal, unopened, moreUnopened, discovery } =
+    result.value;
   const locale = await getLocale();
   redirectToCurrentSpace(address, "tasks", await params, space);
   return (
@@ -313,6 +341,7 @@ async function TasksPage({
         unopened={unopened}
         moreUnopened={moreUnopened}
         chosenPerson={chosenPerson}
+        chosenGoal={chosenGoal}
         webBase={host.bases.web}
         spaceBanner={
           discovery &&

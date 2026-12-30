@@ -49,6 +49,9 @@ import {
 import { findSpacePeople } from "./tasks-people";
 import { usePhone } from "./use-phone";
 
+const keywordLimit = 200;
+const keywordCharacter = /\P{White_Space}/u;
+
 type Paging = {
   kind: "loading" | "failed" | "offline";
   group: TaskDisplayGroup;
@@ -158,6 +161,7 @@ function taskFilters(
   rows: readonly TaskSummary[],
   person: FilterField,
   query: TasksQuery,
+  chosenGoal?: FilterOption,
   readerId?: string,
 ): FilterField[] {
   const agents = new Map<
@@ -165,6 +169,7 @@ function taskFilters(
     { name: string; sponsor?: { id: string; name: string } }
   >();
   const goals = new Map<string, string>();
+  const keyToId = new Map<string, string>();
   for (const {
     agent_id: id,
     agent_name: name,
@@ -172,7 +177,16 @@ function taskFilters(
     goal,
   } of rows) {
     if (id && name) agents.set(id, { name, sponsor });
-    if (goal) goals.set(goal.id, goal.title);
+    if (goal) {
+      goals.set(goal.id, goal.title);
+      keyToId.set(goal.key, goal.id);
+    }
+  }
+  const resolvedGoal = query.goal
+    ? (chosenGoal?.value ?? keyToId.get(query.goal) ?? query.goal)
+    : undefined;
+  if (chosenGoal && !goals.has(chosenGoal.value) && chosenGoal.label) {
+    goals.set(chosenGoal.value, chosenGoal.label);
   }
   return [
     {
@@ -188,7 +202,7 @@ function taskFilters(
       ),
     },
     person,
-    ...(goals.size > 0 || query.goal
+    ...(goals.size > 0 || resolvedGoal
       ? [
           {
             id: "goal",
@@ -196,7 +210,7 @@ function taskFilters(
             single: true,
             options: withChosen(
               Array.from(goals, ([value, label]) => ({ value, label })),
-              query.goal,
+              resolvedGoal,
             ),
           },
         ]
@@ -236,6 +250,7 @@ export function TasksClient({
   unopened,
   moreUnopened,
   chosenPerson,
+  chosenGoal,
   canConnect,
   readOnly,
 }: {
@@ -252,6 +267,7 @@ export function TasksClient({
   unopened: readonly WebTaskSummary[];
   moreUnopened: boolean;
   chosenPerson?: FilterOption;
+  chosenGoal?: FilterOption;
   canConnect: boolean;
   readOnly: boolean;
 }) {
@@ -265,25 +281,71 @@ export function TasksClient({
     chosenPerson ?? (query.person ? known.get(query.person) : undefined);
   if (chosen && query.person) known.set(query.person, chosen);
   const [optimistic, showQuery] = useOptimistic(query);
-  const address = listAddress(optimistic);
+  const [searchDraft, setSearchDraft] = useState({
+    source: optimistic.q,
+    value: optimistic.q ?? "",
+  });
+  if (searchDraft.source !== optimistic.q) {
+    setSearchDraft({
+      source: optimistic.q,
+      value:
+        optimistic.q ??
+        (keywordCharacter.test(searchDraft.value) ? "" : searchDraft.value),
+    });
+  }
+  const address: TasksListAddress = {
+    ...listAddress({
+      ...optimistic,
+      person: chosen?.value ?? optimistic.person,
+      goal: chosenGoal?.value ?? optimistic.goal,
+    }),
+    query: searchDraft.value,
+  };
   const [stored, setWindow] = useState(() => initialWindow(first, readAt));
   const current =
     stored.source.answer === first ? stored : initialWindow(first, readAt);
   if (current !== stored) setWindow(current);
   const pending = useRef<TaskWindow["source"] | undefined>(undefined);
 
-  function onAddress(next: TasksListAddress) {
-    const target = queryFromAddress(next);
-    const params = searchParams(target);
-    if (urlViewOverride) params.set("view", urlViewOverride);
+  function pushQuery(
+    updated: TasksQuery,
+    options?: { clearUrlView?: boolean },
+  ) {
+    const params = searchParams(updated);
+    if (urlViewOverride && !options?.clearUrlView) {
+      params.set("view", urlViewOverride);
+    }
+    const currentParams = searchParams(optimistic);
+    if (urlViewOverride) currentParams.set("view", urlViewOverride);
+    if (params.toString() === currentParams.toString()) return;
     const path = sceneRouteHref(webBase, scene, "tasks");
     if (!path) return;
     startTransition(() => {
-      showQuery(target);
+      showQuery(updated);
       router.replace(params.size ? `${path}?${params.toString()}` : path, {
         scroll: false,
       });
     });
+  }
+
+  function onAddress(next: TasksListAddress) {
+    const draft =
+      next.query === searchDraft.value
+        ? next.query
+        : Array.from(next.query.replaceAll("\0", ""))
+            .slice(0, keywordLimit)
+            .join("");
+    if (draft !== searchDraft.value) {
+      setSearchDraft({ ...searchDraft, value: draft });
+    }
+    const keyword = keywordCharacter.test(draft) ? draft : "";
+    const target = queryFromAddress({ ...next, query: keyword });
+    pushQuery(target);
+  }
+
+  function onClearUrlView() {
+    if (!urlViewOverride) return;
+    pushQuery(optimistic, { clearUrlView: true });
   }
 
   async function onMoreDisplay(group: TaskDisplayGroup) {
@@ -482,9 +544,17 @@ export function TasksClient({
           void onMoreDisplay(group);
         },
       }}
-      filterFields={taskFilters(t, rows, personField, optimistic, readerId)}
+      filterFields={taskFilters(
+        t,
+        rows,
+        personField,
+        optimistic,
+        chosenGoal,
+        readerId,
+      )}
       address={address}
       onAddress={onAddress}
+      onClearUrlView={onClearUrlView}
       onOpen={onOpen}
       onRetry={refresh}
     />

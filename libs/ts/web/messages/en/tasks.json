@@ -145,7 +145,6 @@
     "waitingFor": "Waiting on {name}",
     "waitingSomeone": "Waiting on someone",
     "status": "{state, select, waiting {Waiting on a person} toReview {To review} failed {Failed} quiet {Quiet} returned {Returned} working {Working} planned {Planned} accepted {Accepted} declined {Declined} canceled {Canceled} other {Done}}",
-    "oldestWait": "{uncertain, select, yes {oldest {age} or more} other {oldest {age}}}",
     "agentHarness": "{agent}, {harness}"
   },
   "fold": {

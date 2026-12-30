@@ -11,6 +11,11 @@
   padding-block: var(--space-lg);
 }
 
+.page[data-phone][data-view="list"]:not([data-presentation="side-panel"]) {
+  margin-inline: calc(-1 * var(--space-gutter-phone));
+  margin-block-start: calc(-1 * var(--space-sm));
+}
+
 .column {
   display: grid;
   gap: var(--space-md);

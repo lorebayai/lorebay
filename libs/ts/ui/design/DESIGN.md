@@ -586,7 +586,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Task page from 1000px (740px + 64px + 304px) | 1108px |
   | List of people, agents, spaces or records | 880px |
   | Home and Space Overview | 1080px |
-  | Tasks, Goals, Files and Knowledge (prose ≤680px) | Full width |
+  | Tasks and Goals lists | Up to 1120px centered |
+  | Files and Knowledge (prose ≤680px) | Full width |
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
@@ -1645,13 +1646,13 @@ here.
 - **GroupedList.** Omit empty groups (except when a `sheet` group carries a
   continuation or retry footer). The `sheet` variant keeps urgent open groups
   under fixed 36px `surface-sunken` bands (no 3-row overflow hiding), puts the
-  orange attention pill only on "Waiting on you" (with `+` when more pages
-  remain), keeps `footer` controls outside row counts, and renders closed
-  groups ("Planned 3", "Done 12") as flat disclosure rows. One list holds one
-  kind of thing; what waits stands above as its own group. `GroupedListRow`
-  renders one line, same height (44px desktop; 56px phone), mark 18px, title
-  keeping at least 45% before optional facts drop, ending in `…`, with wait
-  time at the end once over a day.
+  orange attention pill only on "Waiting on you", keeps `footer` controls
+  outside row counts, and renders closed groups ("Planned 3", "Done 12") as
+  flat disclosure rows. One list holds one kind of thing; what waits stands
+  above as its own group. `GroupedListRow` renders one line, same height
+  (44px desktop; 56px phone), mark 18px, title keeping at least 45% before
+  optional facts drop, ending in `…`, with wait time at the end once over a
+  day.
 - **SortableList.** Reorder with pointer, touch or keyboard (Space to pick up
   or drop, Up/Down to move, Escape to cancel). Home and Overview "Edit
   layout" holds one list: toggle cards on or off and drag to reorder (all

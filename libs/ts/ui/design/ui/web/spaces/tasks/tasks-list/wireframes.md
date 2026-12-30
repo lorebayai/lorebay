@@ -13,8 +13,8 @@ age once over a day, and a 24 px agent square with its tool badge on desktop
 
 Always in these five groups, in order:
 
-- **Waiting on you** (fixed 36 px `surface-sunken` band, orange count pill,
-  `+` when more pages remain): reader's open questions, approvals and results.
+- **Waiting on you** (fixed 36 px `surface-sunken` band, orange count pill):
+  reader's open questions, approvals and results.
 - **Needs a look** (fixed 36 px `surface-sunken` band, no count): failed first
   (danger-red failure text), then blocked, quiet, returned, and tasks waiting
   on someone else.
@@ -78,3 +78,5 @@ Stories in Storybook
 - Empty · Viewer
 - No matching tasks
 - No matching tasks on a phone
+- Tasks didn’t load
+- Tasks didn’t load on a phone

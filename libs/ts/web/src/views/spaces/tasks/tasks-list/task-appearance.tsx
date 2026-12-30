@@ -332,7 +332,7 @@ export function parseBlockerText(
 export function TaskAgent(props: ComponentProps<typeof Agent>) {
   return (
     <span className={css.scaledAgent}>
-      <Agent {...props} />
+      <Agent tileSize="sm" {...props} />
     </span>
   );
 }
@@ -365,72 +365,4 @@ export function longAge(age?: string) {
       /(\d+) h$/,
       (_, value) => String(value) + (value === "1" ? " hour" : " hours"),
     );
-}
-
-export function oldestWait(
-  tasks: readonly Task[],
-  options?: {
-    more?: boolean;
-    readerId?: string;
-    t?: Translate;
-    format?: Formats;
-  },
-) {
-  let oldest: { minutes: number; age: string } | undefined;
-  for (const task of tasks) {
-    if (
-      typeof task.minutes !== "number" ||
-      !Number.isFinite(task.minutes) ||
-      !task.age
-    )
-      continue;
-    if (!oldest || task.minutes > oldest.minutes) {
-      oldest = { minutes: task.minutes, age: task.age };
-    }
-  }
-  if (!oldest) return undefined;
-  const first = tasks[0];
-  const nonReaderFirst = Boolean(
-    first?.waiterId && options?.readerId && first.waiterId !== options.readerId,
-  );
-  const uncertain = Boolean(options?.more && !nonReaderFirst);
-  if (options?.t && options.format) {
-    const { t, format } = options;
-    return t("web.tasks.appearance.oldestWait", {
-      uncertain: uncertain ? "yes" : "no",
-      age: format.age(oldest.minutes, "words"),
-    });
-  }
-  const label = `oldest ${String(longAge(oldest.age))}`;
-  return uncertain ? `${label} or more` : label;
-}
-
-export function singleQueueReviews(
-  reviews: readonly Task[],
-  {
-    served,
-    more,
-    reader,
-    readerId,
-  }: {
-    served: boolean;
-    more: boolean;
-    reader: string;
-    readerId?: string;
-  },
-) {
-  if (!reviews.length) return false;
-  const first = reviews[0];
-  if (more) {
-    return Boolean(first?.waiterId && readerId && first.waiterId !== readerId);
-  }
-  if (served) {
-    if (!readerId) return false;
-    const buckets = reviews.map((task) => task.waiterId === readerId);
-    return buckets.every((bucket) => bucket === buckets[0]);
-  }
-  const buckets = reviews.map((task) =>
-    isWaitingOnReader(task, reader, readerId),
-  );
-  return buckets.every((bucket) => bucket === buckets[0]);
 }

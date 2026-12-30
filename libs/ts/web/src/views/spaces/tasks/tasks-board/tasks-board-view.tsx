@@ -293,7 +293,12 @@ export function TasksBoardView(props: TasksBoardViewProps) {
   const plannedCount = displayCounts?.planned ?? byDisplay.planned.length;
   const doneCount = displayCounts?.done ?? byDisplay.done.length;
   const hasUnopened = byDisplay.done.some((task) => task.unopened);
-  const showDoneLine = (showDone || hasUnopened) && doneCount > 0;
+  const hasPastDone = byDisplay.done.some((task) => task.pastDone);
+  const visibleDoneCount = hasPastDone
+    ? undefined
+    : Math.max(doneCount, byDisplay.done.length);
+  const showDoneLine =
+    (showDone || hasUnopened) && (doneCount > 0 || byDisplay.done.length > 0);
 
   const columnTitle = (key: TaskDisplayGroup) => {
     switch (key) {
@@ -407,9 +412,11 @@ export function TasksBoardView(props: TasksBoardViewProps) {
               }}
             >
               <span>{t("web.tasks.display.groupDone")}</span>
-              <span className={css.closedCount}>
-                {format.number(doneCount, { useGrouping: false })}
-              </span>
+              {visibleDoneCount !== undefined && (
+                <span className={css.closedCount}>
+                  {format.number(visibleDoneCount, { useGrouping: false })}
+                </span>
+              )}
               <Icon
                 icon={doneOpen ? ChevronDown : ChevronRight}
                 className={css.closedChevron}
@@ -426,6 +433,37 @@ export function TasksBoardView(props: TasksBoardViewProps) {
       </div>
     );
   }
+
+  const doneSection = showDoneLine && (
+    <div className={css.desktopDone}>
+      <button
+        type="button"
+        className={css.closedRow}
+        aria-expanded={doneOpen}
+        onClick={() => {
+          setDoneOpen((open) => !open);
+        }}
+      >
+        <span>{t("web.tasks.display.groupDone")}</span>
+        {visibleDoneCount !== undefined && (
+          <span className={css.closedCount}>
+            {format.number(visibleDoneCount, { useGrouping: false })}
+          </span>
+        )}
+        <Icon
+          icon={ChevronDown}
+          className={css.closedChevron}
+          data-open={doneOpen || undefined}
+        />
+      </button>
+      {doneOpen && (
+        <div className={css.doneGrid}>
+          {byDisplay.done.map(renderCard)}
+          {groupFooter?.done}
+        </div>
+      )}
+    </div>
+  );
 
   if (groupBy === "goal" || groupBy === "agent") {
     const activeTasks = [
@@ -460,7 +498,9 @@ export function TasksBoardView(props: TasksBoardViewProps) {
         >
           {orderedGroups.map(([id, group]) => {
             const waitingInGroup = group.items.filter((task) =>
-              isWaitingOnReader(task, undefined, currentReaderId),
+              served
+                ? task.displayGroup === "waiting_on_you"
+                : isWaitingOnReader(task, undefined, currentReaderId),
             ).length;
             return (
               <section key={id} className={css.column}>
@@ -479,6 +519,7 @@ export function TasksBoardView(props: TasksBoardViewProps) {
             );
           })}
         </div>
+        {doneSection}
       </div>
     );
   }
@@ -508,34 +549,7 @@ export function TasksBoardView(props: TasksBoardViewProps) {
         ))}
       </div>
 
-      {showDoneLine && (
-        <div className={css.desktopDone}>
-          <button
-            type="button"
-            className={css.closedRow}
-            aria-expanded={doneOpen}
-            onClick={() => {
-              setDoneOpen((open) => !open);
-            }}
-          >
-            <span>{t("web.tasks.display.groupDone")}</span>
-            <span className={css.closedCount}>
-              {format.number(byDisplay.done.length, { useGrouping: false })}
-            </span>
-            <Icon
-              icon={ChevronDown}
-              className={css.closedChevron}
-              data-open={doneOpen || undefined}
-            />
-          </button>
-          {doneOpen && (
-            <div className={css.doneGrid}>
-              {byDisplay.done.map(renderCard)}
-              {groupFooter?.done}
-            </div>
-          )}
-        </div>
-      )}
+      {doneSection}
     </div>
   );
 }

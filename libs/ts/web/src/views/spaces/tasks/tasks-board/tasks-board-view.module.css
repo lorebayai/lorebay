@@ -8,7 +8,6 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-sm);
-  align-items: start;
   min-inline-size: 0;
 }
 
@@ -162,9 +161,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-3xs);
+  gap: var(--space-2xs);
   min-block-size: var(--space-target-touch);
-  padding-inline: var(--space-xs);
+  padding-inline: var(--space-sm);
   font: var(--type-label-sm);
   white-space: nowrap;
 }
@@ -248,4 +247,8 @@
   .closedChevron {
     transition: none;
   }
+}
+
+:global(:root[data-motion="reduce"]) :is(.card, .closedChevron) {
+  transition: none;
 }

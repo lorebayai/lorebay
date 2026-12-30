@@ -5,9 +5,9 @@ The Board screen's text wireframes, one state per heading. [Tasks screens](../ov
 ## Tasks board
 
 Four equal columns inside the centered 1120 px container: **Waiting on you**
-(orange count pill, `+` when more pages remain), **Needs a look**, **Working**,
-and **Planned**. **Done N** appears as a closed line beneath the columns when
-**Done and canceled** is on or unopened results exist.
+(orange count pill), **Needs a look**, **Working**, and **Planned**.
+**Done N** appears as a closed line beneath the columns when **Done and
+canceled** is on or unopened results exist.
 
 Each card holds the title (up to 4 lines, hyphens on long words), the 24 px
 agent square with its tool badge (tooltip `"{agent}, {tool}"`; people use a
