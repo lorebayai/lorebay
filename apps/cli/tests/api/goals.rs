@@ -184,10 +184,14 @@ async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
     assert_success(&goal_command(&server, &space, "gate", &["--remove", "1"]).await);
     assert_goal_current(&server, &space, 4, "active").await;
     assert_drop_confirmation(&server, &space).await;
+    assert_drop_and_reopen_goal(&server, &space).await;
+}
+
+async fn assert_drop_and_reopen_goal(server: &Server, space: &str) {
     assert_json_error(
         &goal_command(
-            &server,
-            &space,
+            server,
+            space,
             "drop",
             &[
                 "--reason",
@@ -202,21 +206,21 @@ async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
         1,
         "goal.version_changed",
     );
-    assert_goal_current(&server, &space, 4, "active").await;
+    assert_goal_current(server, space, 4, "active").await;
     let dropped = goal_command(
-        &server,
-        &space,
+        server,
+        space,
         "drop",
         &["--reason", "Partner pulled out", "--yes"],
     )
     .await;
     assert_success(&dropped);
     assert!(String::from_utf8_lossy(&dropped.stdout).contains("Dropped: 'Partner pulled out'"));
-    assert_goal_current(&server, &space, 4, "dropped").await;
-    let reopened = goal_command(&server, &space, "reopen", &[]).await;
+    assert_goal_current(server, space, 4, "dropped").await;
+    let reopened = goal_command(server, space, "reopen", &[]).await;
     assert_success(&reopened);
     assert!(String::from_utf8_lossy(&reopened.stdout).contains(" · Active · "));
-    assert_goal_current(&server, &space, 5, "active").await;
+    assert_goal_current(server, space, 5, "active").await;
 }
 
 #[tokio::test]

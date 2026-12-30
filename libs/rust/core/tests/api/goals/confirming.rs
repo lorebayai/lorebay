@@ -932,6 +932,16 @@ async fn not_me_confirmation_tells_pursuer_and_verifier() {
     .await;
 }
 
+fn not_yet_answer(request: Option<String>, quote: Option<&str>) -> GoalNotYetAnswer {
+    GoalNotYetAnswer {
+        from_step_up_page: false,
+        request,
+        reason: NOT_YET.into(),
+        quote: quote.map(str::to_owned),
+        revision: None,
+    }
+}
+
 #[tokio::test]
 async fn already_answered_still_runs_quote_and_relay_gate() {
     databases(async |f| {
@@ -941,21 +951,16 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
             .request
             .key
             .clone();
-        let ny = |req: Option<String>, quote: Option<&str>| GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: req,
-            reason: NOT_YET.into(),
-            quote: quote.map(str::to_owned),
-            revision: None,
-        };
         r.state
-            .run_write(async |w| not_yet_goal(w, &r.sam, at("G-1"), ny(None, None)).await)
+            .run_write(async |w| {
+                not_yet_goal(w, &r.sam, at("G-1"), not_yet_answer(None, None)).await
+            })
             .await
             .unwrap();
         let res = r
             .state
             .run_write(async |w| {
-                not_yet_goal(w, &r.sam, at("G-1"), ny(Some(req1), Some("No"))).await
+                not_yet_goal(w, &r.sam, at("G-1"), not_yet_answer(Some(req1), Some("No"))).await
             })
             .await;
         assert_refused(res, "validation.failed", "quote is only for an agent");

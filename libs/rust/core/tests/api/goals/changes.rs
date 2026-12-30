@@ -401,30 +401,34 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
         assert_eq!(empty.errors[0].field, "reason");
         let stale = read(f).await.revision;
         assert_drop_and_reopen(f).await;
-        let refused = f
-            .state
-            .run_write(async |write| {
-                drop_goal(
-                    write,
-                    &f.person,
-                    SPACE,
-                    "G-1",
-                    GoalDrop {
-                        reason: "Partner pulled out".into(),
-                        confirm: true,
-                        revision: Some(stale),
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap_err()
-            .problem()
-            .unwrap();
-        assert_eq!(refused.code.code, "goal.version_changed");
-        assert_eq!(read(f).await.state, GoalState::Active);
+        assert_stale_drop_refused(f, stale).await;
     })
     .await;
+}
+
+async fn assert_stale_drop_refused(f: &Fixture, stale: i64) {
+    let refused = f
+        .state
+        .run_write(async |write| {
+            drop_goal(
+                write,
+                &f.person,
+                SPACE,
+                "G-1",
+                GoalDrop {
+                    reason: "Partner pulled out".into(),
+                    confirm: true,
+                    revision: Some(stale),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err()
+        .problem()
+        .unwrap();
+    assert_eq!(refused.code.code, "goal.version_changed");
+    assert_eq!(read(f).await.state, GoalState::Active);
 }
 
 pub(super) async fn drop_on(state: &lorebay_core::LibraryState, caller: &Caller) -> Goal {
