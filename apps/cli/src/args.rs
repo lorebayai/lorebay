@@ -327,6 +327,8 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         version: Option<i64>,
+        #[arg(long, help = "Print the step-up link without waiting")]
+        no_wait: bool,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },

@@ -49,13 +49,14 @@ pub(super) async fn run(
         GoalCommand::Approve {
             target,
             version,
+            no_wait,
             quote,
         } => {
             let (space, goal) = goal_named(store, &target).await?;
             decide_proposal(
                 (&space, &goal),
                 None,
-                ("approve", version, None, quote.as_deref()),
+                ("approve", version, None, quote.as_deref(), no_wait),
             )
             .await
         }
@@ -235,7 +236,13 @@ async fn decline_named(
     decide_proposal(
         (&space, &goal),
         None,
-        ("decline", version, Some(reason.as_str()), quote.as_deref()),
+        (
+            "decline",
+            version,
+            Some(reason.as_str()),
+            quote.as_deref(),
+            false,
+        ),
     )
     .await
 }
@@ -2064,7 +2071,13 @@ fn mark_field(value: &mut Value) {
 pub(super) async fn decide_proposal(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (action, version, reason, quote): (&str, Option<i64>, Option<&str>, Option<&str>),
+    (action, version, reason, quote, no_wait): (
+        &str,
+        Option<i64>,
+        Option<&str>,
+        Option<&str>,
+        bool,
+    ),
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -2078,13 +2091,32 @@ pub(super) async fn decide_proposal(
         let answer = Http::new()?
             .authorized_write(&space.session, (Method::POST, &path), &body, &write)
             .await?;
+        if answer["outcome"] == OUTCOME_WAITING {
+            return Ok(Outcome::sentence(answer, String::new()));
+        }
         Ok(terms_outcome(answer, None))
     }
     .await;
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    result
+    let outcome = result?;
+    if outcome.body["outcome"] == OUTCOME_WAITING {
+        if outcome.body["destination"].is_string() {
+            return super::person_requests::hand_off_goal_step_up(
+                &space.session,
+                outcome.body,
+                no_wait,
+            )
+            .await;
+        }
+        let line = outcome.body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(outcome.body, line));
+    }
+    Ok(outcome)
 }
 
 fn escape_markers(text: &str) -> String {
