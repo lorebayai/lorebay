@@ -48,6 +48,11 @@ export const achievementRequestFor = (
       )
     : undefined;
 
+export const hasGoalBackedWait = (goal: GoalRead) =>
+  goal.confirmation !== null &&
+  "label" in goal.confirmation &&
+  !goal.waiting.some((w) => isFull(w) && w.kind === "achievement");
+
 export const otherWaitingRequestFor = (
   goal: GoalRead,
   reader: string | undefined,
@@ -590,7 +595,7 @@ export function projectGoalDetails(
           {
             id: "due" as const,
             label: t("web.goalPages.page.repeatsLabel"),
-            value: t("web.goalPages.record.everyPeriod", {
+            value: t("web.goalPages.page.everyPeriod", {
               code: goal.terms.period,
               value: goal.terms.period,
             }),
@@ -600,7 +605,7 @@ export function projectGoalDetails(
   const cadenceRow = {
     id: "check_in" as const,
     label: t("web.goalPages.page.cadenceLabel"),
-    value: t("web.goalPages.timeline.cadence", {
+    value: t("web.goalPages.page.cadence", {
       code: goal.terms.cadence,
       value: goal.terms.cadence,
     }),

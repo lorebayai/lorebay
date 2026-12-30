@@ -15,26 +15,45 @@ import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
+const id = z.uuidv7();
+const rev = z.number().int().positive();
+const goalBase = z.object({
+  namespace: z.string().min(1),
+  space: z.string().min(1),
+  goal: id,
+  request: id.optional(),
+});
 const confirmGoal = {
   ...targetWrites.confirm_goal,
+  input: z.union([
+    goalBase.strict(),
+    goalBase
+      .extend({
+        revision: rev,
+        passes: z.array(z.string()),
+        confirm: z.literal(true),
+      })
+      .strict(),
+  ]),
   surface: "goal_page",
 } as const;
 const notYetGoal = {
   ...targetWrites.not_yet_goal,
+  input: goalBase
+    .extend({ revision: rev, reason: z.string().trim().min(1) })
+    .strict(),
   surface: "goal_page",
 } as const;
 
-const id = z.uuidv7();
-const rev = z.number().int().positive();
 const target = z.strictObject({ namespace: id, space: id, goal: id });
 const checkSnap = z.strictObject({
   id: z.string(),
   state: z.string(),
   wording_version: rev,
 });
-const previewSchema = target.extend({ request: id });
+const previewSchema = target.extend({ request: id.optional() });
 const confirmSchema = target.extend({
-  request: id,
+  request: id.optional(),
   reviewedGoalRevision: rev,
   requestRevision: rev,
   checks: z.array(checkSnap),
@@ -42,7 +61,7 @@ const confirmSchema = target.extend({
   idempotencyKey: id,
 });
 const notYetSchema = target.extend({
-  request: id,
+  request: id.optional(),
   reason: z.string().trim().min(1),
   reviewedGoalRevision: rev,
   checks: z.array(checkSnap),
@@ -87,17 +106,23 @@ const sameChecks = (
 
 async function assertUnchanged(
   target: { namespace: string; space: string; goal: string },
-  requestId: string,
+  requestId: string | undefined,
   reviewedGoalRevision: number,
   checks: readonly z.output<typeof checkSnap>[],
 ) {
   const current = await call(getGoalPage, target);
-  const pending = current.waiting.some(
-    (item) =>
-      "request" in item &&
-      item.kind === "achievement" &&
-      item.request.id === requestId,
-  );
+  const pending = requestId
+    ? current.waiting.some(
+        (item) =>
+          "request" in item &&
+          item.kind === "achievement" &&
+          item.request.id === requestId,
+      )
+    : current.confirmation !== null &&
+      "label" in current.confirmation &&
+      !current.waiting.some(
+        (item) => "request" in item && item.kind === "achievement",
+      );
   if (
     !pending ||
     current.revision !== reviewedGoalRevision ||
@@ -113,9 +138,12 @@ export async function previewConfirmGoalAction(
   if (!parsed.success) return { ok: false, code: "rejected" };
   return runGoalAction(async () => {
     try {
-      await call(confirmGoal, parsed.data, {
-        idempotencyKey: newIdempotencyKey(),
-      });
+      const { request, ...targetFields } = parsed.data;
+      await call(
+        confirmGoal,
+        { ...targetFields, ...(request ? { request } : {}) },
+        { idempotencyKey: newIdempotencyKey() },
+      );
       throw problem(
         409,
         "goal.state_invalid",
@@ -153,18 +181,24 @@ export async function confirmGoalAction(
     reviewedGoalRevision,
     requestRevision,
     checks,
+    request,
     ...body
   } = parsed.data;
   return runGoalAction(async () => {
     await assertUnchanged(
       { namespace: body.namespace, space: body.space, goal: body.goal },
-      body.request,
+      request,
       reviewedGoalRevision,
       checks,
     );
     const res = await call(
       confirmGoal,
-      { ...body, revision: requestRevision, confirm: true },
+      {
+        ...body,
+        ...(request ? { request } : {}),
+        revision: requestRevision,
+        confirm: true,
+      },
       { idempotencyKey },
     );
     if (res.outcome !== "done")
@@ -182,17 +216,22 @@ export async function notYetGoalAction(
 ): Promise<ActionResult<{ done: true }>> {
   const parsed = notYetSchema.safeParse(input);
   if (!parsed.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, reviewedGoalRevision, checks, ...body } = parsed.data;
+  const { idempotencyKey, reviewedGoalRevision, checks, request, ...body } =
+    parsed.data;
   return runGoalAction(async () => {
     await assertUnchanged(
       { namespace: body.namespace, space: body.space, goal: body.goal },
-      body.request,
+      request,
       reviewedGoalRevision,
       checks,
     );
     const res = await call(
       notYetGoal,
-      { ...body, revision: reviewedGoalRevision },
+      {
+        ...body,
+        ...(request ? { request } : {}),
+        revision: reviewedGoalRevision,
+      },
       { idempotencyKey },
     );
     if (res.outcome !== "done")

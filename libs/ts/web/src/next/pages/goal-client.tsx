@@ -47,6 +47,7 @@ import {
   defaultGoalTab,
   goalCanConfirm,
   goalIsReady,
+  hasGoalBackedWait,
   projectGoalChecks,
   projectGoalClaimText,
   projectGoalDetails,
@@ -85,7 +86,7 @@ type CheckSnap = { id: string; state: string; wording_version: number };
 type RetryPayload =
   | {
       kind: "confirm";
-      requestId: string;
+      requestId?: string;
       reviewedGoalRevision: number;
       requestRevision: number;
       checks: CheckSnap[];
@@ -93,7 +94,7 @@ type RetryPayload =
     }
   | {
       kind: "not-yet";
-      requestId: string;
+      requestId?: string;
       reviewedGoalRevision: number;
       checks: CheckSnap[];
       reason: string;
@@ -167,6 +168,9 @@ export function GoalClient({
     setTab(defaultGoalTab(goal));
   }
   const currentAchievement = achievementRequestFor(goal, reader);
+  const currentHasWait =
+    currentAchievement !== undefined || hasGoalBackedWait(goal);
+  const activeRequestId = currentAchievement?.request.id;
   const currentChecks = goal.checks.map(({ id, state, wording_version }) => ({
     id,
     state,
@@ -177,7 +181,7 @@ export function GoalClient({
     !attempt.pending &&
     attempt.outcome?.kind === "unknown" &&
     (goal.revision !== attempt.payload.reviewedGoalRevision ||
-      currentAchievement?.request.id !== attempt.payload.requestId ||
+      activeRequestId !== attempt.payload.requestId ||
       JSON.stringify(currentChecks) !== JSON.stringify(attempt.payload.checks));
   if (unknownAttemptSuperseded) {
     setAttempt(undefined);
@@ -221,10 +225,7 @@ export function GoalClient({
     }));
 
   function openDialog(next: GoalDialog) {
-    if (
-      attempt?.pending &&
-      attempt.payload.requestId === achievement?.request.id
-    ) {
+    if (attempt?.pending && attempt.payload.requestId === activeRequestId) {
       setNotice(t("web.goalPages.page.pendingDecision"));
       return undefined;
     }
@@ -347,7 +348,7 @@ export function GoalClient({
     return outcome;
   }
   async function openConfirm() {
-    if (!achievement) return;
+    if (!currentHasWait) return;
     if (claimedCount > 0) {
       if (stepUpToken) {
         const href = basedRouteHref(webBase, "request_link", {
@@ -363,7 +364,7 @@ export function GoalClient({
       namespace: namespaceId,
       space: scene.spaceId,
       goal: goal.id,
-      request: achievement.request.id,
+      ...(activeRequestId ? { request: activeRequestId } : {}),
     }).catch(() => undefined);
     if (answer?.ok) {
       if (
@@ -371,7 +372,7 @@ export function GoalClient({
         !attempt.pending &&
         attempt.outcome?.kind === "unknown" &&
         attempt.payload.kind === "confirm" &&
-        attempt.payload.requestId === achievement.request.id &&
+        attempt.payload.requestId === activeRequestId &&
         attempt.payload.requestRevision !== answer.value.revision
       ) {
         setAttempt(undefined);
@@ -393,7 +394,7 @@ export function GoalClient({
     canWrite && goal.no_agent && goal.state === "active" && !goal.pursuer;
   let waiting:
     (WaitingAction & { spaceId: string; goalId: string }) | undefined;
-  if (canAct && confirmable && achievement) {
+  if (canAct && confirmable && currentHasWait) {
     const canConfirmAction = claimedCount === 0 || Boolean(stepUpToken);
     const doneReport = goal.latest_update?.done
       ? goal.latest_update
@@ -569,7 +570,7 @@ export function GoalClient({
     !attempt.pending &&
     attempt.outcome?.kind === "unknown" &&
     attempt.payload.kind === "not-yet" &&
-    attempt.payload.requestId === achievement?.request.id
+    attempt.payload.requestId === activeRequestId
       ? attempt.outcome
       : undefined;
   const savedNotYetReason =
@@ -578,7 +579,7 @@ export function GoalClient({
     !attempt.pending &&
     attempt.outcome?.kind === "unknown" &&
     attempt.payload.kind === "not-yet" &&
-    attempt.payload.requestId === achievement?.request.id
+    attempt.payload.requestId === activeRequestId
       ? attempt.payload.reason
       : undefined;
   const currentOutcome =
@@ -645,7 +646,7 @@ export function GoalClient({
           router.push(href);
         }}
       />
-      {dialog?.kind === "confirm" && achievement && preview && (
+      {dialog?.kind === "confirm" && currentHasWait && preview && (
         <ConfirmAchievedView
           key={`${dialogId}:${String(preview.revision)}`}
           {...scene}
@@ -653,7 +654,7 @@ export function GoalClient({
           goalKey={goal.key}
           goalId={goal.id}
           subject={
-            requestsOn
+            requestsOn && achievement
               ? {
                   kind: "request",
                   requestId: achievement.request.id,
@@ -680,7 +681,7 @@ export function GoalClient({
           onConfirm={({ passes }) =>
             sendDecision({
               kind: "confirm",
-              requestId: achievement.request.id,
+              requestId: activeRequestId,
               reviewedGoalRevision: dialogRevision,
               requestRevision: preview.revision,
               checks: checksSnap(),
@@ -690,7 +691,7 @@ export function GoalClient({
           onNotYet={({ reason }) =>
             sendDecision({
               kind: "not-yet",
-              requestId: achievement.request.id,
+              requestId: activeRequestId,
               reviewedGoalRevision: dialogRevision,
               checks: checksSnap(),
               reason,
@@ -698,7 +699,7 @@ export function GoalClient({
           }
         />
       )}
-      {dialog?.kind === "not-yet" && achievement && (
+      {dialog?.kind === "not-yet" && currentHasWait && (
         <ReasonDecision
           key={dialogId}
           title={t("web.goals.confirmAchieved.notYetTitle")}
@@ -715,14 +716,13 @@ export function GoalClient({
           }
           phone={phone}
           disabled={
-            attempt?.pending &&
-            attempt.payload.requestId === achievement.request.id
+            attempt?.pending && attempt.payload.requestId === activeRequestId
           }
           onClose={closeDialog}
           onSend={(reason) => {
             void sendDecision({
               kind: "not-yet",
-              requestId: achievement.request.id,
+              requestId: activeRequestId,
               reviewedGoalRevision: dialogRevision,
               checks: checksSnap(),
               reason,
