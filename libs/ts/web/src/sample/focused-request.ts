@@ -314,28 +314,57 @@ export const focusedKnowledgeBatch: Request = {
   review: reviewRequests.severalChanges.review,
 };
 
-export const focusedLongKnowledgeBatch = {
-  ...focusedKnowledgeBatch,
-  review: {
-    kind: "knowledge",
-    proposals: entriesIn(spaceKnowledgeRoot("crew"))
-      .slice(0, 10)
-      .map((entry) => {
-        const proposal = requiredFixture(
-          reviewRequests.severalChanges.review.proposals[0],
-          "batch change",
-        );
-        return {
-          ...proposal,
-          id: entry.id,
-          title: entry.name,
-          change: { ...proposal.change, hash: entry.id },
-        };
-      }),
-  },
-} satisfies Request;
+const batchProposal = requiredFixture(
+  reviewRequests.severalChanges.review.proposals[0],
+  "batch change",
+);
+const batchProposals = entriesIn(spaceKnowledgeRoot("crew"))
+  .slice(0, 10)
+  .map((entry) => {
+    const wrap = "Name the person who keeps this page up to date.";
+    const before = {
+      name: entry.name,
+      path: [...(entry.canonicalPath ?? []), entry.slug ?? entry.name].join(
+        "/",
+      ),
+      summary: entry.summary,
+      rule: entry.rule ?? false,
+    };
+    return {
+      ...batchProposal,
+      id: entry.id,
+      title: entry.name,
+      rationale: "Make the owner of each guide clear.",
+      before,
+      previousBody: entry.body,
+      change: {
+        ...batchProposal.change,
+        hash: entry.id,
+        difference: [`${entry.body}\n\n{+${wrap}+}`],
+        entry: { ...before, files: [], body: `${entry.body}\n\n${wrap}` },
+      },
+    };
+  });
+
+function reviewBatch(proposals: typeof batchProposals) {
+  return {
+    ...focusedKnowledgeBatch,
+    question: englishTranslator("web.requests.name.knowledgeChangesFrom", {
+      count: proposals.length,
+      key: workingTask.key,
+    }),
+    review: { kind: "knowledge", proposals },
+  } satisfies Request;
+}
+
+export const focusedLongKnowledgeBatch = reviewBatch(batchProposals);
+export const focusedBatchWithRefusal = reviewBatch(batchProposals.slice(0, 4));
 
 export const lateKnowledgeChange = requiredFixture(
-  focusedLongKnowledgeBatch.review.proposals.at(-1),
+  focusedLongKnowledgeBatch.review.proposals.at(-2),
   "late batch change",
+);
+export const lastKnowledgeChange = requiredFixture(
+  focusedLongKnowledgeBatch.review.proposals.at(-1),
+  "last batch change",
 );

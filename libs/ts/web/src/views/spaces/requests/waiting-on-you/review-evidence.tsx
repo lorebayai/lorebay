@@ -2045,6 +2045,7 @@ export function GoalProposal({
 
 export function SelectedReview({
   request,
+  headingLevel,
   navigation,
   phone,
   spaceName,
@@ -2056,6 +2057,7 @@ export function SelectedReview({
   sheet,
 }: {
   request: Request;
+  headingLevel?: EvidenceHeadingLevel;
   navigation: RouteNavigation;
   phone: boolean;
   /** Resolved space name shown in the sheet band's opening line. */
@@ -2084,18 +2086,25 @@ export function SelectedReview({
       return (
         <ResultReview
           {...context}
+          headingLevel={headingLevel}
           phone={phone}
           review={review}
           sheet={sheet}
         />
       );
     case "goal":
-      return <GoalProposal review={review} sheet={sheet} />;
+      return (
+        <GoalProposal
+          review={review}
+          sheet={sheet}
+          headingLevel={headingLevel}
+        />
+      );
     case "goal-terms":
       return (
         <>
           {sheet?.why}
-          <GoalProposal review={review} />
+          <GoalProposal review={review} headingLevel={headingLevel} />
         </>
       );
     case "knowledge": {
@@ -2112,6 +2121,7 @@ export function SelectedReview({
         <KnowledgeProposal
           key={`${proposal.id}:${proposal.change.hash}`}
           {...context}
+          headingLevel={headingLevel}
           spaceName={spaceName}
           phone={phone}
           proposal={proposal}

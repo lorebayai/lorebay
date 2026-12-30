@@ -26,7 +26,7 @@ type Proposal = Extract<
   { kind: "knowledge" }
 >["proposals"][number];
 type BatchAttempt = {
-  asked: readonly Proposal[];
+  asked: readonly { id: string; hash: string }[];
   stoppedAt: number;
 };
 
@@ -93,7 +93,10 @@ export function DeclineRemaining({
     } finally {
       if (stoppedAt < choices.length)
         setAttempt({
-          asked: choices.map(({ proposal }) => proposal),
+          asked: choices.map(({ proposal: { id, change } }) => ({
+            id,
+            hash: change.hash,
+          })),
           stoppedAt,
         });
       setSending(false);
@@ -114,7 +117,7 @@ export function DeclineRemaining({
     const current = latest.find(({ id }) => id === asked.id);
     if (!current || current.takenBackBy) return;
     const { state, title, change } = current;
-    const sameRevision = asked.change.hash === change.hash;
+    const sameRevision = asked.hash === change.hash;
     if (
       state === "declined" ||
       (state === "open" && sameRevision && index < attempt.stoppedAt)

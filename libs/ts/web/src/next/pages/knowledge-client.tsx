@@ -98,6 +98,7 @@ import {
   EntryEditorPage,
   EntryHistory,
   EntryHistoryActions,
+  EntryRemovalNotice,
   historyActionsFor,
   type EntryDialog,
   type EntryHistoryDialog,
@@ -961,7 +962,7 @@ function KnowledgeWorkspace({
       openEditEditor();
       return;
     }
-    if (action === "/remove" && canRemoveHere && resolved.mode === "entry") {
+    if (action === "/remove" && canRemoveHere) {
       setRemoveTarget({
         entryId: resolved.entry.id,
         name: resolved.entry.name,
@@ -2128,50 +2129,54 @@ function KnowledgeWorkspace({
           </UiLink>
         </Notice>
       )}
-      {receipt && (
-        <Notice role="status" tone={receipt.tone}>
-          {receipt.title}
-          {receipt.detail ? ` · ${receipt.detail}` : ""}
-          {receipt.backHref &&
-            receiptPathKey(receipt.backHref) !==
-              receiptPathKey(currentUrlPath) &&
-            receipt.backLabel && (
+      {receipt?.removal ? (
+        <EntryRemovalNotice message={receipt.title} tone={receipt.tone} />
+      ) : (
+        receipt && (
+          <Notice role="status" tone={receipt.tone}>
+            {receipt.title}
+            {receipt.detail ? ` · ${receipt.detail}` : ""}
+            {receipt.backHref &&
+              receiptPathKey(receipt.backHref) !==
+                receiptPathKey(currentUrlPath) &&
+              receipt.backLabel && (
+                <>
+                  {" "}
+                  <UiLink
+                    variant="prose"
+                    render={<Link href={receipt.backHref} />}
+                    onClick={(event) => {
+                      if (receipt.backHref) {
+                        followRouteLink(
+                          event,
+                          receipt.backHref,
+                          leaveWithConfirm,
+                        );
+                      }
+                    }}
+                  >
+                    {receipt.backLabel}
+                  </UiLink>
+                </>
+              )}
+            {receipt.seeHref && !reviewMode && (
               <>
                 {" "}
                 <UiLink
                   variant="prose"
-                  render={<Link href={receipt.backHref} />}
+                  render={<Link href={receipt.seeHref} />}
                   onClick={(event) => {
-                    if (receipt.backHref) {
-                      followRouteLink(
-                        event,
-                        receipt.backHref,
-                        leaveWithConfirm,
-                      );
+                    if (receipt.seeHref) {
+                      followRouteLink(event, receipt.seeHref, leaveWithConfirm);
                     }
                   }}
                 >
-                  {receipt.backLabel}
+                  {t("web.library.client.seeYourChange")}
                 </UiLink>
               </>
             )}
-          {receipt.seeHref && !reviewMode && (
-            <>
-              {" "}
-              <UiLink
-                variant="prose"
-                render={<Link href={receipt.seeHref} />}
-                onClick={(event) => {
-                  if (receipt.seeHref) {
-                    followRouteLink(event, receipt.seeHref, leaveWithConfirm);
-                  }
-                }}
-              >
-                {t("web.library.client.seeYourChange")}
-              </UiLink>
-            </>
-          )}
-        </Notice>
+          </Notice>
+        )
       )}
       {copiedMessage && (
         <Notice role="status" tone="success">
@@ -2537,9 +2542,7 @@ function KnowledgeWorkspace({
     return (
       <>
         {message && (
-          <Notice tone={receipt?.tone ?? "warning"} role="status">
-            {message}
-          </Notice>
+          <EntryRemovalNotice message={message} tone={receipt?.tone} />
         )}
         <AddressStateView
           state="unknown"

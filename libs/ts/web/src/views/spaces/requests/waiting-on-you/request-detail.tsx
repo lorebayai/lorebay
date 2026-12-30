@@ -144,6 +144,7 @@ export function RequestDetail({
   hasNextWaiting,
   phoneMoreTarget,
   inSplit = false,
+  pageHeading,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -206,10 +207,12 @@ export function RequestDetail({
   phoneMoreTarget?: HTMLElement | null;
   /** Set when shown beside the Inbox list so the group already indicates blocking. */
   inSplit?: boolean;
+  pageHeading?: boolean;
 }) {
   const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
+  const Heading = pageHeading ? "h1" : "h2";
   const ownAnswer = {
     id: "own",
     label: t("web.requests.inlineDecision.writeOwnAnswer"),
@@ -962,7 +965,7 @@ export function RequestDetail({
               phoneMoreTarget &&
               createPortal(effectiveManagement, phoneMoreTarget)}
           </div>
-          <h2
+          <Heading
             data-pane-heading
             tabIndex={-1}
             className={
@@ -971,7 +974,7 @@ export function RequestDetail({
             dir="auto"
           >
             <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
-          </h2>
+          </Heading>
           {!phone && (
             <details className={css.detailsDisclosure}>
               <summary className={css.detailsSummary}>
@@ -1042,7 +1045,7 @@ export function RequestDetail({
             navigation={navigation}
           />
           <ProvenanceLine segments={provenance} />
-          <h2
+          <Heading
             data-pane-heading
             tabIndex={-1}
             className={
@@ -1051,15 +1054,15 @@ export function RequestDetail({
             dir="auto"
           >
             <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
-          </h2>
+          </Heading>
         </>
       )}
       {isQuestionCard && phone && isTrueAnswer && outcome && (
         <div className={css.phoneAnsweredCenter} data-phone-answered-center="">
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
-          <h2 data-pane-heading tabIndex={-1} className={css.question}>
+          <Heading data-pane-heading tabIndex={-1} className={css.question}>
             {t("web.requests.requestDetail.youAnswered")}
-          </h2>
+          </Heading>
           {outcome.answer && (
             <p className={css.phoneAnsweredChoice} role="status">
               {outcome.answer}
@@ -1195,6 +1198,7 @@ export function RequestDetail({
       ) : request.review || request.reviewError ? (
         <SelectedReview
           request={request}
+          headingLevel={pageHeading ? 2 : 3}
           navigation={navigation}
           spaceName={space?.label}
           phone={phone}

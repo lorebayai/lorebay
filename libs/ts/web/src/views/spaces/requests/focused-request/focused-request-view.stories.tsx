@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { useState, type ComponentProps } from "react";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   focusedCrewSpace,
   focusedHarbor,
+  focusedBatchWithRefusal,
   focusedKnowledgeBatch,
   focusedLongKnowledgeBatch,
+  lastKnowledgeChange,
   lateKnowledgeChange,
   focusedLongApproval,
   focusedOpsSpace,
@@ -25,7 +27,9 @@ import {
   focusedWithdrawnNotice,
 } from "../../../../sample/focused-request";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import { reviewRequests } from "../../../../sample/review-evidence";
+import { requiredFixture } from "../../../../sample/required-fixture";
 import {
   reviseInStory,
   useStoryRevision,
@@ -72,6 +76,7 @@ function InteractiveFocusedRequest({
   allowedVerbs?: readonly string[];
   /** What the request reads once the story's play revises it. */
   revision?: Request;
+  inspectRevision?: boolean;
 }) {
   const revised = useStoryRevision();
   const [open, setOpen] = useState(true);
@@ -183,6 +188,25 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+function FramedRequest(
+  props: ComponentProps<typeof InteractiveFocusedRequest>,
+) {
+  return (
+    <SampleAppFrame
+      {...sharedFrame}
+      area="spaces"
+      spaceId={props.request.target.spaceId}
+      origin={{ phone: props.phone }}
+      onNavigate={() => {}}
+      onSignOut={() => {}}
+      onCreateSpace={() => {}}
+      scrollPhoneWorkspace
+    >
+      <InteractiveFocusedRequest {...props} />
+    </SampleAppFrame>
+  );
+}
 
 export const QuestionPage: Story = {
   tags: ["rtl"],
@@ -665,9 +689,11 @@ export const KnowledgeRevisedWhileOpen: Story = {
 
 export const KnowledgeBatchRevisedWhileDeclining: Story = {
   name: "Standalone request page · Knowledge batch revised while declining",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...ApprovalPage.args,
     request: focusedLongKnowledgeBatch,
+    inspectRevision: false,
     knowledgeReview: {
       approve: () => () => undefined,
       decline: () => () => undefined,
@@ -677,7 +703,8 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       review: {
         kind: "knowledge",
         proposals: focusedLongKnowledgeBatch.review.proposals.map((proposal) =>
-          proposal.id === lateKnowledgeChange.id
+          proposal.id === lateKnowledgeChange.id ||
+          proposal.id === lastKnowledgeChange.id
             ? {
                 ...proposal,
                 revised_at: new Date().toISOString(),
@@ -692,7 +719,7 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       },
     },
   },
-  async play({ canvasElement }) {
+  async play({ args, canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const batchTrigger = canvasElement.ownerDocument.querySelector<HTMLElement>(
       "[data-decline-remaining]",
@@ -709,9 +736,13 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       dialog.getByText(lateKnowledgeChange.title, { exact: false }),
     ).toBeVisible();
     await expect(
+      dialog.getByText(lastKnowledgeChange.title, { exact: false }),
+    ).toBeVisible();
+    await expect(
       dialog.getByRole("button", { name: "Decline 10 changes" }),
     ).toBeDisabled();
     await expect(dialog.getByRole("textbox")).toHaveValue("Already covered");
+    if (args.inspectRevision) return;
     await userEvent.click(show);
     const change = await page.findByRole("button", {
       name: lateKnowledgeChange.title,
@@ -730,26 +761,24 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
   },
 };
 
-const batchChoices = focusedLongKnowledgeBatch.review.proposals.slice(0, 4);
+const batchChoices = focusedBatchWithRefusal.review.proposals;
 
 export const KnowledgeBatchDeclineStopped: Story = {
   name: "Batch decline stops partway through",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...ApprovalPage.args,
-    request: {
-      ...focusedKnowledgeBatch,
-      review: { kind: "knowledge", proposals: batchChoices },
-    },
+    request: focusedBatchWithRefusal,
     knowledgeReview: {
       approve: () => undefined,
-      decline: (id) => async () => {
-        if (id === batchChoices[0]?.id) return true;
+      decline: (id) => () => {
+        if (id === batchChoices[0]?.id) return Promise.resolve(true);
         reviseInStory();
-        return false;
+        return Promise.resolve(false);
       },
     },
     revision: {
-      ...focusedKnowledgeBatch,
+      ...focusedBatchWithRefusal,
       review: {
         kind: "knowledge",
         proposals: batchChoices.map((proposal, index) =>
@@ -773,12 +802,17 @@ export const KnowledgeBatchDeclineStopped: Story = {
       await page.findByRole("button", { name: "Decline 4 changes" }),
     );
     const notice = await canvas.findByText(/Not sent, still waiting/);
+    const approved = requiredFixture(batchChoices[1], "approved change");
+    const waiting = batchChoices
+      .slice(2)
+      .map(({ title }) => `\u2068${title}\u2069`)
+      .join(" and ");
     await expect(notice).toHaveTextContent("1 change was declined.");
     await expect(notice).toHaveTextContent(
-      `Already approved: ⁨${batchChoices[1]?.title}⁩.`,
+      `Already approved: \u2068${approved.title}\u2069.`,
     );
     await expect(notice).toHaveTextContent(
-      `Not sent, still waiting: ⁨${batchChoices[2]?.title}⁩ and ⁨${batchChoices[3]?.title}⁩.`,
+      `Not sent, still waiting: ${waiting}.`,
     );
   },
 };

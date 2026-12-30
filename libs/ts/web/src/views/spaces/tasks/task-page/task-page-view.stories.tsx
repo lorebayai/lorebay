@@ -2,7 +2,11 @@ import { Button } from "@lorebay/ui/button";
 import { TaskPageView, type TaskPageViewProps } from "./task-page-view";
 import type { Scene } from "./model";
 import type { AnswerRecord, TaskRequestOutcome } from "./use-task";
-import { relayedVerdicts, taskSample } from "../../../../sample/task";
+import {
+  relayedVerdicts,
+  replacedTaskReview,
+  taskSample,
+} from "../../../../sample/task";
 import {
   createRef,
   useImperativeHandle,
@@ -48,7 +52,14 @@ export const ReplacedResultOpen: Story = {
     const notice = await canvas.findByText(/was replaced by result version 2/);
     await expect(
       within(notice.parentElement ?? notice).getByRole("link"),
-    ).toHaveAttribute("href", /\/requests\/R-/);
+    ).toHaveAttribute(
+      "href",
+      routePath("request", {
+        namespace: world.org.slug,
+        space: "crew",
+        key: replacedTaskReview.nextRequest,
+      }),
+    );
   },
 };
 

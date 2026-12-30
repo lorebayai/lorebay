@@ -39,6 +39,7 @@ import {
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { Notice, type NoticeProps } from "@lorebay/ui/notice";
 import {
   Agent,
   Dock,
@@ -812,6 +813,28 @@ export function EntryEditorActions({
         restriction={restriction}
       />
     </footer>
+  );
+}
+
+export function EntryRemovalNotice({
+  message,
+  tone = "warning",
+}: {
+  message: string;
+  tone?: NoticeProps["tone"];
+}) {
+  const notice = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      notice.current?.focus({ preventScroll: true });
+      notice.current?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [message]);
+  return (
+    <Notice ref={notice} tone={tone} role="status" tabIndex={-1}>
+      {message}
+    </Notice>
   );
 }
 

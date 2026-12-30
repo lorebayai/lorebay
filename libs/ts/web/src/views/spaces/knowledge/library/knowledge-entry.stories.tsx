@@ -1,5 +1,4 @@
 import { Button } from "@lorebay/ui/button";
-import { Notice } from "@lorebay/ui/notice";
 import { useTranslations } from "#translator";
 import { world } from "@lorebay/ui/story-data";
 import { cloneElement, useState } from "react";
@@ -20,7 +19,10 @@ import {
   type KnowledgeDraftTarget,
   type RemoveTarget,
 } from "../editor/entry-draft";
-import { EntryConfirmation } from "../editor/entry-workflow";
+import {
+  EntryConfirmation,
+  EntryRemovalNotice,
+} from "../editor/entry-workflow";
 import { entriesIn } from "./model";
 const meta = {
   title: "Spaces/Knowledge/Entry page/Entry record",
@@ -428,13 +430,7 @@ function RemoveGuardStory({ phone }: { phone: boolean }) {
         state="default"
         entryId={removeEntry.id}
         phone={phone}
-        entryNotice={
-          warning && (
-            <Notice tone="warning" role="status">
-              {warning}
-            </Notice>
-          )
-        }
+        entryNotice={warning && <EntryRemovalNotice message={warning} />}
       />
       <ConfirmDialogPresence
         selection={confirmation}
@@ -466,10 +462,13 @@ const playRemoveClosed: Story["play"] = async ({
       page.queryByRole("alertdialog", { name: "Remove this entry?" }),
     ).not.toBeInTheDocument();
   });
-  const notice = await canvas.findByRole("status");
+  const notice = await canvas.findByText(/Nothing was removed/u);
   await expect(notice).toHaveTextContent("Nothing was removed.");
   await expect(notice).toHaveTextContent(removeEntry.name);
   await expect(notice).toHaveTextContent("changed to version 2.");
+  await waitFor(async () => {
+    await expect(notice.closest('[role="status"]')).toHaveFocus();
+  });
 };
 
 export const RemoveClosesWhenChanged: Story = {

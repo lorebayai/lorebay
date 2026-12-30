@@ -333,14 +333,8 @@ const reviewRequest = requiredFixture(
   "a result review",
 ).id;
 export const replacedTaskReview = {
-  request: reviewRequest,
-  nextRequest: requiredFixture(
-    requests.find(
-      ({ id, kind, target }) =>
-        id !== reviewRequest && kind === "Review" && target.section === "tasks",
-    ),
-    "a later result review",
-  ).id,
+  request: "R-57",
+  nextRequest: reviewRequest,
 };
 const clearVerdict = `Makes ${relayScene.key}'s v2 unreviewed again`;
 export function takenBackRelay(item: EarlierVerdict): EarlierVerdict {
