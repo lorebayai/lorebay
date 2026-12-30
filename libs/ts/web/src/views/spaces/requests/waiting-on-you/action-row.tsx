@@ -28,6 +28,8 @@ interface ActionRowProps extends DialogPlacement {
   compact?: boolean;
   /** Holds the row at the foot of its scroll area. */
   sticky?: boolean;
+  /** Set when a standalone desktop card keeps both actions on one row. */
+  desktopPair?: boolean;
   children: ReactNode;
 }
 
@@ -39,6 +41,7 @@ export function ActionRow({
   className,
   compact,
   sticky,
+  desktopPair,
   children,
 }: ActionRowProps) {
   const box = useRef<HTMLDivElement>(null);
@@ -82,6 +85,7 @@ export function ActionRow({
         ref={box}
         className={css.fill}
         data-compact={compact || undefined}
+        data-desktop-pair={desktopPair || undefined}
         data-ends-as-dialog=""
       >
         {children}

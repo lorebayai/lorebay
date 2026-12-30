@@ -137,7 +137,8 @@
   font: var(--type-body-sm);
 }
 
-.activityRow:has(+ .activityRow)::after {
+.activityRow:has(+ :is(.activityRow, .allRequestRow))::after,
+.allRequestRow:has(+ :is(.activityRow, .allRequestRow))::after {
   content: "";
   position: absolute;
   inset-inline-start: calc(
@@ -151,11 +152,47 @@
 }
 
 .activityRow[data-selected]::after,
-.activityRow:has(+ .activityRow[data-selected])::after {
+.activityRow:has(+ .activityRow[data-selected])::after,
+.allRequestRow:has(> [aria-pressed="true"])::after,
+.allRequestRow:has(+ .allRequestRow > [aria-pressed="true"])::after,
+.activityRow:has(+ .allRequestRow > [aria-pressed="true"])::after,
+.allRequestRow:has(+ .activityRow[data-selected])::after {
   content: none;
 }
 
-.activityRow[data-phone]:has(+ .activityRow)::after {
+.activityRow[data-phone]:has(+ :is(.activityRow, .allRequestRow))::after,
+.allRequestRow[data-phone]:has(+ :is(.activityRow, .allRequestRow))::after {
+  inset-inline-start: 0;
+}
+
+.allRequestRow {
+  list-style: none;
+}
+
+.activityList .allRequestRow[data-variant="compact"] > :is(a, button) {
+  padding-inline: var(--space-sm);
+  gap: var(--space-xs);
+}
+
+.activityList
+  .allRequestRow[data-variant="compact"][data-phone]
+  > :is(a, button) {
+  padding-inline: var(--space-xs);
+}
+
+.activityList
+  .allRequestRow[data-variant="compact"]:has(+ .allRequestRow)::after {
+  inset-inline-start: calc(
+    var(--queue-row-dot-size) + var(--space-xs) + var(--queue-row-tile-size) +
+      var(--space-sm) + var(--space-xs)
+  );
+}
+
+[data-phone]
+  .activityList
+  .allRequestRow[data-variant="compact"]:has(
+    + :is(.activityRow, .allRequestRow)
+  )::after {
   inset-inline-start: 0;
 }
 
@@ -391,11 +428,6 @@
   block-size: 12px;
 }
 
-.activityList .activityRow[data-task-request] {
-  block-size: auto;
-  padding-block: var(--space-xs);
-}
-
 .activityList :is(.activityDot, .activityMark),
 .activityList
   .activityRow:not(:has(.activityContext))
@@ -485,7 +517,6 @@
   text-overflow: ellipsis;
 }
 
-.activityList .activityRow[data-task-request] .activitySpace,
 [data-phone] .activityList .activityRow[data-task-title] .activitySpace {
   white-space: nowrap;
   overflow: hidden;

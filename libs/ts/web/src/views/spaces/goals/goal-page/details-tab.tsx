@@ -9,7 +9,11 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
 import { LineChart, type LineChartProps } from "@lorebay/ui/line-chart";
-import { SpendFigure, type SpendFigureProps } from "@lorebay/ui/spend-figure";
+import {
+  formatSpendAmount,
+  SpendFigure,
+  type SpendFigureProps,
+} from "@lorebay/ui/spend-figure";
 import { formats } from "@lorebay/ui/format";
 import { useId, useRef, useState, type ReactNode } from "react";
 import {
@@ -18,7 +22,6 @@ import {
 } from "../new-goal/goal-setup-view";
 import {
   elapsedDays,
-  money,
   utcDay,
   type StandingOutcome,
   type StandingPeriod,
@@ -71,7 +74,11 @@ function GoalSpend({
 }: GoalSpendProps) {
   const t = useTranslations();
   const locale = useLocale();
-  const format = (amount: number) => money(locale, amount, currency);
+  const format = (amount: number) =>
+    formatSpendAmount(t, formats(locale), amount, currency, {
+      maximumFractionDigits: 2,
+      minimumFractionDigits: 0,
+    });
   const utc = formats(locale, "UTC");
   const elapsed = Math.max(1, elapsedDays(started, asOf));
   const daysToLimit =
@@ -160,7 +167,7 @@ function GoalSpend({
 }
 
 export interface DetailsTabProps {
-  outcome: string;
+  outcome: ReactNode;
   showHeading?: boolean;
   /** Recorded terms include the outcome in their supplied order. */
   recorded?: boolean;
@@ -285,7 +292,7 @@ export function DetailsTab({
             <div>
               <dt>{t("web.goalPages.details.outcome")}</dt>
               <dd>
-                <q>{outcome}</q>
+                {typeof outcome === "string" ? <q>{outcome}</q> : outcome}
               </dd>
             </div>
           )}

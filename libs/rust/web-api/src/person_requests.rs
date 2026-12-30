@@ -364,7 +364,11 @@ pub(crate) struct RequestAssignmentResponse {
     from: Option<PersonRequestPerson>,
     #[schema(required = true)]
     to: Option<PersonRequestPerson>,
+    #[schema(required = true)]
+    by: Option<PersonRequestPerson>,
     cause: String,
+    #[schema(required = true)]
+    reason: Option<String>,
     at: ApiTime,
 }
 
@@ -495,6 +499,9 @@ pub(crate) struct PersonRequestListItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_join: Option<AgentJoinResponse>,
     decisions: Vec<RequestDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    deciders: Option<Vec<PersonRequestPerson>>,
     #[schema(required = true)]
     words: Option<RequestWords>,
     #[schema(required = true)]
@@ -1008,7 +1015,9 @@ impl TryFrom<RequestAssignment> for RequestAssignmentResponse {
         Ok(Self {
             from: assignment.from,
             to: assignment.to,
+            by: assignment.by,
             cause: assignment.cause,
+            reason: assignment.reason,
             at: api_time(assignment.at)?,
         })
     }
@@ -1182,6 +1191,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             reason_values: item.reason_values,
             agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
+            deciders: item.deciders,
             words: item.words,
             already_holds: item.already_holds,
             resolution: item.resolution,

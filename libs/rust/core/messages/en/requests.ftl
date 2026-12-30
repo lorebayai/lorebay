@@ -324,3 +324,7 @@ request-agent-departure-planned = Planned tasks returned
 request-agent-departure-requests = Requests withdrawn
 request-agent-departure-goals = Goals released
 request-agent-departure-key = { $key } in { $space }
+
+core-validation-failed-hand-off-no-deciders = Nobody else may decide this request.
+core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
+core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.
