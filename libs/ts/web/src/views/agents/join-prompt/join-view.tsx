@@ -665,12 +665,12 @@ function JoinPrompt({
           {t("web.connectAi.join.prompt")}
         </span>
       )}
-      {(!sheet || !phone) && (
+      {!sheet && (
         <p className={styles.hint} role="status">
           {hint}
         </p>
       )}
-      {sheet && phone && (
+      {sheet && (
         <p className={styles.lead} role="status">
           {hint}
         </p>

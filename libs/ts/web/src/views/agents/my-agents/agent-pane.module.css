@@ -15,7 +15,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-xs);
-  padding: 18px var(--space-lg) 0;
+  padding: 20px var(--space-lg) 0;
 }
 
 .title {
@@ -23,8 +23,7 @@
   min-inline-size: 0;
   margin: 0;
   padding: 0;
-  font: var(--type-link-card-title-typography);
-  font-family: var(--font-instrument-sans);
+  font: var(--confirm-dialog-title-typography);
   overflow-wrap: anywhere;
 }
 

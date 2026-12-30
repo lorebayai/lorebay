@@ -7,6 +7,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -25,11 +26,19 @@ import type {
 import {
   defaultJoinSpace,
   harnessFor,
-  pluginToolForSignIn,
   toneFor,
   type AgentMemberSpace,
 } from "./agents-data";
 import { readUnfilteredAgents } from "./use-agent-roster";
+
+function strictPluginTool(signIn: {
+  vendor: { code: string | null };
+  tool: { software_id: string | null };
+}): PluginTool | undefined {
+  const code = signIn.vendor.code ?? signIn.tool.software_id;
+  if (code === "claude-code" || code === "codex") return code;
+  return undefined;
+}
 import {
   joinTool,
   joinToolCatalog,
@@ -537,56 +546,58 @@ export function useJoinControl({
         }
       : undefined;
 
+  const baselineRef = useRef<{ key: string; set: Set<string> } | null>(null);
+  const panelSpaceNameRef = useRef<string | undefined>(panelSpace?.name);
+  useEffect(() => {
+    panelSpaceNameRef.current = panelSpace?.name;
+  }, [panelSpace?.name]);
   const joinKey =
     flowOpen && !initialJoin?.account && ownServer && panelSpaceId
-      ? `${String(openSeq)}:${panelSpaceId}:${panelTool ?? ""}`
+      ? `${String(openSeq)}:${namespace.id}:${panelSpaceId}`
       : undefined;
   const activeJoined =
     joinKey && joinedState?.key === joinKey ? joinedState.agent : undefined;
   useEffect(() => {
-    if (!joinKey || !panelSpaceId || !panelSpace || activeJoined) return;
+    if (!joinKey || !panelSpaceId || activeJoined) return;
     let stopped = false;
-    let baseline: Set<string> | undefined;
     const ms = Math.max(2000, check.checkIntervalSeconds * 1000);
     const spaceId = panelSpaceId;
-    const spaceName = panelSpace.name;
-    const expectedTool = panelTool;
     const poll = async () => {
       try {
-        const items = await readUnfilteredAgents(webBase, namespace.slug);
+        const items = await readUnfilteredAgents(webBase, namespace.id);
         if (stopped) return;
-        if (!baseline) {
-          baseline = new Set(
-            items
-              .filter((item) => item.disconnected === null)
-              .flatMap((item) =>
-                item.spaces.map((space) => `${item.id}:${space.id}`),
-              ),
-          );
+        if (baselineRef.current?.key !== joinKey) {
+          baselineRef.current = {
+            key: joinKey,
+            set: new Set(
+              items
+                .filter((item) => item.disconnected === null)
+                .flatMap((item) =>
+                  item.spaces.map((space) => `${item.id}:${space.id}`),
+                ),
+            ),
+          };
           return;
         }
-        const match = items.find((item) => {
-          if (item.disconnected !== null) return false;
-          if (!item.spaces.some((space) => space.id === spaceId)) return false;
-          if (baseline?.has(`${item.id}:${spaceId}`)) return false;
-          if (!expectedTool) return true;
-          return item.sign_ins.some((signIn) => {
-            const code =
-              signIn.vendor.code ??
-              signIn.tool.software_id ??
-              signIn.tool.name.toLowerCase();
-            return (
-              code === expectedTool ||
-              pluginToolForSignIn(signIn) === expectedTool
-            );
-          });
-        });
+        const baseline = baselineRef.current.set;
+        const match = items.find(
+          (item) =>
+            item.disconnected === null &&
+            item.spaces.some((space) => space.id === spaceId) &&
+            !baseline.has(`${item.id}:${spaceId}`),
+        );
         if (!match) return;
-        const matchingSignIn = match.sign_ins.find((signIn) => {
-          if (!signIn.plugin_request) return false;
-          if (!expectedTool) return true;
-          return pluginToolForSignIn(signIn) === expectedTool;
-        });
+        const pluginEntry = match.sign_ins.reduce<
+          { request: string; tool: PluginTool } | undefined
+        >((found, signIn) => {
+          if (found || !signIn.plugin_request) return found;
+          const tool = strictPluginTool(signIn);
+          return tool ? { request: signIn.plugin_request, tool } : undefined;
+        }, undefined);
+        const spaceName =
+          match.spaces.find((space) => space.id === spaceId)?.name ??
+          panelSpaceNameRef.current ??
+          "";
         setJoinedState({
           key: joinKey,
           agent: {
@@ -594,10 +605,10 @@ export function useJoinControl({
             spaceName,
             harness: harnessFor(match),
             tone: toneFor(match.id),
-            plugin: matchingSignIn?.plugin_request
+            plugin: pluginEntry
               ? {
-                  request: matchingSignIn.plugin_request,
-                  tool: pluginToolForSignIn(matchingSignIn),
+                  request: pluginEntry.request,
+                  tool: pluginEntry.tool,
                   onDismiss: () => undefined,
                 }
               : undefined,
@@ -618,12 +629,10 @@ export function useJoinControl({
   }, [
     joinKey,
     panelSpaceId,
-    panelSpace,
-    panelTool,
     activeJoined,
     check.checkIntervalSeconds,
     webBase,
-    namespace.slug,
+    namespace.id,
   ]);
 
   return {

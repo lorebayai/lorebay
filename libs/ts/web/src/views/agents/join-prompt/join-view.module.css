@@ -58,13 +58,13 @@
 
 .prompt {
   margin: 0;
-  padding: var(--space-md);
+  padding: 14px var(--space-md);
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--color-surface-sunken);
   font: var(--type-label-button-touch);
   font-weight: 400;
-  line-height: 1.55;
+  line-height: 1.48;
   overflow-wrap: anywhere;
 }
 
@@ -123,9 +123,12 @@
   flex: none;
   background: var(--color-surface-raised);
   inline-size: auto;
+  font: var(--type-label-md);
+}
+
+.copyBoxButton.copyBoxButton[data-size="md"] {
   min-inline-size: 86px;
   min-block-size: 36px;
-  font: var(--type-label-md);
 }
 
 .copyBoxButton[data-copy-state="idle"] [data-label]:not([data-label="idle"]),
@@ -378,7 +381,7 @@
   grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-sm);
-  min-block-size: 40px;
+  min-block-size: var(--space-target-touch);
   padding-block: 0;
 }
 
@@ -457,18 +460,22 @@
 
 .joinedTitle {
   margin: 0;
-  font: var(--type-link-card-title-typography);
-  font-family: var(--font-instrument-sans);
+  font: var(--confirm-dialog-title-typography);
   overflow-wrap: anywhere;
 }
 
 .joinedPlugin {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
-  padding-block: var(--space-md);
+  padding-block-start: var(--space-md);
 }
 
-.joinedPlugin button[data-size="sm"] {
+.joinedPlugin .pluginRow {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-end: var(--space-md);
+}
+
+.joinedPlugin button[data-size="sm"],
+.joinedPlugin [data-slot="collapsible-trigger"] {
   justify-content: flex-start;
   inline-size: fit-content;
   font: var(--type-label-button-touch);
@@ -476,24 +483,25 @@
 }
 
 .joinedPlugin .pluginMeta .hint {
-  font: var(--type-body-md);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
 }
 
-.joinedPlugin .pluginRowActions button[data-copy-state] {
+.joinedPlugin .pluginRowActions button[data-copy-state][data-size="md"] {
+  inline-size: auto;
   min-block-size: 36px;
   font: var(--type-label-md);
-}
-
-.joinedPlugin [data-slot="collapsible-trigger"][data-variant="detail"] {
-  justify-content: flex-start;
-  inline-size: fit-content;
 }
 
 .joinedPlugin [data-slot="collapsible-trigger"][data-variant="detail"] > span {
   flex: 0 0 auto;
 }
 
-@container (width <= 640px) {
+@container (width <= 420px) {
+  .joinedPlugin .pluginRowActions {
+    inline-size: 100%;
+  }
+
   .joinedPlugin button[data-copy-state] {
     inline-size: 100%;
   }
