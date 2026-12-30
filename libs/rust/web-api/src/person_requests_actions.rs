@@ -17,7 +17,7 @@ use lorebay_core::{
     decline_request, decline_request_in_namespace, hand_off_request, offer_task,
     prepare_control_approval, present_person_request, read_person_request,
     read_person_request_by_id, read_person_request_in_namespace, read_space, resent_approval_words,
-    write_once, write_once_or_refuse,
+    write_once_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, present};
 use lorebay_messages::{Message, message};
