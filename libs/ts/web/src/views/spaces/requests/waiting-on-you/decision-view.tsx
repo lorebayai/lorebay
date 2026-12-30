@@ -1000,6 +1000,7 @@ export function DecisionActions({
         <ReadFirstButton
           textKey={textKey}
           restLabel={restLabel}
+          showRestCue={presentation === "card" || Boolean(restLabel)}
           variant="primary"
           size={size}
           density={density}

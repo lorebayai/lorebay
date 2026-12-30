@@ -227,6 +227,8 @@
 .phonePaneBody .paneCard[data-wide-card] .decisionFoot {
   position: relative;
   padding-block-start: var(--space-sm);
+  max-block-size: none;
+  overflow-y: visible;
 }
 
 .phonePaneBody .paneCard[data-wide-card] .decisionFoot::before {
@@ -242,7 +244,7 @@
 .phonePaneBody .paneBody:has(> [data-question-center]),
 .phonePaneBody .paneBody:has(> [data-card-center]),
 .phonePaneBody .paneBody:has(> [data-phone-answered-center]) {
-  align-content: center;
+  align-content: safe center;
 }
 
 .phonePaneBody .paneBody:last-child {

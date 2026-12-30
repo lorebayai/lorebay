@@ -86,6 +86,7 @@
   font-variation-settings: var(--type-headline-md-variation);
   font-size: var(--request-pane-question-size);
   line-height: 1.22;
+  text-wrap: balance;
 }
 
 .longWords {
@@ -199,7 +200,7 @@
   background: transparent;
 }
 
-@media (height > 48rem) and (width > 640px) {
+@media (height > 40rem) and (width > 640px) {
   .cardHead[data-sticky-head] {
     position: sticky;
     inset-block-start: calc(-1 * var(--request-pane-top-padding));
@@ -287,20 +288,21 @@
   gap: var(--space-xs);
 }
 
-:global([data-wide-card]) .detailsDisclosure {
+:global([data-wide-card]) .detailsSummary {
   margin-block-end: var(--space-xs);
 }
 
-:global([data-wide-card]) .detailsBody {
-  max-block-size: min(28dvh, 12rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+.expandedCardDetails {
+  min-inline-size: 0;
 }
 
 .detailsSummary {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   cursor: pointer;
@@ -316,7 +318,8 @@
   transition: transform var(--duration-fast) var(--easing-out);
 }
 
-.detailsDisclosure[open] .detailsSummary > svg {
+.detailsDisclosure[open] .detailsSummary > svg,
+.detailsSummary[aria-expanded="true"] > svg {
   transform: rotate(180deg);
 }
 

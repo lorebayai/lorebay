@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { ArrowDown } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -313,6 +314,7 @@ export type ReadFirstButtonProps = ButtonProps & {
   textKey?: string;
   needsRest?: boolean;
   restLabel?: string;
+  showRestCue?: boolean;
   onShowRest?: () => void;
 };
 
@@ -320,12 +322,14 @@ export function ReadFirstButton({
   textKey,
   needsRest = false,
   restLabel,
+  showRestCue = false,
   onShowRest,
   onClick,
   onKeyDown,
   disabled,
   type,
   className,
+  trailingIcon,
   children,
   "aria-label": ariaLabel,
   ...props
@@ -393,6 +397,7 @@ export function ReadFirstButton({
       type={unread ? "button" : type}
       disabled={unread ? false : disabled}
       aria-label={unread ? undefined : ariaLabel}
+      trailingIcon={unread && showRestCue ? ArrowDown : trailingIcon}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >

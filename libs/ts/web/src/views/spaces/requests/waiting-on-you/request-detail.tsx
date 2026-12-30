@@ -213,6 +213,8 @@ export function RequestDetail({
   closed?: ClosedQuestion;
 }) {
   const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
+  const [desktopDetailsOpen, setDesktopDetailsOpen] = useState(false);
+  const desktopDetailsRef = useRef<HTMLDivElement>(null);
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
   const ownAnswer = {
@@ -440,7 +442,7 @@ export function RequestDetail({
   const approvalAsker = request.askerLabel ?? request.asker;
   const isolatedApprovalAsker = `\u2068${approvalAsker}\u2069`;
   const stickyCardHead =
-    isCard && !isQuestionCard && request.question.length <= 120;
+    !closed && isCard && !isQuestionCard && request.question.length <= 200;
   const normalizeTitle = (value: string) => value.trim().replace(/\.$/u, "");
   const resultMatchesQuestion =
     Boolean(request.result) &&
@@ -852,15 +854,38 @@ export function RequestDetail({
         </Button>
       </div>
     );
-  const detailsDisclosure = !phone && isCard && (
-    <details className={css.detailsDisclosure}>
-      <summary className={css.detailsSummary}>
+  const detailsDisclosure =
+    !phone && isCard && isQuestionCard ? (
+      <details className={css.detailsDisclosure}>
+        <summary className={css.detailsSummary}>
+          <span>{t("web.requests.requestDetail.seeDetails")}</span>
+          <Icon icon={ChevronDown} size="sm" />
+        </summary>
+        {secondaryDetails}
+      </details>
+    ) : !phone && isCard ? (
+      <button
+        type="button"
+        className={css.detailsSummary}
+        aria-expanded={desktopDetailsOpen}
+        onClick={() => {
+          setDesktopDetailsOpen((open) => {
+            const next = !open;
+            if (next) {
+              requestAnimationFrame(() => {
+                desktopDetailsRef.current?.scrollIntoView({
+                  block: "nearest",
+                });
+              });
+            }
+            return next;
+          });
+        }}
+      >
         <span>{t("web.requests.requestDetail.seeDetails")}</span>
         <Icon icon={ChevronDown} size="sm" />
-      </summary>
-      {secondaryDetails}
-    </details>
-  );
+      </button>
+    ) : null;
   const footer =
     !inlineDesktopQuestionActions &&
     (!declining || actionOverride || currentReceipt || outcome) &&
@@ -1456,6 +1481,11 @@ export function RequestDetail({
                 v: () => <bdi>{isolateValues(request.meanwhile ?? "")}</bdi>,
               })}
             </p>
+          )}
+          {!phone && isCard && !isQuestionCard && desktopDetailsOpen && (
+            <div ref={desktopDetailsRef} className={css.expandedCardDetails}>
+              {secondaryDetails}
+            </div>
           )}
           {waiting && request.alreadyHolds && (
             <Notice>{isolateValues(request.alreadyHolds)}</Notice>
