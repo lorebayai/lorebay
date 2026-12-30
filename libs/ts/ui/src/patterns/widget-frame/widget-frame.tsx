@@ -2,13 +2,12 @@
 
 import { useTranslations } from "#translator";
 import { ChevronRight, X, type LucideIcon } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { useId, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
 import { IconButton } from "../../primitives/icon-button";
 import { Tag } from "../../primitives/tag";
-import { Tray, TrayHeader, type TrayProps } from "../../primitives/tray";
 import { cx } from "../../styles/cx";
 import { InlineOverflow } from "../../styles/inline-overflow";
 import { Figure, type FigureProps, type FigureState } from "../figure";
@@ -37,7 +36,7 @@ export type WidgetFrameSeeAll = { label: string } & (
 );
 
 export type WidgetFrameProps = Omit<
-  TrayProps,
+  ComponentPropsWithoutRef<"section">,
   "title" | "className" | "children"
 > & {
   className?: string;
@@ -63,7 +62,7 @@ export type WidgetFrameProps = Omit<
 export function WidgetFrame({
   title,
   icon,
-  size = "M",
+  size,
   state = { kind: "ready" },
   headingLevel = 3,
   headingBefore,
@@ -83,6 +82,7 @@ export function WidgetFrame({
   const t = useTranslations();
   const titleId = useId();
   const Heading = `h${String(headingLevel)}` as `h${typeof headingLevel}`;
+  const isPhone = size === "phone";
   const body = (content: ReactNode) => (
     <div className={styles.body}>
       {content}
@@ -104,20 +104,19 @@ export function WidgetFrame({
   const customEmpty = state.kind === "empty" ? state.content : undefined;
 
   return (
-    <Tray
+    <section
       {...props}
       className={cx(styles.frame, className)}
-      data-size={size}
+      data-size={isPhone ? "phone" : undefined}
       data-state={state.kind}
       aria-labelledby={
         props["aria-labelledby"] ?? (props["aria-label"] ? undefined : titleId)
       }
     >
-      <TrayHeader
-        className={styles.header}
-        icon={icon}
-        heading={
+      <Card className={cx(styles.card, cardClassName)}>
+        <header className={styles.header}>
           <div className={styles.heading}>
+            {icon && <Icon icon={icon} className={styles.headIcon} />}
             {headingBefore}
             <Heading id={titleId} tabIndex={-1}>
               {onTitleOpen ? (
@@ -137,9 +136,7 @@ export function WidgetFrame({
               )}
             </Heading>
           </div>
-        }
-        actions={
-          (scope?.length || menu || headerActions) && (
+          {(scope?.length || menu || headerActions) && (
             <div className={styles.headerActions}>
               {scope?.map(({ id, label, onClear, clearLabel }) => (
                 <span key={id} className={styles.scope}>
@@ -173,38 +170,42 @@ export function WidgetFrame({
               ))}
               {headerActions}
               {menu && (
-                <WidgetFrameMenu title={title} size={size} config={menu} />
+                <WidgetFrameMenu
+                  title={title}
+                  size={isPhone ? "phone" : "M"}
+                  config={menu}
+                />
               )}
             </div>
-          )
-        }
-      />
-      <Card className={cx(styles.card, cardClassName)}>
-        {state.kind === "loading" && loadingPlaceholder != null && (
-          <div className={styles.loadingPlaceholder} inert aria-hidden="true">
-            {body(loadingPlaceholder)}
-          </div>
-        )}
-        {customEmpty != null ? (
-          <div className={styles.emptyContent}>{customEmpty}</div>
-        ) : (
-          <Figure
-            className={styles.figure}
-            render={<div />}
-            role="group"
-            title={title}
-            name={title}
-            state={state}
-            labels={stateLabels}
-            data-words-only={
-              (state.kind === "empty" && state.illustration === false) ||
-              undefined
-            }
-          >
-            {state.kind === "stale" ? children : body(children)}
-          </Figure>
-        )}
+          )}
+        </header>
+        <div className={styles.content}>
+          {state.kind === "loading" && loadingPlaceholder != null && (
+            <div className={styles.loadingPlaceholder} inert aria-hidden="true">
+              {body(loadingPlaceholder)}
+            </div>
+          )}
+          {customEmpty != null ? (
+            <div className={styles.emptyContent}>{customEmpty}</div>
+          ) : (
+            <Figure
+              className={styles.figure}
+              render={<div />}
+              role="group"
+              title={title}
+              name={title}
+              state={state}
+              labels={stateLabels}
+              data-words-only={
+                (state.kind === "empty" && state.illustration === false) ||
+                undefined
+              }
+            >
+              {state.kind === "stale" ? children : body(children)}
+            </Figure>
+          )}
+        </div>
       </Card>
-    </Tray>
+    </section>
   );
 }

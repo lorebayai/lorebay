@@ -28,7 +28,6 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import type { Translate } from "@lorebay/ui/messages";
 import { Spot } from "@lorebay/ui/spot";
 import { Tile } from "@lorebay/ui/tile";
-import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { Receipt, type DecisionReceipt } from "@lorebay/ui/waiting-card";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
@@ -312,30 +311,16 @@ export function WidgetCard({
     </>
   );
   return (
-    <Tray
-      className={waiting ? css.flatTray : css.homeTray}
-      data-kind={kind}
-      data-variant="card"
-    >
-      {!waiting && (
-        <TrayHeader
-          icon={IconType}
-          heading={heading}
-          actions={menu}
-          className={css.trayHead}
-        />
-      )}
+    <section className={css.homeCard} data-kind={kind} data-waiting={waiting || undefined}>
       <Card className={waiting ? css.raisedWidget : css.traySheet}>
-        {waiting && (
-          <header className={css.raisedHead}>
-            <Icon icon={IconType} />
-            {heading}
-            {menu}
-          </header>
-        )}
+        <header className={css.raisedHead}>
+          <Icon icon={IconType} />
+          {heading}
+          {menu}
+        </header>
         {content}
       </Card>
-    </Tray>
+    </section>
   );
 }
 

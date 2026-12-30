@@ -52,7 +52,7 @@ import { usePhone } from "./use-phone";
 import { useSetupCard } from "./use-setup-card";
 import { useSources } from "./use-sources";
 
-const feedRows = { S: 3, M: 5, L: 8, phone: 3 };
+const feedRows = { S: 3, M: 3, L: 3, phone: 3 };
 // The span the Deadlines widget draws.
 const deadlineDays = 28;
 

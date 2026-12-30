@@ -19,7 +19,7 @@ import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
 import styles from "./at-work-now.module.css";
 
-const groupIds = ["waiting", "working", "review", "failed-or-quiet"] as const;
+const groupIds = ["failed-or-quiet", "waiting", "working", "review"] as const;
 
 export type AtWorkNowGroup = (typeof groupIds)[number];
 
@@ -115,7 +115,7 @@ export type AtWorkNowProps = Omit<
 
 const orderValues = ["group", "goal"] as const;
 
-const limits = { S: 3, M: 5, L: 8, phone: 1 };
+const limits = { S: 3, M: 3, L: 3, phone: 3 };
 
 function groupOf(state: AtWorkNowRecord["state"]): AtWorkNowGroup {
   return state === "failed" || state === "quiet" ? "failed-or-quiet" : state;
@@ -427,9 +427,13 @@ export function AtWorkNow({
       .filter(({ state }) => groupOf(state) === id)
       .sort(
         (a, b) =>
+          (id === "failed-or-quiet"
+            ? Number(b.state === "failed") - Number(a.state === "failed")
+            : 0) ||
           (activeOrder === "goal"
             ? format.compare(goalOf(a, t), goalOf(b, t))
-            : 0) || compareAgents(a, b, format),
+            : 0) ||
+          compareAgents(a, b, format),
       ),
   }));
   const compact = size === "S" || size === "phone";

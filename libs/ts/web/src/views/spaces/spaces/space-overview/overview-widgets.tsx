@@ -731,7 +731,7 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
     />
   );
 }
-const rowLimits = { S: 3, M: 5, L: 8, phone: 1 };
+const rowLimits = { S: 3, M: 3, L: 3, phone: 3 };
 
 function WaitingAges({ data }: { data: Waiting }) {
   const format = useFormats();

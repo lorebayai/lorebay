@@ -246,15 +246,38 @@ function atWork(
 const atWorkLiveGroups = new Set(["waiting_on_you", "needs_a_look", "working"]);
 
 async function readTasks(context: OverviewContext) {
-  const { items, groups = [] } = await call(listTasks, {
-    namespace: context.namespaceId,
-    space: context.space.id,
-    limit: 20,
-    without_prompt: true,
-  });
+  const [general, failed] = await Promise.all([
+    call(listTasks, {
+      namespace: context.namespaceId,
+      space: context.space.id,
+      limit: 20,
+      without_prompt: true,
+    }),
+    call(listTasks, {
+      namespace: context.namespaceId,
+      space: context.space.id,
+      state: "failed",
+      limit: 3,
+      without_prompt: true,
+    }),
+  ]);
+  const { items, groups = [] } = general;
+  const failedCount =
+    failed.groups?.find(({ group }) => group === "needs_a_look")?.count ??
+    failed.items.length;
+  const failedRecords = failed.items.flatMap((task) => atWork(task, context) ?? []);
+  const failedIds = new Set(failedRecords.map(({ id }) => id));
+  const records = [
+    ...failedRecords,
+    ...items.flatMap((task) => {
+      const mapped = atWork(task, context);
+      return mapped && !failedIds.has(mapped.id) ? [mapped] : [];
+    }),
+  ];
   const live = groups.filter(({ group }) => atWorkLiveGroups.has(group));
   return {
-    records: items.flatMap((task) => atWork(task, context) ?? []),
+    records,
+    failedCount,
     // With more live tasks than these, an agent without one here may have one.
     complete: live.every(({ next_cursor }) => !next_cursor),
     // Agents in any task, known only when no group has more.
