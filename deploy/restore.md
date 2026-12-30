@@ -37,12 +37,12 @@
    configuration to inspect the hold. Before releasing, check by account ID
    that each configured admin name refers to the person meant.
 6. Run `restore release <hold_id>` with the same configuration to end all
-   sessions, sign-ins, and unused links, close waiting deliveries unsent, mark
-   due request reminders as made, delay queued byte deletes for
-   `files.advanced.keep_after_restore` (35 days by default; set it to cover
-   the full backup lifetime), and lift the hold. Re-running the same command
-   after an interruption finishes publishing the release mark and prints the
-   hold ID again.
+   sessions, sign-ins, personal tokens, and unused links, close waiting
+   deliveries unsent, mark due request reminders as made, delay queued byte
+   deletes for `files.advanced.keep_after_restore` (35 days by default; set it
+   to cover the full backup lifetime), and lift the hold. Re-running the same
+   command after an interruption finishes publishing the release mark and prints
+   the hold ID again.
 7. Restart all held services after `restore release` succeeds and before
    reopening traffic; already running held processes keep returning `503`
    until restarted.

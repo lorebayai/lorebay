@@ -118,6 +118,100 @@ async fn personal_token_names_obey_the_configured_limit() -> Result<()> {
     .await
 }
 
+async fn setup_personal_token(
+    db: &TestDatabase,
+    name: &str,
+) -> Result<(AuthHarness, AuthState, String)> {
+    let mut harness = AuthHarness::new(db).await?;
+    harness.sign_in.fresh_for = Some("15m".into());
+    let config = Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .build();
+    harness
+        .configure(config, harness.store.clone(), vec![])
+        .await?;
+    harness.state = harness.with_released(
+        &harness.state,
+        Released::builder()
+            .surfaces(HashSet::from([Surface("tokens")]))
+            .build(),
+    )?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    let created = auth_json(
+        &auth,
+        (Method::POST, "/namespaces/org-a/tokens"),
+        json!({"name": name}),
+        Some(token(&browser)?),
+        StatusCode::CREATED,
+    )
+    .await?;
+    let secret = created["secret"]
+        .as_str()
+        .context("missing secret")?
+        .to_owned();
+    Ok((harness, auth, secret))
+}
+
+#[tokio::test]
+async fn restore_release_stops_personal_tokens_without_recording_events() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, secret) = setup_personal_token(db, "release-bot").await?;
+        let path = "/namespaces/org-a/tokens";
+        let before = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(&secret),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(before["items"][0]["current"], true);
+
+        harness.take_records();
+        let hold_id = lorebay_storage::check_restore(&db.database, None, Some(Uuid::now_v7()))
+            .await?
+            .context("missing restore hold")?;
+        lorebay_auth::release_credentials(&db.database, hold_id, harness.clock.now(), 1_000)
+            .await?;
+        assert!(harness.take_records().is_empty());
+
+        let refused = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(&secret),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "token.stopped");
+        assert_eq!(
+            refused["detail"],
+            "Token release-bot stopped: Lorebay was put back to an earlier time, so this call was refused."
+        );
+        let browser_after = create_browser_session(&auth, "alice").await?;
+        let listed = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(token(&browser_after)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let items = listed["items"].as_array().context("missing tokens")?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["state"], "stopped");
+        assert_eq!(
+            items[0]["reason"],
+            "stopped: Lorebay was put back to an earlier time"
+        );
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespaces() -> Result<()>
 {
