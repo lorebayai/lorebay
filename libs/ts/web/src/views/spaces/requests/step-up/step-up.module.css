@@ -101,6 +101,12 @@
   color: var(--color-on-surface-muted);
 }
 
+@container (width <= 640px) {
+  .whoCompactMore {
+    display: none;
+  }
+}
+
 .details {
   display: grid;
   gap: var(--space-xs);
@@ -131,7 +137,7 @@
 
 .claim {
   margin: 0;
-  color: var(--color-on-surface-muted);
+  color: var(--color-on-surface);
   font: var(--type-label-button-touch);
   font-weight: 400;
   line-height: 1.5;
@@ -144,8 +150,8 @@
 
 .claim figcaption {
   display: inline;
-  color: var(--color-on-surface);
-  font: var(--type-label-sm);
+  color: var(--color-on-surface-muted);
+  font: inherit;
 }
 
 .policy {

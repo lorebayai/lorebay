@@ -1,21 +1,23 @@
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { getLocale } from "next-intl/server";
 
+import { isReleased } from "../../capabilities";
 import { isRouteId, matchRoute, pageRoute } from "../../routes";
 import { settingsRouteScope } from "../../routes/settings";
 import {
-  redirectWithPageQuery,
   readPageRoutes,
+  redirectWithPageQuery,
 } from "../../server/page-routes";
+import { readRuleStepUp } from "../../server/request-step-up";
 import {
   readInboxDocumentRestriction,
   requestAddress,
   webAddress,
   type InboxDocumentRestriction,
 } from "../../server/address";
-import { readDiscovery } from "../../server/discovery";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readDeletedNotice } from "../../server/deleted-notice";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
@@ -61,11 +63,14 @@ async function AppLayout({
     : pathname;
   const match = matchRoute(path, readPageRoutes());
   const inbox = match?.id === "inbox";
+  const requestToken =
+    match?.id === "request_link" ? match.params.token : undefined;
   const result = await readAppFrame(
     address,
     inbox,
     restriction,
     match && !isRouteId(match.id) ? match.id : undefined,
+    requestToken,
   ).catch((error: unknown) => {
     endSessionOnRefusal(error, address);
     const outage =
@@ -141,6 +146,7 @@ async function readAppFrame(
   inbox: boolean,
   restriction: InboxDocumentRestriction | undefined,
   hostPage?: string,
+  requestToken?: string,
 ) {
   if (
     hostPage &&
@@ -157,6 +163,41 @@ async function readAppFrame(
     if (access.kind === "denied") notFound();
   }
   const viewer = await requireViewer(address);
+  if (requestToken) {
+    const released = await readReleasedSurfaces();
+    if (
+      isReleased("step_up", released) &&
+      isReleased("short_links", released)
+    ) {
+      const parsed = new URL(address, host.bases.web);
+      const resumed = parsed.searchParams.has("resume");
+      let ruleStepUp;
+      try {
+        ruleStepUp = await readRuleStepUp(requestToken, {
+          allowClosed: resumed,
+        });
+      } catch (error) {
+        if (
+          resumed &&
+          error instanceof WebApiError &&
+          (error.status === 404 || error.status === 403)
+        )
+          return { outside: true };
+        throw error;
+      }
+      if (!ruleStepUp || ruleStepUp.kind !== "rule") return { outside: true };
+      const current = await readNamespaceResolution();
+      if (
+        current.kind === "current" &&
+        current.namespace.id !== ruleStepUp.namespaceId
+      ) {
+        parsed.searchParams.set("namespace", ruleStepUp.namespaceSlug);
+        redirect(parsed.href);
+      }
+    } else {
+      return { outside: true };
+    }
+  }
   if (restriction === "denied") {
     const selection = await readNamespaceResolution();
     if (selection.kind === "move")

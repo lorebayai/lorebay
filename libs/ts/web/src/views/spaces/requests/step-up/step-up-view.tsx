@@ -13,6 +13,7 @@ import {
 } from "@lorebay/ui/read-first";
 import { Card } from "@lorebay/ui/card";
 import { FocusedPage } from "@lorebay/ui/focused-page";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Logo } from "@lorebay/ui/logo";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
@@ -160,6 +161,7 @@ export function Frame({
   status,
   back,
   who,
+  topActions,
   closing,
   inFrame = false,
   hideHeader = false,
@@ -174,6 +176,8 @@ export function Frame({
   back?: ReactNode;
   /** Who asks, above the title. */
   who?: ReactNode;
+  /** Trailing action in the phone header when framed. */
+  topActions?: ReactNode;
   closing?: ReactNode;
   /** Draws the card inside the app frame, centered in the free height. */
   inFrame?: boolean;
@@ -188,7 +192,7 @@ export function Frame({
       fullScreen={!inFrame}
       align={inFrame ? "center" : undefined}
       appearance="sheet"
-      brand={hideHeader ? undefined : <Logo size="lg" />}
+      brand={hideHeader ? undefined : inFrame ? topActions : <Logo size="lg" />}
       back={hideHeader ? undefined : back}
       trust={who}
       title={
@@ -214,11 +218,13 @@ export function BackLink({
   href,
   onNavigate,
   task,
+  iconOnly = false,
 }: {
   href?: string;
   onNavigate?: (href: string) => void;
   /** A task's own pane goes back to the task, not to the Inbox. */
   task?: { label: string; onBack: () => void };
+  iconOnly?: boolean;
 }) {
   const t = useTranslations();
   const look = {
@@ -234,6 +240,18 @@ export function BackLink({
       </Button>
     );
   if (!href) return null;
+  if (iconOnly)
+    return (
+      <IconButton
+        icon={ArrowLeft}
+        label={t("web.requestReview.shared.backToInbox")}
+        size="sm"
+        onClick={() => {
+          if (onNavigate) onNavigate(href);
+          else window.location.assign(href);
+        }}
+      />
+    );
   return (
     <Button
       {...look}

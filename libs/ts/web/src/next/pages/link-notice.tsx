@@ -922,6 +922,9 @@ export default async function LinkNoticePage() {
           "web.goalStepUp",
         ]}
       >
+        {frame === "shell" && page.value.model.kind === "rule" && (
+          <DrawnNamespace id={page.value.model.namespaceId} address={address} />
+        )}
         <RequestStepUpClient
           initial={page.value.model}
           webBase={page.value.webBase}

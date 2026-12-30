@@ -86,6 +86,57 @@ export function TargetLink({
   );
 }
 
+export function RuleActionsMenu({
+  targetHref,
+  inboxHref,
+  navigation,
+  className,
+}: {
+  targetHref?: string;
+  inboxHref?: string;
+  navigation: RouteNavigation;
+  className?: string;
+}) {
+  const t = useTranslations();
+  if (!inboxHref && !targetHref) return null;
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <IconButton
+            className={className}
+            icon={Ellipsis}
+            label={t("web.requestReview.shared.more")}
+            size="sm"
+          />
+        }
+      />
+      <MenuContent align="end">
+        {targetHref && (
+          <MenuItem
+            onSelect={() => {
+              if (navigation.onNavigate) navigation.onNavigate(targetHref);
+              else window.location.assign(targetHref);
+            }}
+          >
+            {t("web.requestReview.shared.openRequest")}
+          </MenuItem>
+        )}
+        {inboxHref && (
+          <MenuItem
+            onSelect={() => {
+              if (navigation.onNavigate) navigation.onNavigate(inboxHref);
+              else window.location.assign(inboxHref);
+            }}
+          >
+            {t("web.requestReview.shared.openInInbox")}
+          </MenuItem>
+        )}
+      </MenuContent>
+    </Menu>
+  );
+}
+
 export function Provenance({
   request,
   showRequestKey = true,
@@ -127,7 +178,6 @@ export function Provenance({
   );
 
   if (compactRule) {
-    const hasMenu = Boolean(inboxHref || target.href);
     return (
       <div className={css.whoCompact}>
         {asker.kind === "agent" ? (
@@ -155,44 +205,12 @@ export function Provenance({
             </span>
           )}
         </div>
-        {hasMenu && (
-          <Menu>
-            <MenuTrigger
-              render={
-                <IconButton
-                  className={css.whoCompactMore}
-                  icon={Ellipsis}
-                  label={t("web.requestReview.shared.more")}
-                  size="sm"
-                />
-              }
-            />
-            <MenuContent align="end">
-              {target.href && (
-                <MenuItem
-                  onSelect={() => {
-                    const href = target.href;
-                    if (!href) return;
-                    if (navigation.onNavigate) navigation.onNavigate(href);
-                    else window.location.assign(href);
-                  }}
-                >
-                  {t("web.requestReview.shared.openRequest")}
-                </MenuItem>
-              )}
-              {inboxHref && (
-                <MenuItem
-                  onSelect={() => {
-                    if (navigation.onNavigate) navigation.onNavigate(inboxHref);
-                    else window.location.assign(inboxHref);
-                  }}
-                >
-                  {t("web.requestReview.shared.openInInbox")}
-                </MenuItem>
-              )}
-            </MenuContent>
-          </Menu>
-        )}
+        <RuleActionsMenu
+          className={css.whoCompactMore}
+          targetHref={target.href}
+          inboxHref={inboxHref}
+          navigation={navigation}
+        />
       </div>
     );
   }

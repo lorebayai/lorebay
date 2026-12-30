@@ -81,15 +81,7 @@ export function AgentMark({
       harness={harness}
       provenance={provenance}
       namedBy={bareName}
-      presentation={
-        corner
-          ? "nested"
-          : header
-            ? "named"
-            : nested || picker
-              ? "nested"
-              : "icon"
-      }
+      presentation={header ? "named" : nested || picker ? "nested" : "icon"}
       size={header ? "header" : "row"}
       className={corner ? styles.cornerLogo : styles.harness}
     />
@@ -103,6 +95,31 @@ export function AgentMark({
     />
   );
 
+  const tile = corner ? (
+    <span className={styles.tileWrap}>
+      {tileNode}
+      {logoNode && <span className={styles.cornerBadge}>{logoNode}</span>}
+    </span>
+  ) : (
+    tileNode
+  );
+  if (hideName)
+    return renderElement(
+      "span",
+      mergeProps(
+        {
+          className: partClassName(styles.mark, className),
+          "data-muted": muted || undefined,
+          "data-variant": variant,
+          "data-badge": badge,
+          "data-size": size,
+          children: tile,
+        },
+        props,
+      ),
+      render,
+    );
+
   return renderElement(
     "span",
     mergeProps(
@@ -115,52 +132,39 @@ export function AgentMark({
         "data-stacked": header ? stacked : undefined,
         children: (
           <>
-            {corner ? (
-              <span className={styles.tileWrap}>
-                {tileNode}
-                {logoNode && (
-                  <span className={styles.cornerBadge} aria-hidden="true">
-                    {logoNode}
+            {tile}
+            <span className={styles.text}>
+              <span className={styles.line}>
+                <InlineOverflow
+                  as="span"
+                  className={styles.name}
+                  scrollFromControl
+                >
+                  {name}
+                </InlineOverflow>
+                {!corner && logoNode}
+                {sponsorName && (
+                  <span className={styles.sponsor}>
+                    {t.rich("ui.shared.agentMark.forSponsor", {
+                      self: sponsorSelf,
+                      name: sponsorFirst,
+                      v: (value) => <bdi>{value}</bdi>,
+                    })}
                   </span>
                 )}
-              </span>
-            ) : (
-              tileNode
-            )}
-            {!hideName && (
-              <span className={styles.text}>
-                <span className={styles.line}>
-                  <InlineOverflow
-                    as="span"
-                    className={styles.name}
-                    scrollFromControl
-                  >
-                    {name}
-                  </InlineOverflow>
-                  {!corner && logoNode}
-                  {sponsorName && (
-                    <span className={styles.sponsor}>
-                      {t.rich("ui.shared.agentMark.forSponsor", {
-                        self: sponsorSelf,
-                        name: sponsorFirst,
-                        v: (value) => <bdi>{value}</bdi>,
-                      })}
-                    </span>
-                  )}
-                  {status && (
-                    <StatusLabel
-                      viewer={viewer}
-                      {...status}
-                      object="agent"
-                      className={styles.status}
-                    />
-                  )}
-                </span>
-                {description && (
-                  <span className={styles.description}>{description}</span>
+                {status && (
+                  <StatusLabel
+                    viewer={viewer}
+                    {...status}
+                    object="agent"
+                    className={styles.status}
+                  />
                 )}
               </span>
-            )}
+              {description && (
+                <span className={styles.description}>{description}</span>
+              )}
+            </span>
           </>
         ),
       },

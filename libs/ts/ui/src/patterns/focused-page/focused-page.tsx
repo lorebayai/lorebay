@@ -77,7 +77,12 @@ export function FocusedPage({
         {title}
       </InlineOverflow>
       {description != null && (
-        <div className={styles.description}>{description}</div>
+        <div
+          className={styles.description}
+          data-slot="focused-page-description"
+        >
+          {description}
+        </div>
       )}
       {children}
       {(primaryAction || secondaryAction) && (
@@ -98,7 +103,7 @@ export function FocusedPage({
     </>
   );
   return renderElement(
-    "main",
+    fullScreen ? "main" : "section",
     mergeProps(
       {
         className: partClassName(styles.page, className),
@@ -111,10 +116,10 @@ export function FocusedPage({
         "data-pin-phone-actions": pinPhoneActions || undefined,
         "data-bare": bare || undefined,
         children: (
-          <div className={styles.layout}>
+          <div className={styles.layout} data-slot="focused-page-layout">
             {sheet
               ? (back != null || brand != null) && (
-                  <div className={styles.head}>
+                  <div className={styles.head} data-slot="focused-page-head">
                     {back}
                     {brand != null && (
                       <div className={styles.headBrand}>{brand}</div>
@@ -122,12 +127,28 @@ export function FocusedPage({
                   </div>
                 )
               : carded
-                ? brand != null && <div className={styles.brand}>{brand}</div>
-                : brand != null && <div className={styles.brand}>{brand}</div>}
-            <div className={styles.center}>
+                ? brand != null && (
+                    <div
+                      className={styles.brand}
+                      data-slot="focused-page-brand"
+                    >
+                      {brand}
+                    </div>
+                  )
+                : brand != null && (
+                    <div
+                      className={styles.brand}
+                      data-slot="focused-page-brand"
+                    >
+                      {brand}
+                    </div>
+                  )}
+            <div className={styles.center} data-slot="focused-page-center">
               {carded ? (
-                <Tray className={styles.tray}>
-                  <Card className={styles.card}>{body}</Card>
+                <Tray className={styles.tray} data-slot="focused-page-tray">
+                  <Card className={styles.card} data-slot="focused-page-card">
+                    {body}
+                  </Card>
                 </Tray>
               ) : (
                 <div

@@ -1329,7 +1329,8 @@ export default function FrameRoute({
       match?.id === "task" ||
       match?.id === "task_live" ||
       match?.id === "goal_live" ||
-      match?.id === "goal_history"
+      match?.id === "goal_history" ||
+      match?.id === "request_link"
         ? "full"
         : undefined,
     scrollPhoneWorkspace: true,

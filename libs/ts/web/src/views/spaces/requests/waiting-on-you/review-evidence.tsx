@@ -1123,6 +1123,8 @@ export function KnowledgeProposal({
           ...rawFacts,
           movesTo: folderDetail ? undefined : rawFacts.movesTo,
           title: !before ? undefined : rawFacts.title,
+          removes: false,
+          rule: !entry && rawFacts.rule === "stops" ? undefined : rawFacts.rule,
         }
       : rawFacts;
   const stackedRuleDiff = Boolean(listedRuleSheet && before && entry && body);
@@ -1338,8 +1340,12 @@ export function KnowledgeProposal({
                     <ReviewLink {...context} url={proposal.entry.short_link}>
                       {proposal.entry.key}
                     </ReviewLink>
-                    {keepTogether(" · ")}
-                    <LtrValue>{proposal.entry.path}</LtrValue>
+                    {!isMoved && (
+                      <>
+                        {keepTogether(" · ")}
+                        <LtrValue>{proposal.entry.path}</LtrValue>
+                      </>
+                    )}
                     {proposal.placement &&
                       keepTogether(` · ${proposal.placement}`)}
                   </p>
@@ -1430,16 +1436,13 @@ export function KnowledgeProposal({
             <LargeText which="text" {...entry.body.too_large} />
           ))}
         {showsRemovalBody && removalText && (
-          <>
-            <p className={css.muted}>{t("web.requestReview.evidence.now")}</p>
-            <MarkdownView
-              markdown={removalText}
-              entries={entries}
-              headingLevel={sub}
-              topDepth="first"
-              variant="review"
-            />
-          </>
+          <MarkdownView
+            markdown={removalText}
+            entries={entries}
+            headingLevel={sub}
+            topDepth="first"
+            variant="review"
+          />
         )}
         {tooLarge && !!proposal.previousBody && (
           <EvidenceSection

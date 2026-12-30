@@ -67,7 +67,6 @@
     "declineEllipsis": "Decline",
     "dismiss": "{outdated, select, yes {Dismiss} other {Dismiss proposal}}",
     "inferred": "inferred",
-    "now": "Now",
     "goal": {
       "noBudget": "No budget",
       "becomes": " becomes ",

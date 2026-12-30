@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { refusalText } from "../../../../shell/action-result";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
-import { Provenance } from "./evidence";
+import { Provenance, RuleActionsMenu } from "./evidence";
 import { AccountPasswordField } from "../../../account/accounts/sign-up/account-parts";
 import { BackLink, Frame } from "./step-up-view";
 import type {
@@ -125,12 +125,22 @@ export function StepUpShell({
       headingId={headingId}
       subtitle={subtitle}
       inFrame={kind === "rule"}
-      hideHeader={kind === "rule"}
       className={kind === "rule" ? ruleCss.rulePage : undefined}
       back={
-        kind === "rule" ? undefined : (
-          <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
-        )
+        <BackLink
+          href={model.inboxHref}
+          onNavigate={navigation.onNavigate}
+          iconOnly={kind === "rule"}
+        />
+      }
+      topActions={
+        kind === "rule" ? (
+          <RuleActionsMenu
+            targetHref={model.target.href}
+            inboxHref={model.inboxHref}
+            navigation={navigation}
+          />
+        ) : undefined
       }
       who={
         <Provenance
