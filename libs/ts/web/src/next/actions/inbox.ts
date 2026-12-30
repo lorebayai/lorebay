@@ -1279,6 +1279,13 @@ export async function deliverInboxSubmission(
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
       if (
+        error.code === "goal.version_changed" &&
+        intent.kind === "decision" &&
+        (intent.operation === "approve_goal" ||
+          intent.operation === "decline_goal")
+      )
+        changed();
+      if (
         error.code === "session.fresh_sign_in_required" &&
         intent.kind === "decision" &&
         intent.operation === "approve_request"
