@@ -1,7 +1,6 @@
 "use client";
 
 import { useFormats } from "@lorebay/ui/format";
-import { OverlayPresence } from "../../../shell/overlay-presence";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import {
   CardGrid,
@@ -14,7 +13,11 @@ import {
 import type { ComponentType } from "react";
 
 import { PersonalLandingView } from "../personal-namespace/personal-landing-view";
-import type { DecisionDetails, Request } from "../../spaces/requests/request";
+import {
+  needsStepUp,
+  type DecisionDetails,
+  type Request,
+} from "../../spaces/requests/request";
 import { RequestReview } from "../../spaces/requests/waiting-on-you/request-review";
 import {
   AppFrame,
@@ -135,10 +138,6 @@ import {
   orderRequests,
 } from "./widget-order";
 import {
-  DecisionReceiptView,
-  HomeAnswer,
-  QuestionContext,
-  QuestionSheet,
   RequestLine,
   WaitingContents,
   WidgetCard,
@@ -720,7 +719,6 @@ function HomePageContent({
   navigation,
   namespaceId,
   namespaceName = frame?.namespace.name,
-  singleKeyShortcuts = frame?.singleKeyShortcuts ?? false,
   webBase: base = "",
   state = "ready",
   preferences,
@@ -836,23 +834,9 @@ function HomePageContent({
     onPreferencesChange?.(id, value);
   }
   const [localRead, setLocalRead] = useState(initialFocus);
-  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
-  const [undoErrors, setUndoErrors] = useState<
-    Readonly<Record<string, string>>
-  >({});
-  const inFlightAnswers = useRef(new Set<string>());
-  const openingTokenRef = useRef(0);
-  const setDraftFor = (id: string, value: string) => {
-    setDrafts((current) => ({ ...current, [id]: value }));
-  };
   const selectedRead =
     (focused === undefined ? localRead : focused) ?? undefined;
-  const selectedReadRef = useRef(selectedRead);
-  useLayoutEffect(() => {
-    selectedReadRef.current = selectedRead;
-  }, [selectedRead]);
   function setRead(next: View | undefined) {
-    openingTokenRef.current += 1;
     if (focused === undefined) setLocalRead(next);
     onFocusedChange?.(next ?? null);
   }
@@ -863,13 +847,9 @@ function HomePageContent({
     if (focusedReview === undefined) setLocalReview(next);
     onFocusedReviewChange?.(next ?? null);
   }
-  const [sheetRequest, setSheetRequest] = useState<Request>();
   const [layoutAttempts, setLayoutAttempts] = useState<
     readonly LayoutAttempt[]
   >([]);
-  const [undoing, setUndoing] = useState<
-    ReadonlyMap<string, "pending" | "done">
-  >(() => new Map());
   const pinRecords = projectedWidgets.pinned.pins.filter(
     ({ kind }) => kind !== "file" && kind !== "link",
   );
@@ -1093,14 +1073,6 @@ function HomePageContent({
         target.objectKey === selected.target.objectKey,
     );
   }
-  function currentQuestion(selected: Request) {
-    const request = waitingReady ? currentRequest(selected) : undefined;
-    if (
-      request?.options &&
-      (stillWaiting(request) || queue.receipts?.[request.id])
-    )
-      return request;
-  }
   const selectedReviewRow =
     canDecide && selectedReview && currentRequest(selectedReview);
   const review =
@@ -1240,6 +1212,11 @@ function HomePageContent({
   const [frozen, setFrozen] = useState(settled ? sentence : undefined);
   if (!frozen && settled) setFrozen(sentence);
   const initialSentence = frozen ?? sentence;
+  function requestInboxHref(request: Request): string | undefined {
+    return inboxHref
+      ? requestAddress({ id: request.id, target: { href: inboxHref } })
+      : undefined;
+  }
   function answer(
     request: Request,
     label: string,
@@ -1250,90 +1227,23 @@ function HomePageContent({
     if (
       !canDecide ||
       !callback ||
-      currentQuestion(request) !== request ||
       !stillWaiting(request) ||
-      (optionId !== undefined &&
-        !request.options?.some(
-          (option) => option.id === optionId && option.label === label,
-        ))
+      optionId === undefined ||
+      !request.options?.some(
+        (option) => option.id === optionId && option.label === label,
+      )
     )
       return;
-    const originatingId = request.id;
-    if (
-      request.answerVersion === undefined ||
-      inFlightAnswers.current.has(originatingId)
-    ) {
-      return Promise.reject(
-        new SaveRefused(
-          request.heldSpaceDetail ?? t("web.home.view.saveError"),
-        ),
-      );
-    }
-    inFlightAnswers.current.add(originatingId);
-    const originatingToken = openingTokenRef.current;
     const target = { ...request, target: { ...request.target } };
     const scope = actionScope();
-    return Promise.resolve(callback(target, label, held, optionId, scope))
-      .then((outcome) => {
+    return Promise.resolve(callback(target, label, held, optionId, scope)).then(
+      (outcome) => {
         if (outcome === false) {
           throw new SaveRefused(t("web.home.view.saveError"));
         }
-        setDrafts((current) =>
-          Object.fromEntries(
-            Object.entries(current).filter(([id]) => id !== originatingId),
-          ),
-        );
-        // Close/focus only when the originating opening is still the active one.
-        if (openingTokenRef.current === originatingToken) {
-          setSheetRequest((current) =>
-            current?.id === originatingId ? undefined : current,
-          );
-          const currentRead = selectedReadRef.current;
-          if (
-            currentRead &&
-            "request" in currentRead &&
-            currentRead.request.id === originatingId
-          ) {
-            setRead(undefined);
-          }
-          requestAnimationFrame(() => {
-            const region = receiptFocus.current;
-            const receipt =
-              region?.querySelector<HTMLElement>(
-                "[data-decision-receipt] + button",
-              ) ??
-              region?.querySelector<HTMLElement>(
-                "[data-home-status] [data-decision-receipt]",
-              ) ??
-              region?.querySelector<HTMLElement>("[data-decision-receipt]") ??
-              region?.querySelector<HTMLElement>("[data-home-question]");
-            const dock = document.querySelector<HTMLElement>(
-              "[data-decision-dock-button]",
-            );
-            (receipt ?? dock)?.focus({ preventScroll: true });
-          });
-        }
         return outcome;
-      })
-      .finally(() => {
-        inFlightAnswers.current.delete(originatingId);
-      });
-  }
-
-  const receiptText = queue.latestReceipt?.text;
-  const receiptId = queue.latestReceipt?.id;
-  useLayoutEffect(() => {
-    if (!receiptText || document.activeElement !== document.body) return;
-    receiptFocus.current
-      ?.querySelector<HTMLElement>("[data-home-status] [data-decision-receipt]")
-      ?.focus({ preventScroll: true });
-  }, [receiptId, receiptText]);
-
-  function rememberFocus() {
-    restoreFocus.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+      },
+    );
   }
 
   function closeReview() {
@@ -1373,39 +1283,8 @@ function HomePageContent({
 
   function openRequest(request: Request) {
     if (!canDecide) return;
-    if (request.target.spaceId === "") {
-      if (inboxHref)
-        navigate(
-          requestAddress({ id: request.id, target: { href: inboxHref } }),
-        );
-      return;
-    }
-    if (!allowedSpace(request.target.spaceId)) return;
-    rememberFocus();
-    if (
-      request.options &&
-      request.answerVersion !== undefined &&
-      queue.onAnswer
-    ) {
-      if (phone) {
-        setRead(undefined);
-        setSheetRequest(request);
-      } else {
-        setRead({ request });
-      }
-    } else {
-      if (queue.openReview) {
-        queue.openReview(request);
-        return;
-      }
-      if (request.changes && !knowledgeReviews?.[request.id]) {
-        onOpenAddress(requestHref(request));
-        return;
-      }
-      setSheetRequest(undefined);
-      setRead(undefined);
-      setReview(request);
-    }
+    const href = requestInboxHref(request);
+    if (href) navigate(href);
   }
 
   const onOpen: OpenRecord = (title, detail, href) => {
@@ -1421,71 +1300,6 @@ function HomePageContent({
     else if (destination) navigate(destination);
     else if (!href) setRead({ title, detail });
   };
-
-  function receiptFor(request?: Request) {
-    const receipt = request ? queue.receipts?.[request.id] : undefined;
-    if (!receipt || !request) return;
-    return acceptedReceipt(receipt);
-  }
-
-  function acceptedReceipt(receipt: NonNullable<HomeQueue["latestReceipt"]>) {
-    const { id, onUndo: callback } = receipt;
-    const undo = id === undefined ? undefined : undoing.get(id);
-    if (undo) return undo === "done" ? undefined : { text: receipt.text };
-    if (id === undefined || !callback || !waitingReady)
-      return { text: receipt.text };
-    const scope = actionScope();
-    return {
-      text: receipt.text,
-      onUndo: () => {
-        if (
-          !accept(
-            `undo:${id}`,
-            () =>
-              Promise.resolve(callback(scope)).catch((error: unknown) => {
-                setUndoErrors((current) => ({
-                  ...current,
-                  [id]:
-                    error instanceof Error && error.message
-                      ? error.message
-                      : t("web.home.view.saveError"),
-                }));
-                throw error;
-              }),
-            (saved) => {
-              setUndoing((current) => {
-                const next = new Map(current);
-                if (saved) next.set(id, "done");
-                else next.delete(id);
-                return next;
-              });
-              if (saved) {
-                setUndoErrors((current) =>
-                  Object.fromEntries(
-                    Object.entries(current).filter(([key]) => key !== id),
-                  ),
-                );
-              }
-            },
-          )
-        )
-          return;
-        setUndoErrors((current) =>
-          Object.fromEntries(
-            Object.entries(current).filter(([key]) => key !== id),
-          ),
-        );
-        setUndoing((current) => new Map(current).set(id, "pending"));
-        requestAnimationFrame(() => {
-          receiptFocus.current
-            ?.querySelector<HTMLElement>("[data-answer-option]")
-            ?.focus({ preventScroll: true });
-        });
-      },
-    };
-  }
-  const statusReceipt =
-    queue.latestReceipt && acceptedReceipt(queue.latestReceipt);
   const baseItems = activeEdit
     ? editing.layout.items
     : waitingFirst && canAnswer
@@ -1802,30 +1616,10 @@ function HomePageContent({
         hideMore={phone && open.length > 1 && Boolean(inboxHref)}
         actor={agentEntry(contributors, waitingLead?.askerId)}
         first={waitingLead}
-        receipt={waitingLead && receiptFor(waitingLead)}
-        receiptError={(() => {
-          const rid = waitingLead && queue.receipts?.[waitingLead.id]?.id;
-          return rid ? undoErrors[rid] : undefined;
-        })()}
-        draft={waitingLead ? drafts[waitingLead.id] : undefined}
-        onDraftChange={
-          waitingLead
-            ? (value) => {
-                setDraftFor(waitingLead.id, value);
-              }
-            : undefined
-        }
-        statusReceipt={
-          !preview && (promoted || !waitingFirst) ? statusReceipt : undefined
+        requestInboxHref={
+          waitingLead ? requestInboxHref(waitingLead) : undefined
         }
         onAnswer={queue.onAnswer ? answer : undefined}
-        navigation={navigation}
-        shortcuts={singleKeyShortcuts}
-        onOpenRequest={
-          queue.openReview || onReview || ResultReview || knowledgeReviews
-            ? openRequest
-            : undefined
-        }
         hideTotal={availability === "ready" && !offline && !preview}
         quiet={
           activeEdit ||
@@ -1867,7 +1661,11 @@ function HomePageContent({
     ) : kind === "agents" ? (
       <AgentList
         spaces={spaces}
-        agents={sortedAgents}
+        agents={
+          phone && failedAgents.length > 0
+            ? sortedAgents.filter((agent) => agent.state !== "Failed")
+            : sortedAgents
+        }
         requests={widgetRequests}
         phone={phone && !preview}
         onOpen={preview ? undefined : onOpen}
@@ -1980,6 +1778,7 @@ function HomePageContent({
           spaces={spaces}
           title={title}
           waiting={kind === "waiting" && !!open.length}
+          hideHeader={kind === "waiting" && !!open.length && !preview}
           preview={preview}
           onOpen={
             left ||
@@ -2077,55 +1876,7 @@ function HomePageContent({
 
   function renderView(view: View) {
     if ("request" in view) {
-      const receipt = receiptFor(view.request);
-      return (
-        <>
-          <QuestionContext
-            request={view.request}
-            actor={agentEntry(contributors, view.request.askerId)}
-            space={spaceFor(view.request.target.spaceId)}
-            href={permitted(
-              requestHref(view.request),
-              undefined,
-              view.request.target.spaceId,
-            )}
-            onNavigate={navigation.onNavigate}
-          />
-          <blockquote className={css.questionQuote}>
-            {view.request.question}
-          </blockquote>
-          {view.trail ??
-            (receipt ? (
-              <DecisionReceiptView receipt={receipt} />
-            ) : view.request.answerVersion === undefined ? (
-              <>
-                {view.request.heldSpaceDetail && (
-                  <p>{view.request.heldSpaceDetail}</p>
-                )}
-                {drafts[view.request.id] && (
-                  <textarea readOnly value={drafts[view.request.id]} />
-                )}
-              </>
-            ) : canDecide && stillWaiting(view.request) && queue.onAnswer ? (
-              <HomeAnswer
-                key={view.request.options
-                  ?.flatMap(({ id, label }) => [id, label])
-                  .map((value) => `${String(value.length)}:${value}`)
-                  .join("")}
-                request={view.request}
-                actor={agentEntry(contributors, view.request.askerId)}
-                phone={phone}
-                navigation={navigation}
-                shortcuts={singleKeyShortcuts}
-                draft={drafts[view.request.id]}
-                onDraftChange={(value) => {
-                  setDraftFor(view.request.id, value);
-                }}
-                onAnswer={answer}
-              />
-            ) : null)}
-        </>
-      );
+      return null;
     }
     if ("title" in view) {
       const href = permitted(view.href);
@@ -2212,7 +1963,6 @@ function HomePageContent({
                         request={request}
                         actor={agentEntry(contributors, request.askerId)}
                         lead
-                        receipt={receiptFor(request)}
                         onOpen={() => {
                           if (offline) onOpenAddress(requestHref(request));
                           else openRequest(request);
@@ -2361,11 +2111,7 @@ function HomePageContent({
   function currentView(view: View | undefined): View | undefined {
     if (!view || unavailable || failed || loading || mode === "personal")
       return;
-    if ("request" in view) {
-      const request = currentQuestion(view.request);
-      if (request) return request === view.request ? view : { request };
-      return;
-    }
+    if ("request" in view) return;
     if ("title" in view)
       return !view.href || permitted(view.href) ? view : undefined;
     const { allowed, subject } = detailAccess(view);
@@ -2392,10 +2138,8 @@ function HomePageContent({
             })
           : widgetCatalog[read.kind].title
     : "";
-  const activeQuestion =
-    phone && canDecide && sheetRequest && currentQuestion(sheetRequest);
 
-  const modal = Boolean(review || read || activeQuestion);
+  const modal = Boolean(review || read);
   const knowledgeReview = review && knowledgeReviews?.[review.id];
   const saveNotice = (outerSaveError || actionError || outerLayoutChanged) && (
     <>
@@ -2660,13 +2404,6 @@ function HomePageContent({
   const failedAgentsNotice =
     hiddenFailedAgents.length > 0 ? (
       <div className={css.failedAgents}>
-        {hiddenFailedAgents.length > 3 && (
-          <p className={css.failedAgentsCount}>
-            {t("web.home.view.failedAgentsCount", {
-              count: hiddenFailedAgents.length,
-            })}
-          </p>
-        )}
         <AgentList
           agents={hiddenFailedAgents}
           spaces={spaces}
@@ -2968,11 +2705,16 @@ function HomePageContent({
                     ),
                     title: first.question,
                     short: first.question,
-                    subtitle:
-                      receiptFor(first)?.text ??
-                      t("web.home.view.waitingHeading"),
-                    openLabel:
-                      first.options && first.answerVersion !== undefined
+                    subtitle: first.hold
+                      ? t("web.home.widgets.answered", {
+                          answer: `\u2068${first.hold.optionLabel}\u2069`,
+                        })
+                      : t("web.home.view.waitingHeading"),
+                    openLabel: first.hold
+                      ? t("web.home.widgets.undoInInbox")
+                      : first.options &&
+                          first.answerVersion !== undefined &&
+                          !needsStepUp(first)
                         ? t("web.home.widgets.answer")
                         : first.options
                           ? t("web.home.widgets.open")
@@ -3043,51 +2785,6 @@ function HomePageContent({
             <div className={css.panelBody}>{renderView(read)}</div>
           </DrawerContent>
         </Drawer>
-      )}
-      {!unavailable && (!sheetRequest || activeQuestion) && (
-        <OverlayPresence
-          selection={
-            activeQuestion
-              ? {
-                  request: activeQuestion,
-                  actor: agentEntry(contributors, activeQuestion.askerId),
-                  space: spaceFor(activeQuestion.target.spaceId),
-                  held: receiptFor(activeQuestion),
-                  href: permitted(
-                    requestHref(activeQuestion),
-                    undefined,
-                    activeQuestion.target.spaceId,
-                  ),
-                }
-              : undefined
-          }
-        >
-          {(question, lifecycle) => (
-            <QuestionSheet
-              {...question}
-              receiptError={(() => {
-                const rid = queue.receipts?.[question.request.id]?.id;
-                return rid ? undoErrors[rid] : undefined;
-              })()}
-              lifecycle={lifecycle}
-              shortcuts={singleKeyShortcuts}
-              navigation={navigation}
-              draft={drafts[question.request.id]}
-              onDraftChange={(value) => {
-                setDraftFor(question.request.id, value);
-              }}
-              onNavigate={navigation.onNavigate}
-              onClose={() => {
-                setSheetRequest(undefined);
-              }}
-              onAnswer={
-                queue.onAnswer
-                  ? (...args) => (lifecycle.open ? answer(...args) : undefined)
-                  : undefined
-              }
-            />
-          )}
-        </OverlayPresence>
       )}
       {review &&
         (knowledgeReview ? (

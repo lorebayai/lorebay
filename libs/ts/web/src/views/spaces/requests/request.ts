@@ -88,14 +88,11 @@ export type Request = {
   submittedVersion?: number;
   /** Bound request version from the allowed `answer_request` decision. */
   answerVersion?: number;
-  /** Server-reported live pick hold when pending, used to preserve the Undo window across reloads. */
+  /** Server-reported live pick hold when pending. */
   hold?: {
     state: "held";
     optionId: string;
     optionLabel: string;
-    deadline: string;
-    serverTime: string;
-    untilMs: number;
   };
   /** Full unshortened title when `question` was shortened beside a separate target row. */
   fullTitle?: string;

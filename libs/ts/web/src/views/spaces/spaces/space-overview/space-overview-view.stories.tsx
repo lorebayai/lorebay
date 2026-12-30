@@ -23,6 +23,17 @@ export const BalancedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const AnswerableWithFailed: Story = {
+  name: "Answerable question with failed tasks",
+  args: { state: "answerable" },
+};
+
+export const AnswerableWithFailedPhone: Story = {
+  name: "Answerable question with failed tasks on a phone",
+  args: { state: "answerable", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Conflict: Story = {
   name: "Layout changed",
   args: { state: "conflict" },

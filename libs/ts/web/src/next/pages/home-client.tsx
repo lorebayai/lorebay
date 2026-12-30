@@ -26,12 +26,10 @@ import {
   type HomeLayout,
   type HomeMode,
   type HomePanel,
-  type HomeReceipt,
   type HomeWidgetStatus,
 } from "../../views/home/home-page/model";
 import type { PersonalUpdate } from "../../views/home/personal-namespace/personal-namespace-model";
 import { basedRouteHref } from "../../shell/route-navigation";
-import { requestHref } from "../../views/spaces/requests/request";
 import type { Preferences } from "../../views/home/home-page/widget-options";
 import {
   changeKinds,
@@ -244,7 +242,6 @@ export function HomeClient({
   const [saveError, setSaveError] = useState<string>();
   const [layoutChanged, setLayoutChanged] = useState(false);
   const [hasPendingRetry, setHasPendingRetry] = useState(false);
-  const [receipts, setReceipts] = useState<Record<string, HomeReceipt>>({});
   // Remembers removed cards while the list stays open so re-enabling restores size/scope/position.
   const removedRef = useRef<
     Map<string, { widget: HomeWidgetAnswer; index: number }>
@@ -320,59 +317,6 @@ export function HomeClient({
     data.asOf,
   );
   const reads = joinHome(data, answers);
-  const nextHoldUntil = reads.queue.reduce<number | undefined>(
-    (soonest, row) => {
-      const until = row.hold?.untilMs;
-      if (until === undefined) return soonest;
-      return soonest === undefined ? until : Math.min(soonest, until);
-    },
-    undefined,
-  );
-  useEffect(() => {
-    if (nextHoldUntil === undefined) return;
-    const waitMs = Math.max(0, nextHoldUntil - Date.now());
-    const timer = window.setTimeout(() => {
-      retry();
-    }, waitMs);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [nextHoldUntil, retry]);
-  const serverHoldReceipts: Record<string, HomeReceipt> = {};
-  for (const row of reads.queue) {
-    if (!row.hold) continue;
-    const hold = row.hold;
-    const attemptId = `${row.id}:${hold.deadline}`;
-    serverHoldReceipts[row.id] = {
-      id: attemptId,
-      text: hold.optionLabel,
-      onUndo:
-        row.answerVersion !== undefined
-          ? async () => {
-              const undone = await answerRequestAction({
-                namespace: namespace.id,
-                space: row.target.spaceId,
-                request: row.id,
-                version: row.answerVersion ?? 1,
-                undo: true,
-                idempotencyKey: newIdempotencyKey(),
-              });
-              if (!undone.ok) {
-                retry();
-                throw new SaveRefused(
-                  undone.detail ?? t("web.shell.home.saveError"),
-                );
-              }
-              retry();
-              return true;
-            }
-          : undefined,
-    };
-  }
-  const mergedReceipts: Record<string, HomeReceipt> = {
-    ...serverHoldReceipts,
-    ...receipts,
-  };
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);
   const drawn = (widgets: readonly HomeWidgetAnswer[]) =>
@@ -964,10 +908,9 @@ export function HomeClient({
       queue={{
         requests: reads.queue,
         total: reads.waitingTotal,
-        receipts: mergedReceipts,
-        onAnswer: async (request, label, held, optionId) => {
+        onAnswer: async (request, _label, _held, optionId) => {
           const version = request.answerVersion;
-          if (version === undefined) {
+          if (version === undefined || optionId === undefined) {
             throw new SaveRefused(
               request.heldSpaceDetail ?? t("web.shell.home.saveError"),
             );
@@ -977,55 +920,17 @@ export function HomeClient({
             space: request.target.spaceId,
             request: request.id,
             version,
-            ...(optionId ? { option: optionId } : { text: label }),
+            option: optionId,
             idempotencyKey: newIdempotencyKey(),
           });
           if (!result.ok) {
+            retry();
             throw new SaveRefused(
               result.detail ?? t("web.shell.home.saveError"),
             );
           }
-          const attemptId = `${request.id}:${String(Date.now())}`;
-          setReceipts((current) => ({
-            ...current,
-            [request.id]: held
-              ? {
-                  id: attemptId,
-                  text: label,
-                  onUndo: async () => {
-                    const undone = await answerRequestAction({
-                      namespace: namespace.id,
-                      space: request.target.spaceId,
-                      request: request.id,
-                      version,
-                      undo: true,
-                      idempotencyKey: newIdempotencyKey(),
-                    });
-                    if (!undone.ok) {
-                      retry();
-                      throw new SaveRefused(
-                        undone.detail ?? t("web.shell.home.saveError"),
-                      );
-                    }
-                    setReceipts((prev) => {
-                      const next = { ...prev };
-                      if (next[request.id]?.id === attemptId) {
-                        Reflect.deleteProperty(next, request.id);
-                      }
-                      return next;
-                    });
-                    retry();
-                    return true;
-                  },
-                }
-              : { id: attemptId, text: label },
-          }));
           retry();
           return true;
-        },
-        openReview: (request) => {
-          const href = requestHref(request);
-          if (href) open(href);
         },
       }}
       goals={[]}

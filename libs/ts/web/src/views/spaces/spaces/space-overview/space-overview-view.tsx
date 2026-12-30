@@ -1,11 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ActionDialog } from "../../../../shell/dialog-parts";
-import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { needsStepUp, type Request } from "../../requests/request";
 import type { SpaceMemberRole } from "../../../../api/space-members";
-import { matchedQuestion } from "../../tasks/task-page/model";
 import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { requestTargetHref } from "../../requests/request-target";
 import { isReleased } from "../../../../capabilities";
@@ -13,19 +10,19 @@ import { routePath, type RouteId } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  basedRouteHref,
   followRouteLink,
   routeIsVisible,
   viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { PeoplePanel } from "../../requests/waiting-on-people/waiting-on-people-view";
-import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
-import { Rows } from "@lorebay/ui/widget-content";
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { requestAddress, Rows } from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
-import { Card } from "@lorebay/ui/card";
 import { Delayed } from "@lorebay/ui/delayed";
 import {
   Dialog,
@@ -41,7 +38,6 @@ import { Dock } from "@lorebay/ui/dock";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
-import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
@@ -76,14 +72,17 @@ import {
   OverviewWidgetBody,
   OverviewWidgetFrame,
   scopeOverviewWidget,
-  overviewAnswerKey,
-  overviewQuestionSubject,
-  type OverviewAnswer,
-  type OverviewQuestionReceipt,
-  type OverviewUndo,
   type OverviewWidget,
 } from "./overview-widgets";
 export type { OverviewWidget } from "./overview-widgets";
+
+export type OverviewWaitingActor = {
+  name: string;
+  bareName?: string;
+  harness?: string;
+  isAgent?: boolean;
+  tone?: Exclude<TileProps["tone"], "inverse">;
+};
 export type SpaceOverviewViewProps = {
   navigation: RouteNavigation;
   webBase?: string;
@@ -131,14 +130,8 @@ export type SpaceOverviewViewProps = {
   waiting?: {
     request: Request;
     href?: string;
-    chatHint?: string;
-    actor: ReactNode;
-    inLayout: boolean;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    decide: OverviewAnswer;
-    outcome?: OverviewQuestionReceipt;
-    onUndo?: OverviewUndo;
+    inboxHref?: string;
+    actor: OverviewWaitingActor;
   };
   record?: {
     title: string;
@@ -330,51 +323,41 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     null,
   );
   const [waitingVisible, setWaitingVisible] = useState(true);
-  const [undoFailure, setUndoFailure] = useState<{
-    key: string;
-    message: string;
-  }>();
   const candidate = props.waiting;
-  const subject =
-    candidate &&
-    overviewQuestionSubject(
-      props.namespaceId ?? namespace,
-      spaceId,
-      candidate.request,
-    );
-  const outcome =
-    candidate?.outcome &&
-    matchedQuestion(
-      subject,
-      candidate.outcome.subject,
-      candidate.outcome.optionId,
-    )
-      ? candidate.outcome
-      : undefined;
+  const inboxBase = allowedRouteHref(
+    base,
+    navigation,
+    basedRouteHref(base, "inbox"),
+    "inbox",
+    { selectNamespace: true },
+  );
+  const candidateInboxHref =
+    candidate?.inboxHref ??
+    (candidate && inboxBase
+      ? requestAddress({
+          id: candidate.request.id,
+          target: { href: inboxBase },
+        })
+      : undefined);
   const canInlineAnswer = Boolean(
     canWrite &&
     candidate &&
-    subject &&
     candidate.request.kind === "Question" &&
     candidate.request.answerVersion !== undefined &&
     candidate.request.options &&
     !needsStepUp(candidate.request),
   );
+  const waitingHref =
+    candidateInboxHref ??
+    candidate?.href ??
+    (candidate &&
+      requestTargetHref(base, navigation, candidate.request.target));
   const waiting =
-    candidate &&
-    candidate.request.target.spaceId === spaceId &&
-    (candidate.href ||
-      requestTargetHref(base, navigation, candidate.request.target) ||
-      canInlineAnswer)
+    candidate && candidate.request.target.spaceId === spaceId && waitingHref
       ? {
           ...candidate,
-          subject,
-          outcome,
+          href: waitingHref,
           canInlineAnswer,
-          inLayout:
-            candidate.inLayout &&
-            Boolean(widgets.waiting) &&
-            layout.items.some(({ kind }) => kind === "waiting"),
         }
       : undefined;
   useEffect(() => {
@@ -388,13 +371,44 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     };
   }, [waitingAnchor]);
 
-  const activeUndoKey = waiting
-    ? `${waiting.request.id}:${waiting.request.hold?.deadline ?? ""}`
+  const waitingQuestion = waiting
+    ? (waiting.request.fullTitle ?? waiting.request.question)
     : "";
-  const undoError =
-    undoFailure && undoFailure.key === activeUndoKey
-      ? undoFailure.message
-      : undefined;
+  const waitingAskerLabel = waiting
+    ? waiting.request.kind === "Question"
+      ? props.phone || !waiting.request.blocking
+        ? t("web.spaceOverview.overview.asksLabel", {
+            name: waiting.actor.name,
+          })
+        : t("web.spaceOverview.overview.asksHoldsUpWork", {
+            name: waiting.actor.name,
+          })
+      : waiting.actor.name
+    : "";
+  const renderWaitingTile = (actor: OverviewWaitingActor) => {
+    const bareName = actor.bareName ?? actor.name;
+    const letter = Array.from(bareName.trim())[0] ?? "";
+    return (
+      <span className={css.waitingFace}>
+        {actor.isAgent === false ? (
+          <Avatar size="md" aria-hidden="true">
+            <AvatarFallback>{letter}</AvatarFallback>
+          </Avatar>
+        ) : (
+          <Tile size="md" tone={actor.tone ?? "tint-1"} letter={letter} />
+        )}
+        {actor.harness && (
+          <span className={css.waitingHarness}>
+            <HarnessLogo
+              harness={actor.harness}
+              namedBy={bareName}
+              presentation="nested"
+            />
+          </span>
+        )}
+      </span>
+    );
+  };
   const editing = Boolean(layout.edit);
   const editTriggerRef = useRef<HTMLButtonElement | null>(null);
   const visibleRoute = (
@@ -751,61 +765,70 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             }}
           >
             <div className={css.waitingFirstRow}>
-              <span className={css.waitingFirstTitle}>
-                {waiting ? (
-                  <>
-                    {waiting.actor}
-                    <span>
-                      {waiting.request.fullTitle ?? waiting.request.question}
+              {waiting ? (
+                <div className={css.waitingFirstLead}>
+                  {renderWaitingTile(waiting.actor)}
+                  <div className={css.waitingFirstText}>
+                    <span className={css.waitingFirstByline}>
+                      {waitingAskerLabel}
                     </span>
-                    {waiting.request.blocking && (
+                    {props.phone && waiting.request.blocking && (
                       <span className={css.waitingFirstMeta}>
-                        {t("web.spaceOverview.overview.blocking")}
+                        {t("web.spaceOverview.overview.holdsUpWork")}
                       </span>
                     )}
-                  </>
-                ) : (
-                  t("web.spaceOverview.overview.waitingOnYouCount", {
+                    {!props.phone && (
+                      <strong className={css.waitingFirstQuestion} dir="auto">
+                        {waitingQuestion}
+                      </strong>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <span className={css.waitingFirstTitle}>
+                  {t("web.spaceOverview.overview.waitingOnYouCount", {
                     count: line?.count ?? 0,
-                  })
-                )}
-              </span>
-              {waiting && waiting.outcome ? (
-                <Button
-                  variant="secondary"
-                  size={props.phone ? "touch" : "sm"}
-                  onClick={() => {
-                    waiting.onOpenChange(true);
-                  }}
-                >
-                  {waiting.outcome.outcome.answer}
-                </Button>
-              ) : waiting && !waiting.outcome ? (
-                waiting.canInlineAnswer ? (
-                  <Button
-                    variant="primary"
-                    size={props.phone ? "touch" : "sm"}
-                    onClick={() => {
-                      waiting.onOpenChange(true);
-                    }}
-                  >
-                    {t("web.spaceOverview.overview.answer")}
-                  </Button>
-                ) : waiting.href ? (
+                  })}
+                </span>
+              )}
+              {waiting && props.phone && (
+                <strong className={css.waitingFirstQuestion} dir="auto">
+                  {waitingQuestion}
+                </strong>
+              )}
+              {waiting && waiting.request.hold ? (
+                <div className={css.waitingFirstHeld} role="status">
+                  <span>
+                    {t("web.spaceOverview.overview.answered", {
+                      answer: `\u2068${waiting.request.hold.optionLabel}\u2069`,
+                    })}
+                  </span>
                   <Link
                     href={waiting.href}
                     onClick={(event) => {
-                      if (waiting.href)
-                        followRouteLink(
-                          event,
-                          waiting.href,
-                          navigation.onNavigate,
-                        );
+                      followRouteLink(
+                        event,
+                        waiting.href,
+                        navigation.onNavigate,
+                      );
                     }}
                   >
-                    {t("web.spaceOverview.overview.open")}
+                    {t("web.spaceOverview.overview.undoInInbox")}
                   </Link>
-                ) : null
+                </div>
+              ) : waiting ? (
+                <Button
+                  variant={waiting.canInlineAnswer ? "primary" : "secondary"}
+                  size={props.phone ? "touch" : "sm"}
+                  render={<a href={waiting.href} />}
+                  onClick={(event) => {
+                    followRouteLink(event, waiting.href, navigation.onNavigate);
+                  }}
+                >
+                  {waiting.canInlineAnswer
+                    ? t("web.spaceOverview.overview.answer")
+                    : t("web.spaceOverview.overview.open")}
+                </Button>
               ) : lineHref ? (
                 <Link
                   href={lineHref}
@@ -929,34 +952,33 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     detailType === "results" ||
     detailType === "since" ||
     detailType === "pinned";
-  const dock = props.phone &&
-    waiting &&
-    waiting.canInlineAnswer &&
-    !waiting.outcome &&
-    !waiting.open &&
-    !props.record &&
-    !waitingVisible && (
-      <Dock
-        variant="workspace"
-        label={t("web.spaceOverview.overview.waitingOnYou")}
-        summary={
-          <span className={css.dockCopy} tabIndex={0}>
-            {waiting.actor}
-            <span>{waiting.request.question}</span>
-          </span>
-        }
+  const dock = props.phone && waiting && !props.record && !waitingVisible && (
+    <Dock
+      variant="workspace"
+      label={t("web.spaceOverview.overview.waitingOnYou")}
+      summary={
+        <span className={css.dockCopy} tabIndex={0}>
+          <span>{waitingAskerLabel}</span>
+          <span>{waitingQuestion}</span>
+        </span>
+      }
+    >
+      <Button
+        variant="primary"
+        size="page-action"
+        render={<a href={waiting.href} />}
+        onClick={(event) => {
+          followRouteLink(event, waiting.href, navigation.onNavigate);
+        }}
       >
-        <Button
-          variant="primary"
-          size="page-action"
-          onClick={() => {
-            waiting.onOpenChange(true);
-          }}
-        >
-          {t("web.spaceOverview.overview.answer")}
-        </Button>
-      </Dock>
-    );
+        {waiting.request.hold
+          ? t("web.spaceOverview.overview.undoInInbox")
+          : waiting.canInlineAnswer
+            ? t("web.spaceOverview.overview.answer")
+            : t("web.spaceOverview.overview.open")}
+      </Button>
+    </Dock>
+  );
   return (
     <div className={css.page} ref={next} tabIndex={-1} data-overview-root="">
       <SidePanel
@@ -1000,107 +1022,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       )}
       {dock &&
         (props.phoneFooter ? createPortal(dock, props.phoneFooter) : dock)}
-      {waiting && waiting.subject && waiting.canInlineAnswer && (
-        <OverlayPresence
-          key={overviewAnswerKey(waiting.request)}
-          selection={waiting.open ? waiting : undefined}
-        >
-          {(shown, lifecycle) => {
-            const shownSubject = shown.subject;
-            if (!shownSubject || !waiting.subject) return null;
-            const waitingSubject = waiting.subject;
-            return (
-              <ActionDialog
-                {...lifecycle}
-                title={t("web.spaceOverview.overview.waitingOnYou")}
-                backLabel={t("web.spaceOverview.overview.backToOverview")}
-                phone={props.phone}
-                onClose={() => {
-                  setUndoFailure(undefined);
-                  shown.onOpenChange(false);
-                }}
-              >
-                <Card className={css.question}>
-                  {shown.actor}
-                  <h2>{shown.request.question}</h2>
-                  {shown.request.meanwhile && (
-                    <p dir="auto">{shown.request.meanwhile}</p>
-                  )}
-                  {undoError && (
-                    <Notice tone="danger" role="alert">
-                      {undoError}
-                    </Notice>
-                  )}
-                  <InlineDecision
-                    navigation={navigation}
-                    request={shown.request}
-                    phone={props.phone}
-                    shortcuts={false}
-                    dialog
-                    onDecision={(_verb, text, _pointer, details) => {
-                      const optionId = details?.pickedOptionId;
-                      if (
-                        !lifecycle.open ||
-                        shown.outcome ||
-                        !text.trim() ||
-                        !matchedQuestion(waitingSubject, shownSubject, optionId)
-                      )
-                        return;
-                      setUndoFailure(undefined);
-                      return questionActions.answer(shownSubject, () =>
-                        shown.decide(shownSubject, text, optionId),
-                      );
-                    }}
-                    held={shown.outcome?.outcome}
-                    onUndo={
-                      shown.outcome &&
-                      shown.outcome.state !== "settled" &&
-                      shown.onUndo
-                        ? () => {
-                            const pick = shown.outcome;
-                            const undo = shown.onUndo;
-                            if (
-                              lifecycle.open &&
-                              pick &&
-                              pick.state !== "settled" &&
-                              undo &&
-                              waiting.outcome?.state !== "settled" &&
-                              pick.optionId === waiting.outcome?.optionId &&
-                              matchedQuestion(
-                                waitingSubject,
-                                pick.subject,
-                                pick.optionId,
-                              )
-                            ) {
-                              const attemptKey = activeUndoKey;
-                              setUndoFailure(undefined);
-                              void Promise.resolve(
-                                questionActions.undo(pick.subject, () =>
-                                  undo(pick),
-                                ),
-                              ).catch((error: unknown) => {
-                                setUndoFailure({
-                                  key: attemptKey,
-                                  message:
-                                    error instanceof Error && error.message
-                                      ? error.message
-                                      : t(
-                                          "web.spaceOverview.overview.undoFailed",
-                                        ),
-                                });
-                              });
-                            }
-                          }
-                        : undefined
-                    }
-                    chatHint={shown.chatHint}
-                  />
-                </Card>
-              </ActionDialog>
-            );
-          }}
-        </OverlayPresence>
-      )}
     </div>
   );
 }

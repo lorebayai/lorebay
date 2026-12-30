@@ -1,12 +1,11 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
-import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { requestAddress } from "@lorebay/ui/widget-content";
 import {
   Activity,
   Coins,
@@ -30,6 +29,7 @@ import { FrameContext } from "../../shell/frame-context";
 import { HoldMove } from "../layouts/moved-address";
 import {
   allowedRouteHref,
+  basedRouteHref,
   followRouteLink,
   routeIsVisible,
   type RouteNavigation,
@@ -43,14 +43,8 @@ import {
   type OverviewWidget,
   type SpaceOverviewViewProps,
 } from "../../views/spaces/spaces/space-overview/space-overview-view";
-import {
-  overviewQuestionSubject,
-  type OverviewQuestionReceipt,
-} from "../../views/spaces/spaces/space-overview/overview-widgets";
 import { overviewWidgetCode, type OverviewSource } from "../../widgets";
-import { newIdempotencyKey } from "../../shell/action-result";
 import { addSpaceWidgetToHomeAction } from "../actions/home";
-import { answerRequestAction } from "../actions/request";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, pageWidgets } from "./overview-layout";
@@ -287,9 +281,6 @@ export function OverviewClient(props: OverviewClientProps) {
   const frame = useContext(FrameContext);
   const phone = usePhone();
   const [panel, setPanel] = useState<Panel>();
-  const [waitingOpen, setWaitingOpen] = useState(false);
-  const [waitingReceipt, setWaitingReceipt] =
-    useState<OverviewQuestionReceipt>();
   const [receipt, setReceipt] = useState<string>();
   const [addedToHome, setAddedToHome] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -408,17 +399,20 @@ export function OverviewClient(props: OverviewClientProps) {
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const leadWaiting = own[0];
-  const leadHold = leadWaiting?.request.hold;
-  useEffect(() => {
-    if (!leadHold) return;
-    const waitMs = Math.max(0, leadHold.untilMs - Date.now());
-    const timer = window.setTimeout(() => {
-      refresh();
-    }, waitMs);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [leadHold, refresh]);
+  const inboxBase = allowedRouteHref(
+    webBase,
+    navigation,
+    basedRouteHref(webBase, "inbox"),
+    "inbox",
+    { selectNamespace: true },
+  );
+  const leadInboxHref =
+    leadWaiting && inboxBase
+      ? requestAddress({
+          id: leadWaiting.request.id,
+          target: { href: inboxBase },
+        })
+      : undefined;
   const makeAddToHome = (
     homeCode: "latest_results" | "since_you_looked" | "feed",
     title: string,
@@ -791,135 +785,24 @@ export function OverviewClient(props: OverviewClientProps) {
           leadWaiting
             ? {
                 request: leadWaiting.request,
-                href: peopleRequestHref(
-                  webBase,
-                  navigation,
-                  leadWaiting.request,
-                  leadWaiting.href,
-                ),
-                actor: leadWaiting.request.askerId ? (
-                  <>
-                    <AgentMark {...spaceActor(leadWaiting.request.asker)} />
-                    <span>
-                      {leadWaiting.request.kind === "Question"
-                        ? t("web.spaceOverview.overview.asksLabel", {
-                            name:
-                              leadWaiting.request.askerLabel ??
-                              leadWaiting.request.asker,
-                          })
-                        : (leadWaiting.request.askerLabel ??
-                          leadWaiting.request.asker)}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Avatar size="sm" aria-hidden="true">
-                      <AvatarFallback>
-                        {Array.from(leadWaiting.request.asker)[0] ?? ""}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span>
-                      {leadWaiting.request.kind === "Question"
-                        ? t("web.spaceOverview.overview.asksLabel", {
-                            name:
-                              leadWaiting.request.askerLabel ??
-                              leadWaiting.request.asker,
-                          })
-                        : (leadWaiting.request.askerLabel ??
-                          leadWaiting.request.asker)}
-                    </span>
-                  </>
-                ),
-                inLayout: waitingCardVisible,
-                open: waitingOpen,
-                onOpenChange: setWaitingOpen,
-                outcome:
-                  waitingReceipt ??
-                  (() => {
-                    const hold = leadWaiting.request.hold;
-                    if (!hold) return undefined;
-                    const subject = overviewQuestionSubject(
-                      props.namespaceId,
-                      space.id,
-                      leadWaiting.request,
-                    );
-                    if (!subject) return undefined;
-                    return {
-                      subject,
-                      state: "held" as const,
-                      optionId: hold.optionId,
-                      outcome: {
-                        verb: "Answered",
-                        answer: hold.optionLabel,
-                      },
-                    };
-                  })(),
-                decide: async (subject, text, optionId) => {
-                  const version = leadWaiting.request.answerVersion;
-                  if (version === undefined) {
-                    throw new Error(
-                      t("web.spaceOverview.overview.answerFailed"),
-                    );
-                  }
-                  const result = await answerRequestAction({
-                    namespace: props.namespaceId,
-                    space: space.id,
-                    request: leadWaiting.request.id,
-                    version,
-                    ...(optionId ? { option: optionId } : { text }),
-                    idempotencyKey: newIdempotencyKey(),
-                  });
-                  if (!result.ok) {
-                    throw new Error(
-                      result.detail ??
-                        t("web.spaceOverview.overview.answerFailed"),
-                    );
-                  }
-                  setWaitingReceipt(
-                    optionId
-                      ? {
-                          subject,
-                          state: "held",
-                          optionId,
-                          outcome: {
-                            verb: "Answered",
-                            answer: text,
-                            message: result.value.say,
-                          },
-                        }
-                      : {
-                          subject,
-                          state: "settled",
-                          outcome: {
-                            verb: "Answered",
-                            answer: text,
-                            message: result.value.say,
-                          },
-                        },
-                  );
-                  refresh();
-                },
-                onUndo: async () => {
-                  const version = leadWaiting.request.answerVersion;
-                  if (version === undefined) {
-                    throw new Error(t("web.spaceOverview.overview.undoFailed"));
-                  }
-                  const result = await answerRequestAction({
-                    namespace: props.namespaceId,
-                    space: space.id,
-                    request: leadWaiting.request.id,
-                    version,
-                    undo: true,
-                    idempotencyKey: newIdempotencyKey(),
-                  });
-                  if (!result.ok) {
-                    throw new Error(
-                      result.detail ??
-                        t("web.spaceOverview.overview.undoFailed"),
-                    );
-                  }
-                  setWaitingReceipt(undefined);
-                  refresh();
+                href:
+                  leadInboxHref ??
+                  peopleRequestHref(
+                    webBase,
+                    navigation,
+                    leadWaiting.request,
+                    leadWaiting.href,
+                  ),
+                inboxHref: leadInboxHref,
+                actor: {
+                  name:
+                    leadWaiting.request.askerLabel ?? leadWaiting.request.asker,
+                  bareName: leadWaiting.request.asker,
+                  harness: leadWaiting.request.askerHarness,
+                  isAgent: Boolean(leadWaiting.request.askerId),
+                  tone: leadWaiting.request.askerId
+                    ? spaceActor(leadWaiting.request.asker).tone
+                    : undefined,
                 },
               }
             : undefined

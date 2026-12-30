@@ -520,15 +520,6 @@ export function requestView(
             state: "held" as const,
             optionId: row.hold.option.id,
             optionLabel: row.hold.option.label,
-            deadline: row.hold.deadline,
-            serverTime: row.hold.server_time,
-            untilMs:
-              now +
-              Math.max(
-                0,
-                Date.parse(row.hold.deadline) -
-                  Date.parse(row.hold.server_time),
-              ),
           }
         : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,

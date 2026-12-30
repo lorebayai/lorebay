@@ -49,7 +49,6 @@ import {
 } from "../views/spaces/knowledge/library/model";
 import { spaceActivityAddress } from "../shell/app-frame";
 import { SampleAppFrame } from "./frame-search";
-import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { type DeadlineRecord } from "@lorebay/ui/deadlines";
@@ -201,19 +200,6 @@ const galleryQuestions: Record<string, string> = {
   Shortcuts: "Where do I go next?",
 };
 const goalKeys = ["G-1", "G-4", "G-5"];
-
-function Actor({ name, person }: { name: string; person?: boolean }) {
-  const actor = spaceActor(name, person);
-  if (actor.kind === "agent") return <AgentMark {...actor.agent} nested />;
-  return (
-    <span className={css.actor}>
-      <Avatar size="sm" aria-hidden="true">
-        <AvatarFallback>{actor.person.initial}</AvatarFallback>
-      </Avatar>
-      {actor.person.name}
-    </span>
-  );
-}
 
 function Faces({
   names,
@@ -468,7 +454,7 @@ function OverviewStory({
   const [chosen, openRecord] = useState(
     state === "live-tasks-panel" ? "live-tasks" : "",
   );
-  const [decision, setDecision] = useState(false);
+  const [, setDecision] = useState(false);
   const [streamGroup, setStreamGroup] = useState<"Kind" | "Person" | "Goal">(
     "Kind",
   );
@@ -596,10 +582,6 @@ function OverviewStory({
           outcome: held.outcome,
         }
       : undefined;
-  const questionReceipt: OverviewQuestionReceipt | undefined =
-    answer && answerSubject
-      ? { subject: answerSubject, state: "settled", outcome: answer }
-      : heldReceipt;
   const spaceMembers = membersOf(linkSession, spaceId);
   const baseGoals = listGoalFixtures("default", mayAct, spaceId, profile.name);
   const savedGoals = spaceMembers.findings.collection(spaceId)?.goals;
@@ -793,11 +775,9 @@ function OverviewStory({
   ).map(({ verb, count }) => ({ label: "to " + verb, count }));
   const blockingCount = pending.filter(({ record }) => record.blocking).length;
   const oldestWait = pending[0]?.record.age;
-  const decide: NonNullable<SpaceOverviewViewProps["waiting"]>["decide"] = (
-    subject,
-    answer,
-    optionId,
-  ) => {
+  const decide: NonNullable<
+    Extract<OverviewWidget["content"], { type: "waiting" }>["decide"]
+  > = (subject, answer, optionId) => {
     if (
       !request ||
       !matchedQuestion(answerSubject, subject, optionId) ||
@@ -1086,7 +1066,6 @@ function OverviewStory({
         feed: spaceActivityAddress(href),
         knowledge: href + "/knowledge",
       };
-  const waitingInLayout = items.some(({ kind }) => kind === "waiting");
   const cardsByKey = Object.fromEntries(
     Object.entries(widgets).map(([kind, [title, , , icon]]) => [
       kind,
@@ -1713,6 +1692,10 @@ function OverviewStory({
         </Button>
       </Notice>
     ),
+    failedTasks:
+      state === "answerable"
+        ? { count: 2, href: href + "/tasks?state=failed" }
+        : undefined,
     waiting:
       hasRequest &&
       request &&
@@ -1720,17 +1703,35 @@ function OverviewStory({
       mayAct &&
       answer?.verb !== "Withdrawn"
         ? {
-            request,
-            chatHint,
-            actor: <Actor name={request.asker} />,
-            inLayout: waitingInLayout,
-            open: decision,
-            onOpenChange: (open) => {
-              setDecision(open);
-            },
-            decide,
-            outcome: questionReceipt,
-            onUndo: undo,
+            request: held?.optionId
+              ? {
+                  ...request,
+                  answerVersion: request.answerVersion ?? 1,
+                  hold: {
+                    state: "held",
+                    optionId: held.optionId,
+                    optionLabel: held.outcome.answer,
+                  },
+                }
+              : state === "answerable"
+                ? { ...request, answerVersion: request.answerVersion ?? 1 }
+                : request,
+            actor: (() => {
+              const info = spaceActor(request.asker);
+              return info.kind === "agent"
+                ? {
+                    name: info.agent.name,
+                    bareName: request.asker,
+                    harness: info.agent.harness,
+                    isAgent: true,
+                    tone: info.agent.tone,
+                  }
+                : {
+                    name: info.person.name,
+                    bareName: request.asker,
+                    isAgent: false,
+                  };
+            })(),
           }
         : undefined,
     record:

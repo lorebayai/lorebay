@@ -320,9 +320,12 @@
     "open": "Open",
     "review": "Review",
     "blocking": "Blocking",
+    "answered": "Answered {answer}",
+    "moreAnswers": "More answers",
+    "recommends": "{name} recommends",
+    "undoInInbox": "Undo in the Inbox",
     "moreInInboxLabel": "{number, plural, one {{count} more in the Inbox} other {{count} more in the Inbox}}",
-    "more": "{number, plural, one {{count} more} other {{count} more}}",
-    "meanwhile": "Meanwhile, <askerMark>{asker}</askerMark>: <textMark>{text}</textMark>"
+    "more": "{number, plural, one {{count} more} other {{count} more}}"
   },
   "knowledgeFocus": {
     "title": "Review Knowledge",
@@ -344,7 +347,6 @@
     "editLayout": "Edit layout",
     "saveError": "Couldn’t save this change. Try again.",
     "retrySave": "Retry",
-    "failedAgentsCount": "{count, plural, one {# failed agent} other {# failed agents}}",
     "yourSpace": "your space",
     "cantShow": "This widget can’t be shown.",
     "cantView": "You can’t view this widget.",

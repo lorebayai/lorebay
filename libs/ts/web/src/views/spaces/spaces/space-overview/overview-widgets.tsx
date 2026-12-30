@@ -39,7 +39,6 @@ import { routePath, type RouteId } from "../../../../routes";
 import {
   allowedRouteHref,
   allowedSourceHref,
-  viewStateKey,
   followRouteLink,
   routeIsVisible,
   type RouteNavigation,
@@ -733,38 +732,6 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
   );
 }
 const rowLimits = { S: 3, M: 3, L: 3, phone: 3 };
-
-function overviewAnswerKey({
-  id,
-  targetRequestId,
-  assignedTo,
-  kind,
-  submittedVersion,
-  question,
-  target,
-  options,
-}: Request) {
-  return viewStateKey(
-    id,
-    targetRequestId,
-    assignedTo,
-    kind,
-    submittedVersion,
-    target.spaceId,
-    target.section,
-    target.objectKey,
-    target.href,
-    question,
-    options &&
-      viewStateKey(
-        ...options.map(({ id, label, recommended }) =>
-          viewStateKey(id, label, recommended),
-        ),
-      ),
-  );
-}
-
-export { overviewAnswerKey };
 
 function WaitingOnPeople({ data }: { data: Waiting }) {
   const t = useTranslations();

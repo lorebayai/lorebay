@@ -73,12 +73,6 @@
   min-inline-size: 0;
 }
 
-.failedAgentsCount {
-  margin: 0;
-  color: var(--color-danger);
-  font: var(--type-label-md);
-}
-
 .slot {
   display: flex;
   flex: 1 1 auto;
@@ -637,7 +631,8 @@ button.requestLine:hover {
 }
 
 .page[data-phone] .activeDecision h3 {
-  font: var(--type-headline-sm);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
 }
 
 .raisedWidget,
@@ -651,16 +646,105 @@ button.requestLine:hover {
   container: waiting / inline-size;
 }
 
+.decisionAsker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.decisionFace {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  --tile-edge: var(--space-2xl);
+}
+
+.decisionHarness {
+  position: absolute;
+  inset-block-end: -4px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  box-shadow: 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.decisionByline {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.decisionByline strong {
+  font: var(--type-label-button);
+  color: var(--color-on-surface);
+}
+
+.decisionByline span {
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+}
+
 .decisionQuestion {
   display: grid;
   gap: var(--space-xs);
   align-content: start;
 }
 
-.decisionAnswers > button {
+.decisionAnswers {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.decisionAnswers > button,
+.decisionAnswers > a[data-slot="button"] {
   min-block-size: 48px;
   inline-size: 100%;
   white-space: normal;
+}
+
+.moreAnswersLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  text-decoration: none;
+}
+
+.moreAnswersLink:hover {
+  color: var(--color-on-surface);
+  text-decoration: underline;
+}
+
+.recommendsHint {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.heldAnswer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  font: var(--type-body-md);
+}
+
+.heldAnswer p {
+  margin: 0;
+}
+
+.heldDetail {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
 }
 
 .waitFoot {

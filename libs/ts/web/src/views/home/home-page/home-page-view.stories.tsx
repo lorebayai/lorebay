@@ -1,7 +1,7 @@
 import { routePath } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
-import { useCallback, useRef, useState, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
@@ -762,44 +762,55 @@ function homeProps(): Pick<
   };
 }
 
-function HomeUndoStory({ refuse = false }: { refuse?: boolean }) {
+function HomeAnswerStory({
+  refuse = false,
+  phone = false,
+  initiallyHeld = false,
+}: {
+  refuse?: boolean;
+  phone?: boolean;
+  initiallyHeld?: boolean;
+}) {
   const session = useSpaceStorySession([]);
-  const [held, setHeld] = useState<{ id: string; text: string }>();
-  const [phase, setPhase] = useState<"ready" | "stale">("ready");
-  const [calls, setCalls] = useState<readonly string[]>([]);
-  const [preStaleCount, setPreStaleCount] = useState<number>();
-  const started = useRef(0);
-  const undo = useCallback(
-    (scope: HomeActionScope) => {
-      started.current += 1;
-      const undone = writeSpaceAnswer(
-        session,
-        crewQuestion,
-        "default",
-        undefined,
-      );
-      setCalls((current) => [
-        ...current,
-        `${scope.namespaceId} · ${crewQuestion.target.spaceId} · ${crewQuestion.id} · ${undone.kind}`,
-      ]);
-      if (undone.kind !== "undone") return false;
-      setHeld(undefined);
-      return true;
-    },
-    [session],
-  );
-  const queue: HomeQueue = {
-    requests: [crewQuestion],
-    pending: new Set(held ? [] : [crewQuestion.id]),
-    receipts: held
-      ? { [crewQuestion.id]: { ...held, onUndo: undo } }
+  const [hold, setHold] = useState<
+    { state: "held"; optionId: string; optionLabel: string } | undefined
+  >(
+    initiallyHeld
+      ? {
+          state: "held",
+          optionId: crewAnswer.id,
+          optionLabel: crewAnswer.label,
+        }
       : undefined,
-    onAnswer: (request, answer, held, optionId, scope) => {
+  );
+  const failedAgents = [
+    ...homeData.agents,
+    {
+      id: "agent-failed-pip",
+      name: "Pip",
+      space: "crew",
+      harness: "claude",
+      tint: 2 as const,
+      spaces: ["crew"],
+      state: "Failed" as const,
+      task: {
+        title: "Sync launch sheet",
+        update: "API rate limit reached",
+        step: 2,
+        total: 5,
+      },
+    },
+  ];
+  const queue: HomeQueue = {
+    requests: [{ ...crewQuestion, answerVersion: 1, hold }],
+    total: 3,
+    onAnswer: (request, answer, _held, optionId, scope) => {
       if (
         scope.namespaceId !== world.org.slug ||
         request.id !== crewQuestion.id ||
         request.target.spaceId !== crewQuestion.target.spaceId ||
-        !held
+        refuse ||
+        !optionId
       )
         return false;
       const result = writeSpaceAnswer(
@@ -808,82 +819,78 @@ function HomeUndoStory({ refuse = false }: { refuse?: boolean }) {
         "default",
         undefined,
         { verb: "Answered", answer },
-        {
-          pickedOptionId: refuse ? "unavailable-option" : optionId,
-        },
+        { pickedOptionId: optionId },
       );
       if (result.kind !== "held") return false;
-      setHeld({
-        id: `${crewQuestion.id}:${String(result.until)}`,
-        text: `Answered ${result.outcome.answer}`,
+      setHold({
+        state: "held",
+        optionId,
+        optionLabel: result.outcome.answer,
       });
       return true;
     },
   };
   return (
-    <div
-      onClick={(event) => {
-        if (
-          !(event.target instanceof Element) ||
-          event.target.closest("button")?.textContent.trim() !== "Undo"
-        )
-          return;
-        flushSync(() => {
-          setPreStaleCount(started.current);
-          setPhase("stale");
-        });
-      }}
-    >
-      <HomePageView
-        {...homeProps()}
-        canAnswer
-        canEdit
-        layout={homeData.layout}
-        queue={queue}
-        state={phase}
-      />
-      <output aria-label="Home frame state">{phase}</output>
-      <output aria-label="Undo calls before stale">{preStaleCount}</output>
-      <output aria-label="Accepted Undo">{calls.join("\n")}</output>
-    </div>
+    <HomePageView
+      {...homeProps()}
+      phone={phone}
+      agents={failedAgents}
+      canAnswer
+      canEdit
+      layout={homeData.layout}
+      queue={queue}
+    />
   );
 }
 
+export const AnswerableWithFailed: Story = {
+  ...story("default", false, "Home answerable question with failed agent"),
+  render: () => <HomeAnswerStory />,
+};
+
+export const AnswerableWithFailedPhone: Story = {
+  ...story(
+    "default",
+    true,
+    "Home answerable question with failed agent on phone",
+  ),
+  render: () => <HomeAnswerStory phone />,
+};
+
+export const AnsweredHomeCard: Story = {
+  ...story("default", false, "Home card after an answer"),
+  render: () => <HomeAnswerStory initiallyHeld />,
+};
+
 export const AcceptedUndoSurvivesStale: Story = {
-  ...story("lead", false, "Accepted Undo survives a stale Home"),
-  render: () => <HomeUndoStory />,
+  ...story("lead", false, "Home answers and links to Undo in Inbox"),
+  render: () => <HomeAnswerStory />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
       canvas.getByRole("button", { name: new RegExp(crewAnswer.label, "i") }),
     );
-    const undo = await canvas.findByRole("button", {
-      name: "Undo",
+    const undo = await canvas.findByRole("link", {
+      name: "Undo in the Inbox",
     });
-    await expect(undo).toBeEnabled();
-    await userEvent.click(undo);
-    await expect(canvas.getByLabelText("Home frame state")).toHaveTextContent(
-      /^stale$/,
-    );
-    await expect(
-      canvas.getByLabelText("Undo calls before stale"),
-    ).toHaveTextContent(/^0$/);
-    await expect(canvas.getByLabelText("Accepted Undo")).toHaveTextContent(
-      /^rowanfield · crew · R-31 · undone$/,
+    await expect(undo).toHaveAttribute(
+      "href",
+      expect.stringContaining("request=R-31"),
     );
   },
 };
 
 export const RefusedHomeAnswer: Story = {
   ...story("lead", false, "Home keeps a refused answer open"),
-  render: () => <HomeUndoStory refuse />,
+  render: () => <HomeAnswerStory refuse />,
   play: async ({ canvas, userEvent }) => {
     const answer = canvas.getByRole("button", {
       name: new RegExp(crewAnswer.label, "i"),
     });
     await userEvent.click(answer);
     await expect(answer).toBeEnabled();
+    await expect(await canvas.findByRole("alert")).toBeVisible();
     await expect(
-      canvas.queryByRole("button", { name: "Undo" }),
+      canvas.queryByRole("link", { name: "Undo in the Inbox" }),
     ).not.toBeInTheDocument();
   },
 };
