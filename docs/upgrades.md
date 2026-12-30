@@ -97,7 +97,6 @@ Matching migration names do not guarantee compatibility across releases.
 
 ## Configuration changes
 
-Check [configuration.md](configuration.md) (web settings) and
-[services/daemon/README.md](../services/daemon/README.md#configuration) (server
-settings). Unknown keys refuse startup together; unknown `release.<surface>`
+Check [configuration.md](configuration.md) for server, renderer and web
+settings. Unknown keys refuse startup together; unknown `release.<surface>`
 keys log a warning and start.
