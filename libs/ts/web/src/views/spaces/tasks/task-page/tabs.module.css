@@ -176,6 +176,14 @@
   padding-inline: 0;
 }
 
+.verdictNotes > span::first-letter {
+  text-transform: uppercase;
+}
+
+.earlier button:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
 @container checks (width < 520px) {
   .row,
   .staticRow {

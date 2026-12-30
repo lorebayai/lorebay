@@ -537,7 +537,7 @@
     "ageAgo": "{age} ago",
     "standingNameDate": "⁨{name}⁩, {date}",
     "standingVerdictLine": "{state, select, accepted {{ownParty, select, yes {Accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work · {date}} other {Accepted v{version, number} by <who></who> · {date}}}} changes_requested {<who></who>, {date}} declined {<who></who> · {declineCode, select, not_needed {declined: not needed} wrong_approach {declined: wrong approach} duplicate {{hasDuplicateKey, select, yes {declined: duplicate of {duplicateKey}} other {declined: duplicate}}} other {declined}} · {date}} other {<who></who>, {date}}}",
-    "answeredLine": "{state, select, accepted {{ownParty, select, yes {<who></who> accepted their own agent’s work} other {<who></who> accepted this}}} changes_requested {<who></who> asked for changes} declined {<who></who> declined this} other {<who></who> answered}}",
+    "answeredLine": "{state, select, accepted {{ownParty, select, yes {<who></who> accepted their own agent’s work} other {<who></who> accepted this}}} changes_requested {<who></who> asked for changes} declined {<who></who> declined this} other {<who></who> answered}}",
     "priorVerdictMeta": "{state, select, accepted {Accepted} changes_requested {Returned} declined {Declined} other {Reviewed}} · Version {version, number} · {when}",
     "priorVerdictLine": "{state, select, taken_back {<who></who> took it back} accepted {{ownParty, select, yes {<who></who> accepted their own agent’s work} other {<who></who> accepted it}}} changes_requested {<who></who> returned it} declined {<who></who> declined it} other {<who></who> reviewed it}}",
     "acceptResult": "Accept result",
