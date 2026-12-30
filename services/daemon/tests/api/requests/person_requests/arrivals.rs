@@ -991,6 +991,17 @@ pub(super) async fn pending_second_join(
 }
 
 async fn approve_join(server: &Server, agent: &str, space: &str) {
+    let owner = server.tokens().await;
+    let waiting = request(
+        server,
+        &owner,
+        Method::POST,
+        &namespace_path(&format!("/agents/{agent}/ok")),
+        json!({"space":space}),
+    )
+    .await;
+    let waiting = body(waiting, StatusCode::ACCEPTED).await;
+    assert_eq!(waiting["interval"], 1);
     let browser = create_password_session_ok(server, DEVICE_A).await;
     let response = server
         .internal(

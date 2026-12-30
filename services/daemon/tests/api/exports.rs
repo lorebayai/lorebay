@@ -873,6 +873,7 @@ async fn ready_export(server: &Server, owner: &Value, path: &str) -> Value {
             )
             .await;
             if export["state"] == "ready" {
+                assert!(export.get("interval").is_none());
                 return export;
             }
             sleep(Duration::from_millis(100)).await;
@@ -1424,6 +1425,7 @@ async fn assert_voided_export(server: &Server, browser: &Value, path: &str, name
         .await
         .unwrap();
     assert_eq!(status["state"], "voided");
+    assert!(status.get("interval").is_none());
     assert_eq!(status["progress"], Value::Null);
 }
 

@@ -22,7 +22,8 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
     create_space(&server, &alice, "Team").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
-    let request1 = submit(&server, &alice, creation("team-entry")).await;
+    let mut request1 = submit(&server, &alice, creation("team-entry")).await;
+    request1["interval"] = json!(1);
     let path = namespace_path("/requests");
     assert_eq!(
         list_page(&server, &alice, &format!("{path}/R-1"), &[]).await,
@@ -257,6 +258,8 @@ async fn assert_waiting_on(server: &Server, alice: &Value, proposal: &Value, exp
     let waiting: Value = response.json().await.unwrap();
     assert_eq!(waiting["outcome"], "waiting");
     assert_eq!(waiting["waiting_on"], expected);
+    assert!(waiting.get("destination").is_none());
+    assert!(waiting.get("interval").is_none());
 }
 
 async fn assert_demoted_rule_handoff(

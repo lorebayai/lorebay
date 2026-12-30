@@ -94,6 +94,8 @@ pub struct Export {
     pub space: Option<String>,
     pub name: String,
     pub state: ExportState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval: Option<u64>,
     pub progress: Option<ExportProgress>,
     #[schema(value_type = String, format = "uuid")]
     pub started_by: Uuid,
@@ -245,6 +247,8 @@ impl ScopeAccess {
                 self.name
             },
             state,
+            interval: matches!(state, ExportState::Running)
+                .then_some(crate::EXPORT_POLL_INTERVAL_SECONDS),
             progress: row
                 .progress_done
                 .zip(row.progress_total)

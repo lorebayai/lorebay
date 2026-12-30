@@ -257,6 +257,7 @@ async fn assert_cli_waits_for_step_up(team: &RuleTeam, req: &Value) {
     let key = req["key"].as_str().unwrap();
     assert_eq!(waiting["outcome"], "waiting");
     assert_eq!(waiting["destination"], req["short_link"]);
+    assert_eq!(waiting["interval"], 1);
     let detail = waiting["detail"].as_str().unwrap();
     assert!(detail.contains(key) && detail.contains(link), "{detail}");
 }
