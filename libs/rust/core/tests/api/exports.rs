@@ -25,8 +25,8 @@ use lorebay_core::{
     claim_task, create_export_in, create_knowledge_entry, create_task, decline_task,
     decode_task_id, delete_knowledge_entry, drop_goal, export_location_owners,
     export_purge_functions, finish_task, get_export, link_agent_file, plan_task, pursue_goal,
-    read_export_content, read_plan_revision, read_task, reject_person_request, remove_person,
-    revise_plan, savable_exports_in, set_goal, submit_person_requests,
+    read_export_content, read_plan_revision, read_task, reject_person_request, release_goal,
+    remove_person, revise_plan, savable_exports_in, set_goal, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -114,6 +114,7 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
         .await
         .unwrap();
     let task = record_goal_evidence(&state, &owner, &store.fixture.agent, &active).await;
+    let released = create_released_goal(&state, &owner, &store.fixture.agent).await;
     let mut input = goal_input();
     input.title = "Old launch plan".into();
     let old = state
@@ -136,15 +137,42 @@ async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
     let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
     let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
     let items = manifest["spaces"][0]["goals"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
-    for (goal, expected_state, work) in [(&active, "active", Some(&task)), (&old, "dropped", None)]
-    {
+    assert_eq!(items.len(), 3);
+    for (goal, expected_state, work) in [
+        (&active, "active", Some(&task)),
+        (&released, "active", None),
+        (&old, "dropped", None),
+    ] {
         let item = items
             .iter()
             .find(|item| item["id"] == goal.id.to_string())
             .unwrap();
         assert_goal_files(&mut zip, item, goal, expected_state, work);
     }
+}
+
+async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
+    let mut input = goal_input();
+    input.title = "Released launch plan".into();
+    let released = state
+        .run_write(async |write| set_goal(write, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &released.key,
+    };
+    state
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            release_goal(write, agent, target, "Handing off to another agent").await
+        })
+        .await
+        .unwrap();
+    released
 }
 
 fn assert_goal_files(
@@ -174,28 +202,14 @@ fn assert_goal_files(
     assert!(markdown.contains("Owner: alice"));
     assert_eq!(data["people"][0]["name"], "alice");
     if let Some(task) = work {
-        assert_goal_periods(&data, &markdown, true);
-        assert_goal_plans(&data, &markdown);
-        assert_goal_rounds(&data, &markdown);
-        assert_goal_spend(&data, &markdown);
-        assert_eq!(
-            data["findings"][0]["evidence_note"],
-            "The rollout is incomplete"
-        );
-        assert_eq!(data["updates"][0]["headline"], "The rollout needs review");
-        assert_eq!(data["updates"][0]["period_id"], data["periods"][0]["id"]);
-        assert_eq!(data["updates"][0]["agent_name"], "research");
-        assert_eq!(
-            data["updates"][0]["results"][0]["task"],
-            task.task_id.expose().as_str()
-        );
-        assert_eq!(data["updates"][0]["results"][0]["version"], 1);
-        assert!(markdown.contains("The rollout is incomplete"));
-        assert!(markdown.contains("The rollout needs review"));
-        assert!(markdown.contains("Period 1 · Off track · research (for alice)"));
-        assert!(markdown.contains("Verified C-1: Retested the rollout"));
-        assert!(markdown.contains(&format!("Result: {} v1", task.key)));
+        assert_active_goal_details(&data, &markdown, task);
+    } else if expected_state == "active" {
+        assert_goal_pursuits(&data, &markdown, false);
+        assert_eq!(data["rounds"], json!([]));
+        assert_eq!(data["updates"], json!([]));
     } else {
+        assert_eq!(data["pursuits"], json!([]));
+        assert!(!markdown.contains("## Pursuits"));
         assert_goal_periods(&data, &markdown, false);
         assert_eq!(data["plans"], json!([]));
         assert!(!markdown.contains("## Plans"));
@@ -203,6 +217,59 @@ fn assert_goal_files(
         assert!(!markdown.contains("## Rounds"));
         assert_eq!(data["spend_reports"], json!([]));
         assert!(!markdown.contains("## Spending reports"));
+    }
+    assert_eq!(data["verifiers"], json!([]));
+}
+
+fn assert_active_goal_details(data: &Value, markdown: &str, task: &CreatedTask) {
+    assert_goal_pursuits(data, markdown, true);
+    assert_goal_periods(data, markdown, true);
+    assert_goal_plans(data, markdown);
+    assert_goal_rounds(data, markdown);
+    assert_goal_spend(data, markdown);
+    assert_eq!(
+        data["findings"][0]["evidence_note"],
+        "The rollout is incomplete"
+    );
+    assert_eq!(data["updates"][0]["headline"], "The rollout needs review");
+    assert_eq!(data["updates"][0]["period_id"], data["periods"][0]["id"]);
+    assert_eq!(
+        data["updates"][0]["spend_report_id"],
+        data["spend_reports"][2]["id"]
+    );
+    assert_eq!(data["updates"][0]["agent_name"], "research");
+    assert_eq!(
+        data["updates"][0]["results"][0]["task"],
+        task.task_id.expose().as_str()
+    );
+    assert_eq!(data["updates"][0]["results"][0]["version"], 1);
+    assert!(markdown.contains("The rollout is incomplete"));
+    assert!(markdown.contains("The rollout needs review"));
+    assert!(markdown.contains("Period 1 · Off track · research (for alice)"));
+    assert!(markdown.contains("Verified C-1: Retested the rollout"));
+    assert!(markdown.contains(&format!("Result: {} v1", task.key)));
+}
+
+fn assert_goal_pursuits(data: &Value, markdown: &str, active: bool) {
+    let pursuits = data["pursuits"].as_array().unwrap();
+    assert_eq!(pursuits.len(), 1);
+    let pursuit = &pursuits[0];
+    assert_eq!(pursuit["agent_name"], "research");
+    assert_eq!(pursuit["sponsor_person_id"], data["people"][0]["id"]);
+    assert!(pursuit["started_at"].is_string());
+    assert!(markdown.contains("## Pursuits"));
+    assert!(markdown.contains("research (for alice)"));
+    if active {
+        assert_eq!(pursuit["ended_at"], Value::Null);
+        assert_eq!(pursuit["id"], data["rounds"][0]["pursuit_id"]);
+        assert!(markdown.contains("(active)"));
+    } else {
+        assert!(pursuit["ended_at"].is_string());
+        assert_eq!(pursuit["end_reason"], "Handing off to another agent");
+        assert_eq!(pursuit["end_reason_code"], Value::Null);
+        assert!(pursuit.as_object().unwrap().contains_key("end_reason_code"));
+        assert!(markdown.contains(" to "));
+        assert!(markdown.contains("Reason: Handing off to another agent"));
     }
 }
 
@@ -276,7 +343,7 @@ fn assert_goal_plans(data: &Value, markdown: &str) {
 
 fn assert_goal_spend(data: &Value, markdown: &str) {
     let reports = data["spend_reports"].as_array().unwrap();
-    assert_eq!(reports.len(), 2);
+    assert_eq!(reports.len(), 3);
     assert_eq!(reports[0]["amount"], 12.5);
     assert_eq!(reports[0]["unit"], "USD");
     assert_eq!(reports[0]["basis"], "metered");
@@ -286,10 +353,14 @@ fn assert_goal_spend(data: &Value, markdown: &str) {
     assert_eq!(reports[1]["unit"], "USD");
     assert_eq!(reports[1]["basis"], "estimated");
     assert_eq!(reports[1]["round_id"], Value::Null);
+    assert_eq!(reports[2]["amount"], 25.0);
+    assert_eq!(reports[2]["unit"], "USD");
+    assert_eq!(reports[2]["basis"], "metered");
     assert!(markdown.contains("## Spending reports"));
     assert!(markdown.contains("12.5 USD (Metered)"));
     assert!(markdown.contains("Round 1"));
     assert!(markdown.contains("20 USD (Estimated)"));
+    assert!(markdown.contains("25 USD (Metered)"));
 }
 
 fn assert_goal_rounds(data: &Value, markdown: &str) {
@@ -381,6 +452,12 @@ async fn record_goal_evidence(
         .await
         .unwrap();
     let task = deliver_goal_task(state, agent, goal).await;
+    let update_spend = SpendInput::builder()
+        .amount(Some(25.0))
+        .unit(Some("USD".into()))
+        .basis(Some("metered".into()))
+        .as_of(Some(Utc::now().to_rfc3339()))
+        .build();
     let update = NewGoalUpdate {
         headline: Some("The rollout needs review".into()),
         health: Some(GoalHealthValue::OffTrack),
@@ -392,6 +469,7 @@ async fn record_goal_evidence(
             check: "C-1".into(),
             text: "Retested the rollout".into(),
         }],
+        spend: Some(update_spend),
         ..NewGoalUpdate::default()
     };
     state

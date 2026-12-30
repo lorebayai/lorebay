@@ -1086,6 +1086,17 @@ async fn create_goal_tenant_indexes(manager: &SchemaManager<'_>) -> Result<(), D
         .await?;
     manager
         .create_index(index(
+            "space_goal_pursuit_tenant_id_goal_id_started_at_idx",
+            SpaceGoalPursuit::Table,
+            [
+                SpaceGoalPursuit::TenantId,
+                SpaceGoalPursuit::GoalId,
+                SpaceGoalPursuit::StartedAt,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
             "space_goal_round_tenant_id_goal_id_number_idx",
             SpaceGoalRound::Table,
             [

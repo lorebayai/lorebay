@@ -15,8 +15,9 @@ use super::goals::collect_text_ids;
 use super::key::{KeyKind, format_key};
 use crate::entity::{
     space_goal as goal, space_goal_finding as finding, space_goal_period as period,
-    space_goal_spend_report as spend_report, space_goal_term_check as check,
-    space_goal_terms as terms, space_goal_update as update,
+    space_goal_pursuit as pursuit, space_goal_spend_report as spend_report,
+    space_goal_term_check as check, space_goal_terms as terms, space_goal_update as update,
+    space_goal_verifier as verifier,
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository,
@@ -32,6 +33,7 @@ macro_rules! msg {
 
 mod periods;
 mod plans;
+mod pursuits;
 mod rounds;
 mod spend;
 
@@ -44,6 +46,8 @@ struct GoalHistory {
     terms: Vec<terms::Model>,
     checks: BTreeMap<i64, Vec<check::Model>>,
     findings: Vec<finding::Model>,
+    pursuits: Vec<pursuit::Model>,
+    verifiers: Vec<verifier::Model>,
     periods: Vec<period::Model>,
     plans: Vec<ExportPlan>,
     rounds: Vec<ExportRound>,
@@ -145,6 +149,8 @@ impl GoalExportBatch {
             versions.push(terms_data(version, wordings, &self.check_keys));
         }
         self.write_findings(&mut markdown, &history.findings)?;
+        self.write_pursuits(&mut markdown, &history.pursuits)?;
+        self.write_verifiers(&mut markdown, &history.verifiers)?;
         self.write_periods(&mut markdown, &history.periods)?;
         self.write_plans(&mut markdown, &history.plans)?;
         self.write_rounds(&mut markdown, &history.rounds)?;
@@ -160,6 +166,8 @@ impl GoalExportBatch {
             "goal": goal_data(row, key),
             "terms": versions,
             "findings": history.findings.iter().map(|row| self.finding_data(row)).collect::<Vec<_>>(),
+            "pursuits": history.pursuits.iter().map(|row| self.pursuit_data(row)).collect::<Vec<_>>(),
+            "verifiers": history.verifiers.iter().map(|row| self.verifier_data(row)).collect::<Vec<_>>(),
             "periods": history.periods.iter().map(|row| self.period_data(row)).collect::<Vec<_>>(),
             "plans": history.plans.iter().map(|row| self.plan_data(row)).collect::<Vec<_>>(),
             "rounds": history.rounds.iter().map(|row| self.round_data(row)).collect::<Vec<_>>(),
@@ -265,6 +273,12 @@ async fn load_activity(
     goals: &[Uuid],
     history: &mut HashMap<Uuid, GoalHistory>,
 ) -> Result<()> {
+    for row in pursuits::load_pursuits(tx, tenant, goals).await? {
+        history.entry(row.goal_id).or_default().pursuits.push(row);
+    }
+    for row in pursuits::load_verifiers(tx, tenant, goals).await? {
+        history.entry(row.goal_id).or_default().verifiers.push(row);
+    }
     for row in periods::load(tx, tenant, goals).await? {
         history.entry(row.goal_id).or_default().periods.push(row);
     }
@@ -289,6 +303,35 @@ async fn load_activity(
 }
 
 fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
+    let mut ids = text_person_ids(history);
+    ids.extend([row.owner_person_id]);
+    ids.extend(row.finished_by_person_id);
+    ids.extend(history.terms.iter().map(|terms| terms.made_by_person_id));
+    ids.extend(
+        history
+            .checks
+            .values()
+            .flatten()
+            .filter_map(|check| check.decider_person_id),
+    );
+    ids.extend(history.findings.iter().map(|finding| finding.person_id));
+    ids.extend(history.pursuits.iter().map(|row| row.sponsor_person_id));
+    ids.extend(history.verifiers.iter().map(|row| row.sponsor_person_id));
+    ids.extend(
+        history
+            .periods
+            .iter()
+            .filter_map(|period| period.finished_by_person_id),
+    );
+    ids.extend(history.plans.iter().map(|plan| plan.row.person_id));
+    ids.extend(history.plans.iter().flat_map(|p| p.contents.person_ids()));
+    ids.extend(history.rounds.iter().map(|round| round.row.person_id));
+    ids.extend(history.spend.iter().map(|row| row.sponsor_person_id));
+    ids.extend(history.updates.iter().map(|row| row.sponsor_person_id));
+    ids
+}
+
+fn text_person_ids(history: &GoalHistory) -> Vec<Uuid> {
     let mut ids = HashSet::new();
     for row in &history.terms {
         collect_text_ids(&row.outcome, &mut ids);
@@ -305,38 +348,6 @@ fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {
     }
     ids.iter()
         .filter_map(|id| Uuid::parse_str(id).ok())
-        .chain([row.owner_person_id])
-        .chain(row.finished_by_person_id)
-        .chain(history.terms.iter().map(|terms| terms.made_by_person_id))
-        .chain(
-            history
-                .checks
-                .values()
-                .flatten()
-                .filter_map(|check| check.decider_person_id),
-        )
-        .chain(history.findings.iter().map(|finding| finding.person_id))
-        .chain(
-            history
-                .periods
-                .iter()
-                .filter_map(|period| period.finished_by_person_id),
-        )
-        .chain(history.plans.iter().map(|plan| plan.row.person_id))
-        .chain(
-            history
-                .plans
-                .iter()
-                .flat_map(|plan| plan.contents.person_ids()),
-        )
-        .chain(history.rounds.iter().map(|round| round.row.person_id))
-        .chain(history.spend.iter().map(|row| row.sponsor_person_id))
-        .chain(
-            history
-                .updates
-                .iter()
-                .map(|update| update.sponsor_person_id),
-        )
         .collect()
 }
 
@@ -522,6 +533,7 @@ impl GoalExportBatch {
         json!({
             "id": row.id,
             "period_id": row.period_id,
+            "spend_report_id": row.spend_report_id,
             "headline": row.headline,
             "health": row.health,
             "agent_id": row.agent_id,
