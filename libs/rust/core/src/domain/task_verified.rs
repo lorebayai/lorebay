@@ -12,11 +12,13 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_links::LinkAddress;
-use super::agent_names::{agent_name, agent_names_for_caller, agent_names_for_reader};
+use super::agent_names::{
+    agent_name, agent_names_for_caller, agent_names_for_reader, former_person_name,
+};
 use super::export_build::load_export_people;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key, parse_key};
-use super::people::people_names;
+use super::people::{PeopleFlags, people_with_former};
 use super::short_links::{LinkKind, short_link};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
@@ -75,6 +77,9 @@ pub struct VerifiedActor {
     pub kind: VerifiedActorKind,
     pub id: String,
     pub name: String,
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
     #[builder(default = None)]
     #[serde(skip)]
     pub mark: Option<Box<AgentMark>>,
@@ -619,7 +624,7 @@ fn prior_item_state(
     item_row: &item::Model,
     result_row: &result::Model,
     outcome_rows: &[outcome::Model],
-    (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    (agents, people): (&HashMap<Uuid, String>, &PeopleFlags),
 ) -> Result<(VerifiedItemState, i64, i64), TaskError> {
     let existing_for_item: Vec<&outcome::Model> = outcome_rows
         .iter()
@@ -662,7 +667,7 @@ fn find_built_item(
     result_row: &result::Model,
     all_items: Vec<item::Model>,
     all_outcomes: Vec<outcome::Model>,
-    (agents, people, item_id): (&HashMap<Uuid, String>, &HashMap<String, String>, &str),
+    (agents, people, item_id): (&HashMap<Uuid, String>, &PeopleFlags, &str),
 ) -> Result<(VerifiedItem, String), TaskError> {
     let built = build_verified_map(
         from_ref(result_row),
@@ -828,7 +833,7 @@ async fn load_outcome_people<C: ConnectionTrait>(
     tenant_id: &str,
     outcomes: &[outcome::Model],
     export: bool,
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
     let raw_ids: Vec<Uuid> = outcomes
         .iter()
         .filter(|row| row.agent_id.is_none())
@@ -843,14 +848,14 @@ async fn load_outcome_people<C: ConnectionTrait>(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    people_names(connection, tenant_id, &ids).await
+    people_with_former(connection, tenant_id, &ids).await
 }
 
 async fn load_verify_people(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     outcomes: &[outcome::Model],
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
     let mut ids: Vec<String> = outcomes
         .iter()
         .filter(|row| row.agent_id.is_none())
@@ -864,7 +869,7 @@ async fn load_verify_people(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    people_names(transaction, &caller.tenant_id, &ids).await
+    people_with_former(transaction, &caller.tenant_id, &ids).await
 }
 
 fn item_state_from_models(
@@ -872,7 +877,7 @@ fn item_state_from_models(
     result_row: &result::Model,
     outcome_rows: &[&outcome::Model],
     agents: &HashMap<Uuid, String>,
-    people: &HashMap<String, String>,
+    people: &HashMap<String, (String, bool)>,
 ) -> Result<VerifiedItemState, TaskError> {
     let agent_outcome = VerifiedAgentOutcome::try_from(item_row.agent_outcome.as_str())?;
     let result_agent_name = agent_name(agents, result_row.agent_id)?;
@@ -888,7 +893,7 @@ fn build_verified_map(
     item_rows: Vec<item::Model>,
     outcome_rows: Vec<outcome::Model>,
     agents: &HashMap<Uuid, String>,
-    people: &HashMap<String, String>,
+    people: &HashMap<String, (String, bool)>,
 ) -> Result<VerifiedMap, TaskError> {
     let mut outcomes_by_item: HashMap<Uuid, Vec<VerifiedOutcome>> = HashMap::new();
     for row in outcome_rows {
@@ -945,7 +950,7 @@ fn build_verified_map(
 fn to_verified_outcome(
     row: &outcome::Model,
     agents: &HashMap<Uuid, String>,
-    people: &HashMap<String, String>,
+    people: &HashMap<String, (String, bool)>,
 ) -> Result<VerifiedOutcome, DbErr> {
     let by = match row.agent_id {
         Some(agent_id) => VerifiedActor::builder()
@@ -955,7 +960,7 @@ fn to_verified_outcome(
             .build(),
         None => {
             let person_id = row.person_id.to_string();
-            let name = people
+            let (name, former) = people
                 .get(&person_id)
                 .cloned()
                 .ok_or_else(|| DbErr::Type("Missing verification person name".into()))?;
@@ -963,6 +968,7 @@ fn to_verified_outcome(
                 .kind(VerifiedActorKind::Person)
                 .id(person_id)
                 .name(name)
+                .former(former)
                 .build()
         }
     };
@@ -989,9 +995,11 @@ pub(super) fn derive_state(
     if let Some(fail_idx) = latest_fail
         && latest_indep_pass.is_none_or(|pass_idx| fail_idx > pass_idx)
     {
+        let actor = &outcomes[fail_idx].by;
+        let by = former_person_name(&actor.name, actor.former);
         return (
             VerifiedItemState::Failed,
-            format!("failure reported by {}", outcomes[fail_idx].by.name),
+            format!("failure reported by {by}"),
         );
     }
     if agent_outcome == VerifiedAgentOutcome::Fail && latest_indep_pass.is_none() {
@@ -1001,18 +1009,19 @@ pub(super) fn derive_state(
         );
     }
     if let Some(pass_idx) = latest_indep_pass {
-        return (
-            VerifiedItemState::Checked,
-            format!("{} checked this", outcomes[pass_idx].by.name),
-        );
+        let actor = &outcomes[pass_idx].by;
+        let by = former_person_name(&actor.name, actor.former);
+        return (VerifiedItemState::Checked, format!("{by} checked this"));
     }
     if let Some(claimed_idx) = outcomes
         .iter()
         .rposition(|entry| !entry.independent && entry.pass)
     {
+        let actor = &outcomes[claimed_idx].by;
+        let by = former_person_name(&actor.name, actor.former);
         return (
             VerifiedItemState::ClaimedPass,
-            format!("{} says it passes", outcomes[claimed_idx].by.name),
+            format!("{by} says it passes"),
         );
     }
     if agent_outcome == VerifiedAgentOutcome::Pass {

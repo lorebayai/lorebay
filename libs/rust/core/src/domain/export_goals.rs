@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::export_build::{build_export_people, live_tasks, load_export_people, md_code};
+use super::export_build::{
+    ExportPerson, build_export_people, live_tasks, load_export_people, md_code,
+};
 use super::export_tasks::load_agents;
 use super::goals::collect_text_ids;
 use super::key::{KeyKind, format_key};
@@ -61,7 +63,7 @@ struct GoalHistory {
 pub(super) struct GoalExportBatch {
     history: HashMap<Uuid, GoalHistory>,
     check_keys: HashMap<Uuid, String>,
-    people: HashMap<String, String>,
+    people: HashMap<String, (String, bool)>,
     agents: HashMap<Uuid, String>,
     tasks: HashMap<Uuid, TaskRef>,
     results: HashMap<Uuid, Vec<UpdateResult>>,
@@ -85,6 +87,15 @@ struct UpdateResult {
     version: i64,
     #[serde(skip)]
     task_id: Uuid,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct RenderedGoal {
+    pub data: Vec<u8>,
+    pub markdown: String,
+    pub tasks: BTreeSet<Uuid>,
+    pub people: Vec<ExportPerson>,
 }
 
 impl GoalExportBatch {
@@ -137,7 +148,7 @@ impl GoalExportBatch {
         row: &goal::Model,
         key: &str,
         catalogs: &Catalogs,
-    ) -> Result<(Vec<u8>, String, BTreeSet<Uuid>)> {
+    ) -> Result<RenderedGoal> {
         let history = self.history.remove(&row.id).unwrap_or_default();
         let mut markdown = self.goal_header(row, key)?;
         let mut versions = Vec::with_capacity(history.terms.len());
@@ -157,12 +168,7 @@ impl GoalExportBatch {
         self.write_rounds(&mut markdown, &history.rounds)?;
         self.write_spend_reports(&mut markdown, &history.spend, &history.rounds)?;
         self.write_updates(&mut markdown, &history.updates, &history.periods)?;
-        let people = build_export_people(
-            history
-                .people
-                .into_iter()
-                .map(|id| (id, self.person(id).to_owned())),
-        );
+        let people = build_export_people(history.people, &self.people);
         let data = json!({
             "goal": goal_data(row, key),
             "terms": versions,
@@ -185,13 +191,18 @@ impl GoalExportBatch {
                 .flatten()
                 .map(|result| result.task_id),
         );
-        Ok((serde_json::to_vec_pretty(&data)?, markdown, tasks))
+        Ok(RenderedGoal::builder()
+            .data(serde_json::to_vec_pretty(&data)?)
+            .markdown(markdown)
+            .tasks(tasks)
+            .people(people)
+            .build())
     }
 
     fn person(&self, id: Uuid) -> &str {
         self.people
             .get(&id.to_string())
-            .map_or("a former member", String::as_str)
+            .map_or("a former member", |(name, _)| name.as_str())
     }
 
     fn agent(&self, id: Uuid) -> Option<&str> {

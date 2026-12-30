@@ -41,6 +41,7 @@ use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
 
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
+use super::agent_names::former_person_name;
 use super::control_knowledge::{erase_entry_prompt, erase_target};
 use super::export_comments::{ExportCommentTarget, read_record_comments};
 use super::export_goals::GoalExportBatch;
@@ -76,8 +77,8 @@ use crate::repository::{
 };
 use crate::{
     Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, CommentRecordKind, DeclineReason,
-    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
-    ResultDeliverable, Task, TaskFailure, TaskResultVersion, TaskState, TenantError, Write,
+    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, PersonRequestPerson,
+    Refs, ResultDeliverable, Task, TaskFailure, TaskResultVersion, TaskState, TenantError, Write,
     WriteOperation, display_name_or_derived, lock_tenant_for_write, messages, require_live_tenant,
 };
 
@@ -245,37 +246,40 @@ async fn build(
     (row.id, row.tenant_id)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct ExportPerson {
     pub id: Uuid,
     pub name: String,
-}
-
-pub(super) fn format_export_person(person: Option<&(String, bool)>) -> String {
-    match person {
-        Some((name, false)) => name.clone(),
-        Some((name, true)) => format!("{name} · former member"),
-        None => "a former member".to_owned(),
-    }
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 pub(super) fn build_export_people(
-    ids: impl IntoIterator<Item = (Uuid, String)>,
+    ids: impl IntoIterator<Item = Uuid>,
+    people: &HashMap<String, (String, bool)>,
 ) -> Vec<ExportPerson> {
-    let mut map = BTreeMap::new();
-    for (id, name) in ids {
-        map.entry(id).or_insert(name);
+    let mut map = BTreeMap::<Uuid, ExportPerson>::new();
+    for id in ids {
+        if let Some((name, former)) = people.get(&id.to_string()) {
+            map.entry(id).or_insert_with(|| {
+                ExportPerson::builder()
+                    .id(id)
+                    .name(name.clone())
+                    .former(*former)
+                    .build()
+            });
+        }
     }
-    map.into_iter()
-        .map(|(id, name)| ExportPerson { id, name })
-        .collect()
+    map.into_values().collect()
 }
 
 pub(super) async fn load_export_people<C: ConnectionTrait>(
     tx: &C,
     tenant: &str,
     ids: Vec<Uuid>,
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
     let ids: Vec<Uuid> = ids
         .into_iter()
         .collect::<BTreeSet<_>>()
@@ -290,8 +294,11 @@ pub(super) async fn load_export_people<C: ConnectionTrait>(
         .into_iter()
         .map(|id| {
             let key = id.to_string();
-            let name = format_export_person(loaded.get(&key));
-            (key, name)
+            let entry = loaded
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| ("a former member".to_owned(), true));
+            (key, entry)
         })
         .collect())
 }
@@ -304,6 +311,7 @@ struct ExportSpace {
     archived_at: Option<DateTime<Utc>>,
     archived_by: Option<Uuid>,
     archived_by_name: Option<String>,
+    archived_by_former: bool,
 }
 
 struct Source {
@@ -614,8 +622,9 @@ async fn load_export_spaces(
         raw_spaces
             .into_iter()
             .map(|(id, title, slug, state, archived_at, archived_by)| {
-                let archived_by_name =
-                    archived_by.and_then(|id| archivers.get(&id.to_string()).cloned());
+                let archiver = archived_by.and_then(|id| archivers.get(&id.to_string()));
+                let archived_by_name = archiver.map(|(name, _)| name.clone());
+                let archived_by_former = archiver.is_some_and(|(_, former)| *former);
                 ExportSpace {
                     id,
                     title,
@@ -624,6 +633,7 @@ async fn load_export_spaces(
                     archived_at: archived_at.map(|at| at.with_timezone(&Utc)),
                     archived_by,
                     archived_by_name,
+                    archived_by_former,
                 }
             })
             .collect(),
@@ -1052,6 +1062,8 @@ struct ManifestSpace {
 struct ManifestKnowledgeAuthor {
     id: Uuid,
     name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    former: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
 }
@@ -1103,6 +1115,7 @@ struct TextEntry {
     data: Vec<u8>,
     markdown: Option<String>,
     comment_target: Option<ExportCommentTarget>,
+    people: Vec<ExportPerson>,
 }
 
 struct ExportFile {
@@ -1132,7 +1145,7 @@ async fn populate(
         progress,
         paths: Paths::default(),
         space_files: SpaceFiles::default(),
-        people: Vec::new(),
+        people: BTreeMap::new(),
     };
     writer.paths.used.insert("manifest.json".to_owned());
     let requests = if row.space_id.is_none() {
@@ -1153,14 +1166,13 @@ async fn populate(
     for space in source.spaces {
         spaces.push(writer.space(archive, space).await?);
     }
-    let people = build_export_people(writer.people);
     let mut manifest = json!({
         "format": 1,
         "scope": if row.space_id.is_some() { "space" } else { "namespace" },
         "namespace": source.namespace,
         "started_at": ApiTime(row.started_at.with_timezone(&Utc)),
         "spaces": spaces,
-        "people": people,
+        "people": writer.people.into_values().collect::<Vec<_>>(),
     });
     if let Some(requests) = requests {
         manifest["requests"] = json!(requests);
@@ -1202,7 +1214,7 @@ struct ExportWriter<'a> {
     progress: Progress,
     paths: Paths,
     space_files: SpaceFiles,
-    people: Vec<(Uuid, String)>,
+    people: BTreeMap<Uuid, ExportPerson>,
 }
 
 impl ExportWriter<'_> {
@@ -1276,15 +1288,25 @@ impl ExportWriter<'_> {
         space: &ExportSpace,
     ) -> Result<String> {
         let markdown_path = self.paths.unique(root, "space.md");
+        let archived_by_md = space
+            .archived_by_name
+            .as_deref()
+            .map(|name| former_person_name(name, space.archived_by_former));
         let space_md = space_markdown(
             &space.title,
             &space.state,
             space.archived_at,
-            space.archived_by_name.as_deref(),
+            archived_by_md.as_deref(),
         )?;
         archive.text(&markdown_path, space_md.as_bytes()).await?;
         if let (Some(person_id), Some(name)) = (space.archived_by, &space.archived_by_name) {
-            self.people.push((person_id, name.clone()));
+            self.people.entry(person_id).or_insert_with(|| {
+                ExportPerson::builder()
+                    .id(person_id)
+                    .name(name.clone())
+                    .former(space.archived_by_former)
+                    .build()
+            });
         }
         Ok(markdown_path)
     }
@@ -1292,10 +1314,18 @@ impl ExportWriter<'_> {
     fn record_entry_people(&mut self, entries: &[ManifestItem]) {
         for entry in entries {
             if let Some(author) = &entry.author {
-                self.people.push((author.id, author.name.clone()));
+                self.people.entry(author.id).or_insert_with(|| {
+                    ExportPerson::builder()
+                        .id(author.id)
+                        .name(author.name.clone())
+                        .former(author.former)
+                        .build()
+                });
             }
             if let Some(approver) = &entry.approver {
-                self.people.push((approver.id, approver.name.clone()));
+                self.people
+                    .entry(approver.id)
+                    .or_insert_with(|| approver.clone());
             }
         }
     }
@@ -1326,6 +1356,11 @@ impl ExportWriter<'_> {
                 .flat_map(|record| &record.comments)
                 .flat_map(|comment| comment.contents())
                 .collect::<Vec<_>>();
+            for person in comments.iter().flat_map(|record| &record.people) {
+                self.people
+                    .entry(person.id)
+                    .or_insert_with(|| person.clone());
+            }
             self.index(archive.context, &contents).await?;
             for record in comments {
                 let folder = self.paths.folders(root, ["comments"]);
@@ -1407,6 +1442,11 @@ impl ExportWriter<'_> {
     ) -> Result<Option<ManifestItem>> {
         match entry {
             Entry::Text(mut entry) => {
+                for person in &entry.people {
+                    self.people
+                        .entry(person.id)
+                        .or_insert_with(|| person.clone());
+                }
                 let target = entry.comment_target.take();
                 let item = write_text(archive, &mut self.paths, root, *entry).await?;
                 if let Some(target) = target {
@@ -1681,20 +1721,21 @@ async fn read_goals(
     let mut entries = Vec::with_capacity(rows.len());
     for goal in rows {
         let key = format_key(KeyKind::Goal, goal.number);
-        let (data, markdown, tasks) = batch.render(&goal, &key, catalogs)?;
+        let rendered = batch.render(&goal, &key, catalogs)?;
         let parts = vec!["goals".to_owned(), key.clone()];
         let mut item = manifest_item(goal.id, key, goal.title);
         item.token = Some(goal.link_token);
         entries.push(Entry::Text(Box::new(TextEntry {
             scopes: once(goal.id)
-                .chain(tasks)
+                .chain(rendered.tasks)
                 .map(|id| (ScopeKind::Record, id).into())
                 .collect(),
             parts,
             item,
-            data,
-            markdown: Some(markdown),
+            data: rendered.data,
+            markdown: Some(rendered.markdown),
             comment_target: None,
+            people: rendered.people,
         })));
     }
     Ok((entries, next))
@@ -1759,6 +1800,16 @@ async fn read_knowledge(
     Ok((entries, next))
 }
 
+fn knowledge_export_person(person: &PersonRequestPerson) -> Option<ExportPerson> {
+    Some(
+        ExportPerson::builder()
+            .id(Uuid::parse_str(&person.id).ok()?)
+            .name(person.name.clone())
+            .former(person.former)
+            .build(),
+    )
+}
+
 fn knowledge_entry(
     row: &knowledge::Model,
     version: &knowledge_version::Model,
@@ -1779,15 +1830,14 @@ fn knowledge_entry(
         Some(ManifestKnowledgeAuthor {
             id: Uuid::parse_str(&writer.person.id).ok()?,
             name: writer.person.name.clone(),
+            former: writer.person.former,
             agent: writer.agent.as_ref().map(|agent| agent.name.clone()),
         })
     });
-    item.approver = provenance.approved_by.as_ref().and_then(|person| {
-        Some(ExportPerson {
-            id: Uuid::parse_str(&person.id).ok()?,
-            name: person.name.clone(),
-        })
-    });
+    item.approver = provenance
+        .approved_by
+        .as_ref()
+        .and_then(knowledge_export_person);
     let version_at = ApiTime::from_millis(provenance.at)
         .unwrap_or_else(|| ApiTime(version.created_at.with_timezone(&Utc)));
     item.version_at = Some(version_at);
@@ -1805,6 +1855,12 @@ fn knowledge_entry(
         key: item.key.clone(),
         version_ids: Vec::new(),
     });
+    let people = provenance
+        .put_back
+        .as_ref()
+        .and_then(|put_back| knowledge_export_person(&put_back.by))
+        .into_iter()
+        .collect();
     Entry::Text(Box::new(TextEntry {
         scopes: vec![
             (ScopeKind::Record, row.id).into(),
@@ -1815,6 +1871,7 @@ fn knowledge_entry(
         data: data.into_bytes(),
         markdown: None,
         comment_target,
+        people,
     }))
 }
 
@@ -1865,16 +1922,12 @@ async fn goal_names(
     tx: &DatabaseTransaction,
     rows: &[request::Model],
 ) -> Result<HashMap<Uuid, String>> {
-    let ids: BTreeSet<_> = rows.iter().filter_map(|row| row.goal_id).collect();
-    Ok(GoalRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&ids.into_iter().collect::<Vec<_>>())
+    Ok(live_goals(tx, rows.iter().filter_map(|row| row.goal_id))
         .await?
         .into_iter()
-        .map(|goal| {
+        .map(|(id, goal)| {
             let key = format_key(KeyKind::Goal, goal.number);
-            (goal.id, format!("{key} {}", goal.title))
+            (id, format!("{key} {}", goal.title))
         })
         .collect())
 }
@@ -1997,6 +2050,28 @@ fn strip_task_reason_codes(task: &mut serde_json::Value) {
     }
 }
 
+fn attach_task_person_refs(
+    task: &mut Value,
+    planner_person: Option<&ExportPerson>,
+    state_changed_person: Option<&ExportPerson>,
+) {
+    let Some(obj) = task.as_object_mut() else {
+        return;
+    };
+    if let Some(person) = planner_person {
+        obj.insert("planner_id".into(), json!(person.id));
+        if person.former {
+            obj.insert("planner_former".into(), json!(true));
+        }
+    }
+    if let Some(person) = state_changed_person {
+        obj.insert("state_changed_by_id".into(), json!(person.id));
+        if person.former {
+            obj.insert("state_changed_by_former".into(), json!(true));
+        }
+    }
+}
+
 fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
     let markdown = task_markdown(&entry, space_files)?;
     let ExportTask {
@@ -2006,6 +2081,8 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
         link_token,
         result_ids,
         task,
+        planner_person,
+        state_changed_person,
         checkpoints,
         results,
         people,
@@ -2019,6 +2096,11 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
     });
     strip_short_links(&mut exported);
     strip_task_reason_codes(&mut exported["task"]);
+    attach_task_person_refs(
+        &mut exported["task"],
+        planner_person.as_ref(),
+        state_changed_person.as_ref(),
+    );
     let data = serde_json::to_vec_pretty(&exported)?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
     let mut item = manifest_item(id, task.key, task.title);
@@ -2047,6 +2129,7 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
         data,
         markdown: Some(markdown),
         comment_target,
+        people,
     })))
 }
 
@@ -2139,8 +2222,19 @@ fn task_markdown(entry: &ExportTask, space_files: &SpaceFiles) -> Result<String>
     Ok(md)
 }
 
+fn shown_export_person(person: &ExportPerson) -> String {
+    former_person_name(&person.name, person.former)
+}
+
 fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
     let task = &entry.task;
+    let owner = former_person_name(&task.person, task.person_former);
+    let planner_name = entry
+        .planner_person
+        .as_ref()
+        .map(shown_export_person)
+        .or_else(|| task.planner.clone())
+        .unwrap_or_else(|| owner.clone());
     if task.state == TaskState::Planned {
         let line = match &task.planner_agent_name {
             Some(agent) => msg!(
@@ -2148,14 +2242,11 @@ fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
                 agent = agent,
                 person = entry
                     .planner_agent_sponsor
-                    .as_deref()
-                    .or(task.planner.as_deref())
-                    .unwrap_or(&task.person)
+                    .as_ref()
+                    .map(shown_export_person)
+                    .unwrap_or(planner_name)
             ),
-            None => msg!(
-                "export-task-person",
-                person = task.planner.as_deref().unwrap_or(&task.person)
-            ),
+            None => msg!("export-task-person", person = planner_name),
         };
         writeln!(md, "{line}")?;
         if task.holder.is_none()
@@ -2165,7 +2256,7 @@ fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
                 Some(person) => msg!(
                     "export-task-previous-agent-for",
                     agent = agent,
-                    person = person
+                    person = shown_export_person(person)
                 ),
                 None => msg!("export-task-previous-agent", agent = agent),
             };
@@ -2177,9 +2268,13 @@ fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
         Some(agent) => msg!(
             "export-task-agent",
             agent = agent,
-            person = entry.agent_sponsor.as_deref().unwrap_or(&task.person)
+            person = entry
+                .agent_sponsor
+                .as_ref()
+                .map(shown_export_person)
+                .unwrap_or(owner)
         ),
-        None => msg!("export-task-person", person = &task.person),
+        None => msg!("export-task-person", person = owner),
     };
     writeln!(md, "{line}")?;
     Ok(())
@@ -2201,11 +2296,14 @@ fn write_task_header(md: &mut String, entry: &ExportTask) -> Result<()> {
         )?;
     }
     if let Some(ended) = task.ended_at {
-        let line = match task
-            .state_changed_agent_name
-            .as_deref()
-            .or(task.state_changed_by.as_deref())
-        {
+        let by = task.state_changed_agent_name.clone().or_else(|| {
+            entry
+                .state_changed_person
+                .as_ref()
+                .map(shown_export_person)
+                .or_else(|| task.state_changed_by.clone())
+        });
+        let line = match by {
             Some(by) => msg!("export-task-ended-by", at = format_ms(ended), by = by),
             None => msg!("export-task-ended", at = format_ms(ended)),
         };
@@ -2308,7 +2406,7 @@ fn write_task_result(
         "export-task-result-heading",
         version = result.version.to_string(),
         agent = &result.agent_name,
-        person = &result.person,
+        person = former_person_name(&result.person, result.person_former),
         at = format_ms(result.created_at)
     );
     writeln!(
@@ -2334,7 +2432,8 @@ fn write_task_result(
         writeln!(md, "- Next: {next}")?;
     }
     for verdict in &result.verdicts {
-        writeln!(md, "- {}: {}", verdict.by.name, verdict.words)?;
+        let by = former_person_name(&verdict.by.name, verdict.by.former);
+        writeln!(md, "- {by}: {}", verdict.words)?;
         writeln!(
             md,
             "  {}",
@@ -2352,7 +2451,7 @@ fn write_task_result(
 }
 
 struct RequestNames {
-    people: HashMap<String, String>,
+    people: HashMap<String, (String, bool)>,
     agents: RequestAgentNames,
 }
 
@@ -2374,20 +2473,36 @@ impl RequestNames {
         Ok(Self { people, agents })
     }
 
-    fn person(&self, id: Uuid) -> Option<&str> {
-        self.people.get(&id.to_string()).map(String::as_str)
+    fn person(&self, id: Uuid) -> Option<String> {
+        self.people
+            .get(&id.to_string())
+            .map(|(name, former)| former_person_name(name, *former))
     }
 
-    fn requester(&self, row: &request::Model) -> Option<&str> {
+    fn requester(&self, row: &request::Model) -> Option<String> {
         match row.requester_agent_id {
-            Some(id) => self.agents.get(row.space_id, id).map(String::as_str),
+            Some(id) => self.agents.get(row.space_id, id).map(String::from),
             None => self.person(row.requested_by),
         }
+    }
+
+    fn former_sponsor(&self, id: Uuid) -> Option<String> {
+        self.people
+            .get(&id.to_string())
+            .filter(|(_, former)| *former)
+            .map(|(name, _)| former_person_name(name, true))
     }
 }
 
 /// An Achievement request's title starts with its goal, which its words don't name.
 fn request_title(row: &request::Model, goals: &HashMap<Uuid, String>) -> String {
+    if row.kind == "ownership" {
+        return row
+            .goal_id
+            .and_then(|id| goals.get(&id))
+            .cloned()
+            .unwrap_or_else(|| row.kind.clone());
+    }
     if erase_target(row).is_some() {
         return erase_entry_prompt();
     }
@@ -2428,7 +2543,12 @@ fn request_entry(
         (proposals, names),
         reason.as_deref(),
     )?;
+    let person_ids = once(row.requested_by)
+        .chain(row.decided_by)
+        .chain(proposals.iter().filter_map(|p| p.decided_by));
+    let people = build_export_people(person_ids, &names.people);
     let mut data = request_data(&row, (&key, &title), values, task_key, reason.as_deref());
+    data["people"] = json!(people);
     let decisions: Vec<_> = proposals
         .iter()
         .filter(|p| p.decision_id.is_some())
@@ -2436,7 +2556,6 @@ fn request_entry(
     if !decisions.is_empty() {
         data["proposals"] = json!(decisions);
     }
-    data["people"] = json!(request_people(&row, &decisions, names));
     if row.status == "resolved"
         && let Some(closing) = decisions
             .iter()
@@ -2454,19 +2573,8 @@ fn request_entry(
         data: serde_json::to_vec_pretty(&data)?,
         markdown: Some(markdown),
         comment_target: None,
+        people,
     })))
-}
-
-fn request_people(
-    row: &request::Model,
-    decisions: &[&KnowledgeRequestProposal],
-    names: &RequestNames,
-) -> Vec<ExportPerson> {
-    let people_ids = once(row.requested_by)
-        .chain(row.decided_by)
-        .chain(decisions.iter().filter_map(|p| p.decided_by))
-        .filter_map(|id| Some((id, names.person(id)?.to_owned())));
-    build_export_people(people_ids)
 }
 
 fn request_scopes(
@@ -2499,7 +2607,17 @@ fn request_markdown(
 ) -> Result<String> {
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
     if let Some(name) = names.requester(row) {
-        writeln!(markdown, "Requested by {name} at {}.\n", row.created_at)?;
+        if row.requester_agent_id.is_some()
+            && let Some(sponsor) = names.former_sponsor(row.requested_by)
+        {
+            writeln!(
+                markdown,
+                "Requested by {name} (for {sponsor}) at {}.\n",
+                row.created_at
+            )?;
+        } else {
+            writeln!(markdown, "Requested by {name} at {}.\n", row.created_at)?;
+        }
     }
     if let Some(task_key) = task_key {
         if row.kind == "result" {
@@ -2552,11 +2670,11 @@ fn write_request_end(
                 names.person(id)
             }
         });
-        return write_closed_request(markdown, (&row.status, at), actor, reason);
+        return write_closed_request(markdown, (&row.status, at), actor.as_deref(), reason);
     }
     let decider = row
         .decided_by
-        .map_or(Some("the server"), |id| names.person(id));
+        .map_or_else(|| Some("the server".to_owned()), |id| names.person(id));
     match decider {
         Some(name) => writeln!(markdown, "Decided by {name} at {at}.")?,
         None => writeln!(markdown, "Decided at {at}.")?,
@@ -2715,18 +2833,23 @@ impl KnowledgeRequestProposal {
             && matches!(self.status.as_str(), "withdrawn" | "stale")
         {
             let actor = self.withdrawer(names, row);
-            write_closed_request(markdown, (&self.status, at), actor, self.reason.as_deref())?;
+            write_closed_request(
+                markdown,
+                (&self.status, at),
+                actor.as_deref(),
+                self.reason.as_deref(),
+            )?;
             writeln!(markdown)?;
         }
         Ok(())
     }
 
-    fn withdrawer<'a>(&self, names: &'a RequestNames, row: &request::Model) -> Option<&'a str> {
+    fn withdrawer(&self, names: &RequestNames, row: &request::Model) -> Option<String> {
         let person = self.decided_by?;
         let by_agent = row.cause.is_none() || self.decided_at != row.decided_at;
         self.requester_agent_id
             .filter(|_| by_agent)
-            .and_then(|id| names.agents.get(row.space_id, id).map(String::as_str))
+            .and_then(|id| names.agents.get(row.space_id, id).map(String::from))
             .or_else(|| names.person(person))
     }
 }
@@ -2860,16 +2983,14 @@ fn knowledge_markdown_header(
         msg!("export-knowledge-version", version = version.to_string())
     );
     if let Some(writer) = &provenance.written_by {
+        let person = former_person_name(&writer.person.name, writer.person.former);
         let line = match &writer.agent {
             Some(agent) => msg!(
                 "export-knowledge-author-agent",
                 agent = &agent.name,
-                person = &writer.person.name
+                person = person
             ),
-            None => msg!(
-                "export-knowledge-author-person",
-                person = &writer.person.name
-            ),
+            None => msg!("export-knowledge-author-person", person = person),
         };
         let _ = writeln!(header, "{line}");
     }
@@ -2877,7 +2998,10 @@ fn knowledge_markdown_header(
         let _ = writeln!(
             header,
             "{}",
-            msg!("export-knowledge-approver", person = &approver.name)
+            msg!(
+                "export-knowledge-approver",
+                person = former_person_name(&approver.name, approver.former)
+            )
         );
     }
     let _ = writeln!(
