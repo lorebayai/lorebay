@@ -485,7 +485,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `core.agent_activity_saved_every` | `1m` | `1s` to `1h` | Minimum interval between saves of an agent's last call (never exceeds half of `tasks.advanced.stalled_after`). |
-| `core.check_findings_shown` | `20` | `1` or more | Goal check finding history entries shown, newest first (consecutive failures count as one). |
+| `core.check_findings_shown` | `20` | `1` or more | Goal check finding history entries shown, newest first (consecutive failures count as one). The finding that sets the check's state is also included when older. |
 | `core.export_record_kept` | `30d` | `1s` to `3650d` | How long an export record outlasts its file and index so its starter can still see its outcome. |
 | `core.subtasks_named` | `10` | `1` to `100` | Sub-tasks named in an agent's task read before counting the rest. |
 | `core.passage_lines_named` | `10` | `1` to `100` | Matching lines named in an ambiguous passage quote refusal before counting the rest. |

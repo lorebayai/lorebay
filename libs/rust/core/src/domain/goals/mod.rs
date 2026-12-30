@@ -300,10 +300,13 @@ pub struct GoalCheck {
     pub state: String,
     /// The check's state in words; Not checked before any finding.
     pub state_line: String,
+    /// The ID of the finding in `findings` that sets `state`; null when not checked.
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub state_finding: Option<Uuid>,
     /// The pass cleared by a requirements change, or null.
     #[schema(required = true)]
     pub reset: Option<String>,
-    /// The check's recent evidence, newest first.
+    /// The check's recent evidence, newest first, then the finding that sets its state when older.
     pub findings: Vec<GoalFinding>,
 }
 
