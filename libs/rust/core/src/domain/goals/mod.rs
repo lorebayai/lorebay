@@ -93,6 +93,11 @@ pub(in crate::domain) use revise::revise as revise_goal_request;
 mod bearings;
 mod block;
 mod change;
+mod outline;
+pub use outline::{
+    GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
+    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
+};
 mod gates;
 pub(in crate::domain) use gates::{
     approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
@@ -488,7 +493,7 @@ pub struct NewRound {
 }
 
 /// Something found during a round, with an optional evidence link.
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRoundFound {
     /// What was found.

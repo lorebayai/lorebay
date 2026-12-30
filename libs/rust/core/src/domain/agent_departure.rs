@@ -30,6 +30,7 @@ use super::task_leases::{
     record_flag_change, task_claim, task_episodes,
 };
 use super::task_links::queue_upstream_canceled;
+use super::task_state::record_goal_states;
 use super::tenants::namespace_name;
 use crate::StoredReason;
 use crate::entity::{
@@ -2163,6 +2164,7 @@ async fn end_tasks(
     let repo = TaskRepository::builder().connection(transaction).build();
     let mut returned = BTreeMap::<_, Vec<_>>::new();
     let mut canceled = BTreeMap::<_, Vec<_>>::new();
+    let mut canceled_rows = Vec::new();
     for task in &rows.tasks {
         let reason = archive_reason
             .filter(|_| task.holder.is_some())
@@ -2172,12 +2174,16 @@ async fn end_tasks(
         let groups = if rows.returns(task) {
             &mut returned
         } else {
+            let mut canceled_row = task.clone();
+            canceled_row.state = "canceled".into();
+            canceled_rows.push(canceled_row);
             &mut canceled
         };
         groups.entry(reason).or_default().push(task.id);
     }
     repo.end_departed_tasks(&canceled, model.clone(), false)
         .await?;
+    record_goal_states(transaction, &canceled_rows, now).await?;
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.end_departed_tasks(&returned, model, true).await?;

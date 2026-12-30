@@ -1,13 +1,11 @@
-use crate::catch_up::shared_channel_state;
-use crate::request_reads::RequestReadExt;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AgentVendorMark, Caller, CallerResolver, Goal, GoalApproval, GoalDecline,
-    GoalError, GoalState, LibraryState, ProposedGoal, TaskFlagKind, TaskState, approve_goal,
-    decline_goal, deliver_ordinary_arrivals, get_goal, list_arrivals, propose_goal, pursue_goal,
-    read_agent_waiting, read_person_request, read_task,
+    GoalError, GoalOutlineInput, GoalState, LibraryState, ProposedGoal, RequestRead, TaskFlagKind,
+    TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals, get_goal, get_goal_outline,
+    list_arrivals, propose_goal, pursue_goal, read_agent_waiting, read_person_request, read_task,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -18,7 +16,9 @@ use uuid::Uuid;
 use super::confirming::RelayTeam;
 use super::pursuit::at;
 use super::{databases, member};
-use crate::helpers::{Fixture, Gates, PERSON_ID, SPACE, page, title};
+use crate::catch_up::shared_channel_state;
+use crate::helpers::{Fixture, Gates, PERSON_ID, RefuseRead, SPACE, page, title};
+use crate::request_reads::RequestReadExt;
 
 /// Marks every agent with a tool named as the fixture's agent is.
 struct ToolNamedAsAgent;
@@ -142,6 +142,63 @@ async fn agent_proposes_goal_and_owner_approves_it() {
             .await
             .unwrap_err();
         assert!(refused.to_string().contains("already approved"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn proposed_goal_outline_hides_refused_requests() {
+    databases(async |f| {
+        f.space().await;
+        let goal = propose(&f.state, &f.agent).await;
+        let direct = get_goal_outline(
+            &f.state,
+            &f.agent,
+            at(&goal.key),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        let direct = direct.header.unwrap().goal.goal.proposed.unwrap();
+        assert_eq!(
+            direct.expect_full().request.id,
+            goal.proposed.as_ref().unwrap().expect_full().request.id
+        );
+        let denied = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_request",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let hidden = get_goal_outline(
+            &denied,
+            &f.agent,
+            at(&goal.key),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap()
+        .header
+        .unwrap();
+        assert!(hidden.goal.goal.proposed.is_none());
+        assert!(hidden.goal.goal.waiting.is_empty());
+        assert!(hidden.requests.is_empty());
+        let shared = shared_channel_state(f);
+        let notice = get_goal_outline(
+            &shared,
+            &f.agent,
+            at(&goal.key),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap()
+        .header
+        .unwrap();
+        assert!(matches!(
+            notice.goal.goal.proposed,
+            Some(RequestRead::Waiting { .. })
+        ));
     })
     .await;
 }
