@@ -13,7 +13,7 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: AccountAction,
     },
-    /// Inspect recorded operator acts.
+    /// List, finish and cancel recorded operator acts.
     Act {
         #[command(subcommand)]
         action: ActAction,
