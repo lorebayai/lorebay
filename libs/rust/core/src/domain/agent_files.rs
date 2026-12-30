@@ -11,10 +11,12 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::export_build::load_export_people;
 use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
@@ -125,7 +127,7 @@ pub enum AgentFileError {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVersionState {
     /// The work was canceled. Answered only; never stored.
@@ -798,8 +800,29 @@ pub(super) async fn file_person_names<'a>(
     rows: &[agent_file::Model],
     versions: impl IntoIterator<Item = &'a version::Model>,
 ) -> Result<HashMap<String, String>, DbErr> {
-    let ids: Vec<String> = rows
-        .iter()
+    let ids = file_person_ids(rows, versions);
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let keys: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+    people_names(connection, tenant, &keys).await
+}
+
+pub(super) async fn export_file_person_names<'a>(
+    connection: &impl ConnectionTrait,
+    tenant: &str,
+    rows: &[agent_file::Model],
+    versions: impl IntoIterator<Item = &'a version::Model>,
+) -> Result<HashMap<String, String>, DbErr> {
+    let ids: Vec<Uuid> = file_person_ids(rows, versions).into_iter().collect();
+    load_export_people(connection, tenant, ids).await
+}
+
+fn file_person_ids<'a>(
+    rows: &[agent_file::Model],
+    versions: impl IntoIterator<Item = &'a version::Model>,
+) -> BTreeSet<Uuid> {
+    rows.iter()
         .filter_map(|row| row.recorded_for_person_id)
         .chain(
             versions
@@ -812,14 +835,7 @@ pub(super) async fn file_person_names<'a>(
                 })
                 .flatten(),
         )
-        .map(|id| id.to_string())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    people_names(connection, tenant, &ids).await
+        .collect()
 }
 
 pub(super) fn file_adder(

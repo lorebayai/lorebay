@@ -70,6 +70,8 @@ pub struct Model {
     pub decided_device: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub decided_tool: Option<String>,
+    pub erased_by: Option<Uuid>,
+    pub erased_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

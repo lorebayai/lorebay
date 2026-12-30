@@ -2,14 +2,68 @@
   min-inline-size: 0;
 }
 
-.refusedDownload {
-  margin-block-end: var(--space-md);
+.cards {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
 }
 
-.flatTray.flatTray {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
+.phoneIdentity {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs) var(--space-md);
+}
+
+.phoneIdentity .avatar {
+  grid-row: auto;
+}
+
+.phoneIdentity .photoAction {
+  grid-column: auto;
+  grid-row: auto;
+  justify-self: center;
+}
+
+.phoneMenuWrap {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+.menuZoneItem {
+  display: grid;
+  gap: 2px;
+}
+
+.menuZoneValue {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.savedZone {
+  margin: 0;
+  padding-block-start: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.record[data-hidden] {
+  display: none;
+}
+
+.record:not([data-hidden]) ~ .record:not([data-hidden]) {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.deleteAction {
+  color: var(--color-danger);
+}
+
+.refusedDownload {
+  margin-block-end: var(--space-md);
 }
 
 .identity {
@@ -72,9 +126,12 @@
   text-align: end;
 }
 
-.rows,
-.record + .record {
+.rows {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.profile[data-compact] .rows {
+  border-block-start: 0;
 }
 
 .editor {
@@ -179,35 +236,6 @@
   display: none;
 }
 
-.profile[data-compact] .identity {
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: var(--space-xs);
-  padding-block-start: var(--space-sm);
-}
-
-.profile[data-compact] .identity:not(:has(.photoAction)) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  column-gap: var(--space-sm);
-  padding-block: var(--space-sm);
-}
-
-.profile[data-compact] .photoAction {
-  min-block-size: var(--space-target-touch);
-}
-
-.profile[data-compact] .identity:has(.photoAction) .identityActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-2xs) var(--space-md);
-  grid-column: 2;
-  grid-row: 2;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
-}
-
 .profile[data-compact] [data-profile-edit] {
   --button-ghost-text-color: var(--color-primary);
 
@@ -219,10 +247,6 @@
 .profile[data-compact] .record [data-slot="settings-row-content"] {
   row-gap: var(--space-2xs);
   padding-block: var(--space-xs);
-}
-
-.profile[data-compact] .identity + .editor {
-  padding-block-end: var(--space-md);
 }
 
 .profile[data-compact] :is(.actions, .actions > *) {

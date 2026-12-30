@@ -160,6 +160,53 @@
   font: var(--type-body-sm);
 }
 
+@container checks (width < 520px) {
+  .row,
+  .staticRow {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    row-gap: var(--space-2xs);
+  }
+
+  .row[data-disc] {
+    grid-template-columns: auto minmax(0, 1fr) 16px;
+  }
+
+  .row .meta,
+  .staticRow .meta {
+    grid-row: 2;
+    grid-column: 1;
+    justify-self: start;
+    text-align: start;
+  }
+
+  .row[data-disc] .meta {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .row .chevron {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+
+  .row[data-disc] .chevron {
+    grid-column: 3;
+  }
+
+  .row[data-disc] > :first-child {
+    grid-row: 1 / span 2;
+  }
+
+  .body {
+    justify-items: stretch;
+    padding-inline-start: 0;
+  }
+
+  .form {
+    inline-size: 100%;
+  }
+}
+
 @container page (width < 520px) {
   .row,
   .staticRow {

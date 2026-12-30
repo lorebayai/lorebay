@@ -2,7 +2,7 @@ use axum::extract::{FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, delete, get};
 use axum::{Json, Router};
 use futures_util::FutureExt;
 use lorebay_core::{
@@ -50,7 +50,7 @@ use attach::AttachRequest;
 pub(crate) use attach::{__path_attach, KnowledgeAttachResponse, attach};
 mod erase;
 use erase::EraseKnowledgeRequest;
-pub(crate) use erase::{__path_erase, erase};
+pub(crate) use erase::{__path_erase, __path_erase_proposal, erase, erase_proposal};
 mod health;
 mod marks;
 mod not_me;
@@ -1185,6 +1185,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             get(health::<S>).fallback(async |request: Request| {
                 method_refusal(request.uri().path(), request.method(), "GET, HEAD")
             }),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
+            delete(erase_proposal::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/proposals",

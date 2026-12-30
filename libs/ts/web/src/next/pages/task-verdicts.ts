@@ -6,12 +6,18 @@ import type {
 } from "../../api/tasks";
 
 export type VerdictConflict =
-  | { kind: "version_changed"; fromVersion: number; message: string }
+  | {
+      kind: "version_changed";
+      fromVersion: number;
+      message: string;
+      direct?: boolean;
+    }
   | {
       kind: "already_decided";
       fromVersion: number;
       message: string;
       knownWithdrawn: ReadonlySet<string>;
+      direct?: boolean;
     };
 
 type VerdictReads = {
@@ -167,7 +173,9 @@ export function resolveTaskVerdicts(
     withdrawn,
     dismissedConflict,
     conflict:
-      !dismissedConflict && conflict?.fromVersion === version
+      !dismissedConflict &&
+      conflict &&
+      (conflict.fromVersion === version || Boolean(conflict.direct))
         ? conflict
         : undefined,
     readSaved,

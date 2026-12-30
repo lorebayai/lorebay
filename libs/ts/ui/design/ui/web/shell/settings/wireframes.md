@@ -19,40 +19,35 @@ reader to use a computer.
 
 Stories: Profile · Me on a phone.
 
-Phone Me index:
+Phone Me index (inline page above the bottom tabs, with Me selected):
 
 ```text
 ┌───────────────────────────────┐
-│ Me                            │
-│ (M) Elena Ortiz               │
+│ (M) Elena Ortiz          [⋯]  │
 ├───────────────────────────────┤
-│ Profile                       │
-│ Sign-in & security            │
-│ Notifications                 │
-│ Appearance                    │
-│ ‹settingsNavItems›            │
+│ My agents  • 1 waiting on you›│
 ├───────────────────────────────┤
-│ DEVELOPER                     │
-│ Tokens                        │
-│ Webhooks                      │
-│ Plugin commands ›             │
+│ Profile                    ›  │
+│ Sign-in & security         ›  │
+│ Notifications              ›  │
+│ All settings               ▾  │
 ├───────────────────────────────┤
-│ Help                          │
-│ API reference ›               │
-│ Sign out                      │
+│ Rowanfield                    │
+│ Members                    ›  │
+├───────────────────────────────┤
+│ Home  Inbox  Feed  Spaces [Me]│
 └───────────────────────────────┘
 ```
+(`⋯` opens Appearance, available Tokens, Help, and Sign out. Desktop omits the breadcrumb above the centered 640 px column, widening to 880 px from 1000 px of page width; 1280 px viewports keep 640 px. Phone settings pages show one `← <Title>` header line without the org/search bar.)
 ```text
 ┌──────────┬─────────────────────────────┐
-│ Acme ▾   │ Settings › Profile          │
-│          ├────────────────────┬────────┤
-│ Home     │ Settings           │        │
-│ Search   │ Profile          ◀ │        │
-│ Inbox 3  │ Sign-in & security │        │
-│ Feed     │ Notifications      │   page │
-│ Spaces • │ Appearance         │        │
-│ Agents   │ ‹settingsNavItems› │        │
-│          │ DEVELOPER          │        │
+│ Acme ▾   │ Settings           │        │
+│ Home     │ Profile          ◀ │        │
+│ Search   │ Sign-in & security │        │
+│ Inbox 3  │ Notifications      │  640px │
+│ Feed     │ Appearance         │  page  │
+│ Spaces • │ ‹settingsNavItems› │        │
+│ Agents   │ DEVELOPER          │        │
 │          │ Tokens             │        │
 │          │ Webhooks           │        │
 │          │ API reference ›    │        │

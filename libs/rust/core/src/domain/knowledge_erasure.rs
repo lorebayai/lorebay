@@ -300,7 +300,7 @@ impl KnowledgeErasure {
     }
 }
 
-fn replayed_request(
+pub(super) fn replayed_request(
     parent: request::Model,
     siblings: &[proposal::Model],
 ) -> Option<request::ActiveModel> {
@@ -343,14 +343,23 @@ fn replayed_request(
 pub fn knowledge_erasure_purge_functions(
     entitlements: Arc<dyn Entitlements>,
 ) -> Vec<Arc<dyn PurgeFunction>> {
-    vec![Arc::new(KnowledgeErasureReplay(entitlements))]
+    vec![
+        Arc::new(KnowledgeErasureReplay::Entry(entitlements)),
+        Arc::new(KnowledgeErasureReplay::Proposal),
+    ]
 }
 
-struct KnowledgeErasureReplay(Arc<dyn Entitlements>);
+enum KnowledgeErasureReplay {
+    Entry(Arc<dyn Entitlements>),
+    Proposal,
+}
 
 impl PurgeFunction for KnowledgeErasureReplay {
     fn name(&self) -> &'static str {
-        PART
+        match self {
+            Self::Entry(_) => PART,
+            Self::Proposal => super::knowledge_proposal_erase::PART,
+        }
     }
     fn scope_kind(&self) -> ScopeKind {
         ScopeKind::Record
@@ -386,12 +395,18 @@ impl PurgeFunction for KnowledgeErasureReplay {
         part: &'a Value,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         async move {
+            let Self::Entry(entitlements) = self else {
+                let rows: super::knowledge_proposal_erase::ProposalTextErasure =
+                    serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+                rows.apply(tx).await?;
+                return Ok(());
+            };
             let rows: KnowledgeErasure =
                 serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
             rows.settle_requests(tx)
                 .await
                 .map_err(anyhow::Error::from)?;
-            rows.remove(tx, self.0.as_ref()).await?;
+            rows.remove(tx, entitlements.as_ref()).await?;
             Ok(())
         }
         .boxed()

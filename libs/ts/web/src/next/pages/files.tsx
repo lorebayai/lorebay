@@ -1,14 +1,19 @@
 import { host } from "@host";
+import { redirect } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { requestAddress } from "../../server/address";
-import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { FilesClient } from "./files-client";
-import { parseFilesQuery, type FilesSearch } from "./files-data";
+import {
+  filesSearchParams,
+  parseFilesQuery,
+  spaceFilesHref,
+  type FilesSearch,
+} from "./files-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import {
@@ -23,15 +28,11 @@ type Params = { namespace: string; space: string };
 
 async function readFilesRoute(scope: Params, search: FilesSearch) {
   const query = parseFilesQuery(search);
-  const [page, timeZone] = await Promise.all([
-    readSpacePage(scope),
-    readFrameTimeZone(),
-  ]);
+  const page = await readSpacePage(scope);
   return {
     kind: "open",
     ...page,
     query,
-    timeZone,
     readAt: Date.now(),
   } as const;
 }
@@ -54,9 +55,21 @@ async function FilesPage({
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
-  const { namespace, space, closed, navigation, query, readAt, timeZone } =
-    result.value;
+  const { namespace, space, closed, navigation, query, readAt } = result.value;
   redirectToCurrentSpace(address, "files", await params, space);
+  if (query.legacyView) {
+    const baseHref = spaceFilesHref(host.bases.web, {
+      namespace: namespace.slug,
+      spaceId: space.id,
+      spaceSlug: space.slug,
+      navigation,
+    });
+    if (baseHref) {
+      const target = new URL(baseHref);
+      target.search = filesSearchParams(query).toString();
+      redirect(target.pathname + target.search);
+    }
+  }
 
   return (
     <>
@@ -65,6 +78,7 @@ async function FilesPage({
         key={viewStateKey(namespace.id, space.id)}
         scene={{
           namespace: namespace.slug,
+          namespaceId: namespace.id,
           spaceId: space.id,
           spaceSlug: space.slug,
           navigation,
@@ -74,7 +88,6 @@ async function FilesPage({
         space={{ name: space.name, role: space.role, closed }}
         query={query}
         readAt={readAt}
-        timeZone={timeZone}
       />
     </>
   );
@@ -82,15 +95,10 @@ async function FilesPage({
 
 export default withAreas(
   [
-    "comments",
     "web.fileAttribution",
     "files",
-    "ui.fileWidgets",
     "ui.goals",
-    "ui.knowledge",
-    "web.requests",
     "spaces",
-    "web.tasks",
     "ui.widgetPatterns",
     "ui.widgets",
   ],

@@ -44,6 +44,9 @@ impl Record {
     fn read(mut space: Space, collection: &[&str], body: &Value, label: String) -> Result<Self> {
         let kept = space.id.is_some();
         space.id = Some(required_text(&body["space"], "id")?.to_owned());
+        if let Some(ns_id) = space.session.sign_in.namespace_id() {
+            space.session.sign_in.namespace = ns_id.to_owned();
+        }
         let path = space.path(collection)?;
         Ok(Self {
             space,

@@ -7,6 +7,7 @@ previews-grant-refused = This preview has ended. Open the file again in Lorebay.
 previews-purpose-not-offered = This file has no preview of that kind.
 setup-card-hide-body = Send what to hide, and for whom.
 web-api-auth-unauthorized = Sign in to continue.
+web-api-file-list-group = Group files by task or none.
 web-api-file-search-group = Group file search by task.
 web-api-file-search-sort = Sort file search by best match or newest.
 web-api-figures-check-needs-goal = Send the goal that has this check.
@@ -73,7 +74,8 @@ web-api-validation-failed-view-choice-twin-order = Choose newest or oldest.
 web-api-validation-failed-view-choice-view = Choose canvas or outline.
 web-api-validation-failed-view-choice-zoom = Choose overview, chapters or detail.
 web-api-validation-failed-waiting-order = Send `due`, `oldest`, `space` or `kind`.
-web-api-validation-failed-waiting-view = Send `waiting` or `also_decide`.
+web-api-validation-failed-waiting-view = Send `waiting`, `also_decide` or `relayed`.
+web-api-validation-failed-relayed-view = Send `all` or `relayed`.
 
 web-api-validation-failed-member-join-preview = { $space }'s Owners and Admins are told you joined as an Owner.
 web-api-validation-failed-member-kind = Send `person` or `agent`.

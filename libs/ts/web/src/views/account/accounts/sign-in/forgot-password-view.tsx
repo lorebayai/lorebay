@@ -51,6 +51,7 @@ export function ForgotPasswordView({
 
   return (
     <AccountAuthPanel
+      align="center"
       title={t("web.account.forgotPassword.title")}
       errors={error}
       focusKey={focusKey}
@@ -114,7 +115,7 @@ export function RecoveryEmailSentView({
   return (
     <EmailSentView
       {...props}
-      title={t("web.account.forgotPassword.sentTitle")}
+      title={t("web.account.emailLink.checkYourEmail")}
       after={
         signInHref !== null &&
         (signInHref || onSignIn) && (
@@ -125,6 +126,8 @@ export function RecoveryEmailSentView({
           </p>
         )
       }
-    />
+    >
+      {t("web.account.forgotPassword.sentTitle")}
+    </EmailSentView>
   );
 }
