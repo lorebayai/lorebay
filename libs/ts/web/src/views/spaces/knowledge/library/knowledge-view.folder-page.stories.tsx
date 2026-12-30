@@ -100,6 +100,30 @@ export const SearchEmptyPhone: Story = {
   ...story("search-empty", true),
   name: "Search with no matches on a phone",
 };
+export const SearchFolder: Story = {
+  ...story("search-folder"),
+  name: "Search in a folder with results",
+};
+export const SearchFolderPhone: Story = {
+  ...story("search-folder", true),
+  name: "Search in a folder with results on a phone",
+};
+export const SearchFolderEmpty: Story = {
+  ...story("search-folder-empty"),
+  name: "Search in a folder with no matches",
+};
+export const SearchFolderEmptyPhone: Story = {
+  ...story("search-folder-empty", true),
+  name: "Search in a folder with no matches on a phone",
+};
+export const SearchCut: Story = {
+  ...story("search-cut"),
+  name: "Search with a long question",
+};
+export const SearchCutPhone: Story = {
+  ...story("search-cut", true),
+  name: "Search with a long question on a phone",
+};
 
 const clipboard = trackClipboardRefusal();
 const mount = "/preview/team";

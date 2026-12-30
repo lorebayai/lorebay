@@ -96,6 +96,8 @@ export type SidePanelActionsProps = {
   other?: ReactNode;
   /** Keeps phone actions pinned in the footer, or puts them inline after the step's body. */
   onPhone?: "pinned" | "inline";
+  /** Draws the same actions inline when the caller is rendered as a standalone page. */
+  inlineWithoutPanel?: boolean;
 };
 
 /** Pins a step's actions below an overlay panel's body, or places them inline on a phone. */
@@ -103,6 +105,7 @@ export function SidePanelActions({
   main,
   other,
   onPhone = "pinned",
+  inlineWithoutPanel,
 }: SidePanelActionsProps) {
   const { element, phone } = useContext(PanelActionsContext);
   const actions = [
@@ -113,7 +116,7 @@ export function SidePanelActions({
   if (phone && onPhone === "inline") {
     return <div className={styles.inlineActions}>{ordered}</div>;
   }
-  if (!element) return null;
+  if (!element) return inlineWithoutPanel ? ordered : null;
   return createPortal(ordered, element);
 }
 

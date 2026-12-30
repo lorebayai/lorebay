@@ -1,14 +1,103 @@
+use std::sync::Arc;
+
 use lorebay_core::{
-    GoalAnswer, GoalBlock, GoalHealthValue, PersonRequestTarget, answer_goal, block_goal,
-    not_me_request, read_person_request, withdraw_person_request,
+    GoalAnswer, GoalBlock, GoalHealthValue, PersonRequestTarget, WaitingRequestFilters,
+    answer_goal, archive_space, block_goal, list_relayed_decisions, not_me_request,
+    read_person_request, withdraw_person_request,
 };
 
 use crate::catch_up::shared_channel_state;
+use crate::helpers::{Gates, RefuseRead};
 use crate::request_reads::RequestReadExt;
 
+use super::confirming::{RelayTeam, relay_setup};
 use super::health::tick;
 use super::pursuit::{arrivals, at, clocked, drop_key, pursue, read};
 use super::*;
+
+#[tokio::test]
+async fn relayed_blocked_goal_answer_requires_goal_read_access() {
+    databases(async |f| {
+        let team = relayed_block_answer(f).await;
+        let state = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let result = list_relayed_decisions(&state, &team.sam, page(), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(result.total, 0);
+        assert!(result.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn relayed_blocked_goal_answer_shows_recorded_words_and_pursuer() {
+    databases(async |f| {
+        let team = relayed_block_answer(f).await;
+        let result = list_relayed_decisions(
+            &team.state,
+            &team.sam,
+            page(),
+            WaitingRequestFilters {
+                kind: Some("blocked_goal".into()),
+                agent: Some("Quill".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let decision = result.items[0].expect_full();
+        assert_eq!(decision.outcome, "Use the team vault");
+        assert_eq!(decision.relay.quote, "The login lives in our vault.");
+        assert_eq!(
+            decision.relay.attribution.as_deref(),
+            Some("relayed by Quill, working on G-1")
+        );
+    })
+    .await;
+}
+
+async fn relayed_block_answer(f: &Fixture) -> RelayTeam {
+    let team = relay_setup(f, input().checks, (true, false)).await;
+    let blocked = team
+        .state
+        .run_write(async |write| {
+            block_goal(
+                write,
+                &team.quill,
+                at("G-1"),
+                GoalBlock {
+                    on: team.sam.person_id().into(),
+                    needs: "Vendor login".into(),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    team.state
+        .run_write(async |write| {
+            answer_goal(
+                write,
+                &team.quill,
+                at("G-1"),
+                GoalAnswer {
+                    request: Some(blocked.waiting[0].expect_full().request.key.clone()),
+                    answer: "Use the team vault".into(),
+                    quote: Some("The login lives in our vault.".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    team
+}
 
 #[tokio::test]
 async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
@@ -34,6 +123,7 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
             .await
             .unwrap();
         assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
+        super::health::assert_recipients(f, "BlockGoal", &[]).await;
         let request = blocked.waiting[0].expect_full();
         assert_eq!(request.waits_on.id, uid(sam.person_id()));
         assert_eq!(request.needs.as_deref(), Some("Vendor login"));
@@ -217,32 +307,42 @@ async fn shared_goal_block_reads_only_notice_and_request_address() {
 }
 
 #[tokio::test]
-async fn departing_agent_clears_blocked_health() {
-    databases(async |f| {
-        f.space().await;
-        set(f, &f.person, SPACE, input()).await.unwrap();
-        pursue(&f.state, &f.agent, "G-1").await.unwrap();
-        f.state
-            .run_write(async |w| {
-                block_goal(
-                    w,
-                    &f.agent,
-                    at("G-1"),
-                    GoalBlock {
-                        on: f.person.person_id().into(),
-                        needs: "Vendor login".into(),
-                    },
-                )
+async fn departure_clears_blocked_health() {
+    for cause in ["disconnect", "archive"] {
+        databases(async |f| {
+            f.space().await;
+            set(f, &f.person, SPACE, input()).await.unwrap();
+            pursue(&f.state, &f.agent, "G-1").await.unwrap();
+            let blocked = f
+                .state
+                .run_write(async |w| {
+                    block_goal(
+                        w,
+                        &f.agent,
+                        at("G-1"),
+                        GoalBlock {
+                            on: f.person.person_id().into(),
+                            needs: "Vendor login".into(),
+                        },
+                    )
+                    .await
+                })
                 .await
-            })
-            .await
-            .unwrap();
-        super::pursuit::disconnect(f, f.agent.agent().unwrap()).await;
-        let goal = read(&f.state, &f.person, "G-1").await;
-        assert!(goal.waiting.is_empty());
-        assert_ne!(goal.health.health, Some(GoalHealthValue::BlockedGoal));
-    })
-    .await;
+                .unwrap();
+            assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
+            if cause == "archive" {
+                archive_space(&f.state, &f.person, SPACE, true)
+                    .await
+                    .unwrap();
+            } else {
+                super::pursuit::disconnect(f, f.agent.agent().unwrap()).await;
+            }
+            let goal = read(&f.state, &f.person, "G-1").await;
+            assert!(goal.waiting.is_empty());
+            assert_ne!(goal.health.health, Some(GoalHealthValue::BlockedGoal));
+        })
+        .await;
+    }
 }
 
 #[tokio::test]

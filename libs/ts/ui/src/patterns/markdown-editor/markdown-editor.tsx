@@ -9,6 +9,7 @@ import { Bold, Heading, Link, List } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "#translator";
 import { Button } from "../../primitives/button";
+import { Textarea } from "../../primitives/textarea";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -30,6 +31,9 @@ export type MarkdownEditorProps = Omit<
   /** Resolved `entry:` references for Preview, keyed by lowercase path, key, ID or last segment. */
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   defaultMode?: "write" | "preview";
+  /** Supplies the mode when an enclosing editor renders its own switch. */
+  mode?: "write" | "preview";
+  showTools?: boolean;
   placeholder?: string;
   readOnly?: boolean;
   /** Marks the body as required. The form that holds it refuses an empty one. */
@@ -43,6 +47,8 @@ export function MarkdownEditor({
   entries = [],
   entryLinks: suppliedEntryLinks,
   defaultMode = "write",
+  mode: controlledMode,
+  showTools = true,
   placeholder,
   readOnly = false,
   required,
@@ -57,11 +63,15 @@ export function MarkdownEditor({
   const textRef = useRef<HTMLTextAreaElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const pickerSelection = useRef<[number, number] | null>(null);
-  const [mode, setMode] = useState(defaultMode);
+  const [localMode, setMode] = useState(defaultMode);
   const [previewHeight, setPreviewHeight] = useState<number>();
   const [hasMoreTools, setHasMoreTools] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const mode = controlledMode ?? localMode;
   const preview = mode === "preview";
+  const BodyField = variant === "inline" ? Textarea : "textarea";
+  const showModes = controlledMode === undefined;
+  const showFormatting = showTools && (variant !== "inline" || !preview);
   const inactive = preview || readOnly;
   const validEntries = useMemo(
     () => entries.filter(({ slug }) => /^[\p{L}\p{N}_-]+$/u.test(slug)),
@@ -102,7 +112,7 @@ export function MarkdownEditor({
       observer.disconnect();
       tools.removeEventListener("scroll", update);
     };
-  }, []);
+  }, [showFormatting]);
 
   const body = (
     <>
@@ -117,123 +127,133 @@ export function MarkdownEditor({
         {t("ui.markdownEditor.markdownEditor.hint")}
       </p>
       <div className={styles.editor}>
-        <div className={styles.bar}>
-          <SegmentedControl
-            aria-label={t("ui.markdownEditor.markdownEditor.mode")}
-            className={styles.mode}
-            value={mode}
-            onValueChange={(next) => {
-              if (next === "preview") {
-                setPreviewHeight(textRef.current?.offsetHeight);
-              }
-              if (next === "write" || next === "preview") setMode(next);
-            }}
-          >
-            <SegmentedControlItem className={styles.modeItem} value="write">
-              {t("ui.markdownEditor.markdownEditor.write")}
-            </SegmentedControlItem>
-            <SegmentedControlItem className={styles.modeItem} value="preview">
-              {t("ui.markdownEditor.markdownEditor.preview")}
-            </SegmentedControlItem>
-          </SegmentedControl>
-          <div
-            ref={toolsRef}
-            className={styles.tools}
-            data-overflow={hasMoreTools || undefined}
-            role="group"
-            aria-label={t("ui.markdownEditor.markdownEditor.formatting")}
-          >
-            <Button
-              className={styles.tool}
-              type="button"
-              size="sm"
-              variant="ghost"
-              leadingIcon={Heading}
-              disabled={inactive}
-              focusableWhenDisabled
-              onClick={() => {
-                formatLines(textRef.current, "## ", /^#{1,6}\s+/);
-              }}
-            >
-              {t("ui.markdownEditor.markdownEditor.heading")}
-            </Button>
-            <Button
-              className={styles.tool}
-              type="button"
-              size="sm"
-              variant="ghost"
-              leadingIcon={Bold}
-              title={t("ui.markdownEditor.markdownEditor.boldTitle")}
-              disabled={inactive}
-              focusableWhenDisabled
-              onClick={() => {
-                formatBold(
-                  textRef.current,
-                  t("ui.markdownEditor.markdownEditor.boldPlaceholder"),
-                );
-              }}
-            >
-              {t("ui.markdownEditor.markdownEditor.bold")}
-            </Button>
-            <Button
-              className={styles.tool}
-              type="button"
-              size="sm"
-              variant="ghost"
-              leadingIcon={List}
-              disabled={inactive}
-              focusableWhenDisabled
-              onClick={() => {
-                formatLines(textRef.current, "- ", /^\s*([-*]|\d+[.)])\s+/);
-              }}
-            >
-              {t("ui.markdownEditor.markdownEditor.list")}
-            </Button>
-            <EntryPicker
-              entries={validEntries}
-              disabled={inactive}
-              trigger={
-                <Button
-                  className={styles.tool}
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  leadingIcon={Link}
-                  disabled={inactive}
-                  focusableWhenDisabled
-                >
-                  {t("ui.markdownEditor.markdownEditor.linkEntry")}
-                </Button>
-              }
-              onOpen={() => {
-                const field = textRef.current;
-                if (field) {
-                  pickerSelection.current = [
-                    field.selectionStart,
-                    field.selectionEnd,
-                  ];
+        <div
+          className={styles.bar}
+          data-formatting-only={!showModes || undefined}
+        >
+          {showModes && (
+            <SegmentedControl
+              aria-label={t("ui.markdownEditor.markdownEditor.mode")}
+              className={styles.mode}
+              value={mode}
+              onValueChange={(next) => {
+                if (next === "preview") {
+                  setPreviewHeight(textRef.current?.offsetHeight);
                 }
+                if (next === "write" || next === "preview") setMode(next);
               }}
-              onChoose={(entry) => {
-                const selection = pickerSelection.current;
-                pickerSelection.current = null;
-                if (inactive) return;
-                if (!selection) {
-                  textRef.current?.focus({ preventScroll: true });
-                  return;
+            >
+              <SegmentedControlItem className={styles.modeItem} value="write">
+                {t("ui.markdownEditor.markdownEditor.write")}
+              </SegmentedControlItem>
+              <SegmentedControlItem className={styles.modeItem} value="preview">
+                {t("ui.markdownEditor.markdownEditor.preview")}
+              </SegmentedControlItem>
+            </SegmentedControl>
+          )}
+          {showFormatting && (
+            <div
+              ref={toolsRef}
+              className={styles.tools}
+              data-overflow={hasMoreTools || undefined}
+              role="group"
+              aria-label={t("ui.markdownEditor.markdownEditor.formatting")}
+            >
+              <Button
+                className={styles.tool}
+                type="button"
+                size="sm"
+                variant="ghost"
+                leadingIcon={Heading}
+                title={t("ui.markdownEditor.markdownEditor.heading")}
+                disabled={inactive}
+                focusableWhenDisabled
+                onClick={() => {
+                  formatLines(textRef.current, "## ", /^#{1,6}\s+/);
+                }}
+              >
+                {t("ui.markdownEditor.markdownEditor.heading")}
+              </Button>
+              <Button
+                className={styles.tool}
+                type="button"
+                size="sm"
+                variant="ghost"
+                leadingIcon={Bold}
+                title={t("ui.markdownEditor.markdownEditor.boldTitle")}
+                disabled={inactive}
+                focusableWhenDisabled
+                onClick={() => {
+                  formatBold(
+                    textRef.current,
+                    t("ui.markdownEditor.markdownEditor.boldPlaceholder"),
+                  );
+                }}
+              >
+                {t("ui.markdownEditor.markdownEditor.bold")}
+              </Button>
+              <Button
+                className={styles.tool}
+                type="button"
+                size="sm"
+                variant="ghost"
+                leadingIcon={List}
+                title={t("ui.markdownEditor.markdownEditor.list")}
+                disabled={inactive}
+                focusableWhenDisabled
+                onClick={() => {
+                  formatLines(textRef.current, "- ", /^\s*([-*]|\d+[.)])\s+/);
+                }}
+              >
+                {t("ui.markdownEditor.markdownEditor.list")}
+              </Button>
+              <EntryPicker
+                entries={validEntries}
+                disabled={inactive}
+                trigger={
+                  <Button
+                    className={styles.tool}
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    leadingIcon={Link}
+                    title={t("ui.markdownEditor.markdownEditor.linkEntry")}
+                    disabled={inactive}
+                    focusableWhenDisabled
+                  >
+                    {t("ui.markdownEditor.markdownEditor.linkEntry")}
+                  </Button>
                 }
-                insertEntryLink(textRef.current, selection, entry);
-                setAnnouncement(
-                  t("ui.markdownEditor.markdownEditor.linked", {
-                    name: `\u2068${entry.name}\u2069`,
-                  }),
-                );
-              }}
-            />
-          </div>
+                onOpen={() => {
+                  const field = textRef.current;
+                  if (field) {
+                    pickerSelection.current = [
+                      field.selectionStart,
+                      field.selectionEnd,
+                    ];
+                  }
+                }}
+                onChoose={(entry) => {
+                  const selection = pickerSelection.current;
+                  pickerSelection.current = null;
+                  if (inactive) return;
+                  if (!selection) {
+                    textRef.current?.focus({ preventScroll: true });
+                    return;
+                  }
+                  insertEntryLink(textRef.current, selection, entry);
+                  setAnnouncement(
+                    t("ui.markdownEditor.markdownEditor.linked", {
+                      name: `\u2068${entry.name}\u2069`,
+                    }),
+                  );
+                }}
+              />
+            </div>
+          )}
         </div>
         <div hidden={preview}>
-          <textarea
+          <BodyField
             ref={textRef}
             dir="auto"
             className={styles.text}

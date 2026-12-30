@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use super::super::agent_files::file_display_name;
 use super::super::key::{ItemRef, KeyKind, is_key_shaped as key, parse_key};
-use super::super::knowledge::{find_entry_in_space, resolved_display_name};
+use super::super::knowledge::{entry_removed_error, find_entry_in_space, resolved_display_name};
+use super::super::knowledge_error::KnowledgeError;
 use super::super::knowledge_proposals::proposal_visible;
 use super::super::person_requests::request_in_space;
 use super::super::short_links::{FoundLink, find_space_item_link};
@@ -284,6 +285,7 @@ impl Resolver<'_> {
                 }
                 Ok(entry) => found = Some(entry),
                 Err(PinError::NotFound) => {}
+                Err(PinError::EntryRemoved) if found.is_some() => {}
                 Err(error) => return Err(error),
             }
         }
@@ -402,10 +404,21 @@ impl Resolver<'_> {
             &target,
         )
         .await?
-        .filter(|entry| entry.latest_version.is_some() && entry.deleted_at.is_none())
+        .filter(|entry| entry.latest_version.is_some())
         .ok_or(PinError::NotFound)?;
         self.require_live(&[scope(ScopeKind::Record, entry.id)])
             .await?;
+        if entry.deleted_at.is_some() {
+            return Err(
+                match entry_removed_error(self.state, self.handle.transaction(), self.caller, entry)
+                    .await
+                {
+                    KnowledgeError::EntryRemoved => PinError::EntryRemoved,
+                    KnowledgeError::Internal(error) => PinError::Internal(error),
+                    _ => PinError::NotFound,
+                },
+            );
+        }
         Ok(Target {
             kind: PinTargetKind::Entry,
             id: entry.id,

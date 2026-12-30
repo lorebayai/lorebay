@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker, notMe, requestDetailResolution } from "./requests";
+import {
+  asker,
+  knowledgeErasure,
+  notMe,
+  requestDetailResolution,
+} from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -75,6 +80,7 @@ const knowledgeEntry = z.object({
   moved_notice: z.string().optional(),
   id: z.string(),
   key: z.string(),
+  short_link: z.string().nullable().optional(),
   path: z.string(),
   name: z.string(),
   version: z.number().int().positive().nullable(),
@@ -87,6 +93,15 @@ const knowledgeEntry = z.object({
   linked_from: z.array(z.string()).optional(),
   flags: z
     .array(z.object({ flag: z.string(), count: z.number().int().optional() }))
+    .optional(),
+  review_date: z.string().optional(),
+  can_mark: z.boolean().optional(),
+  agent_reads: z
+    .object({
+      reads: z.number().int().nonnegative(),
+      tasks: z.number().int().nonnegative(),
+      days: z.number().int().nonnegative(),
+    })
     .optional(),
 });
 
@@ -314,6 +329,7 @@ export const proposeKnowledge = {
 
 const opList = z.array(z.object({ operation: z.string() }));
 const knowledgeProposal = z.object({
+  erased: knowledgeErasure.optional(),
   edited: z.boolean().optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),

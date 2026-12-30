@@ -145,5 +145,9 @@ async fn delete_as_person<S: WebApiState>(
     })
     .await?;
     let detail = read_space_file(state.library(), state.file_streams(), caller, at, None).await?;
-    Ok(Json(WriteResult::done(FileDetailResponse::try_from(detail)?)).into_response())
+    let mut response = FileDetailResponse::try_from(detail)?;
+    if let FileDetailResponse::Erased(erased) = &mut response {
+        erased.id = Some(path.file);
+    }
+    Ok(Json(WriteResult::done(response)).into_response())
 }

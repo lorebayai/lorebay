@@ -8,26 +8,90 @@ use crate::links::{self, Address, Given, Link, ShortLink};
 use crate::output::Outcome;
 
 use super::records::{
-    CHECK_FILES, GOAL_HISTORY, LINK_WITH_SPACE, Target, address_parts, canonical_address,
-    link_space, positive, read_short, refuse_versions, request_key, revision, target,
-    version_query,
+    CHECK_FILES, GOAL_HISTORY, LINK_WITH_SPACE, TASK_ID_ALPHABET, Target, address_parts,
+    canonical_address, compare_query, knowledge_versions, link_space, positive, read_short,
+    refuse_versions, request_key, revision, target, version_query,
 };
 use super::{agent_files, goals, knowledge, person_requests, spaces, tasks, unsupported};
 
+type VersionSelection = (Option<i64>, Option<(i64, i64)>);
+
 pub(super) async fn run(store: &Store, link: &str, supplied: Option<&str>) -> Result<Outcome> {
-    match links::given(link)? {
-        Given::Reference(reference) => open_reference(store, supplied, reference).await,
-        Given::Link { raw, url } => {
-            if supplied.is_some() {
-                return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
-            }
-            let (api, link) = links::on_server(store, raw, &url, None)?;
-            match link {
-                Link::Address(address) => open_address(store, &address, &api).await,
-                Link::Short(short) => open_short(store, raw, &short, &api).await,
-            }
+    let (raw, url) = match links::given(link) {
+        Ok(Given::Reference(reference)) => {
+            return open_reference(store, supplied, reference).await;
+        }
+        Ok(Given::Link { raw, url }) => (raw, url),
+        Err(original) => return open_short_fragment(store, link, supplied, original).await,
+    };
+    if supplied.is_some() {
+        return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
+    }
+    let (api, parsed) = links::on_server(store, raw, &url, None)?;
+    match parsed {
+        Link::Address(address) => open_address(store, &address, &api).await,
+        Link::Short(short) => {
+            let (raw, short) = clean_short_link(store, raw, short, &api);
+            open_short(store, raw, &short, &api).await
         }
     }
+}
+
+async fn open_short_fragment(
+    store: &Store,
+    input: &str,
+    supplied: Option<&str>,
+    original: Failure,
+) -> Result<Outcome> {
+    let Some(cleaned) = strip_short_link_paste(input) else {
+        return Err(original);
+    };
+    let Ok(Given::Link { raw, url }) = links::given(cleaned) else {
+        return Err(original);
+    };
+    let Ok((api, Link::Short(short))) = links::on_server(store, raw, &url, None) else {
+        return Err(original);
+    };
+    if supplied.is_some() {
+        return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
+    }
+    open_short(store, raw, &short, &api).await
+}
+
+// Stored short link tokens are eight lowercase Crockford Base32 characters.
+const SHORT_LINK_CHARS: usize = 8;
+
+fn strip_short_link_paste(input: &str) -> Option<&str> {
+    let trimmed = input.trim_end_matches(['.', ',', ')']);
+    let cleaned = trimmed
+        .split_once('#')
+        .map_or(trimmed, |(before, _)| before);
+    (!cleaned.is_empty() && cleaned != input).then_some(cleaned)
+}
+
+fn clean_short_link<'a>(
+    store: &Store,
+    raw: &'a str,
+    short: ShortLink,
+    expected_api: &str,
+) -> (&'a str, ShortLink) {
+    if !raw.ends_with(['.', ',', ')']) {
+        return (raw, short);
+    }
+    let Some(cleaned) = strip_short_link_paste(raw) else {
+        return (raw, short);
+    };
+    if let Ok(Given::Link { raw: next, url }) = links::given(cleaned)
+        && let Ok((_, Link::Short(parsed))) =
+            links::on_server(store, next, &url, Some(expected_api))
+    {
+        return (next, parsed);
+    }
+    (raw, short)
+}
+
+fn is_short_link_token(token: &str) -> bool {
+    token.len() == SHORT_LINK_CHARS && token.bytes().all(|byte| TASK_ID_ALPHABET.contains(&byte))
 }
 
 const DECISION: &str = "decision";
@@ -59,14 +123,7 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     let parts: Vec<&str> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = address_parts(&parts)?;
     let target = target(rest)?;
-    let version = if matches!(
-        target,
-        Target::File(_) | Target::Goal(_) | Target::TaskFile { .. }
-    ) {
-        version_query(&address.query)
-    } else {
-        refuse_versions(&address.query).map(|()| None)
-    };
+    let version = address_versions(&target, address);
     let space = link_space(store, namespace, slug, api, OPEN_COMMAND).await?;
     let has_request = address.query.iter().any(|(key, _)| key == "request");
     let member = if has_request
@@ -80,11 +137,11 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     } else {
         None
     };
-    let version = version?;
+    let (version, comparison) = version?;
     let revision = revision(&address.query)?;
     let request = request_key(&address.query)?;
     let object = match target {
-        Target::File(file) => file_record(&space, &file, version).await?,
+        Target::File(file) => file_record(&space, &file, (version, comparison)).await?,
         Target::Goal(goal) => goal_record(&space, &goal, version).await?,
         Target::GoalHistory => return Err(unsupported(&[GOAL_HISTORY.to_owned()])),
         Target::CheckFile => return Err(unsupported(&[CHECK_FILES.to_owned()])),
@@ -95,7 +152,9 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
             None => spaces::read(&space, false).await?,
         },
         Target::Task(task) => tasks::read(&space, &task).await?,
-        Target::TaskFile { task, name } => task_file_record(&space, &task, &name, version).await?,
+        Target::TaskFile { task, name } => {
+            task_file_record(&space, &task, &name, (version, comparison)).await?
+        }
     };
     match request {
         Some(key) => Ok(person_requests::show(&space, &key)
@@ -105,7 +164,33 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     }
 }
 
+fn address_versions(target: &Target, address: &Address) -> Result<VersionSelection> {
+    match target {
+        Target::File(_) | Target::TaskFile { .. } => match compare_query(&address.query)? {
+            Some(range) => Ok((None, Some(range))),
+            None => version_query(&address.query).map(|version| (version, None)),
+        },
+        Target::Goal(_) => {
+            if address.query.iter().any(|(key, _)| key == "compare") {
+                return Err(Failure::not_found());
+            }
+            version_query(&address.query).map(|version| (version, None))
+        }
+        Target::Knowledge(_) => knowledge_versions(&address.query).map(|()| (None, None)),
+        _ => refuse_versions(&address.query).map(|()| (None, None)),
+    }
+}
+
 async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> Result<Outcome> {
+    let mut short = short.clone();
+    short.token = short.token.to_ascii_lowercase();
+    if !is_short_link_token(&short.token) {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!("This short link looks mistyped: {raw}."),
+        ));
+    }
+    let short = &short;
     let kind = match short.kind.as_str() {
         "c" | "u" => {
             return Err(Failure::local(
@@ -157,7 +242,14 @@ async fn knowledge_entry(space: &Space, path: &str, revision: Option<i64>) -> Re
     ))
 }
 
-async fn file_record(space: &Space, file: &str, version: Option<i64>) -> Result<Outcome> {
+async fn file_record(
+    space: &Space,
+    file: &str,
+    (version, comparison): VersionSelection,
+) -> Result<Outcome> {
+    if let Some(range) = comparison {
+        return agent_files::compare_versions(space, file, range).await;
+    }
     let read = agent_files::read(space, file, version).await;
     let Some(asked) = version else {
         return read;
@@ -189,10 +281,10 @@ async fn task_file_record(
     space: &Space,
     task: &str,
     name: &str,
-    version: Option<i64>,
+    selection: VersionSelection,
 ) -> Result<Outcome> {
     let id = agent_files::file_id_on_task(space, task, name).await?;
-    file_record(space, &id, version).await
+    file_record(space, &id, selection).await
 }
 
 fn file_later_version(mut outcome: Outcome, version: Option<i64>) -> Outcome {

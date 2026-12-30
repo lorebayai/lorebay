@@ -2,7 +2,6 @@
 
 import { useTranslations } from "#translator";
 import type { DecisionDetails } from "../views/spaces/requests/request";
-import { isReleased } from "../capabilities";
 import { everySurface, sampleNavigation } from "./frame";
 import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
@@ -43,13 +42,11 @@ import {
   type SponsorQuestion,
   type Verdict,
 } from "../views/spaces/tasks/task-page/use-task";
-import type { FoldPreference } from "../views/spaces/tasks/tasks-board/kanban-board";
-import type { ShelfGoalRecord } from "../views/spaces/tasks/tasks-board/shelves";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
+import type { FoldPreference } from "../views/spaces/tasks/tasks-board/tasks-board-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   orderedTasks,
-  TaskPromptDock,
   TasksListView,
   type TasksListAddress,
   type TasksListViewProps,
@@ -100,7 +97,6 @@ import {
 } from "../views/spaces/tasks/task-page/decision-dialogs";
 import { DirectoryStory } from "./directory-story";
 import { GoalTermsOwner, goalWithFileTombstones } from "./goal-findings";
-import { goalMapSample } from "./goal-map";
 import { addressedGoal, listGoalFixtures } from "./space-goals";
 import {
   applyVerdict,
@@ -149,21 +145,6 @@ const opened: Record<string, string> = {
   "decline-result": "T-19",
 };
 
-const shelfGoalStates: Record<
-  NonNullable<GoalListGoal["health" | "finished"]> | "New",
-  ShelfGoalRecord["state"]
-> = {
-  "On track": "on",
-  "Off track": "off",
-  "At risk": "risk",
-  "Update missing": "missing",
-  "Blocked goal": "blocked",
-  Proposed: "proposed",
-  New: "new",
-  Achieved: "achieved",
-  Dropped: "dropped",
-};
-
 const verdictWords: Record<Verdict, string> = {
   accepted: "accepted",
   changes: "returned",
@@ -172,7 +153,12 @@ const verdictWords: Record<Verdict, string> = {
 
 function availability(state: string): TasksListViewProps["state"] {
   if (state === "not-found") return "unknown";
-  if (state === "no-access" || state === "loading" || state === "offline")
+  if (
+    state === "no-access" ||
+    state === "loading" ||
+    state === "offline" ||
+    state === "error"
+  )
     return state;
   return "ready";
 }
@@ -234,13 +220,13 @@ function TasksListScenario({
   const viewerFixture = state === "viewer" || state === "empty-viewer";
   const board = story.includes("board");
   const paged = story === "worst-case" || story === "reviews-41";
-  const map =
+  const map = undefined;
+  const goal =
     state === "map"
-      ? goalMapSample("G-1")
+      ? { key: "G-1", title: "Launch Crew" }
       : state === "map-none"
-        ? goalMapSample("G-301")
+        ? { key: "G-301", title: "Empty goal" }
         : undefined;
-  const goal = map && { key: map.goal.key, title: map.goal.title };
   const scopeTasks = (records: readonly Task[]) =>
     goal ? records.filter((task) => task.goal === goal.key) : records;
   const [status, setStatus] = useState(() =>
@@ -396,7 +382,7 @@ function TasksListScenario({
     (): TasksListAddress => {
       if (restoredAddress) return restoredAddress;
       const next: TasksListAddress = {
-        mode: map ? "map" : board ? "board" : "list",
+        mode: board ? "board" : "list",
         groupBy: state === "agent" || state === "goal" ? state : "status",
         query: state === "no-match" ? "budget handoff" : "",
         filters: outcomeStatus
@@ -563,7 +549,7 @@ function TasksListScenario({
           .map(({ key }) => key)
       : [];
   const goals = Object.fromEntries(
-    [...goalsByKey.values()].map((item): [string, ShelfGoalRecord] => [
+    [...goalsByKey.values()].map((item) => [
       item.key,
       {
         id: item.id,
@@ -571,7 +557,6 @@ function TasksListScenario({
         spaceId: item.spaceId,
         name: item.title,
         href: item.href,
-        state: shelfGoalStates[item.finished ?? item.health ?? "New"],
         checks: item.checks.map(({ id, state }) => ({
           key: id,
           state: state === "claimed" ? "says" : state,
@@ -934,19 +919,7 @@ function TasksListScenario({
     navigate,
     canAct,
   );
-  const mapped =
-    address.mode === "map" &&
-    Boolean(goal && map) &&
-    isReleased("goal_map", navigation.released);
-  const phonePrompt =
-    phone &&
-    canAct &&
-    !mapped &&
-    !!tasks.length &&
-    !tasks.some(({ key }) => key === address.record) &&
-    prompt ? (
-      <TaskPromptDock prompt={prompt} />
-    ) : undefined;
+  const phonePrompt = undefined;
   const framed = (
     <SampleAppFrame
       origin={{ access, phone }}
@@ -1282,7 +1255,7 @@ function TasksListScenario({
                 const label =
                   task.status === "working"
                     ? `Ask ${sponsor} to stop ${task.agent}`
-                    : `Ask ${sponsor} to retry`;
+                    : `Ask ${sponsor} to start a new task`;
                 const topic = task.status === "working" ? "stop" : "retry";
                 const sent =
                   task.href &&

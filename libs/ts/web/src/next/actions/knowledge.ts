@@ -291,8 +291,9 @@ async function readConflict(
 const isVersionConflict = (error: unknown): error is WebApiError =>
   error instanceof WebApiError && error.code === "knowledge.version_changed";
 
-const isEntryNotFound = (error: unknown): error is WebApiError =>
-  error instanceof WebApiError && error.status === 404;
+const isEntryUnavailable = (error: unknown): error is WebApiError =>
+  error instanceof WebApiError &&
+  (error.status === 404 || error.code === "knowledge.entry_removed");
 
 async function readRemovedEntry(
   namespace: string,
@@ -350,7 +351,7 @@ export async function editEntryAction(input: z.input<typeof editSchema>) {
           await call(editKnowledge, body, { idempotencyKey }),
         );
       } catch (error) {
-        if (isEntryNotFound(error)) {
+        if (isEntryUnavailable(error)) {
           const removed = await readRemovedEntry(
             body.namespace,
             body.space,
@@ -424,7 +425,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             ),
           );
         } catch (error) {
-          if (isEntryNotFound(error)) {
+          if (isEntryUnavailable(error)) {
             const removed = await readRemovedEntry(namespace, space, entry);
             if (removed) return removed;
           }
@@ -441,7 +442,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           { idempotencyKey },
         );
       } catch (error) {
-        if (isEntryNotFound(error)) {
+        if (isEntryUnavailable(error)) {
           const removed = await readRemovedEntry(namespace, space, entry);
           if (removed) return removed;
         }
@@ -478,7 +479,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           removed: [...moved.removed_text, ...edited.removed_text],
         };
       } catch (error) {
-        if (isEntryNotFound(error)) {
+        if (isEntryUnavailable(error)) {
           const removed = await readRemovedEntry(namespace, space, moved.id);
           if (removed) return removed;
         }

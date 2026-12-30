@@ -4,7 +4,10 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{CallerError, Person, SpaceOwnersPreview, TenantKind, read_namespace};
+use lorebay_core::{
+    CallerError, Person, PrivateGoalsPreview, SpaceOwnersPreview, SpacePassingGoalPreview,
+    TenantKind, read_namespace,
+};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
@@ -359,6 +362,10 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
             ],
         ));
     }
+    items.extend(goal_preview_items(
+        departure.passing_goals,
+        departure.private_goals,
+    ));
     items.extend(departure.space_owners.into_iter().map(space_owners_preview));
     if let Some(private) = departure.private_space_owners {
         items.push(record(
@@ -382,6 +389,45 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
     items
 }
 
+fn goal_preview_items(
+    passing: Vec<SpacePassingGoalPreview>,
+    private: Option<PrivateGoalsPreview>,
+) -> Vec<PreviewItem> {
+    let mut items: Vec<_> = passing
+        .into_iter()
+        .map(|goal| {
+            record(
+                "goal",
+                [
+                    ("space_id", json!(goal.space_id)),
+                    ("space_name", json!(goal.space_name)),
+                    ("goal_id", json!(goal.goal_id)),
+                    ("key", json!(goal.key)),
+                    ("title", json!(goal.title)),
+                    (
+                        "recipient",
+                        json!({
+                            "id": goal.recipient.id,
+                            "username": goal.recipient.username,
+                            "name": goal.recipient.name,
+                        }),
+                    ),
+                ],
+            )
+        })
+        .collect();
+    if let Some(goals) = private {
+        items.push(record(
+            "private_goals",
+            [
+                ("goals", json!(goals.goals)),
+                ("spaces", json!(goals.spaces)),
+            ],
+        ));
+    }
+    items
+}
+
 fn space_owners_preview(space: SpaceOwnersPreview) -> PreviewItem {
     let owners: Vec<_> = space
         .owners
@@ -394,6 +440,9 @@ fn space_owners_preview(space: SpaceOwnersPreview) -> PreviewItem {
             ("space_id", json!(space.space_id)),
             ("space_name", json!(space.space_name)),
             ("owners", json!(owners)),
+            ("private", json!(space.private)),
+            ("gains_access", json!(space.gains_access)),
+            ("gaining_owner_ids", json!(space.gaining_owner_ids)),
         ],
     )
 }

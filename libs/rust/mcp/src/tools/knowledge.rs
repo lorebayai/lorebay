@@ -241,6 +241,29 @@ pub(super) async fn person_requests(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
+    match arguments.optional_string("view").as_deref() {
+        Some("relayed") => {
+            arguments.refuse_fields(&["status", "keyword"])?;
+            let filters = lorebay_core::WaitingRequestFilters {
+                space: arguments.optional_id("space_id"),
+                agent: arguments.optional_id("agent"),
+                kind: arguments.optional_string("kind"),
+                ..Default::default()
+            };
+            return value(
+                lorebay_core::list_relayed_decisions(state, caller, arguments.page()?, filters)
+                    .await?,
+            );
+        }
+        None | Some("all") => arguments.refuse_fields(&["agent", "kind"])?,
+        _ => {
+            return Err(ToolError::validation_field(
+                "view",
+                "invalid",
+                "Choose all or relayed.",
+            ));
+        }
+    }
     page_response(
         list_request_reads(
             state,
@@ -287,7 +310,21 @@ pub(super) async fn person_request(
             .map(|at| format!("Erased · {}", at.0.format("%b %-d"))),
         _ => None,
     };
-    let say = match erased.or(worded) {
+    let erased = erased.or_else(|| {
+        let lines = request
+            .details
+            .proposals
+            .iter()
+            .filter_map(|child| child.erased.as_ref())
+            .map(|erased| erased.words().english())
+            .collect::<Vec<_>>();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    });
+    let combined = match (worded, erased) {
+        (Some(words), Some(erased)) => Some(format!("{words}\n{erased}")),
+        (words, erased) => words.or(erased),
+    };
+    let say = match combined {
         Some(say) => Some(say),
         None => question_words(state, caller, &request).await?,
     };

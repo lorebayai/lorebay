@@ -10,6 +10,7 @@ use super::{Ledger, text};
 pub const TOOLS: &[&str] = &[
     "accept_task",
     "not_me_task",
+    "suggest_task",
     "add_checkpoint",
     "add_finding",
     "add_round",
@@ -71,6 +72,8 @@ pub const TOOLS: &[&str] = &[
     "join_goal",
     "block_goal",
     "answer_goal",
+    "accept_goal",
+    "offer_goal",
     "not_yet_goal",
     "pursue_goal",
     "release_goal",
@@ -239,6 +242,9 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         | "list_knowledge"
         | "list_requests" => json!({"space_id":target.space["id"]}),
         "set_personal_context" | "propose_personal_context" => personal_context_arguments(target),
+        "suggest_task" => {
+            json!({"task_id":target.task["task_id"],"words":"Consider a smaller change"})
+        }
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
@@ -291,6 +297,8 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
         "block_goal" => {
             json!({"goal_id":target.goal["id"],"on":target.goal["owner"]["id"],"needs":"Vendor login"})
         }
+        "accept_goal" => json!({"goal_id":target.goal["id"]}),
+        "offer_goal" => json!({"goal_id":target.goal["id"],"to":"bob"}),
         "answer_goal" => json!({"goal_id":target.goal["id"],"answer":"Use the team vault"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],

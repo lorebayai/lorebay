@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 
 use anyhow::Context as _;
 use lorebay_core::{
-    AskQuestion, Caller, Event, LeaveRecipients, MEMBER_LEFT, NewSpace, OrgRole,
-    RemovalConfirmation, SpaceAccessError, SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole,
-    TenantKind, add_space_member, archive_space, ask_question, change_space_hold,
-    create_space_as_owner, get_goal, leave_space, read_departure_notice, read_person_request,
-    read_space, set_goal,
+    AskQuestion, Caller, Event, LeaveRecipients, LibraryState, MEMBER_LEFT, MemberRemovalPreview,
+    NewSpace, OfferTask, OrgRole, PersonRequestStatus, RemovalConfirmation, SpaceAccessError,
+    SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole, TenantKind, add_space_member,
+    archive_space, ask_question, change_space_hold, create_space_as_owner, get_goal, leave_space,
+    offer_task, read_departure_notice, read_person_request, read_space, set_goal,
 };
+use lorebay_types::Secret;
 use uuid::Uuid;
 
 use super::goals;
@@ -258,5 +259,63 @@ async fn other_org(fixture: &Fixture) -> anyhow::Result<()> {
     .await
     .unwrap_err();
     assert_eq!(error.code(), "not_found.generic");
+    Ok(())
+}
+
+#[tokio::test]
+async fn leave_preview_counts_withdrawn_offers_and_updates_for_recipient() {
+    with_postgres(async |fixture| withdrawn_offer_preview(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdrawn_offer_preview(fixture).await.unwrap()).await;
+}
+
+async fn leave_preview_for(
+    state: &LibraryState,
+    caller: &Caller,
+    requests: Option<&str>,
+) -> anyhow::Result<MemberRemovalPreview> {
+    let recipients = LeaveRecipients {
+        goals: BTreeMap::new(),
+        requests: requests.map(str::to_owned),
+    };
+    let mode = RemovalConfirmation::Preview;
+    let Err(SpaceMemberError::ConfirmLeavePreview(preview)) =
+        leave_space(state, caller, SPACE, &recipients, mode).await
+    else {
+        anyhow::bail!("expected leave preview");
+    };
+    Ok(*preview)
+}
+
+async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    let carol = add_member(fixture, "carol", SpaceRole::Admin).await;
+    let task = fixture.task("Hand over").await;
+    let state = &fixture.state;
+    let offer = OfferTask::builder()
+        .task_id(Secret::from(task.task_id.expose().to_owned()))
+        .to(bob.person_id().to_owned())
+        .note(None)
+        .build();
+    let offered = state
+        .run_write(async |w| offer_task(w, &fixture.agent, SPACE, offer).await)
+        .await?;
+    let req_id = offered.request.details.id;
+
+    let default_preview = leave_preview_for(state, &bob, None).await?;
+    assert_eq!(default_preview.requests_withdrawn, 1);
+    assert!(default_preview.requests.is_empty());
+    let to_admin = leave_preview_for(state, &bob, Some("carol")).await?;
+    assert_eq!(to_admin.requests_withdrawn, 0);
+    assert_eq!(to_admin.requests[0].recipient.id, carol.person_id());
+    let to_asker = leave_preview_for(state, &bob, Some("alice")).await?;
+    assert_eq!(to_asker.requests_withdrawn, 1);
+
+    let none = LeaveRecipients::default();
+    leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Confirmed).await?;
+    let after = read_person_request(state, &fixture.person, SPACE, &req_id).await?;
+    assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
+    let cause = after.details.cause.as_deref();
+    assert_eq!(cause, Some("offerer_is_next_owner"));
     Ok(())
 }

@@ -1,3 +1,10 @@
+/* A bare page's title stays large; a long name steps down to stay readable. */
+.longTitle {
+  display: block;
+  font: var(--type-headline-md);
+  line-height: 1.2;
+}
+
 .offer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -12,11 +19,57 @@
   text-align: start;
 }
 
-.spaces :is(h2, legend) {
+.spaces h2 {
   margin: 0 0 var(--space-2xs);
   padding: 0;
   color: var(--color-on-surface);
   font: var(--type-label-md);
+}
+
+.openSpaces {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  text-align: start;
+}
+
+.openSpaces summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+  margin-inline: calc(-1 * var(--space-2xs));
+  padding-inline: var(--space-2xs);
+  cursor: pointer;
+  font: var(--type-label-md);
+  list-style: none;
+}
+
+.openSpaces summary::-webkit-details-marker {
+  display: none;
+}
+
+.openSpaces summary:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .openSpaces summary:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.openSpaces summary:active {
+  background: var(--color-primary-subtle);
+}
+
+.openSpaces summary svg {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.openSpaces[open] summary svg {
+  transform: rotate(180deg);
 }
 
 .spaces ul {

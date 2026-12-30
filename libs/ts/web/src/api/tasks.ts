@@ -15,14 +15,11 @@ import {
 const scope = z.object({ namespace: z.string(), space: z.string() });
 
 export const taskGroupNames = [
-  "waiting_on_people",
-  "to_review",
-  "failed_or_quiet",
-  "returned",
+  "waiting_on_you",
+  "needs_a_look",
   "working",
   "planned",
   "done",
-  "canceled",
 ] as const;
 export const taskStates = [
   "planned",
@@ -128,7 +125,9 @@ const taskGoal = z.object({
   title: z.string(),
 });
 
-const sponsor = z.object({ id: z.string(), name: z.string() }).optional();
+const sponsor = z
+  .object({ id: z.string(), name: z.string(), former: z.boolean().optional() })
+  .optional();
 
 const taskSummaryFields = {
   short_link: z.string().nullish(),
@@ -147,9 +146,10 @@ const taskSummaryFields = {
   state_reason_code: z.string().nullable().optional(),
   state_reason_values: z.record(z.string(), z.unknown()).nullable().optional(),
   state_changed_at: z.string(),
-  group: z.enum(taskGroupNames).nullable(),
+  group: z.string().nullable(),
   person: z.string(),
   person_id: z.string(),
+  person_former: z.boolean().optional(),
   agent_id: z.string().nullable(),
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
@@ -175,6 +175,12 @@ export const taskSummary = z.object(taskSummaryFields);
 
 export type TaskSummary = z.output<typeof taskSummary>;
 
+export const webTaskSummary = taskSummary.extend({
+  group: z.enum(taskGroupNames).nullable(),
+});
+
+export type WebTaskSummary = z.output<typeof webTaskSummary>;
+
 export const sponsorQuestionTask = taskSummary.pick({
   task_id: true,
   person_id: true,
@@ -190,6 +196,7 @@ const taskGroup = z.object({
   group: z.enum(taskGroupNames),
   count: z.number().int().nonnegative(),
   next_cursor: z.string().nullable(),
+  has_failed: z.boolean().optional(),
 });
 
 export const taskListPrompt = z.discriminatedUnion("kind", [
@@ -216,6 +223,7 @@ export const listTasks = {
     group: z.enum(taskGroupNames).optional(),
     agent: z.string().optional(),
     person: z.string().optional(),
+    goal: z.string().optional(),
     state: z.enum(taskStates).optional(),
     own: z.boolean().optional(),
     keyword: z.string().optional(),
@@ -224,7 +232,15 @@ export const listTasks = {
     cursor: z.string().optional(),
   }),
   answer: z.object({
-    items: z.array(taskSummary),
+    space: z
+      .object({
+        id: z.string(),
+        slug: z.string(),
+        name: z.string(),
+      })
+      .nullable()
+      .optional(),
+    items: z.array(webTaskSummary),
     next_cursor: z.string().nullable(),
     groups: z.array(taskGroup).optional(),
     prompt: taskListPrompt.optional(),
@@ -486,7 +502,6 @@ const taskDetail = z.object({
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
   person_id: z.string(),
-  person_former: z.boolean().optional(),
   holder_id: z.string().nullable(),
   holder: z.string().nullable(),
   planner_agent_id: z.string().nullable(),

@@ -20,7 +20,7 @@ pub(crate) async fn pass_ineligible_goals(
     spaces: &[Uuid],
     (person, departing): (Uuid, Option<Uuid>),
     (cause, removing_lead): (&str, Option<Uuid>),
-) -> Result<(), SpaceAccessError> {
+) -> Result<Vec<(Uuid, Uuid, String, Uuid)>, SpaceAccessError> {
     pass_ineligible_goals_with_targets(
         write,
         tenant,
@@ -37,7 +37,7 @@ pub(crate) async fn pass_ineligible_goals_with_targets(
     spaces: &[Uuid],
     (person, departing): (Uuid, Option<Uuid>),
     (cause, removing_lead, targets): (&str, Option<Uuid>, &BTreeMap<Uuid, Uuid>),
-) -> Result<(), SpaceAccessError> {
+) -> Result<Vec<(Uuid, Uuid, String, Uuid)>, SpaceAccessError> {
     let roster = goal_departure_roster(
         write.state(),
         write.transaction(),
@@ -62,17 +62,28 @@ pub(crate) async fn pass_ineligible_goals_with_targets(
         .owned_in_spaces(&spaces, from_ref(&person))
         .await?;
     if rows.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let mut groups = BTreeMap::<Uuid, Vec<Uuid>>::new();
     let mut transfers = Vec::with_capacity(rows.len());
     for row in rows {
         let to = match targets.get(&row.id).copied() {
             Some(to) => to,
             None => goal_successor(&roster, row.space_id, removing_lead)?,
         };
-        groups.entry(to).or_default().push(row.id);
         transfers.push((row, to));
+    }
+    apply_goal_transfers(write, tenant, (person, cause), transfers).await
+}
+
+async fn apply_goal_transfers(
+    write: &mut Write<'_>,
+    tenant: &str,
+    (person, cause): (Uuid, &str),
+    transfers: Vec<(space_goal::Model, Uuid)>,
+) -> Result<Vec<(Uuid, Uuid, String, Uuid)>, SpaceAccessError> {
+    let mut groups = BTreeMap::<Uuid, Vec<Uuid>>::new();
+    for (row, to) in &transfers {
+        groups.entry(*to).or_default().push(row.id);
     }
     let now = stored_time(write.now_millis()?)?;
     for (&to, ids) in &groups {
@@ -82,11 +93,26 @@ pub(crate) async fn pass_ineligible_goals_with_targets(
             .pass_owner(ids, (to, person), cause, now)
             .await?;
     }
+    super::offer::withdraw_owned_offers(
+        write,
+        &transfers.iter().map(|(row, _)| row.id).collect::<Vec<_>>(),
+    )
+    .await?;
     let operation = write
         .current_operation()
         .context("Missing write operation")?;
     record_goal_transfers(write, (operation, tenant, cause), person, &transfers);
-    Ok(())
+    Ok(transfers
+        .into_iter()
+        .map(|(row, to)| {
+            (
+                row.space_id,
+                row.id,
+                format_key(KeyKind::Goal, row.number),
+                to,
+            )
+        })
+        .collect())
 }
 
 /// Lists the person's goals and who would take them, refusing as the change itself would.

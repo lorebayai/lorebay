@@ -1,5 +1,6 @@
 import type { Translate } from "@lorebay/ui/messages";
 import { getLocale, getTranslations } from "next-intl/server";
+import { listAgents } from "../../api/agents";
 import { getNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased, releasedSurfaces } from "../../capabilities";
 import { readDiscovery } from "../../server/discovery";
@@ -11,7 +12,7 @@ import { notificationSummary } from "../../views/catch-up/notifications/notifica
 import { call } from "../../server/caller";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
-export async function GET(): Promise<Response> {
+export async function GET(request?: Request): Promise<Response> {
   try {
     if (!(await getViewer())) return emptyResponse(401);
     const discovery = await readDiscovery();
@@ -20,17 +21,29 @@ export async function GET(): Promise<Response> {
       return emptyResponse(501);
     }
 
+    const namespaceId = request
+      ? new URL(request.url).searchParams.get("namespace")?.trim() || undefined
+      : undefined;
     const canReadEmail =
       isReleased("notifications", released) &&
       emailOffered(discovery.capabilities);
+    const canReadAgents =
+      Boolean(namespaceId) && isReleased("my_agents", released);
 
-    const [profile, devices, notificationSettings] = await Promise.all([
-      isReleased("profile", released) ? readProfile() : undefined,
-      isReleased("sign_in_security", released)
-        ? readSessionDevices()
-        : undefined,
-      canReadEmail ? call(getNotificationSettings, {}) : undefined,
-    ]);
+    const [profile, devices, notificationSettings, agentPage] =
+      await Promise.all([
+        isReleased("profile", released) ? readProfile() : undefined,
+        isReleased("sign_in_security", released)
+          ? readSessionDevices()
+          : undefined,
+        canReadEmail ? call(getNotificationSettings, {}) : undefined,
+        canReadAgents && namespaceId
+          ? call(listAgents, {
+              namespace: namespaceId,
+              limit: 1,
+            }).catch(() => undefined)
+          : undefined,
+      ]);
 
     const payload: MeTabData = {};
     if (profile) {
@@ -39,7 +52,9 @@ export async function GET(): Promise<Response> {
 
     const summaries: NonNullable<MeTabData["summaries"]> = {};
     const t: Translate | undefined =
-      notificationSettings || devices ? await getTranslations() : undefined;
+      notificationSettings || devices || agentPage
+        ? await getTranslations()
+        : undefined;
     if (notificationSettings && t) {
       const locale = await getLocale();
       payload.notificationSettings = notificationSettings;
@@ -57,6 +72,9 @@ export async function GET(): Promise<Response> {
       summaries.sessions = t("web.shell.meSheet.activeBrowsers", {
         count: liveBrowsers,
       });
+    }
+    if (agentPage?.counts?.status.waiting_on_you !== undefined) {
+      summaries.agentsWaitingCount = agentPage.counts.status.waiting_on_you;
     }
     if (Object.keys(summaries).length > 0) {
       payload.summaries = summaries;

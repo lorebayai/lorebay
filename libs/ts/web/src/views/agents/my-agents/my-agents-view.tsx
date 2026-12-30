@@ -1839,6 +1839,7 @@ export function MyAgentsView({
         selection={disconnect}
         phone={phone}
         offline={offline}
+        navigation={navigation}
       />
       <ToastRegion
         toaster={toaster}

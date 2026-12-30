@@ -1163,6 +1163,8 @@ const deepStress = stressNames.reduceRight<Folder[]>(
 
 const locations: Record<string, Location> = {
   topic: { path: ["pricing"] },
+  "search-folder": { path: ["pricing"] },
+  "search-folder-empty": { path: ["pricing"] },
   deep: {
     path: ["pricing", "regions", "europe", "germany"],
     entryId: "invoice-fields",
@@ -1278,11 +1280,13 @@ export function knowledgeSample(state: string) {
       path: [],
     },
     initialQuery:
-      state === "search"
+      state === "search" || state === "search-folder"
         ? "invoice"
-        : state === "search-empty"
+        : state === "search-empty" || state === "search-folder-empty"
           ? "payroll"
-          : "",
+          : state === "search-cut"
+            ? "invoice timing renewals customer charge VAT discounts crew plan limits partner margin nonprofit offer switch offer currency rounding price list rules GST wording yen price points euro price points small print"
+            : "",
     canReview,
     canEdit: !viewer && !readOnly,
     canFix: !viewer && !readOnly,

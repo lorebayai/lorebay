@@ -4,18 +4,18 @@ import { useSyncExternalStore } from "react";
 
 const phoneMedia = "(width <= 760px)";
 
-function subscribePhone(notify: () => void) {
-  const media = matchMedia(phoneMedia);
+function subscribeMedia(query: string, notify: () => void) {
+  const media = matchMedia(query);
   media.addEventListener("change", notify);
   return () => {
     media.removeEventListener("change", notify);
   };
 }
 
-export function usePhone(): boolean {
+export function usePhone(query = phoneMedia): boolean {
   return useSyncExternalStore(
-    subscribePhone,
-    () => matchMedia(phoneMedia).matches,
+    (notify) => subscribeMedia(query, notify),
+    () => matchMedia(query).matches,
     () => false,
   );
 }
@@ -23,7 +23,7 @@ export function usePhone(): boolean {
 /** Unlike `usePhone`, says when the device isn't known yet. */
 export function useDevice(): "pending" | "phone" | "desktop" {
   return useSyncExternalStore(
-    subscribePhone,
+    (notify) => subscribeMedia(phoneMedia, notify),
     () => (matchMedia(phoneMedia).matches ? "phone" : "desktop"),
     () => "pending",
   );

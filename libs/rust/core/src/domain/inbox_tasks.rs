@@ -171,7 +171,12 @@ async fn tombstoned(
 ) -> Result<HashSet<Uuid>, DbErr> {
     let scopes: Vec<_> = records
         .iter()
-        .map(|&id| Scope::builder().kind(ScopeKind::Record).id(id).build())
+        .flat_map(|&id| {
+            [
+                Scope::builder().kind(ScopeKind::Record).id(id).build(),
+                Scope::builder().kind(ScopeKind::File).id(id).build(),
+            ]
+        })
         .collect();
     Ok(covering_tombstones(connection, &scopes)
         .await

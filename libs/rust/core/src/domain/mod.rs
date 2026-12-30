@@ -1,3 +1,6 @@
+pub use suggestions::*;
+mod suggestion_anchors;
+mod suggestions;
 pub use catch_up::*;
 pub(crate) mod agent_approval_departure;
 mod catch_up;
@@ -6,6 +9,7 @@ pub use agent_departure::*;
 pub use agent_departure_notice::*;
 pub use agent_file_input::*;
 pub use agent_file_links::*;
+pub use agent_file_reports::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
 mod file_deletion;
@@ -224,6 +228,7 @@ pub enum CliSignInEndReason {
     RefreshReused,
     Removed,
     Reset,
+    Restored,
     SignedOut,
     SignedOutElsewhere,
     Unused,
@@ -408,6 +413,12 @@ pub fn cli_sign_in_ended(
             device = device,
             host = host
         ),
+        CliSignInEndReason::Restored => message!(
+            messages,
+            "core-cli-sign-in-ended-restored",
+            device = device,
+            host = host
+        ),
         CliSignInEndReason::SignedOut => message!(
             messages,
             "core-cli-sign-in-ended-signed-out",
@@ -458,6 +469,7 @@ pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<()
 
 mod agent_file_input;
 mod agent_file_links;
+mod agent_file_reports;
 mod agent_file_stores;
 mod agent_files;
 mod agent_list;
@@ -487,6 +499,7 @@ mod knowledge_list;
 mod knowledge_marks;
 mod knowledge_not_me;
 mod knowledge_part5;
+mod knowledge_proposal_erase;
 mod knowledge_proposals;
 mod knowledge_provenance;
 mod knowledge_reads;

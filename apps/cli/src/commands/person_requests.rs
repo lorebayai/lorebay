@@ -66,6 +66,11 @@ pub(super) async fn run(
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::Accept {
+            space,
+            person_request,
+            quote,
+        } => accept_asked(store, space.as_deref(), &person_request, quote).await,
         PersonRequestCommand::Answer {
             space,
             person_request,
@@ -108,18 +113,20 @@ pub(super) async fn run(
             decline(store, (space.as_deref(), &person_request), input).await
         }
         PersonRequestCommand::List {
+            relayed: true,
+            space,
+            agent,
+            page,
+            ..
+        } => relayed(store, space.as_deref(), agent, page).await,
+        PersonRequestCommand::List {
             space: Some(space),
             status,
             keyword,
             page,
+            ..
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
-        PersonRequestCommand::NotMe {
-            space,
-            person_request,
-            decision,
-            yes,
-        } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         other => run_rest(other, store, mode, matches).await,
     }
 }
@@ -131,6 +138,12 @@ async fn run_rest(
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::NotMe {
+            space,
+            person_request,
+            decision,
+            yes,
+        } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         PersonRequestCommand::Confirm {
             space,
             person_request,
@@ -312,10 +325,26 @@ pub(super) async fn placed(
 }
 
 /// The goal an Achievement request asks about, with its space and the request's ID.
+async fn accept_asked(
+    store: &Store,
+    space: Option<&str>,
+    person_request: &str,
+    quote: Option<String>,
+) -> Result<Outcome> {
+    let (space, goal, id) =
+        asked_goal(store, space, person_request, ("ownership", "accept")).await?;
+    goals::block_action(
+        (&space, &goal),
+        "accept",
+        json!({"request":id,"quote":quote}),
+    )
+    .await
+}
+
 async fn decline(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    input: Value,
+    mut input: Value,
 ) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
     let store = &named.store;
@@ -324,6 +353,32 @@ async fn decline(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    if current["target"]["kind"] == "goal" && current["kind"] == "ownership" {
+        let goal = current["target"]["id"]
+            .as_str()
+            .ok_or_else(invalid_response)?;
+        let RequestPlace::Space(space) = place else {
+            return Err(invalid_response());
+        };
+        let reason = input["text"]
+            .as_str()
+            .or_else(|| input["reason"].as_str())
+            .unwrap_or_default();
+        return goals::block_action(
+            (&space, goal),
+            "decline",
+            json!({"request":current["id"],"reason":reason}),
+        )
+        .await;
+    }
+    if let (RequestPlace::Space(space), Some(duplicate_of)) =
+        (&place, input["duplicate_of"].as_str().map(str::to_owned))
+    {
+        let resolved =
+            records::same_space_item(space, &duplicate_of, RecordKind::Entry, "--duplicate-of")
+                .await?;
+        input["duplicate_of"] = json!(resolved);
+    }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]
             .as_str()
@@ -477,11 +532,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
 fn show_request_field(body: &Value, field: &str) -> bool {
     match field {
         "decisions" => body["proposals"][0].is_null(),
-        "waits_on" => {
-            !(body["status"] == "stale"
-                && body["target"]["kind"] == "goal"
-                && body["waits_on"].is_null())
-        }
+        "waits_on" => body["status"] == "pending",
         _ => true,
     }
 }
@@ -842,6 +893,153 @@ async fn waiting_on_you(store: &Store, page: Page, mode: OutputMode) -> Result<O
         .with_human_header(verb_counts(head, total, name)))
 }
 
+async fn relayed(
+    store: &Store,
+    space: Option<&str>,
+    agent: Option<String>,
+    page: Page,
+) -> Result<Outcome> {
+    let (session, space_filter) = match space {
+        Some(reference) => {
+            let space = Space::resolve(store, reference, REQUEST_GROUP).await?;
+            let reference = space.reference().to_owned();
+            (space.session, Some(reference))
+        }
+        None => (resolve_sign_in(store, REQUEST_GROUP)?, None),
+    };
+    let mut query = vec![("view", "relayed".to_owned())];
+    query.extend(space_filter.iter().cloned().map(|value| ("space", value)));
+    let narrowed_agent = agent.is_some();
+    query.extend(agent.map(|value| ("agent", value)));
+    let listing = Listing::builder()
+        .path(api_path(&[
+            NAMESPACES,
+            &session.sign_in.namespace,
+            PERSON_REQUESTS,
+        ])?)
+        .command("request list --relayed")
+        .query(query)
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let body = read_page(&session, &page, &listing).await?;
+    let namespace = namespaces::read(&session).await?;
+    let name = namespace["name"].as_str().ok_or_else(invalid_response)?;
+    let total = body["total"].as_u64().ok_or_else(invalid_response)?;
+    let head = match total {
+        0 => format!("Nothing was recorded in your name in {name}."),
+        1 => format!("1 decision was recorded in your name in {name}"),
+        _ => format!("{total} decisions were recorded in your name in {name}"),
+    };
+    let mut items = body["items"]
+        .as_array()
+        .ok_or_else(invalid_response)?
+        .clone();
+    let mut lines: Vec<_> = items.iter().map(relayed_line).collect();
+    let next = body["next_cursor"]
+        .as_str()
+        .zip(items.first())
+        .map(|(cursor, first)| {
+            relayed_next_page(
+                &session.sign_in.slug,
+                first,
+                cursor,
+                (space_filter.as_deref(), narrowed_agent),
+            )
+        });
+    if next.is_some() {
+        lines.push(super::shown_of_total(None, items.len(), total));
+    }
+    items.push(json!({"head": {"total": total, "namespace": name, "text": head}}));
+    lines.insert(0, head);
+    let mut outcome = Outcome::list(items, output::PlainText(lines.join("\n")));
+    outcome.next = next;
+    outcome.delivery = output::extract_delivery(&body);
+    Ok(outcome)
+}
+
+fn relayed_next_page(
+    ns: &str,
+    first: &Value,
+    cursor: &str,
+    (space, agent): (Option<&str>, bool),
+) -> String {
+    let mut args = vec![
+        "request list --relayed --namespace".into(),
+        output::shell_word(ns),
+    ];
+    if let Some(space) = space {
+        args.extend([
+            "--space".into(),
+            output::shell_word(first["space"]["id"].as_str().unwrap_or(space)),
+        ]);
+    }
+    if agent {
+        args.extend([
+            "--agent".into(),
+            output::shell_word(&display_value(&first["relay"]["agent"]["id"])),
+        ]);
+    }
+    next_page(&args.join(" "), cursor)
+}
+
+fn relayed_line(item: &Value) -> String {
+    if let Some(say) = item["say"].as_str() {
+        return say.to_owned();
+    }
+    let space = display_value(&item["space"]["name"]);
+    let ask = match (
+        item["asker"]["name"].as_str(),
+        item["request_kind"].as_str(),
+    ) {
+        (Some(asker), Some(kind)) if !asker.is_empty() => {
+            format!("{asker}'s {} in {space}", kind.replace('_', " "))
+        }
+        _ => space,
+    };
+    let quote = item["relay"]["quote"]
+        .as_str()
+        .filter(|quote| !quote.is_empty());
+    let option = item["relay"]["mapped_option"]["label"].as_str();
+    let outcome = item["outcome"]
+        .as_str()
+        .filter(|outcome| Some(*outcome) != quote && Some(*outcome) != option)
+        .unwrap_or(match item["operation"].as_str() {
+            Some("answer_request" | "answer_goal") => "Answered",
+            _ => "",
+        });
+    let [key, title] = ["key", "title"].map(|field| display_field(&item["target"], field));
+    let target = format!("{key} {title}");
+    let mut parts = vec![
+        display_value(&item["request"]["key"]),
+        ask,
+        target.trim().into(),
+        outcome.to_owned(),
+    ];
+    if let Some(quote) = quote {
+        parts.push(format!(
+            "{} said “{quote}”",
+            display_value(&item["relay"]["sponsor"]["name"])
+        ));
+    }
+    if let Some(option) = option.filter(|option| Some(*option) != quote) {
+        parts.push(format!(
+            "{} read it as “{option}”",
+            display_value(&item["relay"]["agent"]["name"])
+        ));
+    }
+    parts.extend([
+        display_field(item, "channel"),
+        display_time(&item["decided_at"]),
+    ]);
+    if let Some(name) = item["not_me"]["voided_by"]["name"].as_str() {
+        parts.push(format!("taken back by {name} (Not me)"));
+    }
+    parts.push(display_field(item, "not_me_command"));
+    parts.retain(|part| !part.is_empty());
+    parts.join(" · ")
+}
+
 fn verb_counts(head: &Value, total: u64, name: &str) -> String {
     let counts: Vec<_> = WAITING_VERBS
         .into_iter()
@@ -891,6 +1089,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])
         ),
+        "waits_on" if request["status"] != "pending" => "Nobody".to_owned(),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
         // Core records an agent's revision under its sponsor too.
@@ -950,6 +1149,9 @@ fn ask_text(request: &Value) -> String {
     let words = &request["words"];
     let proposals = listed_proposals(request)
         .map(|proposal| {
+            if proposal["erased"].is_object() {
+                return erased_proposal(proposal);
+            }
             format!(
                 "{} {}",
                 display_value(&proposal["action"]),
@@ -1965,6 +2167,9 @@ fn utc_clock(timestamp: &str) -> Option<String> {
 }
 
 fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {
+    if proposal["erased"].is_object() {
+        return erased_proposal_fields(proposal);
+    }
     [
         ("Proposal", "id"),
         ("Action", "action"),
@@ -2017,4 +2222,27 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     })
     .flatten()
     .collect()
+}
+
+fn erased_proposal(proposal: &Value) -> String {
+    output::safe(proposal["erased"]["line"].as_str().unwrap_or_default())
+}
+
+fn erased_proposal_fields(proposal: &Value) -> Vec<Field> {
+    let mut fields = vec![
+        Field::SingleLine("Proposal", display_value(&proposal["id"])),
+        Field::SingleLine("Change", erased_proposal(proposal)),
+    ];
+    fields.extend(
+        [
+            ("Action", "action"),
+            ("Status", "status"),
+            ("Submitting agent", "requester_agent_name"),
+            ("Decided by", "decided_by"),
+            ("Decided at", "decided_at"),
+            ("Decline reason", "reject_reason"),
+        ]
+        .map(|(label, field)| Field::SingleLine(label, person_request_field(proposal, field))),
+    );
+    fields
 }

@@ -6,7 +6,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, qualified_space, read_with_each};
+use crate::addressing::{Space, is_knowledge_key, qualified_space, read_with_each};
 use crate::constants::{
     CLI_USAGE, FILE_GROUP, GOAL_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, PIN_GROUP,
     PIN_TARGETS, PINS_SURFACE, REQUEST_GROUP, TASK_GROUP, WEB_API_SURFACE,
@@ -157,6 +157,52 @@ pub(super) async fn named(
     named_address(&store, &address, &api, kind).await
 }
 
+/// Resolves a record argument that must live in `space`, accepting keys, IDs, addresses and short links.
+pub(super) async fn same_space_item(
+    space: &Space,
+    input: &str,
+    kind: RecordKind,
+    flag: &str,
+) -> Result<String> {
+    if kind == RecordKind::Entry && is_entry_path(&space.session.store, input) {
+        return Ok(input.to_owned());
+    }
+    let named = named(&space.session.store, None, input, kind).await?;
+    let (other, item) = match (named.space.as_deref(), named.item.split_once('#')) {
+        (Some(other), _) => (Some(other), named.item.as_str()),
+        (None, Some((prefix, item))) if is_qualified_reference(&named.item) => (Some(prefix), item),
+        _ => (None, named.item.as_str()),
+    };
+    if let Some(other) = other {
+        let other = Space::resolve(&named.store, other, kind.group()).await?;
+        let left = super::spaces::read(space, true).await?;
+        let right = super::spaces::read(&other, true).await?;
+        if !left.body["id"].is_string() || left.body["id"] != right.body["id"] {
+            return Err(Failure::local(
+                CLI_USAGE,
+                format!("{flag} must name a record in the same space."),
+            ));
+        }
+    }
+    Ok(item.to_owned())
+}
+
+// A Knowledge path may contain dots, colons or '#', so treat it as a link or reference only when
+// it has a scheme, matches the signed-in server's host, or ends in a `#key`/`#id` reference.
+fn is_entry_path(store: &Store, input: &str) -> bool {
+    if input.contains("://") {
+        return false;
+    }
+    if let Ok(Given::Link { raw, url }) = links::given(input)
+        && links::on_server(store, raw, &url, None).is_ok()
+    {
+        return false;
+    }
+    !input
+        .split_once('#')
+        .is_some_and(|(prefix, key)| is_knowledge_key(key) && qualified_space(prefix).is_ok())
+}
+
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
 pub(super) fn is_qualified_reference(input: &str) -> bool {
     input
@@ -197,7 +243,14 @@ pub(super) async fn read_short(
 ) -> Result<(Store, Value)> {
     let query = match kind {
         "space" => None,
-        "file" => version_query(&short.query)?.map(|version| (VERSION_QUERY, version)),
+        "file" => match query_value(&short.query, COMPARE) {
+            Some(_) => None,
+            None => version_query(&short.query)?.map(|version| (VERSION_QUERY, version)),
+        },
+        "knowledge" => {
+            knowledge_versions(&short.query)?;
+            revision(&short.query)?.map(|version| (REVISION_QUERY, version))
+        }
         "goal" => {
             if query_value(&short.query, VERSION_QUERY).is_some() {
                 return Err(unsupported(&[GOAL_VERSIONS.to_owned()]));
@@ -309,7 +362,12 @@ async fn named_address(
     ) {
         version_query(&address.query)
     } else {
-        refuse_versions(&address.query).and_then(|()| {
+        let allowed = if kind == RecordKind::Entry {
+            knowledge_versions(&address.query)
+        } else {
+            refuse_versions(&address.query)
+        };
+        allowed.and_then(|()| {
             revision(&address.query).map(|value| value.filter(|_| kind == RecordKind::Entry))
         })
     };
@@ -360,7 +418,7 @@ const REQUEST_QUERY: &str = "request";
 const REQUESTS: &str = "requests";
 const REVISION_QUERY: &str = "r";
 const SETTINGS: &str = "settings";
-const TASK_ID_ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
+pub(super) const TASK_ID_ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
 const TASK_ID_CHARS: usize = 26;
 const TASKS: &str = "tasks";
 const VERSION_QUERY: &str = "v";
@@ -387,13 +445,39 @@ fn query_value<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str>
 }
 
 pub(super) fn refuse_versions(query: &[(String, String)]) -> Result<()> {
-    if query_value(query, VERSION_QUERY).is_some() {
+    if query_value(query, VERSION_QUERY).is_some() || query_value(query, COMPARE).is_some() {
         return Err(Failure::not_found());
     }
-    if query_value(query, COMPARE).is_some() {
+    Ok(())
+}
+
+pub(super) fn knowledge_versions(query: &[(String, String)]) -> Result<()> {
+    if query_value(query, VERSION_QUERY).is_none() && query_value(query, COMPARE).is_some() {
         return Err(unsupported(&[COMPARE.to_owned()]));
     }
-    Ok(())
+    refuse_versions(query)
+}
+
+pub(super) fn compare_query(query: &[(String, String)]) -> Result<Option<(i64, i64)>> {
+    let mut values = query.iter().filter(|(key, _)| key == COMPARE);
+    let Some((_, value)) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() || query_value(query, VERSION_QUERY).is_some() {
+        return Err(Failure::local(
+            CLI_USAGE,
+            "Choose one compare range without v.",
+        ));
+    }
+    let range = value
+        .split_once("..")
+        .and_then(|(from, to)| Some((parse_file_version(from)?, parse_file_version(to)?)));
+    range.map(Some).ok_or_else(|| {
+        Failure::local(
+            CLI_USAGE,
+            "Use compare=<first>..<last> with two positive versions.",
+        )
+    })
 }
 
 pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {

@@ -14,7 +14,101 @@
 .root[data-variant="stacked"] .choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--answer-options-gap-size);
+}
+
+.root[data-variant="stacked"] .choices[data-expanded] {
+  max-block-size: min(50dvh, 22rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.showMore {
+  justify-self: stretch;
+  inline-size: 100%;
+  justify-items: stretch;
+  min-block-size: var(--space-target-touch);
+  padding-inline: calc(var(--button-padding) + var(--space-border));
+  color: var(--color-on-surface-muted);
+}
+
+.showMore > span:first-child,
+.showMore > span:first-child > span {
+  display: flex;
+  flex: 1;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.recommendsMark {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
+.recommendsBadge {
+  position: absolute;
+  inset-block-end: -2px;
+  inset-inline-end: -3px;
+  display: grid;
+  place-items: center;
+  inline-size: var(--answer-options-badge-size);
+  block-size: var(--answer-options-badge-size);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
+.recommendsGlyph {
+  inline-size: var(--answer-options-badge-glyph-size);
+  block-size: var(--answer-options-badge-glyph-size);
+}
+
+.phoneSummary {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.phoneRecommends {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.phonePrimary,
+.phoneMore {
+  inline-size: 100%;
+  min-block-size: var(--answer-options-row-phone-height);
+  border-radius: var(--radius-lg);
+}
+
+.phoneDetailsTrigger {
+  display: flex;
+  justify-content: center;
+}
+
+.sheetOptions {
+  display: grid;
+  gap: 10px;
+}
+
+.sheetFooter {
+  position: sticky;
+  inset-block-end: 0;
+  margin-block-start: var(--space-sm);
+  padding-block-start: var(--space-xs);
+  padding-block-end: env(safe-area-inset-bottom);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+}
+
+.sheetOwn {
+  inline-size: 100%;
+  color: var(--color-on-surface-muted);
 }
 
 .root[data-variant="inline"] .option[data-size] {
@@ -27,10 +121,8 @@
 .root[data-variant="stacked"] .submit[data-size] {
   inline-size: 100%;
   justify-items: stretch;
-  min-block-size: var(
-    --answer-options-active-height,
-    var(--answer-options-row-height)
-  );
+  min-block-size: 48px;
+  border-radius: var(--radius-lg);
   padding: var(--answer-options-active-padding, var(--space-xs))
     calc(var(--button-padding) + var(--space-border));
   text-align: start;
