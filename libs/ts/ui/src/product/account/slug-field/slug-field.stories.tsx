@@ -219,6 +219,49 @@ export const Unchanged: Story = {
 export const Taken: Story = {
   render: () => <Organization {...callbacks} defaultDraft="rowanfield-co" />,
 };
+export const AddressStatus: Story = {
+  render: (args) => (
+    <SlugField
+      {...args}
+      defaultValue=""
+      defaultDraft={world.org.slug}
+      statusOutsideField
+      renderLayout={({ field, status, save }) => (
+        <section
+          aria-label="Organization address"
+          className={styles.addressStatus}
+        >
+          {status}
+          <details>
+            <summary>Address</summary>
+            {field}
+          </details>
+          {save}
+        </section>
+      )}
+    />
+  ),
+  play: async ({ canvas, userEvent }) => {
+    await expect(await canvas.findByText(/is available/u)).toBeVisible();
+    const input = canvas.getByLabelText(/Address/u, { selector: "input" });
+    const address = canvas.getByText("Address", { selector: "summary" });
+    await expect(input).not.toBeVisible();
+    await userEvent.click(address);
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue(world.org.slug);
+    const taken = "rowanfield-co";
+    await userEvent.clear(input);
+    await userEvent.type(input, taken);
+    const suggestion = await canvas.findByRole("button", {
+      name: `Use ${taken}-hq`,
+    });
+    await userEvent.click(address);
+    await expect(input).not.toBeVisible();
+    await userEvent.click(suggestion);
+    await expect(input).toHaveValue(`${taken}-hq`);
+    await expect(await canvas.findByText(/is available/u)).toBeVisible();
+  },
+};
 export const Reserved: Story = {
   render: () => <Organization {...callbacks} defaultDraft="inbox" />,
 };

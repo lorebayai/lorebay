@@ -1,6 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, stdin};
+use std::path::Path;
 use typed_builder::TypedBuilder;
 use url::form_urlencoded;
 
@@ -8,7 +9,7 @@ use crate::addressing::Space;
 use crate::args::{
     CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskChangeOptions,
     TaskClaimOptions, TaskCommand, TaskCreateOptions, TaskFilters, TaskFinishOptions,
-    TaskShowOptions, TaskStartOptions,
+    TaskShowOptions, TaskStartOptions, TaskSuggestOptions,
 };
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
@@ -28,6 +29,7 @@ use super::{
 
 pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
+        TaskCommand::Suggest(options) => suggest(store, options).await,
         TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
             run_verdict(command, store).await
         }
@@ -996,6 +998,15 @@ fn task_output(body: Value, take_back: Option<Field>) -> Outcome {
         push_standard_field(&body, &mut fields, label, field);
     }
     push_result_fields(&body, &mut fields);
+    let suggestions = body["suggestions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(suggestion_line)
+        .collect::<Vec<_>>();
+    if !suggestions.is_empty() {
+        fields.push(Field::Multiline("Suggestions", suggestions.join("\n")));
+    }
     if let Some(take_back) = take_back {
         fields.push(take_back);
     }
@@ -1486,4 +1497,81 @@ async fn finish(store: &Store, options: TaskFinishOptions) -> Result<Outcome> {
             .values(vec![Field::SingleLine("State", state)])
             .build(),
     ))
+}
+
+async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> {
+    let TaskSuggestOptions {
+        space,
+        task,
+        on,
+        words,
+    } = options;
+    let words = match words {
+        Some(words) => words,
+        None if stdin().is_terminal() => {
+            return Err(Failure::local(
+                CLI_USAGE,
+                "Pass --words or pipe the suggestion on standard input.",
+            ));
+        }
+        None => content::read_source(Path::new("-"))?,
+    };
+    let anchors = on
+        .into_iter()
+        .map(|anchor| {
+            if let Some((record, revision)) = anchor.rsplit_once('@') {
+                let revision = revision
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|revision| *revision > 0)
+                    .ok_or_else(|| {
+                        Failure::local(CLI_USAGE, "An anchor revision must be a positive number.")
+                    })?;
+                Ok(json!({"record":record,"revision":revision}))
+            } else {
+                Ok(json!({"record":anchor}))
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, &task, "suggestions"])?,
+            Some(&json!({"words":words,"on":anchors})),
+        )
+        .await?;
+    let line = suggestion_line(&body);
+    Ok(Outcome::new(
+        body,
+        Fields::builder()
+            .values(vec![Field::Multiline("Suggestion", line)])
+            .build(),
+    ))
+}
+
+fn suggestion_line(suggestion: &Value) -> String {
+    if let Some(say) = suggestion["say"].as_str() {
+        return say.to_owned();
+    }
+    let receipt = suggestion["receipts"]
+        .as_array()
+        .and_then(|receipts| receipts.last());
+    let kind = receipt
+        .and_then(|receipt| receipt["kind"].as_str())
+        .unwrap_or("sent");
+    let at = receipt.map_or_else(String::new, |receipt| display_time(&receipt["at"]));
+    let relay = suggestion["relayed_by"]["name"]
+        .as_str()
+        .map_or_else(String::new, |name| format!(" (relayed by {name})"));
+    let waiting = suggestion["waiting"]
+        .as_str()
+        .map_or_else(String::new, |words| format!(" · {words}"));
+    format!(
+        "{} · {}{relay} · {kind} {at}{waiting}\n{}",
+        display_field(suggestion, "key"),
+        display_field(&suggestion["author"], "name"),
+        display_field(suggestion, "words")
+    )
 }

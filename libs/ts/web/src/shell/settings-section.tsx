@@ -44,6 +44,7 @@ export function SettingsLayoutProvider({
 export type SettingsSectionProps = Pick<
   SettingsFrameProps,
   | "title"
+  | "width"
   | "count"
   | "description"
   | "hideHeading"

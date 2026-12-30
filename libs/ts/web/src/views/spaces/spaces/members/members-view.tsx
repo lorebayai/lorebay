@@ -1329,7 +1329,7 @@ function Roster({
     <div className={css.roster}>
       {activeTab === "people" ? (
         pagePeople.length > 0 ? (
-          <SpaceMemberRowGroup phone={phone}>
+          <SpaceMemberRowGroup phone={phone} inset>
             {pagePeople.map((person) => (
               <SpaceMemberRow
                 key={person.left ? `${person.id}:${person.left}` : person.id}
@@ -1337,7 +1337,7 @@ function Roster({
                 phone={phone}
                 mark={
                   <span aria-hidden="true">
-                    <Face name={person.name} />
+                    <Face name={person.name} pale={Boolean(person.left)} />
                   </span>
                 }
                 name={person.name}
@@ -1389,7 +1389,7 @@ function Roster({
           />
         )
       ) : pageAgents.length > 0 ? (
-        <SpaceMemberRowGroup phone={phone}>
+        <SpaceMemberRowGroup phone={phone} inset>
           {pageAgents.map(({ agent }) => {
             const visibleState =
               agent.spaceState &&

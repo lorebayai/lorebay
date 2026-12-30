@@ -10,6 +10,7 @@ use super::{Ledger, text};
 pub const TOOLS: &[&str] = &[
     "accept_task",
     "not_me_task",
+    "suggest_task",
     "add_checkpoint",
     "add_finding",
     "add_round",
@@ -239,6 +240,9 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         | "list_knowledge"
         | "list_requests" => json!({"space_id":target.space["id"]}),
         "set_personal_context" | "propose_personal_context" => personal_context_arguments(target),
+        "suggest_task" => {
+            json!({"task_id":target.task["task_id"],"words":"Consider a smaller change"})
+        }
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
