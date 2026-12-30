@@ -1241,10 +1241,7 @@ function Roster({
     waitingInbox &&
     allowedRouteHref(webBase, navigation, waitingInbox, "inbox");
   const waitingGroup = (waitingIncomplete || firstWait) && (
-    <section
-      className={css.waitingSection}
-      aria-label={t("web.spaceManage.members.waitingOnYou")}
-    >
+    <div className={css.waitingSection}>
       {firstWait && (
         <RequestPane
           compact
@@ -1325,7 +1322,7 @@ function Roster({
           </Button>
         </Notice>
       )}
-    </section>
+    </div>
   );
 
   const list = (
