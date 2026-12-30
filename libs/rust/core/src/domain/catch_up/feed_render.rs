@@ -360,8 +360,7 @@ impl Records {
         let FeedAccess { tx, tenant, .. } = *access;
         let refs = |kind| rows.clone().filter(move |row| row.record_kind == kind);
         let ids = |kind| refs(kind).map(|row| row.record_id);
-        let request_tasks = || refs("request").filter_map(request_task_id);
-        let task_ids = ids("task").chain(request_tasks()).chain(
+        let task_ids = rows.clone().filter_map(readable_task_id).chain(
             cards
                 .clone()
                 .filter(|card| card.anchor_kind == "task")
@@ -408,7 +407,7 @@ impl Records {
             .load_goals(access, rows.clone(), cards.clone())
             .await?;
         records
-            .check_anchors(access, ids("task").chain(request_tasks()), cards.clone())
+            .check_anchors(access, rows.clone().filter_map(readable_task_id), cards.clone())
             .await?;
         records.load_goal_states(access).await?;
         records.load_update_notes(access).await?;
@@ -2267,10 +2266,12 @@ fn stored_decision(row: &change::Model) -> Option<Uuid> {
     row.values.get("decision")?.as_str()?.parse().ok()
 }
 
-fn request_task_id(row: &change::Model) -> Option<Uuid> {
-    (row.outermost_kind.as_deref() == Some("task"))
-        .then_some(row.outermost_id)
-        .flatten()
+fn readable_task_id(row: &change::Model) -> Option<Uuid> {
+    match row.record_kind.as_str() {
+        "task" => Some(row.record_id),
+        "request" if row.outermost_kind.as_deref() == Some("task") => row.outermost_id,
+        _ => None,
+    }
 }
 
 fn result_review_opened_sentence(
