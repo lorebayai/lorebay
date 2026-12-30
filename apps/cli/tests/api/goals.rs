@@ -10,6 +10,62 @@ use crate::helpers::{
 };
 
 #[tokio::test]
+async fn goal_standing_and_period_spend_from_terminal() {
+    let (server, space, agent) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let converted = server
+        .run(&[
+            "goal", "standing", "G-1", "--space", &space, "--period", "week", "--json",
+        ])
+        .await;
+    assert_success(&converted);
+    assert_eq!(body(&converted)["kind"], "standing");
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let pursued = server
+        .json(
+            Method::POST,
+            &format!("{path}/pursue"),
+            json!(null),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let id = pursued["pursuer"]["agent"]["id"].as_str().unwrap();
+    let env = agent_shell(
+        &server,
+        Some(&agent),
+        (Some(id), Some(&space)),
+        "standing-spend",
+    )
+    .await;
+    assert_success(
+        &run_shell(
+            &server,
+            &env,
+            &[
+                "goal",
+                "spend",
+                "G-1",
+                "--amount",
+                "10",
+                "--unit",
+                "usd",
+                "--basis",
+                "estimated",
+                "--spend-period",
+                "1",
+                "--spend-period-amount",
+                "10",
+            ],
+        )
+        .await,
+    );
+    assert_eq!(
+        get(&server, &path).await["spend"]["other_units"][0]["amount"].as_f64(),
+        Some(10.0)
+    );
+}
+
+#[tokio::test]
 async fn goal_ask_sponsor_opens_question() {
     let (server, space, agent) = task_context().await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);

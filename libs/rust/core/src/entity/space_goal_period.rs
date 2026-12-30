@@ -20,6 +20,8 @@ pub struct Model {
     pub due_day: i32,
     #[sea_orm(column_type = "Text", nullable)]
     pub outcome: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub result: Option<String>,
     pub ended_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub finish_state: Option<String>,
