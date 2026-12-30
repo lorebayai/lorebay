@@ -54,6 +54,7 @@ import {
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import { GoalStory } from "./goal-story";
 import {
+  createsAchievementRequest,
   goalForReader,
   GoalTermsOwner,
   goalRecordChanges,
@@ -62,6 +63,7 @@ import {
   goalWithCheck,
   goalStateKey,
   goalWithTerms,
+  withAchievementRequest,
   type SavedGoalTerms,
 } from "./goal-findings";
 import { listGoalFixtures, reservedGoalKeys } from "./space-goals";
@@ -379,16 +381,42 @@ function GoalsListScenario({
     if (!canWrite || availability !== "ready") return;
     const record = savedGoals.find(({ key }) => key === goalKey);
     if (!record) return;
+    const apply = (goal: GoalListGoal) => {
+      if (!goal.mayCheck || goal.finished) return goal;
+      const previousCheck = goal.checks.find(({ id }) => id === updated.id);
+      return previousCheck?.canCheck ? goalWithCheck(goal, updated) : goal;
+    };
+    const existing = effectiveGoal(record);
+    const ticket = createsAchievementRequest(existing, apply(existing), updated)
+      ? session.findings.allocateAchievementTicket(nextAchievement)
+      : undefined;
+    if (ticket !== undefined) {
+      setGoalState((previous) => ({
+        ...previous,
+        nextAchievement: Math.max(previous.nextAchievement, ticket + 1),
+      }));
+    }
     session.findings.change(record, (raw) => {
       const before = projectGoal(raw);
-      if (!before.mayCheck || before.finished) return raw;
-      const previousCheck = before.checks.find(({ id }) => id === updated.id);
-      const after = previousCheck?.canCheck
-        ? goalWithCheck(before, updated)
-        : before;
-      return after === before
-        ? raw
-        : { ...raw, ...goalRecordChanges(before, after) };
+      const after = apply(before);
+      if (after === before) return raw;
+      if (
+        ticket === undefined ||
+        !createsAchievementRequest(before, after, updated)
+      ) {
+        return { ...raw, ...goalRecordChanges(before, after) };
+      }
+      return {
+        ...raw,
+        ...goalRecordChanges(before, after),
+        ...withAchievementRequest(
+          after,
+          ticket,
+          access.id,
+          before.request,
+          updated.id,
+        ),
+      };
     });
   }
 

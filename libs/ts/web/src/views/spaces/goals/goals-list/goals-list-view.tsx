@@ -7,6 +7,7 @@ import { CheckPipsBar } from "@lorebay/ui/check-pips";
 import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
 import {
@@ -20,6 +21,7 @@ import {
   CalendarRange,
   Ellipsis,
   List,
+  Pause,
   Plus,
   SlidersHorizontal,
 } from "lucide-react";
@@ -54,6 +56,7 @@ import {
   goalDaysLate,
   goalHealthOrder,
   goalLastChange,
+  scopedGoalRequest,
   sortGoals,
   type GoalListGoal,
 } from "./goals-list-model";
@@ -245,6 +248,7 @@ function ScopedGoalsList({
 
   const [phoneMoreOpen, setPhoneMoreOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const pendingSheetRef = useRef<"display" | "create" | undefined>(undefined);
   const moreOriginRef = useRef<HTMLButtonElement>(null);
 
@@ -259,14 +263,14 @@ function ScopedGoalsList({
     : "list";
   const effectiveSort = normalizeSort(address.sort ?? choice.sort);
 
-  const narrowed =
-    Boolean(address.query.trim()) ||
-    Object.values(address.filters).some((values) => values.length > 0);
+  const hasSearchQuery = Boolean(address.query.trim());
+  const hasActiveFilters = Object.values(address.filters).some(
+    (values) => values.length > 0,
+  );
+  const narrowed = hasSearchQuery || hasActiveFilters;
   const long = goals.length > searchAfter;
   const [wasLong, setWasLong] = useState(long);
   if (long && !wasLong) setWasLong(true);
-  const [wasNarrowed, setWasNarrowed] = useState(narrowed);
-  if (narrowed && !wasNarrowed) setWasNarrowed(true);
 
   const {
     list: orderList,
@@ -399,6 +403,25 @@ function ScopedGoalsList({
     return true;
   }
 
+  function selectionIncludesFinished(selections: FilterSelections) {
+    const view = selections.view?.at(-1);
+    const stateSel = selections.state ?? [];
+    return (
+      showFinished ||
+      view === "Finished" ||
+      stateSel.includes("Achieved") ||
+      stateSel.includes("Dropped")
+    );
+  }
+
+  function countMatches(selections: FilterSelections) {
+    const includeFinished = selectionIncludesFinished(selections);
+    return goals.filter(
+      (goal) =>
+        (includeFinished || !goal.finished) && matches(goal, selections),
+    ).length;
+  }
+
   const allMatching = goals.filter((goal) => matches(goal, filters));
   const visibleGoals = allMatching.filter(
     (goal) => showFinished || !goal.finished,
@@ -419,10 +442,11 @@ function ScopedGoalsList({
     compare: format.compare,
   });
 
-  const hasSearchQuery = Boolean(query.trim());
   const isNoMatch =
     !isError && !isEmpty && !onlyFinishedHidden && sorted.length === 0;
-  const showToolbar = !isError && !isEmpty && (wasLong || wasNarrowed);
+  const showToolbar =
+    !isError && !isEmpty && (wasLong || narrowed || searchFocused);
+  const showFilters = wasLong || hasActiveFilters;
 
   function filterField<T extends string>(
     id: string,
@@ -436,7 +460,7 @@ function ScopedGoalsList({
       options: values.map((value) => ({
         value,
         label: labelOf?.(value),
-        count: goals.filter((goal) => matches(goal, { [id]: [value] })).length,
+        count: countMatches({ [id]: [value] }),
       })),
     };
   }
@@ -705,14 +729,26 @@ function ScopedGoalsList({
             ? lastChange
             : undefined;
       const word = words[0];
+      const request = scopedGoalRequest(goal);
+      const showBlockedIcon =
+        !goal.finished &&
+        (goal.health === "Blocked goal" || request?.kind === "blocked") &&
+        word?.text !== t("web.goalPages.list.blocked");
       const inner = (
         <>
           <div className={css.phoneTop}>
             <span className={css.phoneTitle} dir="auto">
               {goal.title}
             </span>
-            {(word || extraFact) && (
+            {(word || extraFact || showBlockedIcon) && (
               <span className={css.phoneTrailing}>
+                {showBlockedIcon && (
+                  <Icon
+                    icon={Pause}
+                    className={css.blockedIcon}
+                    label={t("web.goalPages.list.blocked")}
+                  />
+                )}
                 {word && <WordBadge word={word} />}
                 {extraFact && (
                   <span className={css.phoneExtra} dir="auto">
@@ -812,9 +848,11 @@ function ScopedGoalsList({
     );
   }
 
-  const startIndex =
-    Math.min(page, Math.max(0, Math.ceil(sorted.length / pageSize) - 1)) *
-    pageSize;
+  const clampedPage = Math.min(
+    page,
+    Math.max(0, Math.ceil(sorted.length / pageSize) - 1),
+  );
+  const startIndex = clampedPage * pageSize;
   const pagedGoals = sorted.slice(startIndex, startIndex + pageSize);
 
   const listBody = (
@@ -838,7 +876,7 @@ function ScopedGoalsList({
           <Button
             disabled={!startIndex}
             onClick={() => {
-              onAddress({ ...address, page: page - 1 });
+              onAddress({ ...address, page: clampedPage - 1 });
             }}
           >
             {t("web.goalPages.list.previous")}
@@ -853,7 +891,7 @@ function ScopedGoalsList({
           <Button
             disabled={startIndex + pageSize >= sorted.length}
             onClick={() => {
-              onAddress({ ...address, page: page + 1 });
+              onAddress({ ...address, page: clampedPage + 1 });
             }}
           >
             {t("web.goalPages.list.next")}
@@ -916,7 +954,20 @@ function ScopedGoalsList({
           </Notice>
         )}
         {showToolbar && (
-          <div className={css.toolbar}>
+          <div
+            className={css.toolbar}
+            onFocusCapture={() => {
+              setSearchFocused(true);
+            }}
+            onBlurCapture={(event) => {
+              if (
+                !(event.relatedTarget instanceof Node) ||
+                !event.currentTarget.contains(event.relatedTarget)
+              ) {
+                setSearchFocused(false);
+              }
+            }}
+          >
             <ListToolbar
               phone={phone}
               immediatePhone
@@ -925,14 +976,12 @@ function ScopedGoalsList({
               onQueryChange={(nextQuery) => {
                 onAddress({ ...address, query: nextQuery, page: 0 });
               }}
-              fields={filterFields}
+              fields={showFilters ? filterFields : undefined}
               filters={filters}
               onFiltersChange={(nextFilters) => {
                 onAddress({ ...address, filters: nextFilters, page: 0 });
               }}
-              getResultCount={(values) =>
-                goals.filter((goal) => matches(goal, values)).length
-              }
+              getResultCount={countMatches}
             />
           </div>
         )}
@@ -995,19 +1044,24 @@ function ScopedGoalsList({
                   ? t("web.goalPages.list.noMatchQueryLine")
                   : t("web.goalPages.list.noMatchFilterLine")
               }
-              action={{
-                label: hasSearchQuery
-                  ? t("web.goalPages.list.clearSearch")
-                  : t("web.goalPages.list.clearFilters"),
-                onClick: () => {
-                  onAddress({
-                    ...address,
-                    query: hasSearchQuery ? "" : query,
-                    filters: hasSearchQuery ? filters : {},
-                    page: 0,
-                  });
-                },
-              }}
+              actionContent={
+                <Button
+                  variant="secondary"
+                  size={phone ? "touch" : "lg"}
+                  onClick={() => {
+                    onAddress({
+                      ...address,
+                      query: hasSearchQuery ? "" : query,
+                      filters: hasSearchQuery ? filters : {},
+                      page: 0,
+                    });
+                  }}
+                >
+                  {hasSearchQuery
+                    ? t("web.goalPages.list.clearSearch")
+                    : t("web.goalPages.list.clearFilters")}
+                </Button>
+              }
             />
           </div>
         ) : timeline ? (
@@ -1017,6 +1071,8 @@ function ScopedGoalsList({
             reference={dateReference}
             readerId={readerId}
             phone={phone}
+            showOwner={Boolean(choice.facts.owner)}
+            showLastChange={Boolean(choice.facts.lastChange)}
             compare={format.compare}
             hrefFor={(goal) => sceneRouteHref(webBase, scope, "goal", goal.key)}
             onOpenGoal={onOpenGoal}

@@ -99,35 +99,6 @@ export interface GoalListGoal {
   addedGates?: readonly GoalGate[];
 }
 
-export function reviewedGoalProposal(goal: GoalListGoal, row: GoalListRequest) {
-  const projection = row.proposal;
-  if (!projection || !goal.id || projection.goalId !== goal.id) return;
-  const { request, version } = projection;
-  if (
-    request.id !== row.id ||
-    request.submittedVersion !== version ||
-    request.target.section !== "goals" ||
-    request.target.spaceId !== goal.spaceId ||
-    request.target.objectKey !== goal.key ||
-    request.reviewError
-  )
-    return;
-  const { review } = request;
-  if (
-    row.kind === "proposal" &&
-    review?.kind === "goal-terms" &&
-    review.terms.version === version &&
-    review.owner.id === goal.ownerId
-  )
-    return request;
-  if (
-    row.kind === "change" &&
-    review?.kind === "goal" &&
-    review.change.version === version
-  )
-    return request;
-}
-
 export function goalGates({
   gate,
   addedGates,
@@ -193,8 +164,7 @@ export function goalUrgencyRank(
   if (goalDaysLate(goal, today, reference) > 0) return 1;
   if (goal.health === "Off track" || goal.health === "Blocked goal") return 2;
   if (goal.health === "At risk") return 3;
-  if (goalWaitsOnOther(goal, readerId)) return 4;
-  return 5;
+  return 4;
 }
 
 export function goalLastChange(goal: GoalListGoal): string | undefined {
@@ -207,12 +177,6 @@ export function goalLastChange(goal: GoalListGoal): string | undefined {
     if (latest) return latest.title;
   }
   return goal.updated;
-}
-
-export function goalRank(goal: GoalListGoal) {
-  return goal.finished
-    ? goalHealthOrder.length
-    : goalHealthOrder.indexOf(goal.health ?? "On track");
 }
 
 function sortDueKey(goal: GoalListGoal, reference: string): number {
@@ -241,6 +205,8 @@ export function sortGoals(
     if (first.finished && second.finished) {
       const byDate = compare(second.finishedOn ?? "", first.finishedOn ?? "");
       if (byDate !== 0) return byDate;
+      const titleDiff = compare(first.title, second.title);
+      if (titleDiff !== 0) return titleDiff;
       return compare(first.id, second.id);
     }
     if (first.finished || second.finished) return first.finished ? 1 : -1;
@@ -252,31 +218,15 @@ export function sortGoals(
       if (rankDiff !== 0) return rankDiff;
     }
 
-    const dueDiff =
-      sortDueKey(first, reference) - sortDueKey(second, reference);
-    if (dueDiff !== 0) return dueDiff;
+    const firstDue = sortDueKey(first, reference);
+    const secondDue = sortDueKey(second, reference);
+    if (firstDue !== secondDue) return firstDue - secondDue;
 
     const titleDiff = compare(first.title, second.title);
     if (titleDiff !== 0) return titleDiff;
 
     return compare(first.id, second.id);
   });
-}
-
-export function checkTally(checks: readonly GoalListCheck[]) {
-  return {
-    passed: checks.filter(({ state }) => state === "passed").length,
-    total: checks.length,
-  };
-}
-
-export function hasAchievementBasis(goal: GoalListGoal) {
-  return (
-    !goal.finished &&
-    !goal.period &&
-    goal.checks.length > 0 &&
-    goal.checks.every(({ state }) => state === "passed")
-  );
 }
 
 export function hasReviewBasis(goal: GoalListGoal) {

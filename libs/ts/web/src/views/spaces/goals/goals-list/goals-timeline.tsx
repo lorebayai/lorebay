@@ -13,11 +13,17 @@ import {
   type TimelineChartItem,
 } from "@lorebay/ui/timeline-chart";
 import { goalDate } from "../goal-page/goal-model";
-import { goalDaysLate, type GoalListGoal } from "./goals-list-model";
+import {
+  goalDaysLate,
+  goalLastChange,
+  scopedGoalRequest,
+  type GoalListGoal,
+} from "./goals-list-model";
 import {
   goalBarProps,
   goalCadenceWord,
   goalDaysLateWord,
+  goalPeriodsSummary,
   goalRowWords,
   healthLabel,
   healthTone,
@@ -47,6 +53,8 @@ export function GoalsTimeline({
   reference,
   readerId,
   phone,
+  showOwner,
+  showLastChange,
   compare,
   hrefFor,
   onOpenGoal,
@@ -57,6 +65,8 @@ export function GoalsTimeline({
   reference: string;
   readerId: string;
   phone: boolean;
+  showOwner?: boolean;
+  showLastChange?: boolean;
   compare: (a: string, b: string) => number;
   hrefFor: (goal: GoalListGoal) => string | undefined;
   onOpenGoal: (goal: GoalListGoal) => void;
@@ -67,6 +77,18 @@ export function GoalsTimeline({
 
   const ordered = phone
     ? [...goals].sort((first, second) => {
+        if (first.finished && second.finished) {
+          const byDate = compare(
+            second.finishedOn ?? "",
+            first.finishedOn ?? "",
+          );
+          if (byDate !== 0) return byDate;
+          const titleDiff = compare(first.title, second.title);
+          if (titleDiff !== 0) return titleDiff;
+          return compare(first.id, second.id);
+        }
+        if (first.finished || second.finished) return first.finished ? 1 : -1;
+
         const firstRepeat = Boolean(first.period);
         const secondRepeat = Boolean(second.period);
         if (firstRepeat !== secondRepeat) return firstRepeat ? 1 : -1;
@@ -96,19 +118,28 @@ export function GoalsTimeline({
     : goals;
 
   const items: TimelineChartItem[] = ordered.map((goal) => {
-    const { id, title, health, period } = goal;
-    const daysLate = goalDaysLate(goal, today, reference);
+    const { id, title, health, period, finished } = goal;
+    const isFinished = Boolean(finished);
+    const daysLate = isFinished ? 0 : goalDaysLate(goal, today, reference);
     const lateText = daysLate > 0 ? goalDaysLateWord(t, daysLate) : undefined;
-    const due = goalDate(goal.due, reference);
+    const due = isFinished
+      ? goalDate(goal.finishedOn ?? goal.due, reference)
+      : goalDate(goal.due, reference);
     const rawWords = goalRowWords(t, goal, readerId, daysLate, {
       timelinePhone: phone,
     });
     const offTrackText = healthLabel(t, "Off track");
     const words = rawWords
       .filter((word) => {
-        // On desktop timelines, the red bar already signals off track on dated rows.
-        if (!phone && due && !period && word.text === offTrackText)
+        if (
+          !phone &&
+          !isFinished &&
+          due &&
+          !period &&
+          word.text === offTrackText
+        ) {
           return false;
+        }
         return true;
       })
       .map(({ text, dot, tone }) => ({
@@ -116,6 +147,15 @@ export function GoalsTimeline({
         tone: dot === false && tone === "quiet" ? undefined : tone,
         dot,
       }));
+    const facts: string[] = [];
+    if (showOwner && goal.owner) facts.push(goal.owner);
+    if (showLastChange) {
+      const lastChange = goalLastChange(goal);
+      if (lastChange) facts.push(lastChange);
+    }
+    const request = scopedGoalRequest(goal);
+    const blocked =
+      !isFinished && (health === "Blocked goal" || request?.kind === "blocked");
     const bar = goalBarProps(goal);
     const beside = <CheckPipsBar states={bar.states} unit={bar.unit} />;
     const href = hrefFor(goal);
@@ -128,16 +168,20 @@ export function GoalsTimeline({
             onOpenGoal(goal);
           }
         : undefined,
+      finished: isFinished,
+      facts: facts.length > 0 ? facts : undefined,
+      blocked,
       beside,
       words,
       lateText,
-      state: health
-        ? {
-            label: healthLabel(t, health),
-            content: null,
-            health: timelineHealth[healthTone(health)],
-          }
-        : undefined,
+      state:
+        !isFinished && health
+          ? {
+              label: healthLabel(t, health),
+              content: null,
+              health: timelineHealth[healthTone(health)],
+            }
+          : undefined,
     };
 
     if (period) {
@@ -151,6 +195,8 @@ export function GoalsTimeline({
           label,
           appearance: periodAppearance[outcome],
         })),
+        summary:
+          periods.length > 0 ? goalPeriodsSummary(t, periods) : undefined,
         next: goal.periodEnds,
       };
     }
@@ -165,7 +211,7 @@ export function GoalsTimeline({
     const startDay = goal.started ? calendarDay(goal.started) : undefined;
     const dueDay = calendarDay(due);
     const validStart =
-      startDay !== undefined && Number.isFinite(startDay) && startDay <= dueDay;
+      startDay !== undefined && Number.isFinite(startDay) && startDay < dueDay;
 
     return {
       ...base,

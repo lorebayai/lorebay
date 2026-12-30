@@ -57,6 +57,21 @@ export function goalDaysLateWord(t: Translate, days: number): string {
   return t("web.goalPages.list.daysLate", { days });
 }
 
+export function goalPeriodsSummary(
+  t: Translate,
+  periods: NonNullable<GoalListGoal["periods"]>,
+): string {
+  const recent = periods.slice(-8);
+  const held = recent.filter(({ outcome }) => outcome === "held").length;
+  const failed = recent.filter(({ outcome }) => outcome === "failed").length;
+  return t("web.goalPages.list.periodsSummary", {
+    total: recent.length,
+    held,
+    hasFailed: failed > 0 ? "yes" : "no",
+    failed,
+  });
+}
+
 export type GoalRowWord = {
   text: string;
   tone: "attention" | "danger" | "quiet";
@@ -100,6 +115,12 @@ function healthWord(t: Translate, goal: GoalListGoal): GoalRowWord | undefined {
       };
     case "At risk":
       return { text: healthLabel(t, "At risk"), tone: "quiet", dot: true };
+    case "Update missing":
+      return {
+        text: healthLabel(t, "Update missing"),
+        tone: "quiet",
+        dot: true,
+      };
     case "Proposed":
       return { text: healthLabel(t, "Proposed"), tone: "quiet", dot: true };
     default:

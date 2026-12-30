@@ -78,13 +78,13 @@ export const OwnerAndLastChangePhone: Story = {
   },
 };
 
-export const AchievedAndDropped: Story = {
-  name: "Achieved and dropped",
+export const AchievedAndStopped: Story = {
+  name: "Achieved and stopped",
   args: { state: "finished" },
 };
 
-export const AchievedAndDroppedPhone: Story = {
-  name: "Achieved and dropped on a phone",
+export const AchievedAndStoppedPhone: Story = {
+  name: "Achieved and stopped on a phone",
   args: { state: "finished", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
