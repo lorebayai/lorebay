@@ -526,14 +526,6 @@ function GoalsListScenario({
       viewer={frameViewer}
       spaceId={unavailable ? undefined : space.id}
       section="goals"
-      breadcrumb={
-        unavailable
-          ? undefined
-          : {
-              ancestors: [{ label: space.name, href: spaceHref }],
-              current: "Goals",
-            }
-      }
       hideDesktopHeader={unavailable}
 
       spacePageLayout

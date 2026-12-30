@@ -730,6 +730,7 @@ function ScopedGoalsList({
               <span
                 className={css.phoneDate}
                 data-late={dateInfo.late || undefined}
+                dir="auto"
               >
                 {dateInfo.text}
               </span>
@@ -788,7 +789,11 @@ function ScopedGoalsList({
         <div className={css.rowBar}>
           <CheckPipsBar states={bar.states} unit={bar.unit} />
         </div>
-        <span className={css.rowDate} data-late={dateInfo.late || undefined}>
+        <span
+          className={css.rowDate}
+          data-late={dateInfo.late || undefined}
+          dir="auto"
+        >
           {dateInfo.text}
         </span>
       </>

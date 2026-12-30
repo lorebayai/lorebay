@@ -30,16 +30,17 @@ function segment(start: number, end: number): CSSProperties {
   } as CSSProperties;
 }
 
-function monthTicks(from: number, to: number, locale: string) {
+function monthTicks(from: number, to: number, today: number, locale: string) {
   const start = new Date(from * millisecondsPerDay);
   const cursor = new Date(
     Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1),
   );
+  const span = Math.max(1, to - from);
   const all: { day: number; label: string }[] = [];
   const monthFmt = formats(locale, "UTC");
   while (cursor.getTime() / millisecondsPerDay <= to) {
     const day = cursor.getTime() / millisecondsPerDay;
-    if (day >= from) {
+    if (day >= from && Math.abs((day - today) / span) > 0.12) {
       all.push({
         day,
         label: monthFmt.dateTime(cursor.getTime(), { month: "short" }),
@@ -149,7 +150,7 @@ export function TimelineRows({
   const at = (day: number) =>
     Math.min(1, Math.max(0, (day - windowFrom) / span));
   const now = at(today);
-  const months = monthTicks(windowFrom, windowTo, locale);
+  const months = monthTicks(windowFrom, windowTo, today, locale);
   const todayInWindow = today >= windowFrom && today <= windowTo;
 
   return (
@@ -202,7 +203,8 @@ export function TimelineRows({
             const dueX = isUndated || isRecurring ? 0 : at(due);
             const startX = validStart ? at(startDay) : dueX;
             const endAnchor = overdue ? now : dueX;
-            const flipBefore = endAnchor > 0.68;
+            const flipThreshold = item.words?.length ? 0.48 : 0.65;
+            const flipBefore = endAnchor > flipThreshold;
             const barLabel = isSpan
               ? validStart
                 ? text.fromTo(
@@ -280,15 +282,18 @@ export function TimelineRows({
                       <span
                         className={styles.rowsMeta}
                         data-before={flipBefore || undefined}
+                        data-point={!validStart || undefined}
                         style={position(flipBefore ? startX : endAnchor)}
                       >
                         {overdue ? (
-                          <span className={styles.rowsLate}>
+                          <span className={styles.rowsLate} dir="auto">
                             {item.lateText ?? relative}
                           </span>
                         ) : (
                           <>
-                            <span className={styles.rowsDate}>{date}</span>
+                            <span className={styles.rowsDate} dir="auto">
+                              {date}
+                            </span>
                             {item.words?.map((word) => (
                               <WordItem key={word.text} word={word} />
                             ))}
@@ -386,7 +391,7 @@ export function TimelineDates({
                           aria-hidden="true"
                         />
                       ) : null}
-                      <span>{primaryWord.text}</span>
+                      <span dir="auto">{primaryWord.text}</span>
                     </span>
                   )}
                 </div>

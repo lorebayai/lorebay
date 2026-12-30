@@ -754,9 +754,17 @@
   white-space: nowrap;
 }
 
+.rowsMeta[data-point] {
+  left: calc(var(--timeline-x) + var(--space-sm));
+}
+
 .rowsMeta[data-before] {
   right: calc(100% - var(--timeline-x) + var(--space-xs));
   left: auto;
+}
+
+.rowsMeta[data-before][data-point] {
+  right: calc(100% - var(--timeline-x) + var(--space-sm));
 }
 
 .rowsDate,
@@ -855,7 +863,7 @@
 .datesRow {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-md);
   inline-size: 100%;
   min-block-size: 64px;
   padding-block: var(--space-sm);
@@ -864,7 +872,8 @@
 
 .datesDate {
   flex: none;
-  inline-size: 36px;
+  min-inline-size: 36px;
+  inline-size: max-content;
   display: grid;
   place-items: center;
   color: var(--color-on-surface-muted);
