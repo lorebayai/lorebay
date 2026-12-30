@@ -29,9 +29,8 @@ lorebay space create Team
 ```
 
 - **Contribute:** set up tools in
-  [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools). PR and merge-queue jobs
-  live in [pull-request.yml](.github/workflows/pull-request.yml) and are
-  summarized in [CONTRIBUTING.md](CONTRIBUTING.md).
+  [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools); pull request and
+  merge-queue jobs live in [pull-request.yml](.github/workflows/pull-request.yml).
 
 ## Repository layout
 
