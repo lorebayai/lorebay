@@ -151,7 +151,7 @@ async function readPage(address: string) {
     lostAccess,
   ] = await Promise.all([
     // A first Home takes its template from the person's spaces, so none is made without one.
-    mode === "ready" ? readLayout(namespace.slug) : noLayout,
+    mode === "ready" ? readLayout(namespace.id) : noLayout,
     // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
     attempt(address, true, async () => host.slots.inboxBanner?.(ctx)),
     offersCard ? readStart(address, namespace, ctx, spaces) : undefined,

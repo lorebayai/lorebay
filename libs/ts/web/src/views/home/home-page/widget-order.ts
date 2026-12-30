@@ -104,7 +104,7 @@ const goalOrder = [
   "proposed",
   "achieved",
 ];
-const agentOrder = ["Waiting", "Failed", "Quiet", "Working", "Idle"];
+const agentOrder = ["Failed", "Waiting", "Quiet", "Working", "Idle"];
 
 export function compareGoals(a: HomeGoal, b: HomeGoal, order: string) {
   return (

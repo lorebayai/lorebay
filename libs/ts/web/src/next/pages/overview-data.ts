@@ -415,10 +415,7 @@ async function readActivity(context: OverviewContext) {
                     context.t,
                     line?.kind ?? "",
                     name,
-                    actor.sponsor && {
-                      id: actor.sponsor.id,
-                      name: actor.sponsor.name,
-                    },
+                    actor.sponsor,
                     context.readerPersonId,
                   ),
                   harness: actor.vendor?.name,

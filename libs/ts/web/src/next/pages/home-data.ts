@@ -231,7 +231,7 @@ function knowledgeBatch(
 
 async function readWaiting(context: HomeContext) {
   const answer = await call(listWaitingFirst, {
-    namespace: context.namespace,
+    namespace: context.namespaceId,
     view: "waiting",
     limit: 100,
   });
@@ -258,7 +258,7 @@ async function readWaiting(context: HomeContext) {
 
 async function readChanges(context: HomeContext): Promise<HomeChange[]> {
   const { bars } = await call(getUnseenCounts, {
-    namespace: context.namespace,
+    namespace: context.namespaceId,
     bars: 8,
   });
   return bars.map(({ space, by_kind }) => ({
@@ -299,10 +299,7 @@ function feedRow(
         ? agentName(
             context.t,
             actor.name,
-            actor.sponsor && {
-              id: actor.sponsor.id,
-              name: actor.sponsor.name,
-            },
+            actor.sponsor,
             context.readerPersonId,
           )
         : undefined,
@@ -326,7 +323,7 @@ function feedRow(
 async function readActivity(context: HomeContext) {
   const seen = isReleased("seen_state", context.released);
   const data = await readFeed(
-    { namespace: context.namespace, kind: [] },
+    { namespace: context.namespaceId, kind: [] },
     seen,
     false,
   );
@@ -462,7 +459,7 @@ async function readAgents(context: HomeContext) {
   let cursor: string | undefined;
   do {
     const page = await call(listAgents, {
-      namespace: context.namespace,
+      namespace: context.namespaceId,
       limit: 100,
       sort: "name",
       cursor,
@@ -473,7 +470,7 @@ async function readAgents(context: HomeContext) {
     cursor = page.next_cursor ?? undefined;
   } while (cursor !== undefined);
   const items = [...byId.values()];
-  const tasks = await readAgentTasks(context.namespace, items);
+  const tasks = await readAgentTasks(context.namespaceId, items);
   const agents = items.map((item) => homeAgent(item, context, tasks));
   return {
     agents: agents.filter(({ space }, index) => {
@@ -540,7 +537,7 @@ function resultCard(
 
 async function readResults(context: HomeContext) {
   const { items } = await call(listNamespaceResults, {
-    namespace: context.namespace,
+    namespace: context.namespaceId,
     view: "results",
     // The 30-day chart counts what this read returns.
     limit: 100,
@@ -569,7 +566,7 @@ function doneWeeks(
 
 async function readDone(context: HomeContext) {
   const figure = await call(getDoneLately, {
-    namespace: context.namespace,
+    namespace: context.namespaceId,
     goals: context.allGoals ? "all" : undefined,
   });
   return doneWeeks(figure, context.locale);

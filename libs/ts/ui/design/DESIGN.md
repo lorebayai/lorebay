@@ -165,6 +165,7 @@ colors:
 typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
+  page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-md: {fontFamily: Fraunces, fontSize: 22px, fontWeight: 600, lineHeight: 1.25, fontVariation: "'WONK' 0"}
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
@@ -226,6 +227,7 @@ spacing:
   breakpoint-sm: 640px
   breakpoint-md: 1024px
   breakpoint-lg: 1280px
+  breakpoint-xl: 1600px
 ---
 
 # Lorebay
@@ -765,6 +767,7 @@ Only progress indicators loop. Marketing pages add their own rules in
 | `duration-base` | 180ms | Menus and other standard transitions. |
 | `duration-popover` | 160ms | An anchored popover opens. |
 | `duration-menu-copy` | 200ms | The Copy link check appears. |
+| `duration-card-enter` | 200ms | A newly added card rises and fades in on Home and Overview. |
 | `duration-slow` | 260ms | Dialogs, panels and view transitions. |
 | `duration-tooltip-delay` | 400ms | Wait before a tooltip shows. |
 | `duration-loading-delay` | 400ms | Wait before a loading state shows. |
@@ -2024,7 +2027,10 @@ here.
 
 ```yaml
 components:
-  home-page: {width: 81rem}
+  home-page: {width: 1080px}
+  overview-page: {width: 1080px}
+  card-grid: {height: 272px}
+  card-grid-gap: {size: 20px}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
   answer-options-row-phone: {height: 48px, padding: 10px}

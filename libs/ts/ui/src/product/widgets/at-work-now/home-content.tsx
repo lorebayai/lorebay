@@ -122,7 +122,8 @@ export function HomeAtWork<T extends WidgetRequest>({
             (current) => current.id === item.requestId,
           );
           const state = item.requestId && !request ? "Working" : item.state;
-          const work = state === "Working" ? item.task : undefined;
+          const work =
+            state === "Working" || state === "Failed" ? item.task : undefined;
           const taskName = work?.title;
           const update = work
             ? work.update

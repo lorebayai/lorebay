@@ -254,22 +254,19 @@ const previewOnly = notMe.refine(
   (target) =>
     target.operation === "not_me_request" && target.mode === "preview",
 );
-const askerWith = <Sponsor extends z.ZodType>(sponsor: Sponsor) =>
-  z.discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("person"),
-      id,
-      name: z.string().optional(),
-      former,
-    }),
-    named.extend({
-      kind: z.literal("agent"),
-      sponsor,
-      vendor: vendor.optional(),
-    }),
-  ]);
-// Lists drop the sponsor's flag, so they name a former member bare.
-export const asker = askerWith(named);
+export const asker = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("person"),
+    id,
+    name: z.string().optional(),
+    former,
+  }),
+  named.extend({
+    kind: z.literal("agent"),
+    sponsor: member,
+    vendor: vendor.optional(),
+  }),
+]);
 const takenBackDecisions = z
   .array(z.object({ id, outcome: z.string(), voided_by: named }))
   .optional();

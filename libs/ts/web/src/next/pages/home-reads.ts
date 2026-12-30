@@ -36,9 +36,9 @@ export function neededSources(
     const source = homeWidgets[code]?.source;
     if (source) needed.add(source);
   }
-  // Waiting requests, feed entries and results show agents' faces.
-  if (needed.has("waiting") || needed.has("feed") || needed.has("results"))
-    needed.add("agents");
+  // Done lately stands in when nothing waits; agents surface failed work above the cards.
+  needed.add("done");
+  needed.add("agents");
   // An agent links to the request it waits on.
   if (codes.some((code) => homeWidgets[code]?.view === "agents"))
     needed.add("waiting");

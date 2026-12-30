@@ -200,6 +200,8 @@ export interface SortableListProps {
   savedMessage?: string;
   zoneChangeMessage?: (zone: string) => string;
   zoneHeadingLevel?: 2 | 3;
+  disabled?: boolean;
+  hideZoneHeading?: boolean;
   labels?: Partial<SortableListLabels>;
 }
 
@@ -211,6 +213,8 @@ export function SortableList({
   savedMessage,
   zoneChangeMessage,
   zoneHeadingLevel = 3,
+  disabled = false,
+  hideZoneHeading = false,
   labels: customLabels,
 }: SortableListProps) {
   const t = useTranslations();
@@ -328,6 +332,7 @@ export function SortableList({
     const entry = items.find((item) => item.id === id);
     const row = event.currentTarget.closest<HTMLElement>("[data-sort-row]");
     if (
+      disabled ||
       !host ||
       !entry ||
       !row ||
@@ -361,7 +366,9 @@ export function SortableList({
     const headings = host.querySelectorAll<HTMLElement>("[data-sort-heading]");
     const destinations = zones.map(({ id }, index) => ({
       id,
-      headingHeight: headings.item(index).offsetHeight,
+      headingHeight: hideZoneHeading
+        ? 0
+        : (headings.item(index)?.offsetHeight ?? 0),
       count: items.filter((item) => item.zone === id && item.id !== entry.id)
         .length,
     }));
@@ -459,7 +466,7 @@ export function SortableList({
   }
 
   function toggleKeyboard(entry: SortableListEntry) {
-    if (activeDrag.current) return;
+    if (disabled || activeDrag.current) return;
     if (keyboard?.id === entry.id) {
       setKeyboard(null);
       commit(keyboard.items, entry.id);
@@ -548,6 +555,7 @@ export function SortableList({
             type="button"
             className={styles.grip}
             data-sort-grip=""
+            disabled={disabled}
             aria-label={labels.reorder(entry.label)}
             aria-describedby={help}
             aria-pressed={grabbed}
@@ -599,19 +607,21 @@ export function SortableList({
         </div>,
       );
     }
-    return [
-      <div
-        key={`heading:${zone.id}`}
-        role="listitem"
-        className={styles.heading}
-        data-first={zoneIndex === 0 || undefined}
-        data-sort-heading=""
-        data-sort-motion=""
-      >
-        <ZoneHeading>{zone.label}</ZoneHeading>
-      </div>,
-      ...rows,
-    ];
+    return hideZoneHeading
+      ? rows
+      : [
+          <div
+            key={`heading:${zone.id}`}
+            role="listitem"
+            className={styles.heading}
+            data-first={zoneIndex === 0 || undefined}
+            data-sort-heading=""
+            data-sort-motion=""
+          >
+            <ZoneHeading>{zone.label}</ZoneHeading>
+          </div>,
+          ...rows,
+        ];
   });
 
   return (
