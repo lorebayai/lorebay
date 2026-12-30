@@ -69,7 +69,7 @@ function StandingVerdictBlock({
       </div>
       <p className={css.verdictText}>
         {hasStanding ? (
-          <StandingVerdictLine view={view} includeReason />
+          <StandingVerdictLine view={view} />
         ) : (
           <>
             {scene.why}
@@ -115,7 +115,11 @@ function DetailsBody({
     (view.scene.kind === "result" || view.scene.kind === "delivered") &&
     (Boolean(view.reading?.places.length) || resultHasSummaryTab(view));
   return (
-    <div className={css.body} data-phone={view.phone || undefined}>
+    <div
+      className={css.body}
+      data-task-details=""
+      data-phone={view.phone || undefined}
+    >
       {view.phone && <StandingVerdictBlock view={view} notMeRef={notMeRef} />}
       {hasReadingJumps && (
         <div className={css.readingJumps}>
@@ -213,6 +217,7 @@ export function DetailsDrawer({
         <PhoneSheetContent
           variant="question"
           size="tall"
+          presentation="record"
           title={t("web.tasks.taskPage.detailsTab")}
           context={view.scene.title}
           initialFocus={focusStandingNotMe ? () => notMeRef.current : undefined}

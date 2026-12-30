@@ -14,6 +14,7 @@ import styles from "./settings-layout.module.css";
 
 type LayoutProps = Omit<PartProps<"div">, "title" | "children"> & {
   title: string;
+  width?: "narrow" | "list";
   count?: number;
   description?: ReactNode;
   children: ReactNode;
@@ -46,6 +47,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
 function StandaloneSettingsLayout({
   composition,
   title,
+  width,
   count,
   description,
   sidebar,
@@ -65,6 +67,7 @@ function StandaloneSettingsLayout({
       {
         className: partClassName(styles.layout, className),
         "data-composition": composition,
+        "data-width": width,
         children: (
           <>
             <div className={styles.desktop}>
@@ -101,6 +104,7 @@ function ShellSettingsLayout({
   composition,
   compact,
   title,
+  width,
   count,
   back,
   description,
@@ -117,7 +121,8 @@ function ShellSettingsLayout({
       {
         className: partClassName(styles.shell, className),
         "data-composition": composition,
-        "data-page-column": "settings",
+        "data-page-column": width === "list" ? undefined : "settings",
+        "data-width": width,
         "data-compact": compact ? "" : undefined,
         "data-hide-heading": hideHeading ? "" : undefined,
         children: (

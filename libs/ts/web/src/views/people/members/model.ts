@@ -27,7 +27,11 @@ export interface MemberRecord {
   sponsoredAgents: readonly SponsoredAgent[];
 }
 
-export type MembersFilters = MemberFilters & { former?: boolean };
+export type MemberSort = "name" | "role";
+export type MembersFilters = MemberFilters & {
+  former?: boolean;
+  sort?: MemberSort;
+};
 export type MemberTarget = {
   readonly namespaceId: string;
   readonly personId: string;

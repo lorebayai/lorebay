@@ -1,5 +1,7 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type {
+  ClosedQuestion,
+  ClosedQuestionReason,
   DecisionDetails,
   Outcome,
 } from "../../views/spaces/requests/request";
@@ -19,6 +21,7 @@ export function requestUnavailable(t: Translate) {
 }
 
 export const refreshErrorCodes = new Set([
+  "goal.version_changed",
   "request.version_changed",
   "request.preview_changed",
   "request.already_decided",
@@ -29,6 +32,44 @@ export const refreshErrorCodes = new Set([
   "request.not_decider",
   "not_found.generic",
 ]);
+
+export function closedQuestionReason(
+  code: string,
+): ClosedQuestionReason | undefined {
+  if (code === "request.already_withdrawn") return "withdrawn";
+  if (code === "request.already_stale") return "stale";
+  if (
+    code === "request.already_decided" ||
+    code === "request.already_resolved" ||
+    code === "request.already_approved" ||
+    code === "request.already_rejected"
+  )
+    return "decided";
+  if (
+    code === "access.denied" ||
+    code === "access.forbidden" ||
+    code === "access.role_not_allowed" ||
+    code === "request.not_decider" ||
+    code.startsWith("not_found.")
+  )
+    return "no-access";
+  return undefined;
+}
+
+export function closedCardFor(
+  id: string,
+  reason: ClosedQuestionReason,
+  asker?: string,
+): ClosedQuestion & { id: string } {
+  return {
+    id,
+    reason,
+    asker:
+      reason === "no-access" || reason === "stale"
+        ? undefined
+        : asker || undefined,
+  };
+}
 
 export type ClientHold = {
   optionId: string;

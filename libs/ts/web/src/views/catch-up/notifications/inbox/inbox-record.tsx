@@ -545,14 +545,16 @@ export function InboxRecord({
     detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
       ? refusal
       : undefined;
-  const dismissBinding = inlineAllowed("Dismissed")
-    ? callbacks?.inline?.Dismissed
-    : undefined;
+  const dismissBinding =
+    current.kind === "Question" && inlineAllowed("Dismissed")
+      ? callbacks?.inline?.Dismissed
+      : undefined;
   const actionsLocked = Boolean(
     suspended ||
     heldNote?.kind === "unknown" ||
     writeRetries?.some((retry) => retry.sending),
   );
+  const closed = view.closed?.id === id ? view.closed : undefined;
   function dismissQuestion() {
     if (actionsLocked || !dismissBinding || !current) return;
     void decide(current, dismissBinding, current.question);
@@ -561,6 +563,7 @@ export function InboxRecord({
     <>
       <RequestDetail
         key={id}
+        closed={closed}
         answerMayHaveArrived={view.lostReplies?.has(id)}
         request={detailRequest}
         shortcuts={singleKeys}
@@ -600,7 +603,7 @@ export function InboxRecord({
         }
         management={
           !actionsLocked &&
-          (managed || inlineAllowed("Dismissed")) && (
+          (managed || dismissBinding) && (
             <RequestManagementMenu
               {...management}
               onDismiss={dismissBinding ? dismissQuestion : undefined}

@@ -54,7 +54,9 @@ function story(host: CommentHost, state: CommentScenario): Story {
       async function open() {
         await canvasElement.ownerDocument.fonts.ready;
         const comments = { name: /^Comments/u };
-        if (host !== "entry") {
+        if (host === "entry" && state !== "phone") {
+          await userEvent.click(await scope.findByRole("button", comments));
+        } else if (host !== "entry") {
           const launcher = scope.queryByRole("button", comments);
           if (launcher) await userEvent.click(launcher);
           else {
@@ -383,16 +385,14 @@ function story(host: CommentHost, state: CommentScenario): Story {
       }
       if (state === "previous-entry-link") {
         await userEvent.click(
-          await scope.findByRole("button", {
-            name: /^Next · Crew plan limits$/u,
-          }),
+          await scope.findByRole("link", { name: /^Crew plan limits/u }),
         );
         await scope.findByText(
           "User limits, phone support and the wording for the Crew FAQ.",
         );
         if (
           scope.queryByRole("heading", {
-            name: "This doesn’t exist or you don’t have access",
+            name: "We can't open this page",
           })
         )
           throw new Error("The prior entry's link hid the current entry");

@@ -260,7 +260,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn block_history_through(
+    pub async fn goal_request_history_through(
         &self,
         (tenant, goal): (Uuid, Uuid),
         through: Option<DateTimeWithTimeZone>,
@@ -269,7 +269,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::GoalId.eq(goal))
-            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::Kind.is_in(["blocked_goal", "ownership"]))
             .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)));
         let status = self.status(&query, now).await?;
         query
@@ -282,14 +282,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn answered_block_for(
+    pub async fn decision_for_goal(
         &self,
         goal: Uuid,
         person: Uuid,
+        kinds: &[&str],
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::GoalId.eq(goal))
-            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::Kind.is_in(kinds.iter().copied()))
             .filter(Column::WaitsOn.eq(person).or(Column::DecidedBy.eq(person)))
             .order_by_desc(Expr::col(Column::Status).eq("pending"))
             .order_by_desc(Column::CreatedAt)
@@ -734,6 +735,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         query.all(self.connection).await
     }
+
+    pub async fn for_tasks(&self, tenant: Uuid, tasks: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::FromTaskId.is_in(tasks.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
@@ -1614,7 +1627,7 @@ fn folded_request_text(model: &ActiveModel) -> String {
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);
     match model.kind.try_as_ref().map(String::as_str) {
-        Some("question" | "blocked_goal") => {
+        Some("question" | "blocked_goal" | "ownership") => {
             fields.extend(
                 [
                     &model.prompt,

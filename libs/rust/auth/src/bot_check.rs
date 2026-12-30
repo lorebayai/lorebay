@@ -516,7 +516,17 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::{BotCheck, HcaptchaBotCheck, TurnstileBotCheck};
+    use super::{BotCheck, HcaptchaBotCheck, RawBotCheckConfig, TurnstileBotCheck};
+
+    #[test]
+    fn raw_bot_check_config_fields_match_configuration_manual() {
+        // Any new field needs its docs/configuration.md row and a matching entry in server config tests.
+        let RawBotCheckConfig {
+            provider: _,
+            site_key: _,
+            secret_key: _,
+        } = RawBotCheckConfig::default();
+    }
 
     #[tokio::test]
     async fn bot_providers_accept_only_successful_verification() {

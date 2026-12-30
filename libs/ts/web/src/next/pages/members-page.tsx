@@ -13,8 +13,7 @@ import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { endSessionOnRefusal } from "../../server/session";
 import { SettingsReadFailure } from "../../shell/settings-section";
-import { slotContext } from "../../slots";
-import type { SponsoredAgent } from "../../views/people/members/model";
+import { filled, slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { MembersClient } from "./members-client";
@@ -22,6 +21,7 @@ import { membersQuery, membersSearch } from "./members-query";
 import {
   isCoreRole,
   projectMember,
+  readActivePeopleCount,
   readHostMembersPage,
   readMemberById,
   readMemberByUsername,
@@ -63,14 +63,20 @@ export async function MembersPageView({
       namespace,
       locale,
     );
-    const query = membersQuery(
+    const requested = membersQuery(
       search,
       roles.map(({ id }) => id),
     );
-    const listMembers = query.former
-      ? undefined
-      : adapter?.listMembers?.bind(adapter);
-    if (!listMembers && !isCoreRole(query.role)) query.role = undefined;
+    const hostList = adapter?.listMembers?.bind(adapter);
+    const hostRole = requested.role && !isCoreRole(requested.role);
+    const query = {
+      ...requested,
+      role: !hostList && hostRole ? undefined : requested.role,
+      sort: hostList ? undefined : requested.sort,
+      former:
+        hostList && hostRole && requested.former ? false : requested.former,
+    };
+    const listMembers = query.former ? undefined : hostList;
     const canManageAgents = namespace.permissions.has("manage_agents");
     const canReadRegistry =
       canManageAgents && isReleased("agent_registry", released);
@@ -78,17 +84,16 @@ export async function MembersPageView({
     const membersPageSize = getConfig().lists.rows;
     const [roster, agentsBySponsor] = await Promise.all([
       listMembers
-        ? readHostMembersPage(
-            listMembers,
-            namespace.slug,
-            query,
+        ? readHostMembersPage(listMembers, namespace.id, query, membersPageSize)
+        : readPeoplePage(
+            namespace.id,
+            hostList ? { ...query, sort: "role" } : query,
             membersPageSize,
-          )
-        : readPeoplePage(namespace.slug, query, membersPageSize),
+          ),
       readSponsoredAgents(namespace.id, canReadRegistry).catch(
         (error: unknown) => {
           endSessionOnRefusal(error, address);
-          return new Map<string, SponsoredAgent[]>();
+          return undefined;
         },
       ),
     ]);
@@ -125,17 +130,18 @@ export async function MembersPageView({
       if (personId) {
         const byId =
           roster.items.find((person) => person.id === personId) ??
-          (await readMemberById(namespace.slug, personId));
+          (await readMemberById(namespace.id, personId));
         if (!byId) return missingResult();
         if (byId.username !== username)
           return renameRedirect(byId.username, byId.id);
         selectedPerson = byId;
       } else {
         selectedPerson =
-          roster.items.find((person) => person.username === username) ??
-          (await readMemberByUsername(namespace.slug, username));
+          roster.items.find(
+            (person) => person.username === username && !person.removed_at,
+          ) ?? (await readMemberByUsername(namespace.id, username));
         if (!selectedPerson) {
-          const renamed = await readMemberById(namespace.slug, username).catch(
+          const renamed = await readMemberById(namespace.id, username).catch(
             (error: unknown) => {
               endSessionOnRefusal(error, address);
               return undefined;
@@ -159,7 +165,7 @@ export async function MembersPageView({
       ),
     ];
     const hostRoles: Record<string, string> =
-      adapter && ids.length ? await adapter.readRoles(namespace.slug, ids) : {};
+      adapter && ids.length ? await adapter.readRoles(namespace.id, ids) : {};
     function project(person: RosterPerson) {
       const hostRoleId = person.hostRoleId ?? hostRoles[person.id];
       return {
@@ -171,6 +177,27 @@ export async function MembersPageView({
     const ctx = slotContext(discovery, namespace, null, locale);
     const members = roster.items.map(project);
     const selectedMember = selectedPerson ? project(selectedPerson) : undefined;
+    const activePeopleCount =
+      "total" in roster.page && !query.q && !query.role && !query.former
+        ? roster.page.total
+        : await readActivePeopleCount(namespace.id);
+    const activeAgentsCount =
+      canReadRegistry && agentsBySponsor
+        ? [...agentsBySponsor.values()].reduce(
+            (count, agents) => count + agents.length,
+            0,
+          )
+        : undefined;
+    const memberColumns = await host.slots.memberColumns?.(
+      ctx,
+      [
+        ...members,
+        ...(selectedMember &&
+        !members.some(({ id }) => id === selectedMember.id)
+          ? [selectedMember]
+          : []),
+      ].map(({ id, username, name }) => ({ id, username, name })),
+    );
 
     const memberRowEnd = Object.fromEntries(
       members.flatMap((person) => {
@@ -179,7 +206,7 @@ export async function MembersPageView({
           username: person.username,
           name: person.name,
         });
-        return end != null ? [[person.id, end]] : [];
+        return filled(end) ? [[person.id, end]] : [];
       }),
     );
 
@@ -192,10 +219,17 @@ export async function MembersPageView({
       query,
       members,
       page: roster.page,
+      hostOrdered: hostList !== undefined,
+      activePeopleCount,
+      activeAgentsCount,
       selectedMember,
       canManage: namespace.permissions.has("manage_members"),
       canReadRegistry,
+      agentDetailsUnavailable: agentsBySponsor === undefined,
       membersHeader: host.slots.membersHeader?.(ctx),
+      membersAction: host.slots.membersAction?.(ctx),
+      membersWaiting: host.slots.membersWaiting?.(ctx),
+      memberColumns,
       memberRowEnd,
       membersFooter: host.slots.membersFooter?.(ctx),
     } as const;
@@ -247,7 +281,14 @@ export async function MembersPageView({
         selectedMember={data.selectedMember}
         canManage={data.canManage}
         canReadRegistry={data.canReadRegistry}
+        agentDetailsUnavailable={data.agentDetailsUnavailable}
         membersHeader={data.membersHeader}
+        membersAction={data.membersAction}
+        membersWaiting={data.membersWaiting}
+        memberColumns={data.memberColumns}
+        hostOrdered={data.hostOrdered}
+        activePeopleCount={data.activePeopleCount}
+        activeAgentsCount={data.activeAgentsCount}
         memberRowEnd={data.memberRowEnd}
         membersFooter={data.membersFooter}
       />

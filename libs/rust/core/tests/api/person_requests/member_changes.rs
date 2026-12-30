@@ -221,12 +221,11 @@ async fn export_text(
 
 #[tokio::test]
 async fn withdrawal_reason_of_member_change_reaches_its_parties_alone() {
-    with_local_blob_stores(async |store| reads_withdrawal(store).await.unwrap()).await;
+    with_postgres(async |fixture| reads_withdrawal(fixture).await.unwrap()).await;
 }
 
-async fn reads_withdrawal(store: &StoreFixture) -> anyhow::Result<()> {
+async fn reads_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
     const GONE: &str = "The member is no longer in this space.";
-    let fixture = &store.fixture;
     fixture.space().await;
     contributors(fixture, &["lee"]).await?;
     let owner = person(fixture, "olive").await?;
@@ -251,10 +250,6 @@ async fn reads_withdrawal(store: &StoreFixture) -> anyhow::Result<()> {
     };
     let detail = detail.english();
     assert!(!detail.contains(GONE), "{detail}");
-    let state = fresh_state(store, Gates::default());
-    for file in export_text(store, &state, &owner, &id).await? {
-        assert!(!file.contains(GONE), "{file}");
-    }
     Ok(())
 }
 

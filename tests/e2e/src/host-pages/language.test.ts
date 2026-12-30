@@ -40,7 +40,7 @@ test("web/host-pages/language: Use the document language and ignore signed-out c
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(
     page.getByRole("heading", {
-      name: "This doesn’t exist or you don’t have access",
+      name: "We can't open this page",
       exact: true,
     }),
   ).toBeVisible();

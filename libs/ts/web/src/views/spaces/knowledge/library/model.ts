@@ -14,6 +14,8 @@ type Hue = CoverHue;
 export interface Entry {
   id: string;
   key?: string;
+  shortLink?: string;
+  version?: number;
   slug?: string;
   changedAt?: string;
   canonicalPath?: readonly string[];
@@ -41,6 +43,8 @@ export interface Entry {
   attachment?: { name: string; href: string; by: string; date: string };
   dailyReads: readonly number[];
   readsInTasks?: number;
+  agentReads?: { reads: number; tasks: number; days: number };
+  canMark?: boolean;
   linkedFrom?: readonly string[];
   brokenLinkCount?: number;
   linksTo?: readonly { name: string; entryId?: string }[];
@@ -53,6 +57,7 @@ export interface Folder {
   id: string;
   slug?: string;
   name: string;
+  reviewCount?: number;
   hue: Hue;
   entries: readonly Entry[];
   folders: readonly Folder[];
@@ -144,7 +149,7 @@ export function deriveFolderName(segment: string): string {
 
 export function entryPlace(space: string, path: string): string {
   const folders = path.split("/").slice(0, -1);
-  return [space, ...folders.map(deriveFolderName)].join(" / ");
+  return [space, ...folders.map(deriveFolderName)].filter(Boolean).join(" / ");
 }
 
 export function folderPathLabel(
@@ -280,7 +285,10 @@ export function entryCount(folder: Folder) {
 }
 
 export function totalReads(entry: Entry) {
-  return entry.dailyReads.reduce((total, value) => total + value, 0);
+  return (
+    entry.agentReads?.reads ??
+    entry.dailyReads.reduce((total, value) => total + value, 0)
+  );
 }
 
 export function entryFlag(
@@ -317,10 +325,12 @@ export function countsFor(
     if (entry.removed) continue;
     if (canReview)
       counts.review += entry.waitingChanges ?? Number(Boolean(entry.proposed));
-    if (!activity || entry.proposed) continue;
+    if (entry.proposed) continue;
     if (entryFlag(entry, asOf, availableEntries)) counts.fix += 1;
-    if (entry.fresh) counts.new += 1;
+    if (activity && entry.fresh) counts.new += 1;
   }
+  if (canReview && "folders" in item && item.reviewCount !== undefined)
+    counts.review = item.reviewCount;
   return counts;
 }
 
@@ -404,6 +414,7 @@ export function provenanceFor(
 }
 
 export interface Waiting {
+  request?: string;
   /** Who asked every change counted; unset when several did. */
   actor?: string;
   bareName?: string;

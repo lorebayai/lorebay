@@ -81,14 +81,17 @@ export function Face({
   name,
   size = "md",
   initial,
+  pale,
 }: {
   name: string;
   size?: "sm" | "md";
   initial?: string;
+  pale?: boolean;
 }) {
   return (
     <Avatar
       size={size}
+      variant={pale ? "pale" : undefined}
       className={css.face}
       role="img"
       aria-label={name}
@@ -139,7 +142,7 @@ export function Agent({
   bareName?: string;
   label?: boolean;
   small?: boolean;
-  tileSize?: "sm" | "md";
+  tileSize?: "sm" | "md" | "lg";
   labelContent?: ReactNode;
   suffix?: ReactNode;
   harness?: string;

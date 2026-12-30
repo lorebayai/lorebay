@@ -24,60 +24,28 @@ use crate::{
     Write, messages,
 };
 
+pub(super) fn first_pending(
+    mut rows: Vec<space_person_request::Model>,
+) -> Option<space_person_request::Model> {
+    if let Some(pos) = rows.iter().position(|row| row.status == "pending") {
+        return Some(rows.swap_remove(pos));
+    }
+    rows.into_iter().next()
+}
+
 pub(super) async fn find_waiting(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
     (kind, reference): (&str, Option<&str>),
 ) -> Result<space_person_request::Model, GoalError> {
-    let repo = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build();
     let reference = match reference {
         Some(reference) => reference.to_owned(),
-        None => {
-            let rows: Vec<_> = repo
-                .waiting_on_goal(
-                    goal.id,
-                    require_stored_id(caller.person_id())?,
-                    super::health::now(write)?,
-                )
-                .await?
-                .into_iter()
-                .filter(|row| row.kind == kind)
-                .collect();
-            if rows.is_empty() {
-                let other = repo
-                    .open_on_goal(goal.id, super::health::now(write)?)
-                    .await?
-                    .into_iter()
-                    .find(|row| row.kind == kind)
-                    .ok_or(GoalError::NotFound)?;
-                super::block::require_decider(write, caller, &other).await?;
-                return Err(GoalError::NotFound);
-            }
-            if rows.len() != 1 {
-                return Err(super::input::invalid(
-                    "request",
-                    message!(
-                        messages,
-                        "goal-block-select-request",
-                        requests = MessageValue::List(
-                            rows.iter()
-                                .filter_map(|row| row.number)
-                                .map(|number| MessageValue::Text(format_key(
-                                    KeyKind::Request,
-                                    number
-                                )))
-                                .collect()
-                        )
-                    ),
-                ));
-            }
-            rows[0].id.to_string()
-        }
+        None => waiting_id(write, caller, goal, kind).await?,
     };
-    let row = repo
+    let row = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
         .locked(
             &goal.space_id.to_string(),
             ItemRef::parse(KeyKind::Request, &reference),
@@ -88,11 +56,62 @@ pub(super) async fn find_waiting(
     Ok(row)
 }
 
+async fn waiting_id(
+    write: &Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    kind: &str,
+) -> Result<String, GoalError> {
+    let repo = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let now = super::health::now(write)?;
+    let mut rows: Vec<_> = repo
+        .waiting_on_goal(goal.id, require_stored_id(caller.person_id())?, now)
+        .await?
+        .into_iter()
+        .filter(|row| row.kind == kind)
+        .collect();
+    if kind == "ownership" && rows.iter().any(|row| row.status == "pending") {
+        rows.retain(|row| row.status == "pending");
+    }
+    if rows.is_empty() {
+        let open = repo
+            .open_on_goal(goal.id, now)
+            .await?
+            .into_iter()
+            .filter(|row| row.kind == kind)
+            .collect();
+        let other = first_pending(open).ok_or(GoalError::NotFound)?;
+        super::block::require_decider(write, caller, &other).await?;
+        return Err(GoalError::NotFound);
+    }
+    if rows.len() != 1 {
+        return Err(super::input::invalid(
+            "request",
+            message!(
+                messages,
+                "goal-block-select-request",
+                requests = MessageValue::List(
+                    rows.iter()
+                        .filter_map(|row| row.number)
+                        .map(|number| MessageValue::Text(format_key(KeyKind::Request, number)))
+                        .collect()
+                )
+            ),
+        ));
+    }
+    Ok(rows[0].id.to_string())
+}
+
 pub(in crate::domain) async fn reopen(
     write: &mut Write<'_>,
     mut row: space_person_request::Model,
     actor: Uuid,
 ) -> Result<space_person_request::Model, PersonRequestError> {
+    if row.kind == "ownership" {
+        return super::offer::reopen_offer(write, row, actor).await;
+    }
     if row.kind == "achievement" {
         return super::not_me::reopen_achievement(write, row, actor).await;
     }
@@ -151,7 +170,10 @@ pub(super) async fn close_for_ended_goal(
         .build()
         .open_on_goal(goal.id, super::health::now(write)?)
         .await?;
-    for mut row in rows.into_iter().filter(|row| row.kind == "blocked_goal") {
+    for mut row in rows
+        .into_iter()
+        .filter(|row| matches!(row.kind.as_str(), "blocked_goal" | "ownership"))
+    {
         row.status = "withdrawn".into();
         row.waits_on = None;
         let reason = StoredReason::coded(
@@ -257,7 +279,7 @@ pub(super) async fn add_blocks(
     );
     waits.extend(
         open.into_iter()
-            .filter(|wait| wait.kind == "blocked_goal")
+            .filter(|wait| matches!(wait.kind.as_str(), "blocked_goal" | "ownership"))
             .map(RequestRead::Full),
     );
     Ok(())

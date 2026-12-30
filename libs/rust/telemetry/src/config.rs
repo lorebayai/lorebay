@@ -83,3 +83,51 @@ impl Config {
 
 const DEFAULT_EXPORT_EVERY: Duration = Duration::from_secs(10);
 const DEFAULT_LOG_FILTER: &str = "info";
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use lorebay_config::{Checks, DurationText};
+
+    use super::Config;
+
+    #[test]
+    fn configuration_page_export_every_matches_code_default() {
+        let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/configuration.md");
+        let text = fs::read_to_string(&page).expect("read docs/configuration.md");
+        let default = table_default(&text, "telemetry.export_every");
+
+        let mut default_checks = Checks::new(Vec::new());
+        let from_default = Config::default().export_every(&mut default_checks.root());
+        default_checks.finish().expect("default checks");
+
+        let mut page_checks = Checks::new(Vec::new());
+        let configured = Config {
+            export_every: Some(DurationText::from(default.as_str())),
+            ..Config::default()
+        };
+        let from_page = configured.export_every(&mut page_checks.root());
+        page_checks.finish().expect("page checks");
+
+        assert_eq!(from_page, from_default);
+    }
+
+    fn table_default(markdown: &str, key: &str) -> String {
+        let row = markdown
+            .lines()
+            .find_map(|line| {
+                let mut cells = line.trim().strip_prefix('|')?.split('|').map(str::trim);
+                let first = cells.next()?;
+                let second = cells.next()?;
+                (first.strip_prefix('`')?.strip_suffix('`')? == key).then_some(second)
+            })
+            .unwrap_or_else(|| panic!("missing row for {key} in docs/configuration.md"));
+        row.strip_prefix('`')
+            .and_then(|s| s.strip_suffix('`'))
+            .filter(|s| !s.contains('`'))
+            .unwrap_or_else(|| panic!("expected backticked default for {key}, found {row}"))
+            .to_owned()
+    }
+}

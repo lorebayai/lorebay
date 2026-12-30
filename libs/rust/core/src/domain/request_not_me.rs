@@ -918,7 +918,12 @@ fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
         || request.take_option_id.is_some()
         || matches!(
             operation,
-            "accept_task" | "return_task" | "decline_task" | "confirm_goal"
+            "accept_task"
+                | "return_task"
+                | "decline_task"
+                | "confirm_goal"
+                | "accept_goal"
+                | "offer_goal"
         )
     {
         "preview"
@@ -997,18 +1002,18 @@ pub async fn not_me_request(
     write
         .begin_operation(caller, WriteOperation::NotMeRequest, call)
         .await??;
-    let step = not_me_step(caller, &input)?;
-    let decision = input
-        .decision
-        .as_deref()
-        .map(parse_decision_id)
-        .transpose()?;
-    let observed = not_me_parent(write, caller, target).await?;
-    let relay = match decision {
-        Some(decision) => relay_for_void(write, caller, &observed, decision).await?,
-        None if step == NotMeStep::Undo => latest_hold_relay(write, caller, &observed).await?,
-        None => latest_relay_for_void(write, caller, &observed).await?,
-    };
+    let (observed, relay, step) = selected_not_me(write, caller, target, &input).await?;
+    if observed.kind == "ownership"
+        && matches!(relay.operation.as_str(), "offer_goal" | "accept_goal")
+    {
+        return Box::pin(super::goals::not_me_offer(
+            write,
+            caller,
+            target,
+            (&relay, step, input),
+        ))
+        .await;
+    }
     if observed.kind == "goal_proposal"
         && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
     {
@@ -1047,6 +1052,27 @@ pub async fn not_me_request(
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
     }
     not_me_proposal(write, caller, &observed, (&relay, step, input.quote)).await
+}
+
+async fn selected_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    target: PersonRequestTarget<'_>,
+    input: &NotMeRequestInput,
+) -> Result<(request::Model, relay::Model, NotMeStep), PersonRequestError> {
+    let step = not_me_step(caller, input)?;
+    let decision = input
+        .decision
+        .as_deref()
+        .map(parse_decision_id)
+        .transpose()?;
+    let observed = not_me_parent(write, caller, target).await?;
+    let relay = match decision {
+        Some(decision) => relay_for_void(write, caller, &observed, decision).await?,
+        None if step == NotMeStep::Undo => latest_hold_relay(write, caller, &observed).await?,
+        None => latest_relay_for_void(write, caller, &observed).await?,
+    };
+    Ok((observed, relay, step))
 }
 
 fn not_me_step(
@@ -1314,7 +1340,10 @@ async fn not_me_decision(
             relay.person_id,
         ))
         .await?
-    } else if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
+    } else if matches!(
+        row.kind.as_str(),
+        "achievement" | "blocked_goal" | "ownership"
+    ) {
         super::goals::reopen_goal_request(write, row, relay.person_id)
             .boxed()
             .await?
@@ -1712,7 +1741,10 @@ async fn reopen_held_request(
             holder,
         ))
         .await
-    } else if matches!(before.kind.as_str(), "achievement" | "blocked_goal") {
+    } else if matches!(
+        before.kind.as_str(),
+        "achievement" | "blocked_goal" | "ownership"
+    ) {
         super::goals::reopen_goal_request(write, before.clone(), relay.person_id)
             .boxed()
             .await

@@ -483,6 +483,8 @@ function displayScene(
           : t("web.tasks.taskPage.youJustNow")),
       statusBy: base.viewer,
       verdictChannel: t("web.tasks.taskPage.onTheWeb"),
+      verdictOwnParty:
+        verdict === "accepted" && (props.ownAgentWork ?? props.isSponsor),
     };
   if (reviewer)
     return {
@@ -1063,7 +1065,7 @@ export function useTask(
   const hasDraft =
     readOnlyRequestDrafts.length > 0 ||
     Object.values(checkDrafts).some((draft) => Boolean(draft.words.trim())) ||
-    (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
+    openDeclineIds.some((id) => Boolean(requestDrafts[id]?.text)) ||
     openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useDraftMoveHold(hasDraft);
   const supplementVerdicts =
