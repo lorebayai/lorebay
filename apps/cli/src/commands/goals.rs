@@ -40,6 +40,11 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::AskSponsor {
+            target,
+            agent,
+            words,
+        } => ask_sponsor(store, &target, (&agent, &words)).await,
         command @ (GoalCommand::Ack { .. }
         | GoalCommand::Block { .. }
         | GoalCommand::Answer { .. }
@@ -90,6 +95,18 @@ pub(super) async fn run(
         } => make_standing(store, &target, &period, budget.as_deref()).await,
         command => run_existing(command, store, mode, matches).await,
     }
+}
+
+async fn ask_sponsor(
+    store: &Store,
+    target: &GoalReference,
+    (agent, words): (&str, &str),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let path = space.path(&[GOALS, &goal, "ask-sponsor"])?;
+    let payload = json!({"agent": agent, "words": words});
+    super::person_requests::request(&space.session, (Method::POST, path), Some(&payload), None)
+        .await
 }
 
 pub(super) fn gate_lines(body: &Value) -> Vec<String> {
@@ -322,6 +339,7 @@ async fn run_existing(
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }
         | GoalCommand::Answer { .. }
+        | GoalCommand::AskSponsor { .. }
         | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }

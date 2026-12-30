@@ -227,6 +227,7 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+core-validation-failed-goal-sponsor-agent = [qaa] Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
 
 goal-ack-future = [qaa] Give an answer time in the future.
 goal-block-seen = [qaa] Seen · by { $by }

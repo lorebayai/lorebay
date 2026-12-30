@@ -5,17 +5,29 @@ The Entry page screen's text wireframes, one state per heading. [Knowledge scree
 ## Entry page
 
 The Byline names the approver, the writer of a version written directly,
-or who restored it. Details holds the summary, provenance and available read
-figures. Contents opens above the body on a narrow pane. Links, Versions
-and Details follow the body. At a pane width of 1000px or more, these
-controls move beside the text, with Contents and Links already open.
-On a phone the entry's back button returns to its folder.
+or who restored it. While a change waits, a band in the folder's tint sits
+above the Byline. Below the Byline, at most one line asks the reader to act:
+broken links first (`Edit the links`), otherwise an overdue review date
+(`Is this still right?` with `Edit` and `Still right` when allowed). Contents
+opens above the body on a narrow pane. Links, Versions and Details follow the
+body. At a pane width of 1000px or more, these controls move beside the text,
+with Contents and Links already open. Details holds label-and-value rows for
+the summary, review date (set or change for Owners and Admins), available
+aggregate read counts (omitted at zero), provenance including who marked the
+entry up to date (with `Not me` for a relayed mark), an own-party Contributor
+note, and version/key metadata. On a phone the entry's back button returns to
+its folder.
 
 Stories in Storybook
 
 - Entry page
 - Entry page on a phone
 - Entry provenance
+- Entry with two flags
+- Entry with two flags on a phone
+- Overdue review date · own-party Contributor
+- Review date in Details
+- Relayed mark · Not me
 - Attached file
 - Pin a Knowledge entry
 - Pin a Knowledge entry on a phone

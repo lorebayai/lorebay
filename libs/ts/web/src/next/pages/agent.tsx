@@ -54,14 +54,14 @@ async function readAgentPage(
       : undefined;
 
   const detail = await call(getAgent, {
-    namespace: namespace.slug,
+    namespace: namespace.id,
     // Route params arrive percent-encoded, and the API client encodes them again.
     agent: decodeSegment(name),
   });
   const viewerId = namespace.person_id ?? viewer.userId;
   const [facts, spaces] = await Promise.all([
-    readAgentPageFacts(namespace.slug, [detail], viewerId),
-    readAllSpaces(namespace.slug),
+    readAgentPageFacts(namespace.id, [detail], viewerId, { failedTasks: true }),
+    readAllSpaces(namespace.id),
   ]);
 
   return {

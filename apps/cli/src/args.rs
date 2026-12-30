@@ -353,6 +353,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Ask the sponsor of an agent working on a goal.
+    AskSponsor {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, help = "Agent pursuing or holding work under the goal")]
+        agent: String,
+        #[arg(long, help = "Question for the sponsor")]
+        words: String,
+    },
     /// Read a goal's compact bearings.
     Bearings(GoalReference),
     /// Record the goal mode running toward a goal you pursue.
@@ -2162,7 +2171,7 @@ pub(crate) enum TaskCommand {
         #[arg(long, value_name = "ID", help = "Checkpoint or result decision ID")]
         by: String,
     },
-    /// Ask a quiet task's agent sponsor a question.
+    /// Ask the sponsor of a working or failed task's agent a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,

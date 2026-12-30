@@ -7,7 +7,7 @@ use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
-    Order, Query, SelectStatement, SimpleExpr, WindowStatement,
+    Order, Query, SelectStatement, SimpleExpr, UnionType, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -384,7 +384,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(space_task::Column::GoalId.eq(goal_id))
             .and_where(space_task::Column::State.is_in(["planned", "working", "waiting"]))
             .to_owned();
-        let query = questions_on_tasks(task_ids);
+        let query = requests_on_goals(task_ids, &[goal_id]).filter(Column::Kind.eq("question"));
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -392,29 +392,19 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
-    pub async fn on_goal_tasks(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        let tasks = Query::select()
-            .column(space_task::Column::Id)
-            .from(space_task::Entity)
-            .and_where(space_task::Column::TenantId.eq(tenant))
-            .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
-            .to_owned();
-        Entity::find()
-            .filter(Column::FromTaskId.in_subquery(tasks))
-            .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
+    pub async fn on_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let tasks = goal_task_ids(tenant, goals);
+        requests_on_goals(tasks, goals).all(self.connection).await
     }
 
-    pub async fn open_questions_on_tasks(
+    pub async fn open_questions_on_goals(
         &self,
         tenant: Uuid,
         goals: &[Uuid],
         now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
         let tasks = goal_task_ids(tenant, goals);
-        let query = questions_on_tasks(tasks);
+        let query = requests_on_goals(tasks, goals).filter(Column::Kind.eq("question"));
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -422,14 +412,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn open_questions_on_tasks_at(
+    pub async fn open_questions_on_goals_at(
         &self,
         tenant: Uuid,
         goals: &[Uuid],
         at: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
         let tasks = goal_task_ids(tenant, goals);
-        questions_on_tasks(tasks)
+        requests_on_goals(tasks, goals)
+            .filter(Column::Kind.eq("question"))
             .filter(Column::CreatedAt.lte(at))
             .filter(Column::DecidedAt.is_null().or(Column::DecidedAt.gt(at)))
             .all(self.connection)
@@ -1838,10 +1829,24 @@ fn goal_task_ids(tenant: Uuid, goals: &[Uuid]) -> SelectStatement {
         .to_owned()
 }
 
-fn questions_on_tasks(tasks: SelectStatement) -> sea_orm::Select<Entity> {
+fn requests_on_goals(tasks: SelectStatement, goals: &[Uuid]) -> sea_orm::Select<Entity> {
+    let mut requests = Query::select()
+        .column(Column::Id)
+        .from(Entity)
+        .and_where(Column::FromTaskId.in_subquery(tasks))
+        .to_owned();
+    requests.union(
+        UnionType::Distinct,
+        Query::select()
+            .column(Column::Id)
+            .from(Entity)
+            .and_where(Column::FromTaskId.is_null())
+            .and_where(Column::GoalId.is_in(super::unique_uuids(goals)))
+            .to_owned(),
+    );
+
     Entity::find()
-        .filter(Column::Kind.eq("question"))
-        .filter(Column::FromTaskId.in_subquery(tasks))
+        .filter(Column::Id.in_subquery(requests))
         .order_by_asc(Column::CreatedAt)
         .order_by_asc(Column::Id)
 }

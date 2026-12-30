@@ -250,6 +250,8 @@ export function projectEntry(
 ): Entry {
   const segments = entry.path.split("/").filter(Boolean);
   const slug = segments.at(-1) ?? entry.key;
+  const credit = entryCredit(t, locale, entry, timeZone);
+  const mark = entry.provenance?.marked_up_to_date;
   return {
     id: entry.id,
     key: entry.key,
@@ -265,6 +267,7 @@ export function projectEntry(
     proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
     linkedFrom: entry.linked_from,
+    flags: entry.flags,
     reviewBy: entry.review_date,
     canMark: entry.can_mark,
     agentReads: entry.agent_reads,
@@ -275,7 +278,26 @@ export function projectEntry(
         : undefined,
     brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
       ?.count,
-    ...entryCredit(t, locale, entry, timeZone),
+    markedUpToDate:
+      mark && credit.markedUpToDateBy
+        ? {
+            by: mark.by.name,
+            former: mark.by.former,
+            date: credit.markedUpToDateBy.date,
+            isoDate: mark.at,
+            ownPartyMark: mark.own_party_mark,
+            relayedBy: mark.relayed_by
+              ? {
+                  name: mark.relayed_by.name,
+                  harness:
+                    mark.relayed_by.vendor?.code ??
+                    mark.relayed_by.vendor?.name,
+                }
+              : undefined,
+            notMe: mark.not_me,
+          }
+        : undefined,
+    ...credit,
     dailyReads: [],
   };
 }
@@ -331,12 +353,25 @@ function entryCredit(
   locale: string,
   { provenance, kind }: KnowledgeEntry,
   timeZone: string,
-): Pick<Entry, "approver" | "putBack" | "removed" | "writtenBy"> {
+): Pick<
+  Entry,
+  "approver" | "putBack" | "removed" | "writtenBy" | "markedUpToDateBy"
+> {
   if (!provenance) return {};
   const date = formats(locale, timeZone).date(provenance.at, Date.now());
   if (kind === "deletion")
     return { removed: { name: actedBy(provenance), date } };
-  const { written_by, approved_by, put_back } = provenance;
+  const { written_by, approved_by, marked_up_to_date, put_back } = provenance;
+  const markNotes = marked_up_to_date
+    ? [
+        marked_up_to_date.own_party_mark,
+        marked_up_to_date.relayed_by
+          ? t("web.knowledgeServer.channel.relayedBy", {
+              agent: `\u2068${marked_up_to_date.relayed_by.name}\u2069`,
+            })
+          : undefined,
+      ].filter(Boolean)
+    : [];
   return {
     writtenBy: written_by ? writerFact(written_by, date) : undefined,
     approver: approved_by
@@ -345,6 +380,17 @@ function entryCredit(
           former: approved_by.former,
           date,
           note: approvalNote(t, provenance),
+        }
+      : undefined,
+    markedUpToDateBy: marked_up_to_date
+      ? {
+          name: marked_up_to_date.by.name,
+          former: marked_up_to_date.by.former,
+          date: formats(locale, timeZone).date(
+            marked_up_to_date.at,
+            Date.now(),
+          ),
+          note: markNotes.length ? markNotes.join(" · ") : undefined,
         }
       : undefined,
     putBack: put_back
