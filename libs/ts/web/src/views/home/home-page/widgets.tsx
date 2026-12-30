@@ -433,9 +433,17 @@ export function HomeAnswer({
         answerLayout={phone ? "phone" : undefined}
         holdKeyboardPicks
         askerTint={actor?.tint}
-        onDecision={(_verb, label, held, details) =>
-          onAnswer(request, label, held ?? false, details?.pickedOptionId)
-        }
+        onDecision={(_verb, label, held, details) => {
+          const result = onAnswer(
+            request,
+            label,
+            held ?? false,
+            details?.pickedOptionId,
+          );
+          return result !== undefined
+            ? Promise.resolve(result).then(() => undefined)
+            : undefined;
+        }}
       />
     </div>
   );
