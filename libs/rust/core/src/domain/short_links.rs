@@ -397,8 +397,6 @@ pub async fn read_item_link(
     token: &str,
     version: Option<i64>,
 ) -> Result<Value, LinkReadError> {
-    let settings = state.settings();
-    let web = &settings.web_base;
     match found {
         FoundLink::Suggestion {
             space_id,
