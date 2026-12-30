@@ -360,6 +360,7 @@ function HeaderStatus({ view }: { view: TaskView }) {
   return (
     <>
       <HeaderTaskStatus view={view} />
+      <ReturnContext view={view} />
       <ReturnedAgentGuidance view={view} />
       {showHeadline && scene.headline && (
         <p className={css.headline}>
@@ -394,7 +395,6 @@ function HeaderStatus({ view }: { view: TaskView }) {
           }}
         />
       )}
-      <ReturnContext view={view} />
     </>
   );
 }

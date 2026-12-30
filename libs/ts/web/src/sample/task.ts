@@ -1279,6 +1279,7 @@ function baseTaskSample(
     initialCheck: state === "check" ? "V-2" : undefined,
     verdict:
       state === "accepted" || fileState === "accepted" ? "accepted" : undefined,
+    verdictReason: returned ? secondReturn.words : undefined,
     dialog:
       state === "changes" ||
       state === "changes-agent-gone" ||
