@@ -84,8 +84,12 @@
   gap: var(--space-sm);
   justify-items: start;
   padding-block: var(--space-2xs) var(--space-md);
-  padding-inline-start: var(--task-detail-indent, calc(24px + var(--space-sm)));
+  padding-inline-start: calc(24px + var(--space-sm));
   font: var(--type-body-md);
+}
+
+:where([data-task-details]) .body {
+  padding-inline-start: 0;
 }
 
 .body > p {

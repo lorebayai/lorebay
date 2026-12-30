@@ -245,7 +245,7 @@ export function TaskFolds({
             open={view.detailsOpen}
             onOpenChange={view.setDetailsOpen}
           >
-            <div className={css.detailsBody}>
+            <div className={css.detailsBody} data-task-details="">
               {view.scene.verdictChannel !== undefined && (
                 <p>
                   <StandingVerdictLine view={view} />
