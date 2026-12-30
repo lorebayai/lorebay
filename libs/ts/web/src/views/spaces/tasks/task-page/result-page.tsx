@@ -966,6 +966,7 @@ export function ResultPage({
   );
   const useWideLayout = wide && !view.phone && !view.compareOpen;
   const stickyDesktopFoot = !view.phone && waitingReview && !view.compareOpen;
+  const stickyPhoneFoot = view.phone && waitingReview && !view.compareOpen;
   const desktopReading = stickyDesktopFoot ? (
     <div className={css.readingArea}>
       {noticesAndContent}
@@ -974,6 +975,14 @@ export function ResultPage({
         {decisionBarNode}
       </div>
     </div>
+  ) : stickyPhoneFoot ? (
+    <>
+      {noticesAndContent}
+      <div className={css.phoneFoot}>
+        {checksNode}
+        {decisionBarNode}
+      </div>
+    </>
   ) : (
     <>
       {noticesAndContent}

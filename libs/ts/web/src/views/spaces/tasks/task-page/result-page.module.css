@@ -541,18 +541,45 @@
   flex: none;
   background: var(--color-surface);
   border-block-start: 0;
-}
-
-.result[data-phone-review] .pinnedFooter {
   margin-block-start: auto;
 }
 
+.phoneFoot {
+  position: sticky;
+  z-index: 2;
+  inset-block-end: 0;
+  display: grid;
+  flex: none;
+  gap: var(--space-xs);
+  inline-size: calc(100% + 2 * var(--space-sm));
+  margin-inline: calc(-1 * var(--space-sm));
+  margin-block-start: auto;
+  padding: var(--space-xs) var(--space-sm)
+    max(var(--space-sm), env(safe-area-inset-bottom));
+  background: var(--color-surface);
+}
+
+.phoneFoot .checksSlot {
+  padding-block-start: 0;
+  margin-block-start: 0;
+}
+
+.result[data-phone] .phoneFoot .pinnedFooter {
+  position: static;
+  inline-size: 100%;
+  margin-inline: 0;
+  margin-block-start: 0;
+  padding: 0;
+}
+
+.result[data-phone-review][data-checks-open] .phoneFoot,
 .result[data-phone-review][data-checks-open] .pinnedFooter {
   position: static;
   margin-block-start: 0;
 }
 
 @media (height < 640px) {
+  .result[data-phone-review] .phoneFoot,
   .result[data-phone-review] .pinnedFooter {
     position: static;
   }
@@ -560,10 +587,6 @@
 
 .result[data-phone-review][data-expanded] .phoneReviewPreview {
   flex: 0 0 auto;
-}
-
-.result[data-phone-review] .checksSlot {
-  margin-block-start: auto;
 }
 
 .result[data-phone-review] .pinnedFooter {
