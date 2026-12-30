@@ -34,6 +34,7 @@ use crate::entity::{
     space_knowledge_mark as knowledge_mark, space_knowledge_mark_outcome as knowledge_mark_outcome,
     space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
     space_knowledge_read as knowledge_read, space_knowledge_version as knowledge_version,
+    space_member_suggestion as suggestion, space_member_suggestion_anchor as suggestion_anchor,
     space_person_request as request, space_personal_context as context,
     space_personal_context_proposal as context_proposal, space_request_assignment as assignment,
     space_request_attachment_span as span, space_request_hold as request_hold,
@@ -294,6 +295,12 @@ pub(super) async fn purge_space_batch(
     limit: u64,
 ) -> Result<u64, DbErr> {
     // The purge cursor persists these step numbers across restarts.
+    if step == 0 {
+        let removed = purge_suggestions(tx, id, limit).await?;
+        if removed != 0 {
+            return Ok(removed);
+        }
+    }
     if step < 3 {
         return purge_goal_updates(tx, id, step, limit).await;
     }
@@ -729,4 +736,26 @@ async fn purge_goal_updates(
         _ => return Err(DbErr::Custom("Unknown goal update purge step".into())),
     };
     Ok(tx.execute(&delete).await?.rows_affected())
+}
+
+async fn purge_suggestions(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
+    // Space-scope purges sweep the anchors before their suggestions, keeping persisted step numbers.
+    for delete in [
+        delete_batch(
+            suggestion_anchor::Entity,
+            suggestion_anchor::Column::SpaceId.eq(id),
+            limit,
+        ),
+        delete_batch(
+            suggestion::Entity,
+            suggestion::Column::SpaceId.eq(id),
+            limit,
+        ),
+    ] {
+        let removed = tx.execute(&delete).await?.rows_affected();
+        if removed != 0 {
+            return Ok(removed);
+        }
+    }
+    Ok(0)
 }

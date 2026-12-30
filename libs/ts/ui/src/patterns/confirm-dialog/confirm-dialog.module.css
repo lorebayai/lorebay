@@ -216,7 +216,7 @@
   min-inline-size: 0;
 }
 
-.detailSection h4 {
+.detailSection h3 {
   margin: 0;
   font: var(--confirm-dialog-detail-heading-typography);
   color: var(--color-on-surface);
@@ -799,4 +799,8 @@
   inline-size: 100%;
   min-block-size: var(--space-2xl);
   font: var(--type-label-button-touch);
+}
+
+.content[data-width="reading"][data-presentation="dialog"] {
+  inline-size: var(--confirm-dialog-reading-width);
 }

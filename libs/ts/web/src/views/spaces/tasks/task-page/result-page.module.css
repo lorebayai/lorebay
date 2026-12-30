@@ -11,7 +11,7 @@
   gap: var(--space-xs);
 }
 
-.result[data-phone-review]:not([data-expanded]) {
+.result[data-phone-review] {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -96,6 +96,47 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
   min-inline-size: 0;
+}
+
+.readingArea {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.paperSheet {
+  min-inline-size: 0;
+  padding: var(--space-xl) var(--space-2xl);
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+}
+
+.desktopFoot {
+  position: sticky;
+  z-index: 2;
+  inset-block-end: 0;
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm) var(--space-md);
+  background: var(--color-surface);
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.desktopFoot .checksSlot {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.desktopFoot .checksScroll {
+  max-block-size: min(40dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.desktopFoot .pinnedFooter {
+  padding-block: 0;
 }
 
 .wideResultSide {
@@ -272,6 +313,33 @@
   font: var(--type-body-md);
 }
 
+.phoneFileButton {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.phoneFileButton:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.phoneFileButton:active {
+  background: var(--color-surface-hover);
+}
+
 .phoneFilePosition {
   flex: none;
   white-space: nowrap;
@@ -285,6 +353,70 @@
   font: var(--type-label-button);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.phoneResultCard {
+  position: relative;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+}
+
+.filePickerList {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filePickerRow {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filePickerRow:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.filePickerRow:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.filePickerRow[aria-current="true"] {
+  font-weight: 600;
+  background: var(--color-surface-sunken);
+}
+
+.filePickerMeta {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-xs);
+  align-items: center;
+  color: var(--color-on-surface-muted);
+}
+
+.phoneModeRow {
+  padding-block-start: var(--space-xs);
 }
 
 .previewClip {
@@ -426,11 +558,15 @@
   }
 }
 
-.result[data-phone-review]:not([data-expanded]) .checksSlot {
+.result[data-phone-review][data-expanded] .phoneReviewPreview {
+  flex: 0 0 auto;
+}
+
+.result[data-phone-review] .checksSlot {
   margin-block-start: auto;
 }
 
-.result[data-phone-review]:not([data-expanded]) .pinnedFooter {
+.result[data-phone-review] .pinnedFooter {
   margin-block-start: 0;
 }
 
@@ -461,6 +597,12 @@
 
   .decisionRow > [data-main-action] {
     order: -1;
+  }
+}
+
+@container result (width < 520px) {
+  .paperSheet {
+    padding: var(--space-md) var(--space-lg);
   }
 }
 

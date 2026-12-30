@@ -161,6 +161,29 @@ impl Arguments {
             .build()
     }
 
+    pub fn suggestion(&self) -> Result<lorebay_core::SuggestTaskInput, ToolError> {
+        let words = self.string("words")?;
+        let on: Vec<lorebay_core::SuggestionAnchorInput> = self
+            .values
+            .get("on")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| ToolError::validation_field("on", "invalid", &error.to_string()))?
+            .unwrap_or_default();
+        if on.iter().any(|anchor| {
+            Uuid::parse_str(&anchor.record).is_err()
+                && lorebay_core::decode_task_id(&anchor.record).is_none()
+        }) {
+            return Err(ToolError::validation_field(
+                "on",
+                "invalid",
+                "Pass record IDs, not keys.",
+            ));
+        }
+        Ok(lorebay_core::SuggestTaskInput { words, on })
+    }
+
     pub fn string(&self, name: &str) -> Result<String, ToolError> {
         self.values
             .get(name)

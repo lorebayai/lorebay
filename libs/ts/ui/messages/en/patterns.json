@@ -106,6 +106,7 @@
     "group": "Group",
     "sort": "Sort",
     "show": "Show",
+    "alsoShow": "Also show",
     "reset": "Reset",
     "done": "Done",
     "unreadOnly": "Unread only",

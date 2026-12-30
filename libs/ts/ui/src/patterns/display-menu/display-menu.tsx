@@ -100,6 +100,7 @@ export type DisplayMenuProps = {
   views?: DisplayChoiceGroup;
   groups?: DisplayChoiceGroup;
   sorts?: DisplayChoiceGroup;
+  alsoShow?: DisplayChoiceGroup;
   facts?: readonly DisplayFact[];
   onFactChange?: (id: string, shown: boolean) => void;
   sort?: DisplayMenuSort;
@@ -371,6 +372,7 @@ function MenuDisplayMenu({
   views,
   groups,
   sorts,
+  alsoShow,
   facts,
   onFactChange,
   changed = false,
@@ -386,6 +388,7 @@ function MenuDisplayMenu({
   const showViews = Boolean(views && views.options.length >= 2);
   const showGroups = Boolean(groups && groups.options.length > 0);
   const showSorts = Boolean(sorts && sorts.options.length > 0);
+  const showAlsoShow = Boolean(alsoShow && alsoShow.options.length > 0);
   const showFacts = Boolean(facts && facts.length > 0);
 
   if (presentation === "sheet") {
@@ -528,6 +531,29 @@ function MenuDisplayMenu({
                     </RadioGroup>
                   )}
                 </div>
+              )}
+              {showAlsoShow && alsoShow && (
+                <fieldset className={styles.sheetField}>
+                  <legend className={styles.sheetLabel}>
+                    {t("ui.patterns.displayMenu.alsoShow")}
+                  </legend>
+                  <RadioGroup
+                    aria-label={t("ui.patterns.displayMenu.alsoShow")}
+                    size="phone"
+                    value={alsoShow.value}
+                    onValueChange={(value) => {
+                      if (typeof value === "string") alsoShow.onChange(value);
+                    }}
+                  >
+                    {alsoShow.options.map((option) => (
+                      <RadioOption
+                        key={option.id}
+                        value={option.id}
+                        label={optionText(option)}
+                      />
+                    ))}
+                  </RadioGroup>
+                </fieldset>
               )}
               {showFacts && facts && (
                 <fieldset className={styles.sheetField}>

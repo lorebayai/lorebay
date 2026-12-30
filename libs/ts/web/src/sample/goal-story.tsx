@@ -16,7 +16,6 @@ import {
   withStoryPins,
 } from "./story-pin-controls";
 import { goalPin } from "./story-pin-records";
-import { hasGoalMapSample } from "./goal-map";
 import {
   SpaceStoryDestination,
   SpaceStoryLinks,
@@ -688,9 +687,7 @@ function GoalRecordStory({
     if (
       route?.id === "tasks" &&
       route.params.space === visible.space &&
-      params.get("view") === "map" &&
-      params.get("goal") === visible.key &&
-      hasGoalMapSample(visible.space, visible.key)
+      params.get("goal") === visible.key
     ) {
       setDestination(route.href);
       return;
@@ -1353,18 +1350,7 @@ function GoalRecordStory({
     <Notice role="status">Opened {location}</Notice>
   );
   const scope = {
-    navigation: sampleNavigation(
-      hasGoalMapSample(visible.space, visible.key)
-        ? frame
-        : {
-            ...frame,
-            released: new Set(
-              [...frame.released].filter((surface) => surface !== "goal_map"),
-            ),
-          },
-      navigate,
-      !visible.viewOnly && online,
-    ),
+    navigation: sampleNavigation(frame, navigate, !visible.viewOnly && online),
     namespace: world.org.slug,
     spaceId: record?.spaceId ?? visible.space,
     spaceSlug:
