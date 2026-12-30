@@ -22,7 +22,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
 use super::people::people_names;
 use super::short_links::{LinkKind, reserve_link_token, short_link};
-use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
+use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
@@ -1018,17 +1018,28 @@ pub(super) async fn path_file(
         .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
-    if file.knowledge_id.is_some() {
-        let reader = if caller.is_agent() {
-            None
-        } else {
-            Some((require_stored_id(caller.person_id())?, space.role))
-        };
-        if !repository.attachment_readable(&file, reader).await? {
-            return Err(AgentFileError::NotFound);
-        }
-    }
+    check_attachment_access(&repository, (caller, space.role), &file).await?;
     Ok(file)
+}
+
+/// Answers `NotFound` for a Knowledge attachment the caller may not read.
+pub(super) async fn check_attachment_access(
+    repository: &AgentFileRepository<'_, DatabaseTransaction>,
+    (caller, role): (&Caller, SpaceRole),
+    file: &agent_file::Model,
+) -> Result<(), AgentFileError> {
+    if file.knowledge_id.is_none() {
+        return Ok(());
+    }
+    let reader = if caller.is_agent() {
+        None
+    } else {
+        Some((require_stored_id(caller.person_id())?, role))
+    };
+    if !repository.attachment_readable(file, reader).await? {
+        return Err(AgentFileError::NotFound);
+    }
+    Ok(())
 }
 
 fn clean_file_name(

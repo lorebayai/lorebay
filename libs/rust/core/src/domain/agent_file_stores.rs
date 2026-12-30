@@ -32,7 +32,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_files::{
-    AttachmentParent, AttachmentRegistration, agent_file_refs, completed,
+    AttachmentParent, AttachmentRegistration, agent_file_refs, check_attachment_access, completed,
     insert_attachment_registration, insert_registration, path_file, record_file_work, replayed,
     version_record_id,
 };
@@ -5217,13 +5217,7 @@ async fn removal_check_ids(
     if let Some(ids) = parent.goal_id.zip(parent.check_id) {
         return Ok(ids);
     }
-    if parent.knowledge_id.is_some()
-        && !files
-            .attachment_readable(parent, Some((require_stored_id(caller.person_id())?, role)))
-            .await?
-    {
-        return Err(AgentFileError::NotFound);
-    }
+    check_attachment_access(files, (caller, role), parent).await?;
     Err(AgentFileError::NotCheckFile)
 }
 

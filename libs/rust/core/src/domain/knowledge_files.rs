@@ -767,14 +767,13 @@ pub(super) async fn scrub_proposal_file_names(
         .in_tenant(proposal.tenant_id, &ids)
         .await?
         .into_iter()
-        .filter(|file| {
-            file.proposal_id == Some(proposal.id) && file.knowledge_reserved_name.is_none()
-        })
+        .filter(|file| file.proposal_id == Some(proposal.id) && file.knowledge_name.is_none())
     {
         let key = format_key(KeyKind::File, row.number);
         let mut model = row.into_active_model();
         model.proposal_name = Set(Some(key.clone()));
         model.file_name = Set(Some(key));
+        model.knowledge_reserved_name = Set(None);
         files.update(model).await?;
     }
     Ok(())

@@ -12,7 +12,7 @@ use lorebay_core::{
     Written, approve_person_request, change_knowledge_entry, complete_upload,
     prepare_agent_file_report, put_agent_file_part, read_knowledge_entry, read_person_request,
     read_space_file_detail, reject_person_request, start_knowledge_file, submit_person_request,
-    write_once,
+    withdraw_file_report, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
@@ -139,7 +139,12 @@ async fn waiting_file_visibility(fixture: &Fixture) {
         detail.attached_to.as_ref().unwrap().kind,
         AttachmentKind::Proposal
     );
-    let refused = read_space_file_detail(&fixture.state, &viewer, at, None).await;
+    let refused = read_space_file_detail(&fixture.state, &viewer, at.clone(), None).await;
+    assert!(matches!(refused, Err(AgentFileError::NotFound)));
+    let refused = fixture
+        .state
+        .run_write(async |write| withdraw_file_report(write, &viewer, at).await)
+        .await;
     assert!(matches!(refused, Err(AgentFileError::NotFound)));
     let KnowledgeWriteOutcome::Proposed(request) = upload.outcome else {
         panic!("expected a proposal");
