@@ -452,7 +452,6 @@ export function AtWorkNow({
   const otherRows = allRows
     .filter(({ state }) => state !== "failed")
     .slice(0, otherBudget);
-  const shown = [...reservedFailed, ...otherRows];
   const workRow = (record: AtWorkNowRecord) => (
     <WorkRow
       key={record.id}
@@ -521,6 +520,20 @@ export function AtWorkNow({
             />
           </div>
         )}
+        {compact && reservedFailed.length > 0 && (
+          <ul className={styles.rows} role="list">
+            {reservedFailed.map(workRow)}
+          </ul>
+        )}
+        {!compact && reservedFailed.length > 0 && (
+          <ul
+            className={styles.rows}
+            role="list"
+            aria-label={groupLabel(t, "failed-or-quiet")}
+          >
+            {reservedFailed.map(workRow)}
+          </ul>
+        )}
         {shownJoins.length > 0 && (
           <ul className={styles.rows} role="list">
             {shownJoins.map((entry) => (
@@ -528,15 +541,17 @@ export function AtWorkNow({
             ))}
           </ul>
         )}
-        {compact && shown.length > 0 && (
+        {compact && otherRows.length > 0 && (
           <ul className={styles.rows} role="list">
-            {shown.map(workRow)}
+            {otherRows.map(workRow)}
           </ul>
         )}
-        {!compact && shown.length > 0 && (
+        {!compact && otherRows.length > 0 && (
           <div className={styles.groups}>
             {grouped.map(({ id, label, records: all }) => {
-              const rows = shown.filter(({ state }) => groupOf(state) === id);
+              const rows = otherRows.filter(
+                ({ state }) => groupOf(state) === id,
+              );
               return rows.length ? (
                 <div key={id}>
                   <p className={styles.groupLabel}>

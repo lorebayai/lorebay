@@ -5,9 +5,7 @@ The Overview screen's states, one state per heading. [Spaces screens](../overvie
 ## Overview
 
 Story: Overview.
-Stories: Live now, Latest results and Pinned at S ·
-M ·
-L ·
+Stories: Live now, Latest results and Pinned ·
 Empty ·
 Viewer ·
 Read-only.
@@ -37,12 +35,11 @@ Empty on a phone.
 
 The same Overview on a phone: the counts, the `⋯` space menu (holding Edit
 layout for leads and Dismiss for everyone when applicable), then the same
-widgets in the same order, each in its compact form. Goals leads with health
-counts for the whole space and shows the one goal with the worst health, then
-a counted link to Goals. Waiting on people shows one total and up to four
-single-line names with counts, You first then alphabetical. Its See all list
-has the question waiting on Elena, and the row opens it full screen, where she
-answers it.
+widgets in the same order. Goals shows health counts for the whole space and
+the worst goals first, then a counted link to Goals. Waiting on people shows
+one total and up to four single-line names with counts, You first then
+alphabetical. Its See all list has the question waiting on Elena, and the row
+opens it full screen, where she answers it.
 
 ## A new space's Overview
 

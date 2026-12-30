@@ -83,7 +83,7 @@ export const EditMovedPhone: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("dialog", { name: "Edit layout" });
     const grip = await within(dialog).findByRole("button", {
-      name: /Goals/i,
+      name: "Reorder Goals",
     });
     grip.focus();
     await userEvent.keyboard(" {ArrowDown} ");

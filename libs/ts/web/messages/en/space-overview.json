@@ -17,6 +17,7 @@
     "addToHome": "Add to my Home",
     "addedToHome": "{widget} added to my Home",
     "addToHomeFailed": "Couldn’t add {widget} to my Home.",
+    "answerFailed": "Couldn’t send your answer. Try again.",
     "conflictDescription": "Choose which layout everyone will see.",
     "seeTheirs": "See theirs",
     "saveMine": "Save mine",
@@ -40,9 +41,7 @@
     "newChanges": "New changes",
     "noDeadlines": "No deadlines in 4 weeks.",
     "sortWorstHealth": "Worst health first",
-    "sortNearestDeadline": "Nearest deadline",
-    "sortYoursFirst": "Yours first",
-    "sortByPerson": "By person"
+    "sortNearestDeadline": "Nearest deadline"
   },
   "client": {
     "nobody": "nobody yet",

@@ -80,6 +80,8 @@ export type ReturnedAndFailedGoalProps = FrameBase & {
   seeAll?:
     | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
     | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
+  /** Show the per-goal breakdown and order menu in the opened panel. */
+  full?: boolean;
 };
 
 export type ReturnedAndFailedAgentProps = FrameBase & {
@@ -257,6 +259,29 @@ function ReturnedAndFailedAgents({
   );
 }
 
+function compareRecords(
+  a: ReturnedAndFailedRecord,
+  b: ReturnedAndFailedRecord,
+  order: ReturnedAndFailedOrder,
+  compare: (first: string, second: string) => number,
+) {
+  return (
+    Number(a.goal == null) - Number(b.goal == null) ||
+    (order === "a-z"
+      ? compare(a.goal ?? "", b.goal ?? "")
+      : b.current - a.current)
+  );
+}
+
+function goalBar(t: Translate, record: ReturnedAndFailedRecord): BarListRow {
+  return {
+    id: record.id,
+    label: record.goal ?? t("ui.widgets.atWorkNow.unfiled"),
+    value: record.current,
+    previousValue: record.previous,
+  };
+}
+
 function ReturnedAndFailedGoals({
   records,
   scopeIds,
@@ -268,6 +293,7 @@ function ReturnedAndFailedGoals({
   size = "M",
   state,
   seeAll,
+  full = false,
   ...frameProps
 }: Omit<ReturnedAndFailedGoalProps, "subject">) {
   const t = useTranslations();
@@ -330,14 +356,19 @@ function ReturnedAndFailedGoals({
       />
     );
   } else {
-    const rows = [
-      {
-        id: "all",
-        label: t("ui.widgets.returnedAndFailed.allGoals"),
-        value: current,
-        previousValue: previous,
-      },
-    ];
+    const rows =
+      full && size !== "S"
+        ? [...scopedRecords]
+            .sort((a, b) => compareRecords(a, b, activeOrder, format.compare))
+            .map((record) => goalBar(t, record))
+        : [
+            {
+              id: "all",
+              label: t("ui.widgets.returnedAndFailed.allGoals"),
+              value: current,
+              previousValue: previous,
+            },
+          ];
     content = (
       <Figure
         className={styles.figure}
@@ -377,25 +408,33 @@ function ReturnedAndFailedGoals({
       icon={Undo2}
       size={size}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: orders,
-          onChange(value) {
-            const next = orders.find((item) => item.value === value)?.value;
-            if (next == null) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        full && scopedRecords.length > 1
+          ? {
+              ...menu,
+              order: {
+                value: activeOrder,
+                options: orders,
+                onChange(value) {
+                  const next = orders.find(
+                    (item) => item.value === value,
+                  )?.value;
+                  if (next == null) return;
+                  setLocalOrder(next);
+                  onOrderChange?.(next);
+                  menu?.order?.onChange(next);
+                },
+              },
+            }
+          : menu
+      }
       seeAll={
-        seeAll && {
-          ...seeAll,
-          label: t("ui.widgets.returnedAndFailed.seeAll"),
-        }
+        !full && seeAll
+          ? {
+              ...seeAll,
+              label: t("ui.widgets.returnedAndFailed.seeAll"),
+            }
+          : undefined
       }
       loadingPlaceholder={scopedRecords.length > 0 ? content : undefined}
     >

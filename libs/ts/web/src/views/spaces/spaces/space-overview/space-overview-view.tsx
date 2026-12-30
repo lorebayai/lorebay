@@ -90,6 +90,8 @@ export type SpaceOverviewViewProps = {
   spaceRole?: SpaceMemberRole;
   readOnly?: boolean;
   namespace: string;
+  /** Stable namespace ID used for decision bindings (falls back to `namespace`). */
+  namespaceId?: string;
   spaceId: string;
   spaceSlug: string;
   revision?: string | number;
@@ -329,7 +331,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const [waitingVisible, setWaitingVisible] = useState(true);
   const candidate = props.waiting;
   const subject =
-    candidate && overviewQuestionSubject(namespace, spaceId, candidate.request);
+    candidate &&
+    overviewQuestionSubject(
+      props.namespaceId ?? namespace,
+      spaceId,
+      candidate.request,
+    );
   const outcome =
     candidate?.outcome &&
     matchedQuestion(
@@ -339,18 +346,26 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     )
       ? candidate.outcome
       : undefined;
-  const waiting =
+  const canInlineAnswer = Boolean(
     canWrite &&
     candidate &&
     subject &&
     candidate.request.kind === "Question" &&
+    candidate.request.answerVersion !== undefined &&
+    candidate.request.options &&
+    !needsStepUp(candidate.request),
+  );
+  const waiting =
+    candidate &&
     candidate.request.target.spaceId === spaceId &&
-    !needsStepUp(candidate.request) &&
-    requestTargetHref(base, navigation, candidate.request.target)
+    (candidate.href ||
+      requestTargetHref(base, navigation, candidate.request.target) ||
+      canInlineAnswer)
       ? {
           ...candidate,
           subject,
           outcome,
+          canInlineAnswer,
           inLayout:
             candidate.inLayout &&
             Boolean(widgets.waiting) &&
@@ -430,9 +445,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const canEditPhone = Boolean(props.phone && canWrite && layout.onEdit);
   const canDismissSetup = Boolean(
     setup &&
-      lead &&
-      isReleased("suggestions", navigation.released) &&
-      props.onDismissSetup,
+    lead &&
+    isReleased("suggestions", navigation.released) &&
+    props.onDismissSetup,
   );
   const setupMenu =
     !editing && (canDismissSetup || canEditPhone) ? (
@@ -467,7 +482,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const line = props.waitingLine;
   const lineHref = line?.href;
   const heading = (
-    <OverviewHeading title={props.title} mark={props.mark} phone={props.phone} />
+    <OverviewHeading
+      title={props.title}
+      mark={props.mark}
+      phone={props.phone}
+    />
   );
   const edit = layout.edit;
   const draftItems = edit ? edit.items : layout.items;
@@ -703,7 +722,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {props.footer}
       {!editing && (waiting || line) && (
         <>
-          <div className={css.waitingFirst} ref={keepFocus}>
+          <div
+            className={css.waitingFirst}
+            ref={(node) => {
+              keepFocus(node);
+              if (props.phone) setWaitingAnchor(node);
+            }}
+          >
             <div className={css.waitingFirstRow}>
               <span className={css.waitingFirstTitle}>
                 {waiting ? (
@@ -723,7 +748,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 )}
               </span>
               {waiting && !waiting.outcome ? (
-                waiting.request.options ? (
+                waiting.canInlineAnswer ? (
                   <Button
                     variant="primary"
                     size={props.phone ? "touch" : "sm"}
@@ -747,17 +772,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   >
                     {t("web.spaceOverview.overview.open")}
                   </Link>
-                ) : (
-                  <Button
-                    variant="primary"
-                    size={props.phone ? "touch" : "sm"}
-                    onClick={() => {
-                      waiting.onOpenChange(true);
-                    }}
-                  >
-                    {t("web.spaceOverview.overview.open")}
-                  </Button>
-                )
+                ) : null
               ) : lineHref ? (
                 <Link
                   href={lineHref}
@@ -847,7 +862,10 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           const node = (
             <OverviewWidgetFrame
               widget={
-                item.kind === "agents" && !props.phone && !editing && failedBanner
+                item.kind === "agents" &&
+                !props.phone &&
+                !editing &&
+                failedBanner
                   ? { ...widget, headerNotice: failedBanner }
                   : widget
               }
@@ -888,10 +906,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     detailType === "pinned";
   const dock = props.phone &&
     waiting &&
+    waiting.canInlineAnswer &&
     !waiting.outcome &&
     !waiting.open &&
     !props.record &&
-    (!waiting.inLayout || !waitingVisible) && (
+    !waitingVisible && (
       <Dock
         variant="workspace"
         label={t("web.spaceOverview.overview.waitingOnYou")}
@@ -967,78 +986,83 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       )}
       {dock &&
         (props.phoneFooter ? createPortal(dock, props.phoneFooter) : dock)}
-      {waiting && (
+      {waiting && waiting.subject && waiting.canInlineAnswer && (
         <OverlayPresence
           key={overviewAnswerKey(waiting.request)}
           selection={waiting.open ? waiting : undefined}
         >
-          {(shown, lifecycle) => (
-            <ActionDialog
-              {...lifecycle}
-              title={t("web.spaceOverview.overview.waitingOnYou")}
-              backLabel={t("web.spaceOverview.overview.backToOverview")}
-              phone={props.phone}
-              onClose={() => {
-                shown.onOpenChange(false);
-              }}
-            >
-              <Card className={css.question}>
-                {shown.actor}
-                <h2>{shown.request.question}</h2>
-                {shown.request.meanwhile && (
-                  <p dir="auto">{shown.request.meanwhile}</p>
-                )}
-                <InlineDecision
-                  navigation={navigation}
-                  request={shown.request}
-                  phone={props.phone}
-                  shortcuts={false}
-                  dialog
-                  onDecision={(_verb, text, _pointer, details) => {
-                    const optionId = details?.pickedOptionId;
-                    if (
-                      !lifecycle.open ||
-                      shown.outcome ||
-                      !text.trim() ||
-                      !matchedQuestion(waiting.subject, shown.subject, optionId)
-                    )
-                      return;
-                    return questionActions.answer(shown.subject, () =>
-                      shown.decide(shown.subject, text, optionId),
-                    );
-                  }}
-                  held={shown.outcome?.outcome}
-                  onUndo={
-                    shown.outcome &&
-                    shown.outcome.state !== "settled" &&
-                    shown.onUndo
-                      ? () => {
-                          const pick = shown.outcome;
-                          const undo = shown.onUndo;
-                          if (
-                            lifecycle.open &&
-                            pick &&
-                            pick.state !== "settled" &&
-                            undo &&
-                            waiting.outcome?.state !== "settled" &&
-                            pick.optionId === waiting.outcome?.optionId &&
-                            matchedQuestion(
-                              waiting.subject,
-                              pick.subject,
-                              pick.optionId,
+          {(shown, lifecycle) => {
+            const shownSubject = shown.subject;
+            if (!shownSubject || !waiting.subject) return null;
+            const waitingSubject = waiting.subject;
+            return (
+              <ActionDialog
+                {...lifecycle}
+                title={t("web.spaceOverview.overview.waitingOnYou")}
+                backLabel={t("web.spaceOverview.overview.backToOverview")}
+                phone={props.phone}
+                onClose={() => {
+                  shown.onOpenChange(false);
+                }}
+              >
+                <Card className={css.question}>
+                  {shown.actor}
+                  <h2>{shown.request.question}</h2>
+                  {shown.request.meanwhile && (
+                    <p dir="auto">{shown.request.meanwhile}</p>
+                  )}
+                  <InlineDecision
+                    navigation={navigation}
+                    request={shown.request}
+                    phone={props.phone}
+                    shortcuts={false}
+                    dialog
+                    onDecision={(_verb, text, _pointer, details) => {
+                      const optionId = details?.pickedOptionId;
+                      if (
+                        !lifecycle.open ||
+                        shown.outcome ||
+                        !text.trim() ||
+                        !matchedQuestion(waitingSubject, shownSubject, optionId)
+                      )
+                        return;
+                      return questionActions.answer(shownSubject, () =>
+                        shown.decide(shownSubject, text, optionId),
+                      );
+                    }}
+                    held={shown.outcome?.outcome}
+                    onUndo={
+                      shown.outcome &&
+                      shown.outcome.state !== "settled" &&
+                      shown.onUndo
+                        ? () => {
+                            const pick = shown.outcome;
+                            const undo = shown.onUndo;
+                            if (
+                              lifecycle.open &&
+                              pick &&
+                              pick.state !== "settled" &&
+                              undo &&
+                              waiting.outcome?.state !== "settled" &&
+                              pick.optionId === waiting.outcome?.optionId &&
+                              matchedQuestion(
+                                waitingSubject,
+                                pick.subject,
+                                pick.optionId,
+                              )
                             )
-                          )
-                            void questionActions.undo(pick.subject, () =>
-                              undo(pick),
-                            );
-                        }
-                      : undefined
-                  }
-                  chatHint={shown.chatHint}
-                />
-              </Card>
-            </ActionDialog>
-          )}
+                              void questionActions.undo(pick.subject, () =>
+                                undo(pick),
+                              );
+                          }
+                        : undefined
+                    }
+                    chatHint={shown.chatHint}
+                  />
+                </Card>
+              </ActionDialog>
+            );
+          }}
         </OverlayPresence>
       )}
     </div>

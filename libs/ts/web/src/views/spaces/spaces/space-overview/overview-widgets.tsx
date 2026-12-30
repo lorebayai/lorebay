@@ -146,6 +146,7 @@ export type OverviewBody =
       spaces: ComponentProps<typeof HomeGoals>["spaces"];
       day: string;
       create?: string;
+      listHref?: string;
       onCreate?: () => void;
       onOpen?: ComponentProps<typeof HomeGoals>["onOpen"];
       order?: "health" | "deadline";
@@ -340,10 +341,12 @@ export function scopeOverviewWidget(
         const create = creationAllowed
           ? destination(body.create, "goals")
           : undefined;
+        const listHref = destination(body.listHref ?? body.create, "goals");
         const goalsCanOpen = routeIsVisible(navigation, "goal");
         return {
           ...body,
           create,
+          listHref,
           onCreate: creationAllowed ? body.onCreate : undefined,
           goals: body.goals
             .filter((goal) => goal.space === spaceId)
@@ -885,22 +888,25 @@ export function OverviewWidgetBody({
             })}
             onOpen={data.onOpen}
           />
-          {!full && data.goals.length > rowLimits[size] && data.create && (
-            <Button
-              variant="ghost"
-              size="page-action"
-              trailingIcon={ChevronRight}
-              render={<a href={data.create} />}
-              onClick={(event) => {
-                if (data.create)
-                  followRouteLink(event, data.create, navigation.onNavigate);
-              }}
-            >
-              {t("web.spaceOverview.overview.seeAllGoalsCount", {
-                count: data.goals.length,
-              })}
-            </Button>
-          )}
+          {!full &&
+            data.goals.length > rowLimits[size] &&
+            (data.listHref ?? data.create) && (
+              <Button
+                variant="ghost"
+                size="page-action"
+                trailingIcon={ChevronRight}
+                render={<a href={data.listHref ?? data.create} />}
+                onClick={(event) => {
+                  const target = data.listHref ?? data.create;
+                  if (target)
+                    followRouteLink(event, target, navigation.onNavigate);
+                }}
+              >
+                {t("web.spaceOverview.overview.seeAllGoalsCount", {
+                  count: data.goals.length,
+                })}
+              </Button>
+            )}
         </>
       ) : (
         <div className={css.spread}>
@@ -938,6 +944,7 @@ export function OverviewWidgetBody({
       return (
         <ReturnedAndFailed
           {...data.data}
+          full={full}
           size={phone ? "phone" : "L"}
           headingLevel={2}
           aria-label={t("web.spaceOverview.overview.returnedAndFailedDetails")}
@@ -1035,16 +1042,11 @@ export function OverviewWidgetFrame({
 }) {
   const t = useTranslations();
   const [goalOrder, setGoalOrder] = useState<"health" | "deadline">("health");
-  const [waitingOrder, setWaitingOrder] = useState<"yours-first" | "person">(
-    "yours-first",
-  );
   const original = widget.content;
   const data =
     original.type === "goals"
       ? { ...original, order: original.order ?? goalOrder }
-      : original.type === "waiting"
-        ? { ...original, order: original.order ?? waitingOrder }
-        : original;
+      : original;
   const order =
     data.type === "goals"
       ? {
@@ -1065,26 +1067,7 @@ export function OverviewWidgetFrame({
             data.onOrderChange?.(value);
           },
         }
-      : data.type === "waiting"
-        ? {
-            value: data.order,
-            options: [
-              {
-                value: "yours-first",
-                label: t("web.spaceOverview.overview.sortYoursFirst"),
-              },
-              {
-                value: "person",
-                label: t("web.spaceOverview.overview.sortByPerson"),
-              },
-            ],
-            onChange: (value: string) => {
-              if (value !== "yours-first" && value !== "person") return;
-              setWaitingOrder(value);
-              data.onOrderChange?.(value);
-            },
-          }
-        : undefined;
+      : undefined;
   const menu =
     widget.addToHome || order
       ? { onAddToHome: widget.addToHome, order }
@@ -1154,6 +1137,7 @@ export function OverviewWidgetFrame({
       <ReturnedAndFailed
         {...frame}
         {...data.data}
+        onTitleOpen={title}
         state={pending}
         menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}
