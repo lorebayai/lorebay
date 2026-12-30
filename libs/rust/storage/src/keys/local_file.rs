@@ -5,7 +5,7 @@ use std::mem;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -19,6 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use tempfile::NamedTempFile;
 use tokio::sync::OnceCell;
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -50,6 +51,21 @@ impl LocalKeyFile {
     pub fn with_file_limit(mut self, bytes: u64) -> Self {
         self.file_limit = bytes;
         self
+    }
+
+    /// Reads or creates the key file with no time limit; warns once after 5 s.
+    pub async fn open(&self) -> Result<(), KeyProviderError> {
+        let load = self.masters();
+        tokio::pin!(load);
+        match timeout(OPEN_WARN_AFTER, &mut load).await {
+            Ok(result) => result.map(|_| ()),
+            Err(_) => {
+                if let Some(path) = &self.path {
+                    tracing::warn!(path = %path.display(), "waiting for the disk to read or write the key file");
+                }
+                load.await.map(|_| ())
+            }
+        }
     }
 
     async fn masters(&self) -> Result<&MasterFile, KeyProviderError> {
@@ -131,6 +147,7 @@ impl KeyProvider for LocalKeyFile {
 }
 
 const FILE_MODE: u32 = 0o600;
+const OPEN_WARN_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
