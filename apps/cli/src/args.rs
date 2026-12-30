@@ -168,6 +168,13 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = "Skip the confirmation prompt")]
         yes: bool,
     },
+    /// Report that a link doesn't open for you.
+    Report {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+    },
     /// Copy a version of a Done task's file as its new latest version.
     Restore {
         #[arg(long, help = "Space containing the file")]
@@ -202,6 +209,13 @@ pub(crate) enum AgentFileCommand {
     Storage {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
+    },
+    /// Take back your report on a link.
+    WithdrawReport {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
     },
 }
 
