@@ -64,6 +64,11 @@
   min-width: 0;
 }
 
+.menuTrigger[data-active] {
+  background: var(--color-primary-subtle);
+  color: var(--color-on-surface);
+}
+
 .caption {
   display: block;
   min-width: 0;
