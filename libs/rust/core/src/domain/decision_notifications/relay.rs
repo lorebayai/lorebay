@@ -303,8 +303,8 @@ impl RelayTargets {
                     .is_some_and(|task| task.space_id == row.space_id)
                     && relay_target(row, self, None).1.is_some()
             }
-            "accept_goal" | "answer_goal" | "approve_goal" | "decline_goal" | "confirm_goal"
-            | "not_yet_goal" | "offer_goal" => request.is_some_and(|r| {
+            "accept_goal" | "ack_goal" | "answer_goal" | "approve_goal" | "decline_goal"
+            | "confirm_goal" | "not_yet_goal" | "offer_goal" => request.is_some_and(|r| {
                 r.goal_id.is_none() || relay_target(row, self, request).1.is_some()
             }),
             _ => request.is_some(),

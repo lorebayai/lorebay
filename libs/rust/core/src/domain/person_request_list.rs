@@ -1801,6 +1801,7 @@ async fn projection_relays(
         .iter()
         .filter(|row| row.decided_channel.as_deref() == Some("relay"))
         .filter_map(|row| row.decision_id)
+        .chain(rows.iter().filter_map(|row| row.acknowledged_decision_id))
         .chain(holds.iter().filter_map(|hold| {
             hold.decision_id.filter(|_| {
                 hold.kind == "not_me" || hold.beaten_channel.as_deref() == Some("relay")
@@ -1853,14 +1854,17 @@ fn relay_not_me_targets(
     relays: &HashMap<Uuid, relay::Model>,
     reader: Uuid,
 ) -> Vec<super::DecisionTarget> {
-    let parents = rows
-        .iter()
-        .filter(|row| row.status == "resolved")
-        .filter_map(|row| {
-            let relay = relays.get(&row.decision_id?)?;
-            (relay.request_id == Some(row.id) && relay.person_id == reader)
-                .then_some((row.id, relay.id))
-        });
+    let parents = rows.iter().flat_map(|row| {
+        row.decision_id
+            .filter(|_| row.status == "resolved")
+            .into_iter()
+            .chain(row.acknowledged_decision_id)
+            .filter_map(move |id| {
+                let relay = relays.get(&id)?;
+                (relay.request_id == Some(row.id) && relay.person_id == reader)
+                    .then_some((row.id, relay.id))
+            })
+    });
     let children = children.iter().filter_map(|(child, _)| {
         let relay = proposal_relay_row(child, relays)?;
         (relay.person_id == reader).then_some((child.request_id, relay.id))
@@ -2213,8 +2217,8 @@ impl RequestProjection<'_> {
             space: self.space_identity(row)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
-            due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
-            acknowledged: None,
+            due: request_due(row),
+            acknowledged: self.acknowledgement(row),
             hand_offs: hand_offs(&history),
             held_space_detail: self.held_space_detail(row),
             fold: None,
@@ -2517,17 +2521,24 @@ impl RequestProjection<'_> {
         } else if row.kind == "ownership" {
             self.ownership_decisions(row)
         } else if row.kind == "blocked_goal" {
-            if row.waits_on.map(|id| id.to_string()).as_deref()
-                == self.caller.map(Caller::person_id)
-            {
-                vec![result_decision(
-                    "answer_goal",
-                    "Answer",
-                    vec![DecisionRequiredParts::Name("answer".into())],
-                    DecisionBound::Goal {
-                        goal: row.goal_id.map(|id| id.to_string()).unwrap_or_default(),
-                    },
-                )]
+            let waits_on = row.waits_on.map(|id| id.to_string());
+            if waits_on.as_deref() == self.caller.map(Caller::person_id) {
+                [
+                    ("ack_goal", "Acknowledge", "by"),
+                    ("answer_goal", "Answer", "answer"),
+                ]
+                .into_iter()
+                .map(|(operation, label, part)| {
+                    result_decision(
+                        operation,
+                        label,
+                        vec![DecisionRequiredParts::Name(part.into())],
+                        DecisionBound::Goal {
+                            goal: row.goal_id.map(|id| id.to_string()).unwrap_or_default(),
+                        },
+                    )
+                })
+                .collect()
             } else {
                 Vec::new()
             }
@@ -2920,6 +2931,26 @@ impl RequestProjection<'_> {
             ),
         };
         (outcome.english(), false, true, None)
+    }
+
+    fn acknowledgement(&self, row: &space_person_request::Model) -> Option<RequestAcknowledgement> {
+        let not_me = row
+            .acknowledged_decision_id
+            .and_then(|id| {
+                self.not_me.get(&super::DecisionTarget::Request {
+                    request_id: row.id,
+                    decision_id: id,
+                })
+            })
+            .and_then(|state| match state {
+                super::NotMeRead::State(state) => serde_json::to_value(state).ok(),
+                _ => None,
+            });
+        Some(RequestAcknowledgement {
+            by: ApiTime(row.acknowledged_for?.to_utc()),
+            relayed: row.acknowledged_decision_id.is_some(),
+            not_me,
+        })
     }
 
     fn relay_not_me(&self, request_id: Uuid, decision_id: Uuid) -> Option<super::NotMe> {
@@ -4313,7 +4344,7 @@ async fn request_goal_pursuits(
 
 fn achievement_bound(row: &space_person_request::Model, operation: &str) -> DecisionBound {
     let goal = row.goal_id.map(|id| id.to_string()).unwrap_or_default();
-    if matches!(operation, "not_yet_goal" | "answer_goal") {
+    if matches!(operation, "not_yet_goal" | "answer_goal" | "ack_goal") {
         DecisionBound::Goal { goal }
     } else {
         DecisionBound::GoalRevision {
@@ -4953,6 +4984,12 @@ fn proposal_base_name(child: &proposal::Model, entry: &entry::Model) -> Option<S
             .flatten();
         super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref(), derived)
     })
+}
+
+fn request_due(row: &space_person_request::Model) -> Option<ApiTime> {
+    row.acknowledged_for
+        .or(row.if_no_answer_at)
+        .map(|at| ApiTime(at.to_utc()))
 }
 
 fn approval_gate_words(

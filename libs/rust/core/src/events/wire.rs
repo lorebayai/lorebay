@@ -516,6 +516,12 @@ pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
+/// Names a still-open request's promised answer time and optional relay.
+pub const REQUEST_ACKNOWLEDGED: EventKind = EventKind {
+    name: "request.acknowledged",
+    version: 1,
+};
+
 /// `MarkRequestOpened`: the first opening by the person a request waits on.
 pub const REQUEST_OPENED: EventKind = EventKind {
     name: "request.opened",
@@ -746,6 +752,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     PERSON_SETUP_LINK_GIVEN,
+    REQUEST_ACKNOWLEDGED,
     REQUEST_ANSWER_NOT_SENT,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
@@ -843,6 +850,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
+        WriteOperation::AckGoal => "AckGoal",
         WriteOperation::AnswerGoal => "AnswerGoal",
         WriteOperation::AcceptGoal => "AcceptGoal",
         WriteOperation::OfferGoal => "OfferGoal",
@@ -1029,6 +1037,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AckGoal => None,
         WriteOperation::AcceptGoal => None,
         WriteOperation::OfferGoal => Some(GOAL_OFFERED),
         WriteOperation::AnswerGoal => Some(EventKind {
@@ -1308,6 +1317,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
         | WriteOperation::AnswerGoal
         | WriteOperation::AcceptGoal
         | WriteOperation::OfferGoal
@@ -2008,7 +2018,8 @@ fn take_owner(event: &mut Event) -> Result<()> {
 fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if matches!(
         kind,
-        REQUEST_RESOLVED
+        REQUEST_ACKNOWLEDGED
+            | REQUEST_RESOLVED
             | TASK_ACCEPTED
             | TASK_DECLINED
             | TASK_RETURNED

@@ -394,6 +394,8 @@ pub(super) enum SpaceCheckpoint {
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePersonRequest {
+    AcknowledgedDecisionId,
+    AcknowledgedFor,
     Arguments,
     Blocking,
     Cause,

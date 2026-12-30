@@ -1471,6 +1471,8 @@ mod tests {
             opened_by: None,
             opened_at: None,
             opening_id: None,
+            acknowledged_for: None,
+            acknowledged_decision_id: None,
         }
     }
 

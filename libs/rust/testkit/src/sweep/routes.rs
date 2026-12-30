@@ -37,6 +37,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
     ),
     (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
+    ),
+    (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
     ),
