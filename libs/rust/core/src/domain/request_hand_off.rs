@@ -282,6 +282,8 @@ async fn commit_move(
     )
     .await?;
     row.waits_on = Some(to);
+    row.acknowledged_for = None;
+    row.acknowledged_decision_id = None;
     Ok(())
 }
 

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, LibraryState,
-    PersonRequestTarget, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
+    ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, HandOff,
+    LibraryState, PersonRequestTarget, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
     add_request_reminders, answer_goal, archive_space, block_goal, goal_updates_due,
-    list_relayed_decisions, not_me_request, read_person_request, record_request_opening_if_needed,
-    withdraw_person_request,
+    hand_off_request, list_relayed_decisions, not_me_request, read_person_request,
+    record_request_opening_if_needed, withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 
@@ -528,6 +528,56 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
         clock.advance(24 * 3600);
         assert_reminder_count(f, &state, 1).await;
         assert_promise_passes(f, &state, &key).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn handing_off_block_clears_previous_persons_promise_in_response() {
+    databases(async |f| {
+        let r = relay_setup(f, input().checks, (true, false)).await;
+        let key = block_for(&r.state, &r.quill, &r.sam).await;
+        acknowledge(
+            &r.state,
+            &r.juno,
+            "2099-12-31T12:00:00Z",
+            Some("I will reply by Friday."),
+        )
+        .await
+        .unwrap();
+        let before = read_person_request(&r.state, &r.sam, SPACE, &key)
+            .await
+            .unwrap();
+        assert!(before.details.acknowledged.as_ref().unwrap().relayed);
+        assert!(before.details.due.is_some());
+        let handed = r
+            .state
+            .run_write(async |w| {
+                hand_off_request(
+                    w,
+                    &r.sam,
+                    PersonRequestTarget::Space {
+                        space: SPACE,
+                        request: &key,
+                    },
+                    HandOff {
+                        to: f.person.person_id().into(),
+                        reason: "The owner has the vendor login.".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let details = &handed.request.details;
+        assert_eq!(details.waits_on.as_ref().unwrap().id, f.person.person_id());
+        assert!(details.acknowledged.is_none());
+        assert!(details.due.is_none());
+        let after = read_person_request(&r.state, &f.person, SPACE, &key)
+            .await
+            .unwrap();
+        assert!(after.details.acknowledged.is_none());
+        assert!(after.details.due.is_none());
     })
     .await;
 }
