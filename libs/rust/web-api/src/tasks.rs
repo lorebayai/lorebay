@@ -5139,6 +5139,7 @@ async fn run_suggestion_action<S: WebApiState>(
     let (operation, route) = action.operation_and_route();
     let (space, suggestion_id, ids) =
         resolve_suggestion_write(state, caller, path, key, operation).await?;
+    let resolved_id = ids.get(1).copied();
     let body = action.keyed_body()?;
     let keyed = keyed_write(caller, key, ("POST", route, ids), body.as_ref())?;
     let target = lorebay_core::SuggestionTarget {
@@ -5153,7 +5154,11 @@ async fn run_suggestion_action<S: WebApiState>(
     };
     match write_once(state.library(), call, async |write| {
         let updated = action.clone().apply(write, caller, target).await?;
-        let outcome = suggestion_action_outcome(&updated, &suggestion_id)?;
+        let outcome = RecordedOutcome {
+            status: 200,
+            result_ids: resolved_id.into_iter().collect(),
+            erasure_entry_id: None,
+        };
         Ok::<_, ApiProblem>((updated, outcome))
     })
     .await?
@@ -5177,23 +5182,6 @@ async fn run_suggestion_action<S: WebApiState>(
             .into())
         }
     }
-}
-
-fn suggestion_action_outcome(
-    updated: &RequestRead<lorebay_core::Suggestion>,
-    suggestion_id: &str,
-) -> Result<RecordedOutcome, ApiProblem> {
-    let id = match updated {
-        RequestRead::Full(suggestion) => {
-            Some(Uuid::parse_str(&suggestion.id).map_err(anyhow::Error::from)?)
-        }
-        RequestRead::Waiting { .. } => Uuid::parse_str(suggestion_id).ok(),
-    };
-    Ok(RecordedOutcome {
-        status: 200,
-        result_ids: id.into_iter().collect(),
-        erasure_entry_id: None,
-    })
 }
 
 fn suggestion_routes<S: WebApiState>() -> Router<S> {
