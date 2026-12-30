@@ -307,7 +307,6 @@ async fn lock_live_file(
         .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
-    check_attachment_access(&files, (caller, space.role), &found).await?;
     // Lock `space_task` before `space_agent_file` to match `link_agent_file` and arrival flushing.
     let task = if let Some(task_id) = found.task_id {
         let mut locked = TaskRepository::builder()
@@ -323,6 +322,7 @@ async fn lock_live_file(
         .lock_by_id(found.id)
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    check_attachment_access(&files, (caller, space.role), &file).await?;
     ensure_not_tombstoned(tx, &file).await?;
     Ok((file, task))
 }
