@@ -223,29 +223,8 @@ async fn decide_locked(
     reject_person_quote(caller, input.quote.as_deref())?;
     let mut request =
         lock_proposal_decision(write, caller, (&space, &row), (&input, &decision)).await?;
-    let target = RelayTarget::Goal {
-        goal: &row,
-        request: Some(&request),
-    };
-    let sign_in = relay_gate(
-        write,
-        caller,
-        target,
-        (input.quote.is_some(), decision.act()),
-    )
-    .await
-    .map_err(goal_relay_error)?;
-    if matches!(decision, GoalDecision::Approve) && caller.is_agent() {
-        kept_from_proposal_relay(write, caller, (&row, &request), sign_in.as_ref()).await?;
-    }
-    let relay = relay_words(
-        write,
-        caller,
-        target,
-        (sign_in, input.quote.take(), decision.act()),
-    )
-    .await
-    .map_err(goal_relay_error)?;
+    let relay =
+        prepare_proposal_relay(write, caller, (&row, &request), (&mut input, &decision)).await?;
     if request.status == "resolved" {
         return repeated(write, caller, row, &space)
             .await
@@ -277,6 +256,37 @@ async fn decide_locked(
     )
     .await
     .map(|goal| super::ConfirmGoalOutcome::Done(Box::new(goal)))
+}
+
+async fn prepare_proposal_relay(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, request): (&space_goal::Model, &space_person_request::Model),
+    (input, decision): (&mut GoalApproval, &GoalDecision),
+) -> Result<Option<RelayContext>, GoalError> {
+    let target = RelayTarget::Goal {
+        goal: row,
+        request: Some(request),
+    };
+    let sign_in = relay_gate(
+        write,
+        caller,
+        target,
+        (input.quote.is_some(), decision.act()),
+    )
+    .await
+    .map_err(goal_relay_error)?;
+    if matches!(decision, GoalDecision::Approve) && caller.is_agent() {
+        kept_from_proposal_relay(write, caller, (row, request), sign_in.as_ref()).await?;
+    }
+    relay_words(
+        write,
+        caller,
+        target,
+        (sign_in, input.quote.take(), decision.act()),
+    )
+    .await
+    .map_err(goal_relay_error)
 }
 
 async fn commit_decision(

@@ -91,14 +91,7 @@ pub(super) async fn run(
                 (space, person_request),
                 (version.as_deref(), hash.as_deref()),
                 (no_wait, mode, changes),
-                (
-                    &edit,
-                    matches
-                        .subcommand_matches("request")
-                        .and_then(|m| m.subcommand())
-                        .map(|(_, m)| m)
-                        .ok_or_else(invalid_response)?,
-                ),
+                (&edit, subcommand_matches(matches)?),
             )
             .await
         }
@@ -239,19 +232,20 @@ async fn run_proposal_write(
                 (space, person_request),
                 proposal_id.as_deref(),
                 (changes, rationale),
-                (
-                    &edit,
-                    matches
-                        .subcommand_matches("request")
-                        .and_then(|m| m.subcommand())
-                        .map(|(_, m)| m)
-                        .ok_or_else(invalid_response)?,
-                ),
+                (&edit, subcommand_matches(matches)?),
             )
             .await
         }
         _ => Err(Failure::Usage("Unexpected request subcommand.".into())),
     }
+}
+
+fn subcommand_matches(matches: &clap::ArgMatches) -> Result<&clap::ArgMatches> {
+    matches
+        .subcommand_matches("request")
+        .and_then(|m| m.subcommand())
+        .map(|(_, m)| m)
+        .ok_or_else(invalid_response)
 }
 
 /// Where a request is served: in its space, or by ID in the signed-in namespace.
@@ -353,23 +347,8 @@ async fn decline(
         Some(current) => current,
         None => place.read(&key).await?,
     };
-    if current["target"]["kind"] == "goal" && current["kind"] == "ownership" {
-        let goal = current["target"]["id"]
-            .as_str()
-            .ok_or_else(invalid_response)?;
-        let RequestPlace::Space(space) = place else {
-            return Err(invalid_response());
-        };
-        let reason = input["text"]
-            .as_str()
-            .or_else(|| input["reason"].as_str())
-            .unwrap_or_default();
-        return goals::block_action(
-            (&space, goal),
-            "decline",
-            json!({"request":current["id"],"reason":reason}),
-        )
-        .await;
+    if let Some(outcome) = decline_goal_request(&place, &current, &input).await? {
+        return Ok(outcome);
     }
     if let (RequestPlace::Space(space), Some(duplicate_of)) =
         (&place, input["duplicate_of"].as_str().map(str::to_owned))
@@ -379,32 +358,60 @@ async fn decline(
                 .await?;
         input["duplicate_of"] = json!(resolved);
     }
-    if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
-        let goal = current["target"]["id"]
-            .as_str()
-            .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
-        let RequestPlace::Space(space) = place else {
-            return Err(Failure::local(CLI_USAGE, "The goal has no space."));
-        };
-        let reason = input["text"]
-            .as_str()
-            .or_else(|| input["reason"].as_str())
-            .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
-        return goals::decide_proposal(
-            (&space, goal),
-            current["id"].as_str(),
-            (
-                "decline",
-                current["target"]["version"].as_i64(),
-                Some(reason),
-                None,
-            ),
-            None,
-        )
-        .await;
-    }
     decide_request(store, (&place, &key), "decline", input, Some(current)).await
+}
+
+async fn decline_goal_request(
+    place: &RequestPlace,
+    current: &Value,
+    input: &Value,
+) -> Result<Option<Outcome>> {
+    if current["target"]["kind"] != "goal" {
+        return Ok(None);
+    }
+    let reason = input["text"].as_str().or_else(|| input["reason"].as_str());
+    match current["kind"].as_str() {
+        Some("ownership") => {
+            let goal = current["target"]["id"]
+                .as_str()
+                .ok_or_else(invalid_response)?;
+            let RequestPlace::Space(space) = place else {
+                return Err(invalid_response());
+            };
+            goals::block_action(
+                (space, goal),
+                "decline",
+                json!({"request": current["id"], "reason": reason.unwrap_or_default()}),
+            )
+            .await
+            .map(Some)
+        }
+        Some("proposal") => {
+            let goal = current["target"]["id"]
+                .as_str()
+                .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
+            let RequestPlace::Space(space) = place else {
+                return Err(Failure::local(CLI_USAGE, "The goal has no space."));
+            };
+            let reason = reason
+                .filter(|text| !text.trim().is_empty())
+                .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
+            goals::decide_proposal(
+                (space, goal),
+                current["id"].as_str(),
+                (
+                    "decline",
+                    current["target"]["version"].as_i64(),
+                    Some(reason),
+                    None,
+                ),
+                None,
+            )
+            .await
+            .map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 async fn confirm_asked(
