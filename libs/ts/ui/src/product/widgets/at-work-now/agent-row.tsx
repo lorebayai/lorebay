@@ -128,6 +128,7 @@ type AgentRowProps = {
       openerId?: string;
       onDetails?: (trigger: HTMLElement) => void;
       action?: ReactNode;
+      statusNote?: string;
       linkedStatus?: ReactNode;
     }
 );
@@ -209,9 +210,20 @@ export function AgentRow(props: AgentRowProps) {
     openerId,
     onDetails,
     action,
+    statusNote,
     linkedStatus,
   } = props;
   if (quiet) {
+    const quietStatus =
+      linkedStatus ??
+      (statusLabel && statusNote ? (
+        <span className={styles.quietStatusWithNote}>
+          {statusLabel}
+          <span className={styles.quietStatusNote}>{statusNote}</span>
+        </span>
+      ) : (
+        statusLabel
+      ));
     const quietBody = (
       <>
         <AgentFace agent={agent} size="quiet" />
@@ -238,10 +250,8 @@ export function AgentRow(props: AgentRowProps) {
             ))}
           </span>
         )}
-        {(linkedStatus || statusLabel) && (
-          <span className={styles.quietStatus}>
-            {linkedStatus ?? statusLabel}
-          </span>
+        {quietStatus && (
+          <span className={styles.quietStatus}>{quietStatus}</span>
         )}
         {onOpen && !onDetails && (
           <Icon icon={ChevronRight} className={styles.quietChevron} />

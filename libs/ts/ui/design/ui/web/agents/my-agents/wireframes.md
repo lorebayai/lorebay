@@ -29,11 +29,10 @@ Display facts, single 7px dot and state word, chevron). Each row keeps the
 agent’s real server state even while a prior failed-task card sits above.
 Fewer than six agents sort A to Z without search, filter, or Sort controls.
 From six agents (or while narrowed), search and one `Filter` menu button sit
-above the list, with status counts inside the menu (no chip strip). Row `⋯`
-holds `Disconnect {name}…`. Refusal lines (`agentRefusalEnd`) and `PluginHint`
-sit directly under their row. Disconnected agents from the last 30 days sit
-below the list when Display `Disconnected` is on (or when zero live agents
-remain).
+above the list, with status counts inside the menu (no chip strip). Refusal
+lines (`agentRefusalEnd`) and `PluginHint` sit directly under their row.
+Disconnected agents from the last 30 days sit below the list when Display
+`Disconnected` is on (or when zero live agents remain).
 
 While a live Claude Code or Codex sign-in of yours hasn’t run the plugin,
 its agent’s row says “Suggested: add the plugin”. It opens the

@@ -451,7 +451,8 @@ button.quietRow {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  button.quietRow:hover {
+  button.quietRow:hover,
+  .quietRow[data-linked-status]:hover {
     background: var(--color-surface-hover);
   }
 }
@@ -518,6 +519,17 @@ button.quietRow {
   flex: none;
   color: var(--color-on-surface-muted);
   white-space: nowrap;
+}
+
+.quietStatusWithNote {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.quietStatusNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .quietStatus [data-tone="waiting"] {

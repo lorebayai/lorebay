@@ -2,7 +2,13 @@
 
 import { MenuCheckboxItem } from "@ui-sdk/react/menu";
 import { ChevronDown, ListFilter, Search, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslations } from "#translator";
 import { useFormats } from "../../format";
 import { Icon } from "../../icon";
@@ -24,6 +30,7 @@ import { ChoiceChip, ToggleChips } from "../../primitives/toggle-chips";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
 import { InlineOverflow } from "../../styles/inline-overflow";
+import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import {
   PhoneSheet,
   PhoneSheetAction,
@@ -649,6 +656,12 @@ function MenuFilterBar({
     );
   }
 
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!scrollEl) return;
+    return observeBlockScrollEdges(scrollEl);
+  }, [scrollEl]);
+
   return (
     <div
       className={cx(styles.bar, className)}
@@ -670,40 +683,45 @@ function MenuFilterBar({
         >
           {active ? `${label} ${number(count, { useGrouping: false })}` : label}
         </MenuTrigger>
-        <MenuContent aria-label={labels.filters} className={styles.menu}>
-          {fields.map((field, index) => (
-            <div key={field.id}>
-              {index > 0 && <MenuSeparator />}
-              <MenuGroup>
-                <MenuGroupLabel>{field.label}</MenuGroupLabel>
-                {field.options.map(
-                  ({ value: option, label: optLabel = option, count: n }) => {
-                    const checked = (value[field.id] ?? []).includes(option);
-                    return (
-                      <MenuCheckboxItem
-                        className={styles.option}
-                        value={`${field.id}:${option}`}
-                        key={option}
-                        label={optLabel}
-                        checked={checked}
-                        disabled={n === 0 && !checked}
-                        closeOnSelect={false}
-                        onCheckedChange={(nextChecked) => {
-                          update(select(value, field, option, nextChecked));
-                        }}
-                      >
-                        <span className={styles.optionLabel}>{optLabel}</span>
-                        {n !== undefined && (
-                          <span className={styles.count}>{number(n)}</span>
-                        )}
-                        <MenuItemIndicator keepMounted />
-                      </MenuCheckboxItem>
-                    );
-                  },
-                )}
-              </MenuGroup>
-            </div>
-          ))}
+        <MenuContent
+          aria-label={labels.filters}
+          className={cx(styles.menu, styles.menuPopover)}
+        >
+          <div ref={setScrollEl} className={styles.menuScroll}>
+            {fields.map((field, index) => (
+              <div key={field.id}>
+                {index > 0 && <MenuSeparator />}
+                <MenuGroup>
+                  <MenuGroupLabel>{field.label}</MenuGroupLabel>
+                  {field.options.map(
+                    ({ value: option, label: optLabel = option, count: n }) => {
+                      const checked = (value[field.id] ?? []).includes(option);
+                      return (
+                        <MenuCheckboxItem
+                          className={styles.option}
+                          value={`${field.id}:${option}`}
+                          key={option}
+                          label={optLabel}
+                          checked={checked}
+                          disabled={n === 0 && !checked}
+                          closeOnSelect={false}
+                          onCheckedChange={(nextChecked) => {
+                            update(select(value, field, option, nextChecked));
+                          }}
+                        >
+                          <span className={styles.optionLabel}>{optLabel}</span>
+                          {n !== undefined && (
+                            <span className={styles.count}>{number(n)}</span>
+                          )}
+                          <MenuItemIndicator keepMounted />
+                        </MenuCheckboxItem>
+                      );
+                    },
+                  )}
+                </MenuGroup>
+              </div>
+            ))}
+          </div>
         </MenuContent>
       </Menu>
       {active && (

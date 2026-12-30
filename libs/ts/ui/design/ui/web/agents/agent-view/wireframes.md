@@ -54,6 +54,6 @@ Story: The agent view on a phone.
 Full-page phone header `← [32px mark] {name} [⋯]`. The first screen shows the
 main `"Doing now"` or `"Failed"` card, a quiet card holding `"How to stop
 {name}"` (when working and sponsor) and `"Spaces, sign-ins, details"` (which
-opens a dialog with those three disclosures), and a full-width primary
+opens a bottom sheet with those three disclosures), and a full-width primary
 `"Copy prompt"` (or `"Reconnect"` / `"Answer"` / `"Review"`) in the workspace
 footer. Disconnect opens from `⋯`.
