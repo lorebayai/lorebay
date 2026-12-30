@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
+use super::control_knowledge::keep_erase_receipt;
 use super::control_operations::{
     self, ControlOperation, ControlRequest, OwnSubject, Prepared, Verdict,
 };
@@ -2886,6 +2887,9 @@ async fn resolve_immediate(
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
     row.resolution_text = input.text.clone();
     row.open_task_id = None;
+    if matches!(&change, Prepared::Change(..)) {
+        keep_erase_receipt(write, row).await?;
+    }
     save_request(write, row).await?;
     if let Some(relay) = relay {
         let mapped = row.resolution_option_id;
