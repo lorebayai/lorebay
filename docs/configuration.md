@@ -234,6 +234,7 @@ alone changes nothing:
 | `requests.advanced.reminder_factor` | `2` | `1` to `20` | Multiplier of typical waits before reminding on an open request. |
 | `requests.advanced.answered_shown_for` | `90d` | `1d` to `3650d` | How far back answered requests are listed. |
 | `requests.advanced.answered_shown` | `5` | `1` to `100` | Answered requests returned when no requests are waiting. |
+| `requests.advanced.gate_approvals_shown` | `10` | `1` to `100` | Approved asks shown under each goal gate on `get_goal`. |
 | `requests.advanced.collapse_after` | `5` | `1` to `100` | Open request count past which an agent receives only the count. |
 
 ### spaces

@@ -1,3 +1,4 @@
+use sea_orm::Select;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 
@@ -307,6 +308,35 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn open_goal_owner_requests(
+        &self,
+        goal: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Status.eq("pending"))
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.is_in(["achievement", "goal_change"]))
+                            .add(Column::FromTaskId.is_null()),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.eq("approval"))
+                            .add(Column::Gate.is_not_null()),
+                    ),
+            )
+            .order_by_asc(Column::Number);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn goal_request_history_through(
         &self,
         (tenant, goal): (Uuid, Uuid),
@@ -472,6 +502,24 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await
+    }
+
+    pub async fn gate_approvals_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(held_void_scope())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn approved_gate_approvals(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(Column::Status.eq("resolved"))
+            .filter(Column::ResolutionDecision.eq("approve_request"))
+            .order_by_desc(Column::DecidedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
     }
 
     pub async fn goal_changes_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
@@ -1179,6 +1227,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .exec(self.connection)
             .await?;
         // As in `update`; a join can pass its lead and keep its waiter.
@@ -1190,6 +1239,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             )
             .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .filter(
                 Column::WaitsOn
                     .is_null()
@@ -1834,4 +1884,11 @@ fn latest_result_for_task_version(task_id: Uuid, version: i64) -> sea_orm::Selec
         .filter(Column::TargetVersion.eq(version))
         .order_by_desc(Column::CreatedAt)
         .order_by_desc(Column::Id)
+}
+
+fn gate_approvals(goal: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::GoalId.eq(goal))
+        .filter(Column::Kind.eq("approval"))
+        .filter(Column::Gate.is_not_null())
 }
