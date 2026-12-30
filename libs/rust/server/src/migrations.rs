@@ -129,6 +129,8 @@ pub const OSS_TABLES: &[&str] = &[
     "space_knowledge_read",
     "space_knowledge_version",
     "space_layout",
+    "space_member_suggestion",
+    "space_member_suggestion_anchor",
     "space_person",
     "space_personal_context",
     "space_personal_context_proposal",

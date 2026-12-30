@@ -325,6 +325,20 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
     let arguments = json!({"space_id": space});
     let refused = call_error(server, &tokens, "get_personal_context", arguments).await;
     assert_eq!(refused["code"], "agent_sign_in.audience_not_allowed");
+    let task = create_task(server, &harbor, "team", "Compare lanes").await;
+    let refused = call_error(
+        server,
+        &tokens,
+        "suggest_task",
+        json!({"task_id": task["task_id"], "words": "Try the south lane."}),
+    )
+    .await;
+    assert_eq!(refused["code"], "request.relay_not_allowed");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("An unattended run can't relay alice's suggestions"),
+        "{detail}"
+    );
     sponsor.server.stop().await;
 }
 
@@ -680,6 +694,27 @@ async fn unattended_audience_arrivals_conceal_request_details() {
         json!({"session_id":"run"}),
     )
     .await;
+    let task = call(
+        &sponsor.server,
+        &tokens,
+        "start_task",
+        json!({"space_id": sponsor.server.space_id(), "title": "Hold lane", "session_id": "run"}),
+    )
+    .await;
+    let suggest_path = format!(
+        "{}/tasks/{}/suggestions",
+        namespace_space_path("team"),
+        task["key"].as_str().unwrap()
+    );
+    let sent = request(
+        &sponsor.server,
+        &sponsor.alice,
+        Method::POST,
+        &suggest_path,
+        json!({"words": "Private steering words"}),
+    )
+    .await;
+    assert_eq!(sent.status(), StatusCode::CREATED);
     let other = authorize_for(&sponsor.server, &sponsor.alice, "Other helper").await;
     let proposal = audience_proposal(&sponsor, &other).await;
     let arrived = call(
@@ -689,7 +724,9 @@ async fn unattended_audience_arrivals_conceal_request_details() {
         json!({"session_id":"run"}),
     )
     .await;
-    let item = &arrived["items"][0];
+    let items = arrived["items"].as_array().unwrap();
+    assert_concealed_suggestion(&sponsor, &tokens, &arrived, &task).await;
+    let item = items.iter().find(|item| item["kind"] == "request").unwrap();
     assert!(
         item["address"]
             .as_str()
@@ -707,6 +744,69 @@ async fn unattended_audience_arrivals_conceal_request_details() {
         assert!(item.get(field).is_none(), "{arrived}");
     }
     sponsor.server.stop().await;
+}
+
+async fn assert_concealed_suggestion(
+    sponsor: &Sponsor,
+    tokens: &Value,
+    arrived: &Value,
+    task: &Value,
+) {
+    let items = arrived["items"].as_array().unwrap();
+    let suggestion = items
+        .iter()
+        .find(|item| item["kind"] == "suggestion")
+        .unwrap();
+    assert!(
+        suggestion["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/tasks/{}", task["key"].as_str().unwrap()))
+    );
+    assert!(
+        suggestion["words"]
+            .as_str()
+            .unwrap()
+            .starts_with("A suggestion is waiting · open in Lorebay: "),
+        "{arrived}"
+    );
+    assert!(
+        !suggestion.to_string().contains("Private steering words"),
+        "{arrived}"
+    );
+    for field in ["key", "short_link"] {
+        assert!(suggestion.get(field).is_none(), "{arrived}");
+    }
+    let task_path = format!(
+        "{}/tasks/{}",
+        namespace_space_path("team"),
+        task["key"].as_str().unwrap()
+    );
+    let read_run = list_page(&sponsor.server, tokens, &task_path, &[]).await;
+    let concealed = &read_run["suggestions"][0];
+    assert!(
+        concealed["say"]
+            .as_str()
+            .unwrap()
+            .starts_with("A suggestion is waiting · open in Lorebay: "),
+        "{read_run}"
+    );
+    assert!(
+        !concealed.to_string().contains("Private steering words"),
+        "{read_run}"
+    );
+    for field in ["key", "short_link", "words", "author"] {
+        assert!(concealed.get(field).is_none(), "{read_run}");
+    }
+    let read_alice = list_page(&sponsor.server, &sponsor.alice, &task_path, &[]).await;
+    assert_eq!(
+        read_alice["suggestions"][0]["receipts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{read_alice}"
+    );
 }
 
 #[tokio::test]
