@@ -144,6 +144,17 @@ async fn read_preview(auth: &AuthState, person: &Caller, id: &str) -> Option<Str
         })
 }
 
+async fn take_ownerless_spaces(auth: &AuthState, admin: &Caller, person: &str) -> Result<()> {
+    let grants = lorebay_core::PersonGrantChanges::new(Some(Some("first".into())))?;
+    auth.library
+        .run_write(async |write| {
+            let org = (&admin.tenant_id, TenantKind::Org);
+            lorebay_core::change_person_grants(write, org.0, org.1, person, grants).await
+        })
+        .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn disconnect_agent_needs_manage_agents_at_ask_and_approval() -> Result<()> {
     with_database(async |db| {
@@ -361,6 +372,47 @@ async fn approve_request_is_refused_when_removal_passes_a_goal_not_read() -> Res
             .downcast_ref::<PersonRequestError>()
             .context("refusal")?;
         assert_eq!(refusal.code(), "request.preview_changed");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_removal_gains_a_private_successor() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let charlie = Uuid::now_v7().to_string();
+        let details = PersonDetails::new("charlie".into(), "Charlie".into())?;
+        auth.library
+            .run_write(async |write| {
+                let org = (&person.tenant_id, TenantKind::Org);
+                lorebay_core::add_person(write, org.0, org.1, &charlie, details).await
+            })
+            .await?;
+        take_ownerless_spaces(&auth, &person, &person.person_id).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let team = lorebay_core::read_space(&auth.library, &target, "team").await?;
+        change_space_member_role(&auth.library, &target, &team.id, "alice", SpaceRole::Owner)
+            .await?;
+        let input = lorebay_core::NewSpace::new("Board".into(), None)?
+            .with_visibility(lorebay_core::SpaceVisibility::Private);
+        let board = lorebay_core::create_space_as_owner(&auth.library, &target, input).await?;
+        seed_goal(&auth, &target, &board.id).await?;
+        let arguments = json!({"person":target.person_id});
+        let request = ask(&auth, &agent, "remove_person", arguments).await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        take_ownerless_spaces(&auth, &person, &charlie).await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Pending);
         Ok(())
     })
     .await

@@ -5,6 +5,7 @@ use crate::{lock_sponsor_work, open_outside_requests};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::{DateTime, Utc};
+use lorebay_types::sha256_hex;
 use sea_orm::{DatabaseTransaction, Set, prelude::DateTimeWithTimeZone};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -329,6 +330,7 @@ pub(crate) async fn depart_memberships(
 
 type PassedGoal = (Uuid, Uuid, String, Uuid);
 type PassedRequests = BTreeMap<(Uuid, Uuid), u64>;
+type PrivatePairs = BTreeSet<(&'static str, Uuid, Uuid)>;
 
 fn record_departure_events(
     write: &mut Write<'_>,
@@ -438,6 +440,8 @@ pub struct PersonDeparturePreview {
     pub private_goals: Option<PrivateGoalsPreview>,
     pub space_owners: Vec<SpaceOwnersPreview>,
     pub private_space_owners: Option<PrivateSpaceOwnersPreview>,
+    /// A digest of who takes over each space and goal that is only counted here.
+    pub private_handoffs: String,
 }
 
 /// A goal in a space the reader can see that passes to another owner.
@@ -579,13 +583,14 @@ async fn departure_preview(
     let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &handoffs, &visible);
     let (passing_requests, private_requests) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
+    let mut pairs = PrivatePairs::new();
     let (passing_goals, private_goals, space_owners, private_space_owners) =
         preview_goals_and_owners(
             state,
             transaction,
             (caller, person_id, now),
             &owned_goals,
-            &visible,
+            (&visible, &mut pairs),
         )
         .await?;
     sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
@@ -599,7 +604,16 @@ async fn departure_preview(
         private_goals,
         space_owners,
         private_space_owners,
+        private_handoffs: pairs_digest(&pairs),
     })
+}
+
+fn pairs_digest(pairs: &PrivatePairs) -> String {
+    let lines: Vec<_> = pairs
+        .iter()
+        .map(|(kind, what, who)| format!("{kind} {what} {who}"))
+        .collect();
+    sha256_hex(&lines.join("\n"))
 }
 
 async fn departure_memberships(
@@ -621,7 +635,7 @@ async fn preview_goals_and_owners(
     transaction: &DatabaseTransaction,
     (caller, person_id, now): (&Caller, Uuid, DateTime<Utc>),
     owned_goals: &[space_goal::Model],
-    visible: &BTreeMap<Uuid, String>,
+    (visible, pairs): (&BTreeMap<Uuid, String>, &mut PrivatePairs),
 ) -> anyhow::Result<(
     Vec<SpacePassingGoalPreview>,
     Option<PrivateGoalsPreview>,
@@ -633,11 +647,11 @@ async fn preview_goals_and_owners(
         transaction,
         (&caller.tenant_id, person_id, now),
         owned_goals,
-        visible,
+        (visible, &mut *pairs),
     )
     .await?;
     let (space_owners, private_space_owners) =
-        preview_space_owners(state, transaction, caller, &person_id.to_string()).await?;
+        preview_space_owners(state, transaction, caller, &person_id.to_string(), pairs).await?;
     Ok((
         passing_goals,
         private_goals,
@@ -691,7 +705,7 @@ async fn preview_departure_goals(
     transaction: &DatabaseTransaction,
     (tenant, person_id, now): (&str, Uuid, DateTime<Utc>),
     owned_goals: &[space_goal::Model],
-    visible: &BTreeMap<Uuid, String>,
+    (visible, pairs): (&BTreeMap<Uuid, String>, &mut PrivatePairs),
 ) -> anyhow::Result<(Vec<SpacePassingGoalPreview>, Option<PrivateGoalsPreview>)> {
     if owned_goals.is_empty() {
         return Ok((Vec::new(), None));
@@ -717,6 +731,7 @@ async fn preview_departure_goals(
         } else {
             private_goals += 1;
             private_spaces.insert(goal.space_id);
+            pairs.insert(("goal", goal.id, to));
         }
     }
     planned.sort_by(|a, b| (a.0, a.1.space_id, a.1.number).cmp(&(b.0, b.1.space_id, b.1.number)));
@@ -815,6 +830,7 @@ async fn preview_space_owners(
     tx: &DatabaseTransaction,
     caller: &Caller,
     person: &str,
+    pairs: &mut PrivatePairs,
 ) -> anyhow::Result<(Vec<SpaceOwnersPreview>, Option<PrivateSpaceOwnersPreview>)> {
     let tenant = &caller.tenant_id;
     let tenant_id = require_stored_id(tenant)?;
@@ -859,6 +875,7 @@ async fn preview_space_owners(
         &visible,
         (owners, &active_pairs),
         viewer,
+        pairs,
     ))
 }
 
@@ -899,6 +916,7 @@ fn render_space_owners(
     visible: &HashSet<Uuid>,
     (mut owners, active_pairs): (SpaceOwnersMap<'_>, &HashSet<(Uuid, Uuid)>),
     viewer: Uuid,
+    pairs: &mut PrivatePairs,
 ) -> (Vec<SpaceOwnersPreview>, Option<PrivateSpaceOwnersPreview>) {
     spaces.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let mut named = Vec::new();
@@ -938,6 +956,11 @@ fn render_space_owners(
         } else {
             private.spaces += 1;
             private.yours += u64::from(successors.iter().any(|person| person.id == viewer));
+            pairs.extend(
+                successors
+                    .iter()
+                    .map(|person| ("space", space.id, person.id)),
+            );
         }
     }
     (named, (private.spaces > 0).then_some(private))

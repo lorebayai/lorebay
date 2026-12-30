@@ -33,6 +33,9 @@ pub struct ChangeReading {
     pub action: String,
     /// The card's lines, in place of those stored at the ask.
     pub lines: Vec<ReadingLine>,
+    /// A line the card does not draw, named in a refusal when what it claims was not read.
+    #[builder(default = None)]
+    pub unseen: Option<ReadingLine>,
 }
 
 /// One line of a change's card, and what approving it agrees to.
@@ -49,7 +52,7 @@ impl ChangeReading {
     /// What a reader saw: a digest of each thing the change does, and how much of it.
     fn confirmation(&self) -> Result<String, PersonRequestError> {
         let action = (claim("", &self.action), 1);
-        let lines = self.lines.iter().flat_map(ReadingLine::claimed);
+        let lines = self.every_line().flat_map(ReadingLine::claimed);
         let claims: BTreeMap<_, _> = once(action).chain(lines).collect();
         Ok(serde_json::to_string(&claims).map_err(anyhow::Error::from)?)
     }
@@ -60,11 +63,14 @@ impl ChangeReading {
         let more = |(key, amount): (String, u64)| amount > read.get(&key).copied().unwrap_or(0);
         let action = more((claim("", &self.action), 1)).then(|| self.action.clone());
         let lines = self
-            .lines
-            .iter()
+            .every_line()
             .filter(|line| line.claimed().any(more))
             .map(|line| format!("{}: {}", line.value.name, line.value.value));
         action.into_iter().chain(lines).collect()
+    }
+
+    fn every_line(&self) -> impl Iterator<Item = &ReadingLine> {
+        self.lines.iter().chain(&self.unseen)
     }
 }
 

@@ -191,7 +191,7 @@ impl ControlOperation for PersonOperation {
                 Verdict::AlreadyHolds(_) => None,
             };
             let asked = (&person, request.id);
-            let values = self.values(write, ask.approver, asked, &stored).await?;
+            let (values, _) = self.values(write, ask.approver, asked, &stored).await?;
             Ok(ResolvedAsk::builder()
                 .arguments(arguments)
                 .prompt(format!(
@@ -270,7 +270,7 @@ impl ControlOperation for PersonOperation {
                 return Ok(None);
             };
             let stored = stored(request)?;
-            let lines = self
+            let (lines, unseen) = self
                 .values(write, viewer, (&person, request.id), &stored)
                 .await?;
             let action = format!(
@@ -283,7 +283,11 @@ impl ControlOperation for PersonOperation {
                 person.name
             );
             Ok(Some(
-                ChangeReading::builder().action(action).lines(lines).build(),
+                ChangeReading::builder()
+                    .action(action)
+                    .lines(lines)
+                    .unseen(unseen)
+                    .build(),
             ))
         }
         .boxed()
@@ -691,6 +695,13 @@ fn goal_lines(goals: Vec<SpacePassingGoalPreview>) -> Vec<ReadingLine> {
     lines
 }
 
+/// The card only counts these, so a digest says whether they are still the ones read.
+fn handoffs_line(digest: &str) -> ReadingLine {
+    let name = message!(messages, "person-remove-private-handoffs-label").english();
+    let value = message!(messages, "person-remove-private-handoffs-value").english();
+    ReadingLine::counted(name, value, [(digest, 1)])
+}
+
 fn private_goals_line(private: PrivateGoalsPreview) -> ReadingLine {
     let text = message!(
         messages,
@@ -752,7 +763,8 @@ impl PersonOperation {
         viewer: &Caller,
         (person, approval): (&Person, Uuid),
         stored: &StoredPerson,
-    ) -> Result<Vec<ReadingLine>, PersonRequestError> {
+    ) -> Result<(Vec<ReadingLine>, Option<ReadingLine>), PersonRequestError> {
+        let mut unseen = None;
         let mut values = vec![ReadingLine::stated(
             message!(messages, "control-approval-label-person").english(),
             message!(
@@ -764,11 +776,11 @@ impl PersonOperation {
             .english(),
         )];
         if self.mode == WriteMode::Remove {
-            values.extend(removal_lines(
-                person_control_preview(write, viewer, person, approval)
-                    .await
-                    .map_err(people_error)?,
-            ));
+            let preview = person_control_preview(write, viewer, person, approval)
+                .await
+                .map_err(people_error)?;
+            unseen = Some(handoffs_line(&preview.departure.private_handoffs));
+            values.extend(removal_lines(preview));
         } else {
             if let Some(name) = &stored.name {
                 let label = message!(messages, "control-approval-label-name").english();
@@ -778,7 +790,7 @@ impl PersonOperation {
                 values.push(role_line(write, viewer, stored.person_id, role).await?);
             }
         }
-        Ok(values)
+        Ok((values, unseen))
     }
 
     async fn resolve_person(
