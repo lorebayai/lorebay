@@ -113,8 +113,8 @@ alone changes nothing:
 | `capacity.database_connections` | `10` | `1` to `1000` (`1` on SQLite) | Database connection pool size (`1` on SQLite, which refuses any other value). |
 | `capacity.request_timeout` | `30s` | `1s` to `10m` | Time to answer a call once its body has arrived. |
 | `capacity.previews_at_once` | `4` | `1` to `64` | Concurrent previews or scans run by one process. |
-| `texts.title` | `200` | `20` to `1000` | Maximum characters for task, goal, space, file and checkpoint titles. |
-| `texts.note` | `20000` | `20` to `100000` | Maximum characters for task notes and Knowledge entry bodies. |
+| `texts.title` | `200` | `20` to `1000` | Maximum characters for task, goal, file and checkpoint titles. |
+| `texts.note` | `20000` | `20` to `100000` | Maximum characters for task notes. |
 | `texts.knowledge_entry` | `50000` | `20` to `100000` | Maximum characters in a Knowledge entry. |
 | `texts.rules` | `10000` | `1000` to `100000` | Maximum characters in a space's rules (every agent reads a space's rules). |
 
