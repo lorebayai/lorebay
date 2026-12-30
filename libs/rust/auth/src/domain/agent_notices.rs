@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::access::AgentCaller;
 use super::agents::is_unattended_run;
 use super::named_agents::NamedAgentError;
+use super::operator::OPERATOR_ACT_METADATA_KEY;
 use super::stored::require_stored_id;
 use crate::entity::agent;
 use crate::entity::agent_sign_in;
@@ -300,7 +301,7 @@ fn disconnected_moment(
         .metadata({
             let mut metadata = Map::from_iter([("reason".into(), json!(ending.reason))]);
             if let Some(act_id) = ending.operator_act {
-                metadata.insert("operator_act".into(), json!(act_id));
+                metadata.insert(OPERATOR_ACT_METADATA_KEY.into(), json!(act_id));
             }
             metadata
         })
@@ -394,7 +395,7 @@ async fn connection_moment(
                 ),
             ]);
             if let Some(act_id) = ending.operator_act {
-                metadata.insert("operator_act".into(), json!(act_id));
+                metadata.insert(OPERATOR_ACT_METADATA_KEY.into(), json!(act_id));
             }
             metadata
         })

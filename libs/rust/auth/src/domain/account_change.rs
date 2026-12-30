@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::account_deletion::run_deletion_step;
 use super::agent_ending::AgentEnding;
+use super::operator::OPERATOR_ACT_METADATA_KEY;
 use super::stored::{require_stored_id, stored_time};
 use super::tenant_deletion::{AgentTenantEnding, CliTenantEnding, end_tenant_credentials};
 use super::write::{PreparedWrite, finish_optional_write};
@@ -426,11 +427,13 @@ async fn run_tenant_write(
 pub(super) fn stamp_operator_act(records: &mut [OperationWriteRecord], act_id: Uuid) {
     let value = json!(act_id);
     for record in records {
-        record.metadata.insert("operator_act".into(), value.clone());
+        record
+            .metadata
+            .insert(OPERATOR_ACT_METADATA_KEY.into(), value.clone());
         for transition in &mut record.work_transitions {
             transition
                 .metadata
-                .insert("operator_act".into(), value.clone());
+                .insert(OPERATOR_ACT_METADATA_KEY.into(), value.clone());
         }
     }
 }

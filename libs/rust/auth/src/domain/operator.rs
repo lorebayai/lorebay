@@ -15,7 +15,9 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::access::AccessError;
 use crate::domain::account::account_scoped_record;
+use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, agent_sign_in, oauth_client, operator_act, person_sign_in};
 use crate::repository::account::AccountRepository;
@@ -53,8 +55,17 @@ pub struct OperatorAct {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Event metadata key carrying the originating operator act UUID.
+pub const OPERATOR_ACT_METADATA_KEY: &str = "operator_act";
+
+const RESTORE_RELEASE_ACTOR: &str = "restore_release";
+const RESTORE_RELEASE_REASON: &str = "Cancelled when a restored database was released.";
+const EMAIL_CHANGE_ACTOR: &str = "email_change";
+const EMAIL_CHANGE_REASON: &str = "Verified email address changed.";
+
 /// Name and reason shown for an `operator` actor in an org's audit log.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct OperatorActActor {
     pub name: String,
     pub reason: String,
@@ -74,7 +85,8 @@ pub struct StartCloseInput {
 }
 
 /// Outcome of `start_account_close`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct StartedClose {
     pub act: OperatorAct,
     pub created: bool,
@@ -460,29 +472,15 @@ pub async fn start_account_close(
     let now = DateTime::<Utc>::from(input.now).fixed_offset();
     let tx = database.begin_write().await?;
     let outcome = async {
-        let account = AccountRepository::builder()
-            .connection(&tx)
-            .build()
-            .lock_for_no_key_update(input.account_id)
-            .await?
-            .ok_or_else(|| anyhow!("account does not exist"))?;
-        let changes = AccountChangeRepository::builder()
-            .connection(&tx)
-            .build()
-            .lock_by_account(input.account_id)
-            .await?;
-        let deletion = AccountChangeKind::Deletion.to_value();
-        ensure!(
-            !changes.iter().any(|change| change.kind == deletion),
-            "account is being deleted"
-        );
+        let account = lock_account_for_operator(
+            &tx,
+            input.account_id,
+            input.expected_email_key.as_deref(),
+            None,
+            true,
+        )
+        .await?;
         let (email, email_key) = verified_email(&account)?;
-        if let Some(expected) = input.expected_email_key.as_deref() {
-            ensure!(
-                email_key == expected,
-                "account verified address changed before close started"
-            );
-        }
         let language = account_language(&account);
         let acts = OperatorActRepository::builder().connection(&tx).build();
         if let Some(existing) = acts
@@ -539,6 +537,7 @@ async fn insert_waiting_close(
 /// Records the wait start once the close notice email is accepted by the notifier.
 pub async fn mark_close_mailed(
     database: &Database,
+    library: &LibraryState,
     act_id: Uuid,
     now: SystemTime,
 ) -> Result<OperatorAct> {
@@ -550,31 +549,25 @@ pub async fn mark_close_mailed(
             .lock_for_update(act_id)
             .await?
             .ok_or_else(|| anyhow!("operator act no longer exists"))?;
-        if row.state == OperatorActState::Waiting.to_value() && row.wait_started_at.is_none() {
-            let mut active = row.into_active_model();
-            active.wait_started_at = Set(Some(now));
-            active.updated_at = Set(now);
-            Ok::<_, anyhow::Error>(map_act(acts.update(active).await?))
-        } else {
-            Ok(map_act(row))
-        }
+        let updated =
+            if row.state == OperatorActState::Waiting.to_value() && row.wait_started_at.is_none() {
+                let mut active = row.into_active_model();
+                active.wait_started_at = Set(Some(now));
+                active.updated_at = Set(now);
+                acts.update(active).await?
+            } else {
+                row
+            };
+        Ok::<_, anyhow::Error>(PreparedWrite::empty(map_act(updated)))
     }
     .await;
-    match outcome {
-        Ok(act) => {
-            database.commit_write(tx).await?;
-            Ok(act)
-        }
-        Err(error) => {
-            let _ = tx.rollback().await;
-            Err(error)
-        }
-    }
+    finish_write(library, tx, outcome, "operator account close mailed").await
 }
 
 /// Cancels a waiting operator act, storing the cancelling operator's name, reason and time.
 pub async fn cancel_operator_act(
     database: &Database,
+    library: &LibraryState,
     input: CancelActInput,
 ) -> Result<OperatorAct> {
     let now = DateTime::<Utc>::from(input.now).fixed_offset();
@@ -595,19 +588,10 @@ pub async fn cancel_operator_act(
         active.decided_reason = Set(Some(input.reason));
         active.decided_at = Set(Some(now));
         active.updated_at = Set(now);
-        Ok::<_, anyhow::Error>(map_act(acts.update(active).await?))
+        Ok::<_, anyhow::Error>(PreparedWrite::empty(map_act(acts.update(active).await?)))
     }
     .await;
-    match outcome {
-        Ok(act) => {
-            database.commit_write(tx).await?;
-            Ok(act)
-        }
-        Err(error) => {
-            let _ = tx.rollback().await;
-            Err(error)
-        }
-    }
+    finish_write(library, tx, outcome, "operator act cancel").await
 }
 
 /// Reads an operator act without locking (used to learn `account_id` before locking in canonical order).
@@ -629,8 +613,58 @@ pub async fn cancel_waiting_operator_acts_in(
     OperatorActRepository::builder()
         .connection(tx)
         .build()
-        .cancel_waiting(now, "Cancelled when a restored database was released.")
+        .cancel_waiting(now, RESTORE_RELEASE_ACTOR, RESTORE_RELEASE_REASON)
         .await
+}
+
+/// Cancels waiting close acts after an email address change, preserving the original `email_key`.
+/// Caller must hold an `account` row lock first.
+pub(crate) async fn invalidate_waiting_close_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    now: SystemTime,
+) -> Result<(), DbErr> {
+    let now = DateTime::<Utc>::from(now).fixed_offset();
+    OperatorActRepository::builder()
+        .connection(tx)
+        .build()
+        .cancel_waiting_for_account(account_id, now, EMAIL_CHANGE_ACTOR, EMAIL_CHANGE_REASON)
+        .await?;
+    Ok(())
+}
+
+/// Commits the waiting-close use marker before accepting a session or CLI use.
+/// Fails on lock timeout or write error so an unrecorded use cannot allow deletion.
+pub(crate) async fn record_close_use(
+    database: &Database,
+    account_id: Uuid,
+    now: SystemTime,
+) -> Result<(), AccessError> {
+    let tx = database.begin_write().await?;
+    let outcome = async {
+        let locked = AccountRepository::builder()
+            .connection(&tx)
+            .build()
+            .lock_key_share(account_id)
+            .await?;
+        if locked.is_none() {
+            return Err(AccessError::AccountDeleted);
+        }
+        refuse_deleted_account(&tx, account_id).await?;
+        mark_waiting_close_used_in(&tx, account_id, now).await?;
+        Ok::<_, AccessError>(())
+    }
+    .await;
+    match outcome {
+        Ok(()) => {
+            database.commit_write(tx).await?;
+            Ok(())
+        }
+        Err(error) => {
+            let _ = tx.rollback().await;
+            Err(error)
+        }
+    }
 }
 
 /// Marks waiting close acts for `account_id` as used. Caller must hold an `account` row lock first.
@@ -708,11 +742,19 @@ pub async fn operator_act_actors_in(
     let rows = OperatorActRepository::builder()
         .connection(connection)
         .build()
-        .actors_by_ids(ids)
+        .actor_rows_by_ids(ids)
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, (name, reason))| (id, OperatorActActor { name, reason }))
+        .map(|row| {
+            (
+                row.id,
+                OperatorActActor {
+                    name: row.decided_by_name.unwrap_or(row.by_name),
+                    reason: row.decided_reason.unwrap_or(row.reason),
+                },
+            )
+        })
         .collect())
 }
 
@@ -735,6 +777,16 @@ async fn lock_eligible_account(
     expected_email_key: Option<&str>,
     binding: Option<&AccountExportBinding>,
 ) -> Result<account::Model> {
+    lock_account_for_operator(tx, account_id, expected_email_key, binding, false).await
+}
+
+async fn lock_account_for_operator(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    expected_email_key: Option<&str>,
+    binding: Option<&AccountExportBinding>,
+    allow_stopped: bool,
+) -> Result<account::Model> {
     let account = AccountRepository::builder()
         .connection(tx)
         .build()
@@ -751,7 +803,24 @@ async fn lock_eligible_account(
         !changes.iter().any(|change| change.kind == deletion),
         "account is being deleted"
     );
-    check_eligibility(&account, expected_email_key, binding)?;
+    if !allow_stopped {
+        ensure!(account.stopped_at.is_none(), "account is stopped");
+    }
+    let (email, email_key) = verified_email(&account)?;
+    if let Some(expected) = expected_email_key {
+        ensure!(
+            email_key == expected,
+            "account verified address changed before operator act started"
+        );
+    }
+    if let Some(binding) = binding {
+        ensure!(
+            account.id == binding.account_id
+                && email == binding.email
+                && email_key == binding.email_key,
+            "account verified address changed during export"
+        );
+    }
     Ok(account)
 }
 

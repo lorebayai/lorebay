@@ -7,9 +7,9 @@ use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use lorebay_core::{
     ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, AccountCall, ActorChannel, CallerError, EventLog,
     FreshAction, FreshAsk, FreshNeed, LinkKind, OperationWriteRecord, SpaceAccessError,
-    TenantError, WriteOperation, check_person_goal_departure, check_person_goal_departure_read,
-    delete_personal_namespace, end_exports_started_by, lock_tenant_for_deletion,
-    lock_tenant_for_person_change, reserve_link_token,
+    TenantError, WriteAsk, WriteOperation, WriteSubject, check_person_goal_departure,
+    check_person_goal_departure_read, delete_personal_namespace, end_exports_started_by,
+    lock_tenant_for_deletion, lock_tenant_for_person_change, reserve_link_token,
 };
 use lorebay_http::{Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_jobs::JobContext;
@@ -29,6 +29,7 @@ use super::account::account_scoped_record;
 use super::account_change::{
     next_candidate_for, read_personal_slug, stamp_operator_act, write_tenant,
 };
+use super::operator::OPERATOR_ACT_METADATA_KEY;
 use super::primary_key;
 use super::stored::{millis, stored_time};
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials, erase_person_sign_ins};
@@ -233,6 +234,7 @@ async fn finish_account_close_in(
     tx: &DatabaseTransaction,
     input: &FinishCloseInput,
 ) -> Result<PreparedWrite<ErasureRecord>, anyhow::Error> {
+    check_delete_preview(state, tx, input.account_id).await?;
     let account = AccountRepository::builder()
         .connection(tx)
         .build()
@@ -249,8 +251,7 @@ async fn finish_account_close_in(
         "account is already being deleted"
     );
     let now_sys = state.clock.now();
-    let now_ms = unix_millis(now_sys)?;
-    let now = stored_time(now_ms)?;
+    let now = stored_time(unix_millis(now_sys)?)?;
     let acts = OperatorActRepository::builder().connection(tx).build();
     let row = acts
         .lock_for_update(input.act_id)
@@ -263,15 +264,7 @@ async fn finish_account_close_in(
         now_sys,
         state.settings.operator_wait,
     )?;
-    if state.people_source == PeopleSource::UsersFile {
-        anyhow::bail!("users-file accounts cannot be deleted by the server");
-    }
-    state
-        .library
-        .allow_account_write(tx, input.account_id, WriteOperation::DeleteAccount)
-        .await?
-        .map_err(anyhow::Error::from)?;
-    check_account_goal_departures(state, tx, input.account_id, account.namespace_tenant_id).await?;
+    check_close_deletion_allowed(state, tx, input.account_id, account.namespace_tenant_id).await?;
     mark_act_finished(&acts, row, input, now).await?;
     let (_, started_at, record) = write_deletion_start(
         state,
@@ -289,6 +282,43 @@ async fn finish_account_close_in(
             Some(started_at.to_utc()),
         )],
     ))
+}
+
+async fn check_delete_preview(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<(), anyhow::Error> {
+    let preview_ask = WriteAsk {
+        operation: WriteOperation::DeleteAccount,
+        caller: None,
+        space_id: None,
+        subject: Some(WriteSubject::Account(account_id)),
+    };
+    let preview = state.library.preview_entitlements(tx, &preview_ask).await?;
+    if let Some(refusal) = preview.refusal {
+        anyhow::bail!("account deletion refused by host preview: {}", refusal.code);
+    }
+    Ok(())
+}
+
+async fn check_close_deletion_allowed(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    namespace_tenant_id: Uuid,
+) -> Result<(), anyhow::Error> {
+    if state.people_source == PeopleSource::UsersFile {
+        anyhow::bail!("users-file accounts cannot be deleted by the server");
+    }
+    state
+        .library
+        .allow_account_write(tx, account_id, WriteOperation::DeleteAccount)
+        .await?
+        .map_err(anyhow::Error::from)?;
+    check_account_goal_departures(state, tx, account_id, namespace_tenant_id)
+        .await
+        .map_err(anyhow::Error::from)
 }
 
 async fn mark_act_finished(
@@ -484,7 +514,8 @@ async fn write_deletion_start(
         now,
     )
     .await?;
-    let record = erase_deletion_entry(state, transaction, account_id, change_id).await?;
+    let record =
+        erase_deletion_entry(state, transaction, account_id, (change_id, operator_act_id)).await?;
     Ok((change_id, started_at, record))
 }
 
@@ -492,7 +523,7 @@ async fn erase_deletion_entry(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
-    change_id: Uuid,
+    (change_id, operator_act_id): (Uuid, Option<Uuid>),
 ) -> Result<ErasureRecord, AccountDeletionError> {
     erase(
         transaction,
@@ -500,7 +531,7 @@ async fn erase_deletion_entry(
         &[],
         ErasureEntryParts::Replay {
             id: change_id,
-            parts: &erasure_parts(account_id, change_id),
+            parts: &erasure_parts(account_id, change_id, operator_act_id),
         },
     )
     .await
@@ -586,7 +617,7 @@ pub(crate) async fn replay_deletion_start(
     transaction: &DatabaseTransaction,
     events: &EventLog,
     account_id: Uuid,
-    change_id: Uuid,
+    (change_id, operator_act_id): (Uuid, Option<Uuid>),
 ) -> Result<()> {
     if AccountRepository::builder()
         .connection(transaction)
@@ -606,11 +637,22 @@ pub(crate) async fn replay_deletion_start(
         return Ok(());
     }
     let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
-    record_deletion_start(transaction, account_id, (change_id, None), &changes, now).await?;
+    record_deletion_start(
+        transaction,
+        account_id,
+        (change_id, operator_act_id),
+        &changes,
+        now,
+    )
+    .await?;
     events
         .append_write_events(
             transaction,
-            &[deletion_started_record(account_id, None, None)],
+            &[deletion_started_record(
+                account_id,
+                operator_act_id,
+                Some(now.to_utc()),
+            )],
         )
         .await?;
     Ok(())
@@ -774,7 +816,13 @@ async fn start_deletion(
         .lock_by_account(account_id)
         .await?;
     let (change_id, records, record) = if let Some(change) = deletion_change(&changes) {
-        let record = erase_deletion_entry(state, transaction, account_id, change.id).await?;
+        let record = erase_deletion_entry(
+            state,
+            transaction,
+            account_id,
+            (change.id, change.operator_act_id),
+        )
+        .await?;
         (change.id, Vec::new(), record)
     } else {
         check_account_goal_departures(state, transaction, account_id, account.namespace_tenant_id)
@@ -815,7 +863,9 @@ fn deletion_started_record(
     record.event_kind = Some(ACCOUNT_DELETION_STARTED);
     record.occurred_at = occurred_at;
     if let Some(act_id) = operator_act_id {
-        record.metadata.insert("operator_act".into(), json!(act_id));
+        record
+            .metadata
+            .insert(OPERATOR_ACT_METADATA_KEY.into(), json!(act_id));
     }
     record
 }
@@ -1151,7 +1201,7 @@ async fn prepare_final_deletion(
         transaction,
         &state.erasure,
         from_ref(&erasure),
-        &erasure_parts(account_id, change.id),
+        &erasure_parts(account_id, change.id, change.operator_act_id),
     )
     .await?;
     let mut op_record = account_scoped_record(
@@ -1164,7 +1214,7 @@ async fn prepare_final_deletion(
     if let Some(act_id) = change.operator_act_id {
         op_record
             .metadata
-            .insert("operator_act".into(), json!(act_id));
+            .insert(OPERATOR_ACT_METADATA_KEY.into(), json!(act_id));
     }
     Ok(Some(PreparedWrite::records(record, vec![op_record])))
 }

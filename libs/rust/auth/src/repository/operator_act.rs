@@ -4,7 +4,7 @@ use chrono::{DateTime, FixedOffset};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
-    EntityTrait, EnumIter, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, EnumIter, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -36,6 +36,15 @@ pub enum OperatorActState {
     Started,
     #[sea_orm(string_value = "waiting")]
     Waiting,
+}
+
+#[derive(Clone, Debug, FromQueryResult)]
+pub(crate) struct OperatorActActorRow {
+    pub id: Uuid,
+    pub by_name: String,
+    pub reason: String,
+    pub decided_by_name: Option<String>,
+    pub decided_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -121,6 +130,7 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
     pub async fn cancel_waiting(
         &self,
         now: DateTime<FixedOffset>,
+        decided_by: &str,
         reason: &str,
     ) -> Result<u64, DbErr> {
         Ok(Entity::update_many()
@@ -128,7 +138,7 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
                 Column::State,
                 Expr::value(OperatorActState::Cancelled.to_value()),
             )
-            .col_expr(Column::DecidedByName, Expr::value("restore_release"))
+            .col_expr(Column::DecidedByName, Expr::value(decided_by))
             .col_expr(Column::DecidedReason, Expr::value(reason))
             .col_expr(Column::DecidedAt, Expr::value(now))
             .col_expr(Column::UpdatedAt, Expr::value(now))
@@ -138,14 +148,35 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .rows_affected)
     }
 
-    pub async fn actors_by_ids(
+    pub async fn cancel_waiting_for_account(
         &self,
-        ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, (String, String)>, DbErr> {
+        account_id: Uuid,
+        now: DateTime<FixedOffset>,
+        decided_by: &str,
+        reason: &str,
+    ) -> Result<u64, DbErr> {
+        Ok(Entity::update_many()
+            .col_expr(
+                Column::State,
+                Expr::value(OperatorActState::Cancelled.to_value()),
+            )
+            .col_expr(Column::DecidedByName, Expr::value(decided_by))
+            .col_expr(Column::DecidedReason, Expr::value(reason))
+            .col_expr(Column::DecidedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Command.eq(OperatorCommand::AccountClose.to_value()))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
+    pub async fn actor_rows_by_ids(&self, ids: &[Uuid]) -> Result<Vec<OperatorActActorRow>, DbErr> {
         if ids.is_empty() {
-            return Ok(HashMap::new());
+            return Ok(Vec::new());
         }
-        let rows: Vec<(Uuid, String, String, Option<String>, Option<String>)> = Entity::find()
+        Entity::find()
             .select_only()
             .columns([
                 Column::Id,
@@ -155,21 +186,9 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
                 Column::DecidedReason,
             ])
             .filter(Column::Id.is_in(ids.iter().copied()))
-            .into_tuple()
+            .into_model::<OperatorActActorRow>()
             .all(self.connection)
-            .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, by_name, reason, decided_by, decided_reason)| {
-                (
-                    id,
-                    (
-                        decided_by.unwrap_or(by_name),
-                        decided_reason.unwrap_or(reason),
-                    ),
-                )
-            })
-            .collect())
+            .await
     }
 
     pub async fn list_all(&self) -> Result<Vec<Model>, DbErr> {

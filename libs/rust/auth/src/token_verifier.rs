@@ -15,14 +15,13 @@ use crate::domain::access::{
     AccessError, AgentVerifyContext, PersonSignIn, missing_sign_in_error, save_use, verify_agent,
 };
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
-use crate::domain::operator::{has_unmarked_waiting_close_in, mark_waiting_close_used_in};
+use crate::domain::operator::{has_unmarked_waiting_close_in, record_close_use};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::domain::token::{Claims, DecodedToken, TokenKind};
 use crate::entity::session;
 use crate::oidc_verifier::OutsideToken;
-use crate::repository::account::AccountRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
 
@@ -152,29 +151,19 @@ async fn record_session_use(
     account_id: Uuid,
     needs_close_use: bool,
     touch: Option<(Uuid, i64)>,
-) {
-    if !needs_close_use && touch.is_none() {
-        return;
+) -> Result<(), LoginError> {
+    if needs_close_use {
+        record_close_use(&parts.database, account_id, parts.clock.now()).await?;
     }
-    let now_sys = parts.clock.now();
-    save_use(&parts.database, async |write| {
-        if needs_close_use
-            && AccountRepository::builder()
-                .connection(write)
-                .build()
-                .lock_key_share(account_id)
-                .await?
-                .is_some()
-        {
-            mark_waiting_close_used_in(write, account_id, now_sys).await?;
-        }
-        if let Some((session_id, current)) = touch {
+    if let Some((session_id, current)) = touch {
+        save_use(&parts.database, async |write| {
             let sessions = SessionRepository::builder().connection(write).build();
             sessions.touch(session_id, stored_time(current)?).await?;
-        }
-        Ok(())
-    })
-    .await;
+            Ok(())
+        })
+        .await;
+    }
+    Ok(())
 }
 
 async fn verify_outside_session(
@@ -200,7 +189,7 @@ async fn verify_outside_session(
     let Some(session) = SessionRepository::builder()
         .connection(&transaction)
         .build()
-        .by_outside_session(account, &session_key)
+        .by_outside_session(account, session_key)
         .await?
     else {
         return Ok(None);
@@ -215,7 +204,9 @@ async fn verify_outside_session(
     let current = settings.browser_use_at(now);
     let touch = (settings.browser_use_at(wire_time(session.last_used_at)) < current)
         .then_some((session.id, current));
-    record_session_use(parts, account, needs_close_use, touch).await;
+    if let Err(error) = record_session_use(parts, account, needs_close_use, touch).await {
+        return map_verification_refusal(error);
+    }
     Ok(Some(
         Verified::builder()
             .expires_at(Some(token.expires_at))
@@ -361,7 +352,7 @@ async fn verify_browser_session(
     };
     let needs_close_use = has_unmarked_waiting_close_in(&transaction, account_id).await?;
     transaction.commit().await?;
-    record_session_use(parts, account_id, needs_close_use, None).await;
+    record_session_use(parts, account_id, needs_close_use, None).await?;
     Ok(Verified::builder()
         .expires_at(
             i64::try_from(claims.exp)

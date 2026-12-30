@@ -13,10 +13,11 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::access::save_use;
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
-use crate::domain::operator::{has_unmarked_waiting_close_in, mark_waiting_close_used_in};
+use crate::domain::operator::{
+    has_unmarked_waiting_close_in, mark_waiting_close_used_in, record_close_use,
+};
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{
@@ -288,20 +289,9 @@ async fn find_recorded_session(
         return Ok(None);
     };
     if needs_close_use {
-        let now_sys = state.clock.now();
-        save_use(&state.database, async |write| {
-            if AccountRepository::builder()
-                .connection(write)
-                .build()
-                .lock_key_share(account_id)
-                .await?
-                .is_some()
-            {
-                mark_waiting_close_used_in(write, account_id, now_sys).await?;
-            }
-            Ok(())
-        })
-        .await;
+        record_close_use(&state.database, account_id, state.clock.now())
+            .await
+            .map_err(InboundError::from)?;
     }
     Ok(Some(session))
 }

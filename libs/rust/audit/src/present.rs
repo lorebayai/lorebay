@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::SecondsFormat;
-use lorebay_auth::{AuthState, OperatorActActor, audit_agent_names, operator_act_actors_in};
+use lorebay_auth::{
+    AuthState, OPERATOR_ACT_METADATA_KEY, OperatorActActor, audit_agent_names,
+    operator_act_actors_in,
+};
 use lorebay_core::{
     ActorKind, AuditContext, AuditNames, AuditNamesRequest, KnowledgeProposalVendor,
     TARGET_PUBLIC_ID, read_audit_names,
@@ -331,7 +334,7 @@ fn is_space_erased(entry: &AuditEntry, core_names: &AuditNames) -> bool {
 fn operator_act_id(entry: &AuditEntry) -> Option<Uuid> {
     entry
         .codes
-        .get("operator_act")
+        .get(OPERATOR_ACT_METADATA_KEY)
         .and_then(|raw| Uuid::parse_str(raw).ok())
 }
 

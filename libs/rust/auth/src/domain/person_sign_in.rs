@@ -44,7 +44,9 @@ use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
 use super::named_agents::build_keyed_write;
-use super::operator::{has_unmarked_waiting_close_in, mark_waiting_close_used_in};
+use super::operator::{
+    has_unmarked_waiting_close_in, mark_waiting_close_used_in, record_close_use,
+};
 use super::session::session_idle_cutoff;
 use super::stored::{millis, require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::{
@@ -1309,24 +1311,14 @@ pub(crate) async fn verify(
     )
     .await?;
     let current = settings.cli_use_at(now);
-    let needs_hour = settings.cli_use_at(wire_time(sign_in.last_used_at)) < current;
-    if needs_hour || needs_close_use {
+    if needs_close_use {
+        record_close_use(database, sign_in.account_id, now_sys).await?;
+    }
+    if settings.cli_use_at(wire_time(sign_in.last_used_at)) < current {
         save_use(database, async |write| {
-            if needs_close_use
-                && AccountRepository::builder()
-                    .connection(write)
-                    .build()
-                    .lock_key_share(sign_in.account_id)
-                    .await?
-                    .is_some()
-            {
-                mark_waiting_close_used_in(write, sign_in.account_id, now_sys).await?;
-            }
-            if needs_hour {
-                let sign_ins = PersonSignInRepository::builder().connection(write).build();
-                let used_at = stored_time(current)?;
-                sign_ins.touch_last_used(sign_in.id, used_at).await?;
-            }
+            let sign_ins = PersonSignInRepository::builder().connection(write).build();
+            let used_at = stored_time(current)?;
+            sign_ins.touch_last_used(sign_in.id, used_at).await?;
             Ok(())
         })
         .await;

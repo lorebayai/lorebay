@@ -23,7 +23,7 @@ pub struct HostMail {
     /// Overrides the body heading; otherwise it uses the subject.
     #[builder(default = None)]
     pub title: Option<Message>,
-    /// Optional `Reply-To` address. Empty or control-character values fail as `Unrenderable`.
+    /// Optional `Reply-To` address; rejects blank values, CR, LF and NUL as `Unrenderable`.
     #[builder(default = None)]
     pub reply_to: Option<String>,
 }
