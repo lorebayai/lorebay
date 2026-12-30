@@ -1204,37 +1204,12 @@ pub(crate) async fn suggest<S: WebApiState>(
     {
         Written::First(sent) => sent,
         Written::Repeated(outcome) => {
-            read_repeated_goal_suggestion(state.library(), &caller, &space, &outcome).await?
+            crate::tasks::read_repeated_suggestion(state.library(), &caller, &space, &outcome).await?
         }
     };
     Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
 }
 
-async fn read_repeated_goal_suggestion(
-    state: &lorebay_core::LibraryState,
-    caller: &Caller,
-    space: &str,
-    outcome: &RecordedOutcome,
-) -> Result<lorebay_core::Suggestion, ApiProblem> {
-    let id = outcome
-        .result_ids
-        .first()
-        .ok_or_else(ApiProblem::not_found)?
-        .to_string();
-    match lorebay_core::read_suggestion(
-        state,
-        caller,
-        lorebay_core::SuggestionTarget {
-            path_space: Some(space),
-            suggestion_id: &id,
-        },
-    )
-    .await?
-    {
-        lorebay_core::RequestRead::Full(sent) => Ok(sent),
-        lorebay_core::RequestRead::Waiting { .. } => Err(ApiProblem::not_found()),
-    }
-}
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes", operation_id = "propose_goal_change", request_body = lorebay_core::ProposedGoalChange,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),

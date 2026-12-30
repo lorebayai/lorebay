@@ -5297,14 +5297,14 @@ pub(crate) async fn correct_suggestion<S: WebApiState>(
     {
         Written::First(sent) => sent,
         Written::Repeated(outcome) => {
-            read_repeated_corrected_suggestion(state.library(), &caller, &path.space, &outcome)
+            read_repeated_suggestion(state.library(), &caller, &space, &outcome)
                 .await?
         }
     };
     Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
 }
 
-async fn read_repeated_corrected_suggestion(
+pub(crate) async fn read_repeated_suggestion(
     state: &lorebay_core::LibraryState,
     caller: &Caller,
     space: &str,
