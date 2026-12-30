@@ -31,7 +31,14 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, Ellipsis, ListFilter, Lock } from "lucide-react";
-import { useContext, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
@@ -274,6 +281,8 @@ export function AuditLogView({
   const filterButton = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const listRoot = useRef<HTMLDivElement>(null);
+  const entryHeading = useRef<HTMLHeadingElement>(null);
+  const focusEntryOnOpen = useRef(false);
   const [filtersOpen, setFiltersOpen] = useState(initialFiltersOpen);
   const [selectedEntryId, setSelectedEntryId] = useState<string | undefined>(
     initialEntryId,
@@ -557,6 +566,14 @@ export function AuditLogView({
     phone && selectedEntryId
       ? visible.find((event) => event.event_id === selectedEntryId)
       : undefined;
+  const entryOpen = Boolean(selectedEntry);
+
+  useEffect(() => {
+    if (entryOpen && focusEntryOnOpen.current) {
+      focusEntryOnOpen.current = false;
+      entryHeading.current?.focus();
+    }
+  }, [entryOpen]);
 
   function closeEntry() {
     const previousId = selectedEntryId;
@@ -677,7 +694,7 @@ export function AuditLogView({
             label={t("web.audit.auditLogView.back")}
             onClick={closeEntry}
           />
-          <h1 className={styles.entryTitle}>
+          <h1 ref={entryHeading} tabIndex={-1} className={styles.entryTitle}>
             {t("web.audit.auditLogView.oneEntry")}
           </h1>
         </header>
@@ -889,6 +906,7 @@ export function AuditLogView({
                     onOpen={
                       phone
                         ? () => {
+                            focusEntryOnOpen.current = true;
                             setSelectedEntryId(event.event_id);
                           }
                         : undefined
