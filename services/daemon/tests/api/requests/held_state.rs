@@ -327,17 +327,21 @@ async fn refused_undo_by_other_person_leaves_held_pick() -> Result<()> {
         namespace_space_path(&env.slug),
         env.id
     );
+    let key = Uuid::now_v7().to_string();
     let res = post_with_key(
         &env.server,
         &dana_web,
         &path,
-        None,
+        Some(&key),
         Some(&json!({"undo": true})),
     )
     .await?;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     let problem: Value = res.json().await?;
     assert_eq!(problem["code"], "request.not_decider");
+    let (status, outcome) = ask_outcome(&env.server, &dana_web, &key).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(outcome["state"], "refused");
     let after = read_request(&env.server, &env.bob_web, &env.slug, &env.id).await?;
     assert_eq!(after["hold"]["state"], "held");
     assert_eq!(after["hold"]["id"], hold_id);
