@@ -142,9 +142,7 @@ export const DeclineReasonKeptWhenWithdrawn: Story = {
     const withdraw = createRef<() => void>();
     await mount(<InboxStory {...args} withdraw={withdraw} />);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Decline…" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Decline" }));
     const change = requiredFixture(
       reviewRequests.oneChange.review.proposals[0],
       "proposal",

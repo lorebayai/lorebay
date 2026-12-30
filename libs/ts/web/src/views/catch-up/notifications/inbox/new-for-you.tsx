@@ -1,36 +1,32 @@
 import { Button } from "@lorebay/ui/button";
 import { LoadMore } from "@lorebay/ui/load-more";
-import {
-  useContext,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useContext, useId, useRef } from "react";
 import { flushSync } from "react-dom";
 import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
-import { scrollContainer } from "../../../../shell/list-motion";
 import { allowedRouteHref } from "../../../../shell/route-navigation";
 import type { Activity } from "./activity";
 import { ActivityRow } from "./all";
 import css from "./all.module.css";
+import { type InboxDisplayChoice } from "./inbox-controls";
 import { type InboxViewProps, pagingStates } from "./inbox-model";
 
-const newest = 3;
+const desktopLimit = 3;
+const phoneLimit = 2;
 
 /** Finished results the reader hasn't opened; each row opens its task. */
 export function NewForYou({
   view,
+  display,
   readPending,
   mark,
   all,
   onShowAll,
 }: {
   view: InboxViewProps;
+  display?: InboxDisplayChoice;
   readPending: ReadonlySet<string>;
   mark: (item: Activity, read: boolean) => void;
   /** Every loaded result shows, not only the newest. */
@@ -40,8 +36,6 @@ export function NewForYou({
   const base = useContext(FrameWebBase);
   const heading = useId();
   const section = useRef<HTMLElement>(null);
-  // Replaced on each window change, even unchanged, so the rows are measured again.
-  const [fit, setFit] = useState({ crowded: false });
   const list = useRef<HTMLUListElement>(null);
   const fmt = useFormats();
   const t = useTranslations();
@@ -53,45 +47,18 @@ export function NewForYou({
       ? 0
       : (view.newWorkTotal ?? loaded.length) - loaded.length;
   const total = rows.length + Math.max(0, unloaded);
+  const limit = view.phone ? phoneLimit : desktopLimit;
   const more = view.newWorkOlder && view.newWorkOlder !== "done";
-  const folded = !all && total > newest;
-  const limit = fit.crowded && view.phone ? newest - 1 : newest;
-
-  useEffect(() => {
-    let width = window.innerWidth;
-    function changed() {
-      const screen = section.current && scrollContainer(section.current);
-      // Browser bars and keyboards change only the height, under a reader who may be scrolled.
-      if (window.innerWidth === width && screen?.scrollTop) return;
-      width = window.innerWidth;
-      setFit({ crowded: false });
-    }
-    window.addEventListener("resize", changed);
-    return () => {
-      window.removeEventListener("resize", changed);
-    };
-  }, []);
-
-  // On a short phone, or under long titles, three rows push what waits off the first screen.
-  useLayoutEffect(() => {
-    if (!view.phone || !folded || fit.crowded || !view.count) return;
-    const first =
-      section.current?.parentElement?.querySelector<HTMLElement>(
-        "[data-queue-row]",
-      );
-    const screen = first && scrollContainer(first);
-    if (!screen || screen.scrollTop) return;
-    const { top, height } = first.getBoundingClientRect();
-    const end = screen.getBoundingClientRect().top + screen.clientHeight;
-    if (top + height / 2 > end) setFit({ crowded: true });
-  }, [view.phone, view.count, view.status, folded, fit]);
+  const folded = !all && total > limit;
+  const remaining = Math.max(0, total - limit);
   if (!rows.length && !more) return null;
 
   function showAll(keyboard: boolean) {
     flushSync(onShowAll);
     // The button leaves with the press; a keyboard reader goes on from the first row it opened.
     if (keyboard)
-      list.current?.children[limit]
+      list.current?.children
+        .item(limit)
         ?.querySelector<HTMLElement>("a, button")
         ?.focus();
   }
@@ -99,7 +66,7 @@ export function NewForYou({
   return (
     <section
       ref={section}
-      className={css.activityList}
+      className={[css.activityList, css.newForYou].filter(Boolean).join(" ")}
       aria-labelledby={heading}
     >
       <h2 id={heading} className={css.day}>
@@ -128,19 +95,23 @@ export function NewForYou({
             )}
             onNavigate={view.navigation.onNavigate}
             phone={view.phone}
+            display={display}
           />
         ))}
       </ul>
       {folded && (
-        <div className={css.showAll}>
+        <div className={css.showAll} data-phone={view.phone || undefined}>
           <Button
-            variant="secondary"
-            size="page-action"
+            variant="ghost"
+            size="sm"
+            className={css.showAllButton}
             onClick={(event) => {
               showAll(event.detail === 0);
             }}
           >
-            {t("web.catchUp.showAllFinished", { count: total })}
+            {view.phone
+              ? t("web.catchUp.moreFinishedCount", { count: remaining })
+              : t("web.catchUp.showAllFinished", { count: total })}
           </Button>
         </div>
       )}

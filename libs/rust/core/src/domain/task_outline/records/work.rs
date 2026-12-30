@@ -19,7 +19,10 @@ use crate::domain::task_verified::derive_state;
 use crate::domain::turned_down::TurnedDown;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, ResultSectionTimes};
-use crate::{ResultDeliverable, SpaceFileSummary, TaskResult, TaskResultVersion, TaskVerdict};
+use crate::{
+    ResultDeliverable, SpaceFileSummary, TaskResult, TaskResultVersion, TaskReviewState,
+    TaskVerdict,
+};
 
 type CoveredMap = HashMap<Scope, (&'static str, DateTime<FixedOffset>)>;
 
@@ -90,6 +93,16 @@ impl OutlineRead<'_> {
                 extras.draft_author = Some((version.agent_id, version.agent_name));
                 header.draft = Some(version.result);
                 continue;
+            }
+            extras
+                .standing_review
+                .insert(version.version, version.review);
+            if version.review == TaskReviewState::Accepted {
+                extras.max_accepted_version = Some(
+                    extras
+                        .max_accepted_version
+                        .map_or(version.version, |max| max.max(version.version)),
+                );
             }
 
             for verdict in version.verdicts.drain(..) {

@@ -81,6 +81,12 @@ type StoryProps = {
   addressedChapter?: string;
   addressedRequest?: string;
   readOnly?: boolean;
+  quietPrompt?: string;
+  askSponsor?: {
+    label: string;
+    onClick: (trigger: HTMLElement) => void;
+    receipt?: string;
+  };
 };
 
 function receiptTime(at = Date.now()) {
@@ -194,6 +200,8 @@ function StoryView({
   addressedChapter,
   addressedRequest,
   readOnly,
+  quietPrompt,
+  askSponsor,
 }: StoryProps) {
   const initial = useMemo(() => {
     const scene = routedScene ?? taskLiveSample(state);
@@ -615,6 +623,8 @@ function StoryView({
         canDecideProposal={
           scene.canSuggest && scene.proposal?.approver === scene.viewer
         }
+        quietPrompt={quietPrompt}
+        askSponsor={askSponsor}
         onAnswer={answer}
         onUndo={undo}
         onProposal={({ binding, operation }) => {
@@ -718,6 +728,7 @@ function StoryView({
         singleKeyShortcuts={shortcuts}
         onSingleKeyShortcutsChange={setShortcuts}
         scrollPhoneWorkspace
+        phonePage={phone ? "full" : undefined}
       >
         {back ? (
           <section>

@@ -602,7 +602,7 @@ function stepUpHandoffHref(
   );
 }
 
-/** A confirmation with no step-up page to go to, so only "Not yet…" stays. */
+/** A confirmation with no step-up page to go to, so only "Not yet" stays. */
 export function confirmBlocked(
   request: Request,
   navigation: RouteNavigation,
