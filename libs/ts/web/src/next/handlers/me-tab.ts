@@ -17,13 +17,21 @@ export async function GET(request?: Request): Promise<Response> {
     if (!(await getViewer())) return emptyResponse(401);
     const discovery = await readDiscovery();
     const released = releasedSurfaces(discovery);
-    if (!isReleased("web", released) || !isReleased("me_tab", released)) {
+    if (!isReleased("web", released)) return emptyResponse(501);
+    const params = request ? new URL(request.url).searchParams : undefined;
+    if (params?.get("email") === "1") {
+      if (!isReleased("profile", released)) return emptyResponse(404);
+      const profile = await readProfile();
+      return Response.json(
+        { email: profile.email ?? undefined },
+        { headers: privateHeaders },
+      );
+    }
+    if (!isReleased("me_tab", released)) {
       return emptyResponse(501);
     }
 
-    const namespaceId = request
-      ? new URL(request.url).searchParams.get("namespace")?.trim() || undefined
-      : undefined;
+    const namespaceId = params?.get("namespace")?.trim() || undefined;
     const canReadEmail =
       isReleased("notifications", released) &&
       emailOffered(discovery.capabilities);
