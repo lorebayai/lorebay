@@ -221,24 +221,9 @@ async fn run_existing(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Check(options) => check(store, options, mode).await,
-        GoalCommand::Confirm {
-            target,
-            yes,
-            quote,
-            no_wait,
-        } => confirm_named(store, &target, (yes, quote.as_deref(), mode, no_wait)).await,
-        GoalCommand::NotYet {
-            target,
-            reason,
-            quote,
-            revision,
-        } => not_yet_named(store, &target, (&reason, quote.as_deref(), revision)).await,
-        GoalCommand::Drop {
-            target,
-            reason,
-            yes,
-            revision,
-        } => drop_named(store, &target, (&reason, yes, mode, revision)).await,
+        command @ (GoalCommand::Confirm { .. }
+        | GoalCommand::NotYet { .. }
+        | GoalCommand::Drop { .. }) => run_decision(command, store, mode).await,
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
@@ -263,6 +248,30 @@ async fn run_existing(
             space,
             version,
         } => show(store, space.as_deref(), &goal, version).await,
+    }
+}
+
+async fn run_decision(command: GoalCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
+    match command {
+        GoalCommand::Confirm {
+            target,
+            yes,
+            quote,
+            no_wait,
+        } => confirm_named(store, &target, (yes, quote.as_deref(), mode, no_wait)).await,
+        GoalCommand::NotYet {
+            target,
+            reason,
+            quote,
+            revision,
+        } => not_yet_named(store, &target, (&reason, quote.as_deref(), revision)).await,
+        GoalCommand::Drop {
+            target,
+            reason,
+            yes,
+            revision,
+        } => drop_named(store, &target, (&reason, yes, mode, revision)).await,
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
