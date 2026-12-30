@@ -97,6 +97,6 @@ Matching migration names do not guarantee compatibility across releases.
 
 ## Configuration changes
 
-Check [configuration.md](configuration.md) for server, renderer and web
-settings. Unknown keys refuse startup together; unknown `release.<surface>`
-keys log a warning and start.
+Check [configuration.md](configuration.md) for server and renderer settings,
+and the web's list sizes, waits and delays. Unknown keys refuse startup
+together; unknown `release.<surface>` keys log a warning and start.

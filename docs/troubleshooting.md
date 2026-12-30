@@ -44,4 +44,5 @@ Match the startup message, HTTP status, or symptom below to the fix.
 - **Why does `lorebay-web` exit with status `143` on stop?**
   Clean `SIGTERM` exit from Node.js; `lorebay-web.service` sets `SuccessExitStatus=143`.
 - **Where are the configuration keys documented?**
-  Server, renderer and web settings are in [configuration.md](configuration.md).
+  Server and renderer settings, and the web's list sizes, waits and delays, are
+  in [configuration.md](configuration.md).

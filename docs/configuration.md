@@ -672,9 +672,13 @@ together, and raise `limits.largest_text_source` too when previews above
 
 ## Web
 
-The web settings below control list sizes, live update waits and form delays.
-Durations are whole numbers with `ms`, `s`, `m`, `h` or `d`, matching the
-server's configuration grammar. Empty values are invalid, not unset.
+The web settings below control list sizes, live update waits and form delays;
+see [the web package README](../libs/ts/web/README.md#configuration) for the
+remaining `WEB__` environment keys (`API__URL`, `API__PASSWORD_TIMEOUT_MS`,
+`BASES__*`, `CONNECT__*`, `DELETED_NOTICE__LIFETIME_SECONDS`,
+`LANGUAGE_COOKIE__LIFETIME_SECONDS` and `PROXY__TRUSTED_HOPS`). Durations are
+whole numbers with `ms`, `s`, `m`, `h` or `d`, matching the server's
+configuration grammar. Empty values are invalid, not unset.
 
 At startup, the web process validates all shared settings, any host schema
 declared on `Host.environment`, cross-field relations and every `WEB__` key in

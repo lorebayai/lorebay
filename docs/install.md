@@ -125,5 +125,5 @@ collision checks.
   `deploy/common/replace-certificate.py` require a lowercase DNS domain name
   (checked with `openssl x509 -checkhost` and nginx `$ssl_server_name`/`$host`
   rules), so they cannot be used unchanged for bare IPs.
-- **Configuration:** server, renderer and web keys are in
-  [configuration.md](configuration.md).
+- **Configuration:** server and renderer keys, and the web's list sizes,
+  waits and delays, are in [configuration.md](configuration.md).
