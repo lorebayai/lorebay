@@ -6,6 +6,7 @@ import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { Tile, type TileProps } from "../../../primitives/tile";
+import { nativeFocusOriginProps } from "../../../styles/focus-origin";
 import { HarnessLogo, harnessNamedBy } from "../../agents/harness-logo";
 import home from "../widget-content/records.module.css";
 import styles from "./agent-row.module.css";
@@ -28,13 +29,19 @@ export function AgentFace({
   size = "roster",
 }: {
   agent: AgentIdentity;
-  size?: "roster" | "home" | "compact";
+  size?: "roster" | "home" | "compact" | "quiet" | "large";
 }) {
   return (
     <span className={styles.face} data-size={size} aria-hidden="true">
       <Tile
         className={styles.tile}
-        size={size === "roster" ? "md" : size === "home" ? "lg" : "sm"}
+        size={
+          size === "roster" || size === "quiet"
+            ? "md"
+            : size === "home" || size === "large"
+              ? "lg"
+              : "sm"
+        }
         tone={agent.tone}
         letter={Array.from(agent.name)[0] ?? "?"}
       />
@@ -114,11 +121,14 @@ type AgentRowProps = {
       activity?: AgentActivity;
       phone?: boolean;
       wrapLine?: boolean;
+      quiet?: boolean;
+      facts?: readonly { id: string; value: ReactNode }[];
       selected?: boolean;
       requestOpen?: boolean;
       openerId?: string;
       onDetails?: (trigger: HTMLElement) => void;
       action?: ReactNode;
+      statusNote?: string;
       linkedStatus?: ReactNode;
     }
 );
@@ -193,13 +203,103 @@ export function AgentRow(props: AgentRowProps) {
     vendor,
     activity,
     phone,
+    quiet,
+    facts,
     selected,
     requestOpen,
     openerId,
     onDetails,
     action,
+    statusNote,
     linkedStatus,
   } = props;
+  if (quiet) {
+    const quietStatus =
+      linkedStatus ??
+      (statusLabel && statusNote ? (
+        <span className={styles.quietStatusWithNote}>
+          {statusLabel}
+          <span className={styles.quietStatusNote}>{statusNote}</span>
+        </span>
+      ) : (
+        statusLabel
+      ));
+    const quietBody = (
+      <>
+        <AgentFace agent={agent} size="quiet" />
+        <span className={styles.quietMain}>
+          <span className={styles.quietName} dir="auto">
+            {linkedStatus ? <span id={nameId}>{agent.name}</span> : agent.name}
+          </span>
+          {!phone && line && (
+            <span className={styles.quietLine} title={line}>
+              {line}
+            </span>
+          )}
+        </span>
+        {!phone && facts && facts.length > 0 && (
+          <span className={styles.quietFacts}>
+            {facts.map((fact) => (
+              <span
+                key={fact.id}
+                className={styles.quietFact}
+                data-fact={fact.id}
+              >
+                {fact.value}
+              </span>
+            ))}
+          </span>
+        )}
+        {quietStatus && (
+          <span className={styles.quietStatus}>{quietStatus}</span>
+        )}
+        {onOpen && !onDetails && (
+          <Icon icon={ChevronRight} className={styles.quietChevron} />
+        )}
+      </>
+    );
+    const quietAttrs = {
+      className: styles.quietRow,
+      "data-quiet": "",
+      "data-phone": phone || undefined,
+      "data-selected": (!onDetails && selected) || undefined,
+      "data-history": action != null || undefined,
+    };
+    if (!onOpen) {
+      return (
+        <div {...quietAttrs}>
+          {quietBody}
+          {action && <span className={styles.quietAction}>{action}</span>}
+        </div>
+      );
+    }
+    const quietOpener = {
+      type: "button" as const,
+      id: openerId,
+      "aria-description":
+        vendor && !harnessNamedBy(agent.name, agent.harness ?? vendor)
+          ? vendor
+          : undefined,
+      "aria-expanded": requestOpen ?? selected ?? false,
+      onClick: onOpen,
+    };
+    return linkedStatus ? (
+      <div {...quietAttrs} data-linked-status="">
+        {quietBody}
+        <button
+          {...nativeFocusOriginProps}
+          {...quietOpener}
+          className={styles.rowOpener}
+          aria-labelledby={nameId}
+          title={line}
+        />
+      </div>
+    ) : (
+      <button {...nativeFocusOriginProps} {...quietAttrs} {...quietOpener}>
+        {quietBody}
+      </button>
+    );
+  }
   const body = (
     <>
       <span className={styles.rosterFace}>{face}</span>
