@@ -27,6 +27,11 @@ pub use text_safety::*;
 pub use transaction::*;
 pub use vendors::*;
 
+/// Approval poll advice agrees with the pace used by older clients.
+pub const APPROVAL_POLL_INTERVAL_SECONDS: u64 = 1;
+/// Export poll advice agrees with the pace used by older clients.
+pub const EXPORT_POLL_INTERVAL_SECONDS: u64 = 2;
+
 mod caller_policy;
 mod config;
 mod consumers;
@@ -62,8 +67,3 @@ mod text_length;
 mod text_safety;
 mod transaction;
 mod vendors;
-
-/// Approval poll advice agrees with the pace used by older clients.
-pub const APPROVAL_POLL_INTERVAL_SECONDS: u64 = 1;
-/// Export poll advice agrees with the pace used by older clients.
-pub const EXPORT_POLL_INTERVAL_SECONDS: u64 = 2;
