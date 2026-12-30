@@ -17,6 +17,7 @@ import {
   taskGroupNames,
   taskStates,
   type TaskSummary,
+  type WebTaskSummary,
 } from "../../api/tasks";
 import {
   allowedRouteHref,
@@ -51,7 +52,7 @@ import { usePhone } from "./use-phone";
 type Paging = { kind: "loading" | "failed" | "offline"; group: TaskGroup };
 type TaskWindow = {
   source: { answer: TasksAnswer };
-  rows: TaskSummary[];
+  rows: WebTaskSummary[];
   cursors: Partial<Record<TaskGroup, string | null>>;
   counts: Partial<Record<TaskGroup, number>>;
   now: number;
@@ -209,7 +210,7 @@ export function TasksClient({
   first: TasksAnswer;
   readAt: number;
   /** Finished tasks whose result the reader hasn't opened, newest first. */
-  unopened: readonly TaskSummary[];
+  unopened: readonly WebTaskSummary[];
   moreUnopened: boolean;
   /** The person the address filters by, as the page read it. */
   chosenPerson?: FilterOption;
@@ -289,7 +290,10 @@ export function TasksClient({
     pending.current = source;
     setWindow({ ...current, paging: { kind: "loading", group } });
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/tasks");
-    const search = searchParams(query);
+    const search = searchParams({
+      ...query,
+      person: chosen?.value ?? query.person,
+    });
     search.set("namespace", scene.navigation.namespaceId ?? scene.namespace);
     search.set("space", scene.spaceId);
     search.set("group", apiGroup);

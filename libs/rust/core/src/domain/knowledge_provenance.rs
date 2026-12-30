@@ -13,6 +13,7 @@ use super::agent_names::{
     agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
 };
 use super::decision_channel::DecisionChannel;
+use super::export_build::load_export_people;
 use super::people::people_with_former;
 use super::person_request_list::own_party_approval_mark;
 use super::request_not_me::NotMe;
@@ -247,6 +248,83 @@ pub(super) async fn read_provenance(
         .collect();
     add_agent_marks(state, transaction, tenant, slots).await?;
     Ok(read)
+}
+
+/// Names who wrote and approved each version for an export without a caller.
+pub(super) async fn read_export_provenance(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    space: Uuid,
+    sources: &[ProvenanceSource],
+) -> anyhow::Result<Vec<KnowledgeProvenance>> {
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tenant = tenant_id.to_string();
+    let origins = resolve_origins(tx, &tenant, sources).await?;
+    let lookups = read_export_lookups(tx, &tenant, space, (sources, &origins)).await?;
+    sources
+        .iter()
+        .zip(&origins)
+        .map(|(own, origin)| lookups.provenance(own, origin))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+async fn read_export_lookups(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    space: Uuid,
+    (sources, origins): (&[ProvenanceSource], &[ProvenanceSource]),
+) -> anyhow::Result<Lookups> {
+    let (request_ids, pairs) = lookup_ids(sources, origins);
+    let requests = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&request_ids)
+        .await?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .requesters(&request_ids)
+        .await?;
+    let relays = RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_knowledge_pairs(&pairs)
+        .await?;
+    let person_ids: Vec<Uuid> = sources
+        .iter()
+        .chain(origins)
+        .map(|source| source.applied_by)
+        .chain(proposals.iter().map(|row| row.requested_by))
+        .chain(
+            relays
+                .iter()
+                .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
+                .flatten(),
+        )
+        .collect();
+    // Names are already export-formatted; mark former=false so nothing appends the suffix twice.
+    let people = load_export_people(tx, tenant, person_ids)
+        .await?
+        .into_iter()
+        .map(|(id, name)| (id, (name, false)))
+        .collect();
+    let by_an_agent = proposals.iter().any(|row| row.requester_agent_id.is_some());
+    let agents = if by_an_agent || !relays.is_empty() {
+        agent_names(tx, &[space]).await?
+    } else {
+        HashMap::new()
+    };
+    Ok(Lookups {
+        requests,
+        proposals,
+        relays,
+        people,
+        bare_agents: agents.clone(),
+        agents,
+    })
 }
 
 fn copied_version(source: &ProvenanceSource) -> Option<i64> {

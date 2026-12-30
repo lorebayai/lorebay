@@ -110,29 +110,29 @@ export function AddressStateView(props: AddressStateViewProps) {
   });
   if (props.outside === "standalone") {
     return (
-      <main className={styles.standalone}>
-        <div className={styles.standaloneViewport}>
-          <Logo />
-          <div className={styles.standaloneMoment}>
-            {unavailable ? (
-              <ErrorState
-                variant="generic"
-                title={unavailableTitle}
-                detail={[]}
-                home={back("page-action")}
-              />
-            ) : (
-              <ErrorState
-                variant={props.state}
-                appearance="shell"
-                title={props.title}
-                detail={props.detail}
-                action={retry("page-action")}
-              />
-            )}
-          </div>
-        </div>
-      </main>
+      <FocusedPage
+        fullScreen
+        align="center"
+        brand={<Logo size="lg" />}
+        trust={
+          <Seal pose={unavailable ? "not-found" : props.state} size="moment" />
+        }
+        title={
+          <h1>
+            {unavailable
+              ? unavailableTitle
+              : (props.title ??
+                (props.state === "offline" ? offlineTitle : errorTitle))}
+          </h1>
+        }
+        description={
+          !unavailable && props.detail ? (
+            <FocusedPageLead>{props.detail}</FocusedPageLead>
+          ) : undefined
+        }
+        primaryAction={unavailable ? back("page-action") : retry("page-action")}
+        actionLayout="stack"
+      />
     );
   }
 
@@ -141,11 +141,10 @@ export function AddressStateView(props: AddressStateViewProps) {
       return (
         <FocusedPage
           fullScreen
+          align="center"
           appearance={props.outside === "decision" ? "decision" : undefined}
           title={<h1>{unavailableTitle}</h1>}
-          brand={
-            <Logo size={props.outside === "decision" ? "lg" : undefined} />
-          }
+          brand={<Logo size="lg" />}
           trust={<Seal pose="not-found" size="moment" />}
           description={
             props.note && <FocusedPageLead>{props.note}</FocusedPageLead>
@@ -177,9 +176,10 @@ export function AddressStateView(props: AddressStateViewProps) {
     return (
       <FocusedPage
         fullScreen
+        align="center"
         appearance={decision ? "decision" : undefined}
         title={<h1>{props.state === "offline" ? offlineTitle : errorTitle}</h1>}
-        brand={<Logo size={decision ? "lg" : undefined} />}
+        brand={<Logo size="lg" />}
         trust={<Seal pose={props.state} size="moment" />}
         description={
           <FocusedPageLead>

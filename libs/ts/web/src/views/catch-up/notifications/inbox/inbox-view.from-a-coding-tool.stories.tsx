@@ -595,9 +595,12 @@ export const CreatesSpace: Story = {
     await expect(
       await canvas.findByRole("heading", { name: "Launch notes" }),
     ).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "More" }));
+    await userEvent.click(canvas.getByRole("combobox", { name: "Tool" }));
     await userEvent.click(
-      await canvas.findByRole("button", { name: "Cursor" }),
+      await within(context.canvasElement.ownerDocument.body).findByRole(
+        "option",
+        { name: "Cursor" },
+      ),
     );
     await expect(
       await canvas.findByText(/join my Lorebay space launch-notes/),

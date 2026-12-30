@@ -111,7 +111,7 @@ export function useTaskReview(
       verifiedCount: string,
     ) => void;
     onVerdictApplied?: (verdict: VerdictTaskResult) => void;
-    onVersionChanged?: (fromVersion: number) => void;
+    onVersionChanged?: (fromVersion: number, direct?: boolean) => void;
     onRefresh: () => void;
   },
 ) {
@@ -146,6 +146,7 @@ export function useTaskReview(
     if (verdictState !== undefined) setVerdictState(undefined);
   } else if (
     verdictState?.conflict?.kind === "version_changed" &&
+    !verdictState.conflict.direct &&
     viewedVersion > verdictState.conflict.fromVersion
   ) {
     setVerdictState(undefined);
@@ -274,6 +275,7 @@ export function useTaskReview(
     note?: string,
     details?: DecisionDetails,
     submittedRevision?: number,
+    direct?: boolean,
   ): Promise<TaskRequestOutcome> {
     const binding = callbacks.liveResult;
     if (
@@ -405,6 +407,7 @@ export function useTaskReview(
               knownWithdrawn: callbacks.withdrawn,
               message,
               fromVersion: submittedVersion,
+              direct,
             },
           });
           setDecidedNow(true);
@@ -422,9 +425,10 @@ export function useTaskReview(
               kind: "version_changed",
               message,
               fromVersion: submittedVersion,
+              direct,
             },
           });
-          callbacks.onVersionChanged?.(submittedVersion);
+          callbacks.onVersionChanged?.(submittedVersion, direct);
           callbacks.onRefresh();
           return { ok: false, error: message, conflict: "version_changed" };
         }

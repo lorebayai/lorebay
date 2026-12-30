@@ -2169,11 +2169,11 @@ fn repeat_roles(
         ProposePersonalContext, PursueGoal, RecordKnowledgeReads, RecordRequestPickup,
         RecordSpaceContextDelivery, RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile,
         RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
-        RemovePerson, RemovePin, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout,
-        ReturnTask, ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        RemovePerson, RemovePin, ReportFile, RestoreFile, RestoreHomeLayout, RestoreSpace,
+        RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask, RevisePersonRequest,
+        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
+        SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
+        WithdrawPersonRequest, WithdrawReport, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2258,7 +2258,7 @@ fn repeat_roles(
         | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice
         | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout
         | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard
-        | DismissSetupCard => {
+        | DismissSetupCard | ReportFile | WithdrawReport => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

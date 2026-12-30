@@ -104,7 +104,10 @@ export async function GET(
 
     const notice =
       error instanceof WebApiError && error.kind === "problem"
-        ? refusalNotices.get(error.code)
+        ? error.code === "export.voided" &&
+          error.members?.cause === "space_deleted"
+          ? "export.voided_space_deleted"
+          : refusalNotices.get(error.code)
         : undefined;
     if (refused && notice) {
       refused.searchParams.set("notice", notice);

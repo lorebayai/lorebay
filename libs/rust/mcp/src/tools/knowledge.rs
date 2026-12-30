@@ -310,7 +310,21 @@ pub(super) async fn person_request(
             .map(|at| format!("Erased · {}", at.0.format("%b %-d"))),
         _ => None,
     };
-    let say = match erased.or(worded) {
+    let erased = erased.or_else(|| {
+        let lines = request
+            .details
+            .proposals
+            .iter()
+            .filter_map(|child| child.erased.as_ref())
+            .map(|erased| erased.words().english())
+            .collect::<Vec<_>>();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    });
+    let combined = match (worded, erased) {
+        (Some(words), Some(erased)) => Some(format!("{words}\n{erased}")),
+        (words, erased) => words.or(erased),
+    };
+    let say = match combined {
         Some(say) => Some(say),
         None => question_words(state, caller, &request).await?,
     };

@@ -1,38 +1,49 @@
-import { randomUUID } from "node:crypto";
+import { discoverySchema, type Discovery } from "@lorebay/web/api";
 
 import { expect, test, type Session } from "../fixtures";
-import { cliRecord, personAt } from "../flows";
+import {
+  addDatabasePerson,
+  asPerson,
+  needsAll,
+  needsWithRefusals,
+  personAt,
+  signInNeeds,
+} from "../flows";
 import { AccountDeletionPage } from "../pages/account-deletion";
 import { expectGenericPage } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
-import { loginOf, type Org, type Person } from "../target";
-import type { Page } from "@playwright/test";
+import { loginOf, type Org } from "../target";
 
-async function addDatabasePerson(
-  admin: Session,
-  page: Page,
-  org: Org,
-): Promise<Person> {
-  const username = `lee-${randomUUID().slice(0, 8)}`;
-  const added = cliRecord<{ setup_link: { url: string } }>(
-    await admin.cli.run("person", "add", "Lee Park", "--username", username),
-  );
-  const person = { username, password: personAt(org, 0).password };
-  await page.goto(added.setup_link.url);
-  await page.getByLabel("New password", { exact: true }).fill(person.password);
-  await page
-    .getByRole("button", { name: "Save password", exact: true })
-    .click();
-  await page.waitForURL(
-    (url) => url.pathname !== new URL(added.setup_link.url).pathname,
-  );
-  return person;
-}
+const handOffNeeds = [
+  "surface.web",
+  "surface.step_up",
+  "surface.short_links",
+  "surface.account_deletion",
+] as const;
 
 async function deletionLink(session: Session): Promise<string> {
   const opened = await session.cli.spawnWithBrowser("account", "delete");
   expect((await opened.wait()).exitCode).toBe(5);
   return opened.url;
+}
+
+async function checkDeletionUnavailable(
+  discovery: Discovery,
+  org: Org,
+  signIn: (
+    org: Org,
+    person: { username: string; password: string; login?: string },
+  ) => Promise<Session>,
+) {
+  const session = await signIn(org, personAt(org, 0));
+  const refused = await session.cli.run("account", "delete");
+  expect(refused.exitCode).toBe(7);
+  expect(refused.problem?.code).toBe("server.feature_unsupported");
+  const response = await asPerson(discovery, session, "v1/me/account", {
+    method: "DELETE",
+  });
+  await response.body?.cancel();
+  expect(response.status).toBe(501);
 }
 
 test("web/account/accounts: delete from the CLI through the step-up page", async ({
@@ -41,7 +52,27 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   signIn,
   page,
 }) => {
+  if (!needsAll(...signInNeeds, "surface.web_api")) return;
+  if (!needsAll(...handOffNeeds)) {
+    await checkDeletionUnavailable(discovery, await target.makeOrg(1), signIn);
+    return;
+  }
+  if (!test.needs("surface.server_settings")) return;
   const org = await target.makeOrg(1, { own: true, databaseAccounts: true });
+  const web = org.web ?? discovery.bases.web;
+  const response = await fetch(new URL("/v1/discovery", web));
+  expect(
+    response.ok,
+    `discovery at ${web} returned ${String(response.status)}`,
+  ).toBe(true);
+  const dbDiscovery = discoverySchema.parse(await response.json());
+  if (dbDiscovery.capabilities.flow_modes.session_token !== "run") {
+    test.info().annotations.push({
+      type: "absent",
+      description: "flow_modes.session_token.run",
+    });
+    return;
+  }
   const admin = await signIn(org, personAt(org, 0));
   const person = await addDatabasePerson(admin, page, org);
   const session = await signIn(org, person);
@@ -57,7 +88,7 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   expect((await session.cli.run("profile", "show")).exitCode).toBe(0);
   await view.confirm(person.username);
   await expect(session.page).toHaveURL(/\/sign-in\?/u);
-  await new SignInPage(session.page, org.web ?? discovery.bases.web).submit(
+  await new SignInPage(session.page, web).submit(
     loginOf(person),
     person.password,
   );
@@ -73,9 +104,25 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
 
 test("web/account/accounts: CLI deletion shows the server's refusal", async ({
   target,
+  discovery,
+  page,
   signIn,
 }) => {
   const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    ))
+  ) {
+    return;
+  }
+  if (!needsAll(...handOffNeeds)) {
+    await checkDeletionUnavailable(discovery, org, signIn);
+    return;
+  }
+  if (!test.needs("flow_modes.session_token.none")) return;
   const session = await signIn(org, personAt(org, 0));
   const view = new AccountDeletionPage(session.page);
   await view.open(await deletionLink(session));
@@ -98,18 +145,31 @@ test("web/account/accounts: unknown and another person's deletion links stay pri
   page,
 }) => {
   const org = await target.makeOrg(2);
-  const owner = await signIn(org, personAt(org, 0));
-  const other = await signIn(org, personAt(org, 1));
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    ))
+  ) {
+    return;
+  }
+  if (!needsAll(...handOffNeeds)) {
+    await checkDeletionUnavailable(discovery, org, signIn);
+    return;
+  }
+  const other = await signIn(org, personAt(org, 0));
+  const member = await signIn(org, personAt(org, 1));
   const web = org.web ?? discovery.bases.web;
-  const link = await deletionLink(owner);
+  const link = await deletionLink(member);
   await other.page.goto(link);
   await expectGenericPage(other.page);
-  await owner.page.goto(new URL("u/00000000", web.replace(/\/?$/u, "/")).href);
-  await expectGenericPage(owner.page);
+  await member.page.goto(new URL("u/00000000", web.replace(/\/?$/u, "/")).href);
+  await expectGenericPage(member.page);
   await new SignInPage(page, web).expectRedirectFrom(new URL(link));
   await new SignInPage(page, web).submit(
-    loginOf(personAt(org, 0)),
-    personAt(org, 0).password,
+    loginOf(personAt(org, 1)),
+    personAt(org, 1).password,
   );
   await expect(
     page.getByRole("heading", { name: "Delete your account", exact: true }),

@@ -132,7 +132,10 @@ pub(super) async fn lock_control_caller(
     lock_caller(write, caller).await
 }
 
-async fn lock_caller_account(write: &Write<'_>, caller: &Caller) -> Result<(), PersonRequestError> {
+pub(super) async fn lock_caller_account(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<(), PersonRequestError> {
     if let Some(account) = &caller.account_id {
         write
             .state()
@@ -248,6 +251,7 @@ pub(crate) async fn pass_ineligible_requests(
     take_back_lost_holds(write, &mut pending, person, (&rosters, &rule_requests)).await?;
     let (approvals, goal_owners, mut holds, accounts, now) =
         load_passing_extras(write, tenant, &pending).await?;
+    let affected_goals = pending.clone();
     for mut row in pending {
         let Some(space_id) = row.space_id else {
             continue;
@@ -295,7 +299,8 @@ pub(crate) async fn pass_ineligible_requests(
         (assignments, handoffs, arrivals),
     )
     .await?;
-    end_lost_keeping(write, tenant, spaces, person).await
+    end_lost_keeping(write, tenant, spaces, person).await?;
+    super::goals::refresh_request_goals(write, &affected_goals).await
 }
 
 type PassingExtras = (
@@ -689,12 +694,12 @@ pub(crate) async fn preview_passing_requests(
         PlannedRoster<'_>,
         &[crate::PassingGoalPreview],
     ),
-) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
+) -> anyhow::Result<(Vec<crate::PassingRequestsPreview>, u64)> {
     let transaction = write.transaction();
     let departed = (departing.0, withdrawn, now);
     let pending = previewed_requests(write.state(), transaction, &[space], departed).await?;
     if pending.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut roster = MemberRepository::builder()
         .connection(transaction)
@@ -719,20 +724,33 @@ pub(crate) async fn preview_passing_requests(
         }
     }
     let people = preview_recipients(transaction, tenant, counts.assigned.keys().copied()).await?;
-    Ok(passing_request_groups(counts.assigned, &people))
+    Ok((
+        passing_request_groups(counts.assigned, &people),
+        counts.withdrawn,
+    ))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PlannedHandoff {
+    Pass(Option<Uuid>),
+    Withdraw,
 }
 
 #[derive(Default)]
 pub(crate) struct SpacePassingCounts {
     pub(crate) assigned: BTreeMap<Uuid, u64>,
     pub(crate) unassigned: u64,
+    pub(crate) withdrawn: u64,
 }
 
 impl SpacePassingCounts {
-    fn record(&mut self, pass: Option<Uuid>) {
-        match pass {
-            Some(recipient) => *self.assigned.entry(recipient).or_default() += 1,
-            None => self.unassigned += 1,
+    fn record(&mut self, handoff: PlannedHandoff) {
+        match handoff {
+            PlannedHandoff::Pass(Some(recipient)) => {
+                *self.assigned.entry(recipient).or_default() += 1;
+            }
+            PlannedHandoff::Pass(None) => self.unassigned += 1,
+            PlannedHandoff::Withdraw => self.withdrawn += 1,
         }
     }
 }
@@ -760,7 +778,7 @@ impl PreviewRouting {
         row: &space_person_request::Model,
         roster: &[member::Model],
         departing: (Uuid, Option<Uuid>),
-    ) -> Option<Option<Uuid>> {
+    ) -> Option<PlannedHandoff> {
         let pass = planned_pass(
             row,
             roster,
@@ -774,9 +792,9 @@ impl PreviewRouting {
         )?;
         // An offer that would pass back to its maker is withdrawn instead of handed over.
         if row.take_option_id.is_some() && pass == Some(row.requested_by) {
-            return None;
+            return Some(PlannedHandoff::Withdraw);
         }
-        Some(pass)
+        Some(PlannedHandoff::Pass(pass))
     }
 }
 
@@ -922,11 +940,6 @@ async fn take_back_lost_holds(
     person: Uuid,
     (rosters, rule_requests): (&SpaceRosters, &HashSet<Uuid>),
 ) -> Result<(), PersonRequestError> {
-    let was_resolved: HashSet<Uuid> = pending
-        .iter()
-        .filter(|row| row.status == "resolved" && row.goal_id.is_some())
-        .map(|row| row.id)
-        .collect();
     let held: Vec<_> = pending
         .iter()
         .filter(|row| row.status == "resolved")
@@ -945,14 +958,6 @@ async fn take_back_lost_holds(
         }
     })
     .await?;
-    let reopened: Vec<Uuid> = pending
-        .iter()
-        .filter(|row| {
-            row.kind == "achievement" && was_resolved.contains(&row.id) && row.status == "pending"
-        })
-        .filter_map(|row| row.goal_id)
-        .collect();
-    super::goals::refresh_reopened_many(write, &reopened).await?;
     Ok(())
 }
 
@@ -977,7 +982,21 @@ async fn pending_rosters(
     for member in members.active_in_spaces(tenant, spaces).await? {
         rosters.entry(member.space_id).or_default().push(member);
     }
-    let mut goals: Vec<_> = pending.iter().filter_map(|row| row.goal_id).collect();
+    let request_tasks = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(
+            &pending
+                .iter()
+                .filter_map(|r| r.from_task_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let mut goals: Vec<_> = pending
+        .iter()
+        .filter_map(|row| row.goal_id)
+        .chain(request_tasks.iter().filter_map(|t| t.goal_id))
+        .collect();
     goals.sort();
     goals.dedup();
     GoalRepository::builder()

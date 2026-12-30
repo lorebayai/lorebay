@@ -136,7 +136,21 @@
 }
 
 .row[data-variant="phone"] .switch {
+  --switch-width: 40px;
+  --switch-height: 24px;
+  --switch-thumb-size: 20px;
+  --switch-thumb-pressed-width: 24px;
+
   position: static;
+}
+
+@media (width <= 640px) {
+  .switch {
+    --switch-width: 40px;
+    --switch-height: 24px;
+    --switch-thumb-size: 20px;
+    --switch-thumb-pressed-width: 24px;
+  }
 }
 
 .row[data-variant="phone"] .switch::before {
