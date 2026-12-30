@@ -38,6 +38,23 @@ tasks:
           exit 1
         fi
       done
+      tracked=$(git -c core.quotepath=false ls-files)
+      printf '%s\n' "$tracked" | LC_ALL=C awk '
+        length($0) {
+          p = $0
+          while (!seen[p]++) {
+            low = tolower(p)
+            if (low in first) {
+              printf "Case-colliding tracked paths: %s and %s\n", first[low], p
+              bad = 1
+            } else {
+              first[low] = p
+            }
+            if (!sub("/[^/]*$", "", p)) break
+          }
+        }
+        END { exit bad + 0 }
+      ' >&2
     deps: ["@lorebay/ui:tokens", "@lorebay/app:typegen"]
     options:
       cache: false

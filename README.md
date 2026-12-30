@@ -61,7 +61,7 @@ Start at the [manual index](docs/README.md), or jump by reader goal:
 ### Reference
 
 [Concepts](docs/concepts.md) · [Rules](docs/rules.md) ·
-[Connect agents](docs/agents.md) · [CLI](docs/reference/cli.md) ·
+[Connect agents](docs/connect-agents.md) · [CLI](docs/reference/cli.md) ·
 [MCP tools](docs/reference/mcp.md) · [Web API](docs/reference/web-api.md) ·
 [Data and privacy](docs/data.md) · [Operator](docs/operator.md)
 
