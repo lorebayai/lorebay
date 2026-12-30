@@ -22,7 +22,7 @@
 }
 
 .page[data-page-column="task-result"]:not([data-phone]) > * {
-  max-inline-size: 680px;
+  max-inline-size: 640px;
 }
 
 .bodyGrid {
@@ -252,13 +252,13 @@
 }
 
 .header :is(h1, h2) {
+  flex: 1 1 auto;
   min-inline-size: 0;
   margin: 0;
   overflow-wrap: anywhere;
   font: var(--type-headline-lg);
   font-variation-settings: var(--type-headline-lg-variation);
   letter-spacing: var(--type-headline-lg-tracking);
-  text-wrap: balance;
 }
 
 .headline {
@@ -1108,4 +1108,82 @@
   inline-size: 100%;
   min-inline-size: 0;
   overflow: visible;
+}
+
+.questionCard {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  padding: var(--space-lg) var(--space-xl);
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+}
+
+.questionCardHead {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+}
+
+.questionCardTitle {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-task-phone-status);
+  font-variation-settings: var(--type-task-phone-status-variation);
+  letter-spacing: var(--type-task-phone-status-tracking);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.questionDetailsTrigger {
+  inline-size: fit-content;
+  min-block-size: var(--space-control-md);
+  padding-inline: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.questionDetailsBody {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs) var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.questionDetailsBody p {
+  margin: 0;
+}
+
+.questionDetailsMeta {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: var(--space-3xs);
+  align-items: center;
+}
+
+.desktopQuestionSlot {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.activitySection {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.activitySection:empty {
+  display: none;
+}
+
+.detailsAsks {
+  display: flex;
+  justify-content: flex-start;
+  min-inline-size: 0;
 }

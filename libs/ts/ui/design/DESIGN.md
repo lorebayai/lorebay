@@ -3350,7 +3350,7 @@ components:
   settings-layout-page-wide: {width: 880px}
   page-column-record: {width: 1120px}
   page-column-task: {width: 640px}
-  page-column-task-result: {width: 680px}
+  page-column-task-result: {width: 640px}
   page-column-task-wide: {width: 1108px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
