@@ -26,7 +26,12 @@
   },
   "commandPalette": {
     "search": "Search",
-    "recentlyVisited": "Recently visited",
+    "openedLately": "Opened lately",
+    "bestMatch": "Best match",
+    "alsoFound": "Also found",
+    "nothingFoundFor": "Nothing found for “{query}”",
+    "tryAnotherWord": "Try another word.",
+    "back": "Back",
     "cancel": "Cancel",
     "tryAgain": "Try again",
     "results": "Results",

@@ -103,8 +103,11 @@
   font: var(--menu-action-typography);
 }
 
-.content:not([data-variant="compact"]) .item > svg {
+.item > svg {
   flex: none;
+}
+
+.content:not([data-variant="compact"]) .item > svg {
   color: var(--color-on-surface-muted);
 }
 

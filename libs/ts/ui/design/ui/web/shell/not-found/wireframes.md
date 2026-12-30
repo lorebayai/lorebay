@@ -5,9 +5,10 @@ The shared unavailable-address page and the states a link can open.
 ## In the app
 
 The shell keeps its place. The page title, tabs and breadcrumb are absent.
-The binoculars seal, “This doesn’t exist or you don’t have access” and one
-primary way back sit centered in the shell content. The title is the entire
-message. On a phone the button spans the content width.
+The binoculars seal (112 px), “We can't open this page”, “The link may be old,
+or you may not have access. Ask the person who sent it.” and one primary button
+(“Go to Home” only when Home is available, otherwise a neutral back label) sit
+centered in the shell content. On a phone the button spans the content width.
 
 Stories in Storybook
 
@@ -64,7 +65,10 @@ Stories in Storybook
 
 ## Removed
 
-A removed Knowledge entry opens with its Removed banner and History.
+For an authorized space reader only, a removed Knowledge entry shows its title,
+“<Actor> removed this on <date>.”, a primary “Open Knowledge” button, and a
+quiet “See details” action reaching History while keeping Copy link available.
+Outsiders get the generic unavailable page.
 
 Stories in Storybook
 

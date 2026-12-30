@@ -4,14 +4,29 @@ import type {
   CommandPaletteItem,
 } from "./command-palette";
 
-const normalizeKey = (value: string) => {
-  const [, prefix, number = ""] =
-    /^([a-z]+)\s*-?\s*(\d*)$/i.exec(value.trim()) ?? [];
-  return prefix ? `${prefix.toUpperCase()}-${number}` : "";
-};
+const keyPattern = /^([gtkfr]) ?(\d+)$/;
+
+/** Parses a complete record key (with optional space or namespace/space prefix), matching server search. */
+export function parseCompleteKey(value: string): string {
+  const trimmed = value.trim();
+  const hash = trimmed.lastIndexOf("#");
+  const raw = hash >= 0 ? trimmed.slice(hash + 1) : trimmed;
+  if (hash >= 0 && !trimmed.slice(0, hash).trim()) return "";
+  const match = keyPattern.exec(fold(raw));
+  const [, letter, digits] = match ?? [];
+  return letter && digits
+    ? `${letter.toUpperCase()}-${String(Number(digits))}`
+    : "";
+}
+
+const partialKeyPattern = /^(?:(?:[^\s#/]+\/)?[^\s#/]+#)?[gtkfr]\s*-?$/i;
+
+export function isPartialKey(value: string): boolean {
+  return partialKeyPattern.test(value.trim());
+}
 
 const hasKey = (item: CommandPaletteItem, key: string) =>
-  /\d$/.test(key) && item.key != null && normalizeKey(item.key) === key;
+  !!key && item.key != null && parseCompleteKey(item.key) === key;
 
 const spaceOrder = (item: CommandPaletteItem) =>
   item.archived ? 2 : item.current ? 0 : 1;
@@ -25,18 +40,22 @@ export function searchKey(
   groups: readonly CommandPaletteGroup[],
   query: string,
 ) {
-  const key = normalizeKey(query);
+  const key = parseCompleteKey(query);
+  const partial = !key && isPartialKey(query);
   const items = groups.flatMap((group) => group.items);
   const hits = items
     .filter((item) => hasKey(item, key))
     .sort((first, second) => spaceOrder(first) - spaceOrder(second));
+  const prefix = fold(query).toUpperCase().replace(/\s+/g, "");
 
   return {
     groups: hits.length ? [{ id: "exact", items: hits }] : [],
     incomplete:
-      !!key &&
+      partial &&
       !hits.length &&
-      items.some((item) => item.key && normalizeKey(item.key).startsWith(key)),
+      items.some(
+        (item) => item.key && parseCompleteKey(item.key).startsWith(prefix),
+      ),
   };
 }
 
@@ -44,7 +63,7 @@ export function searchNames(
   groups: readonly CommandPaletteGroup[],
   query: string,
 ) {
-  const key = normalizeKey(query);
+  const key = parseCompleteKey(query);
   const normalized = fold(query);
   const exact = (item: CommandPaletteItem) => Number(hasKey(item, key));
 

@@ -11,7 +11,7 @@
   inset: var(--command-palette-top-size) 0 auto;
   display: flex;
   width: min(
-    var(--space-dialog-max),
+    var(--command-palette-width-width),
     calc(100% - 2 * var(--space-gutter-phone))
   );
   max-height: calc(
@@ -110,6 +110,57 @@
 .field input::placeholder {
   color: var(--color-on-surface-muted);
   opacity: 1;
+}
+
+.back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--space-target-touch);
+  min-block-size: var(--space-target-touch);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0;
+  background: none;
+  color: var(--color-on-surface);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--duration-button-press) var(--easing-out),
+    opacity var(--duration-button-press) var(--easing-out);
+}
+
+.back:active {
+  transform: scale(0.95);
+  opacity: 0.72;
+}
+
+.sectionHeading {
+  padding: var(--space-xs) 10px var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.phoneChevron {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+.noMatchesTitle {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 600;
+}
+
+.noMatchesDetail {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .cancel {
@@ -345,10 +396,10 @@
 
 .content[data-layout="phone"] .bar {
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
   margin: 0;
-  padding: var(--space-md) var(--space-md) 10px;
-  border: 0;
+  padding: var(--space-xs) var(--space-md) 10px var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .content[data-layout="phone"] .field {

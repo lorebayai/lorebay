@@ -24,20 +24,46 @@ Stories in Storybook
 
 ## Desktop shell, a space selected
 
-Spaces is selected. The space switcher heads the sidebar. The space menu below
-it is one row: the current space's people and agent counts, the icon button Copy
-the join prompt, and a Space actions menu holding Leave. Its people count opens
-Members. The current space's sections follow. Choosing the switcher opens the
-list of spaces, pinned spaces first, then the rest in the person's saved order,
-with Arrange spaces, All spaces and Create a space at its foot. For readers
-offered Spaces, `g` then `s` opens that list from any desktop area and moves
-focus into it. The dot beside Spaces summarizes the changed dots in the
-switcher. Members and Settings come last for leads. The sidebar lists only the
-sections the server shows.
+Spaces is selected. The space switcher heads the sidebar (208 px wide, 24 px
+tile, space name, gray waiting count, switcher chevron). The separate count row
+below the switcher is gone; Copy prompt and Leave sit inside the space switcher
+menu under a separator (Members is already a sidebar row). The current space's
+sections follow. Choosing the switcher opens the list of spaces, pinned spaces
+first, then the rest in the person's saved order, with Arrange spaces, All
+spaces and Create a space at its foot. For readers offered Spaces, `g` then `s`
+opens that list from any desktop area and moves focus into it. The dot beside
+Spaces summarizes the changed dots in the switcher. Members and Settings come
+last for leads. The sidebar lists only the sections the server shows.
 
-Stories: Space shell, fewer sections · Space shell, every section · A contributor's space shell · Space actions · Copy the join prompt · Copying refused.
+Stories: Space shell, fewer sections · Space shell, every section · A contributor's space shell · Space actions · Copy prompt · Copying refused.
 
 In the Crew launch Overview, choose Crew launch at the head of the sidebar to open the switcher with that space checked.
+
+## Phone, the space tabs and More
+
+Inside a space on a phone, the row under the header shows three fixed tabs
+(Overview, Goals, Tasks — or the first three available) and More. There is no
+sideways scrolling. Tapping More opens a bottom sheet titled with the space's
+name listing the remaining sections (Knowledge, Files, Feed, Members, Settings);
+choosing one opens it and shows it as the fourth tab with a chevron to reopen
+the same sheet. Every section stays within two taps. The bottom bar also bounds
+its tabs with an overflow More sheet when extra route or host entries are added.
+
+Stories: Phone space tabs · Phone More sheet · Phone fourth active tab.
+
+## Search
+
+Desktop Search is a 640 px window over a scrim that covers the rail too.
+Before typing, it shows "Opened lately" (up to the configured limit of recently
+visited authorized records, omitted with no heading when empty). Results group
+under "Best match" and "Also found", keeping kind labels, folder paths, archive
+tags, and per-kind "More" links. Keys show only when the query is key-shaped.
+The space name appears at the end only when it is another space than the open
+one (outside a space: always). Nothing found shows no seal: "Nothing found for
+“<query>”" and "Try another word." On a phone, search is full-screen with a back
+arrow header and no keyboard footer.
+
+Stories: Opened lately · Best match and also found · Nothing found · Search on a phone.
 
 ## Phone, the space sheet
 
@@ -95,11 +121,12 @@ Story: Me on a phone.
 ## Help and shortcuts
 
 The avatar menu and Me open a dialog, a sheet on a phone, with the single-key
-shortcuts switch where the server offers it and the list of keys. A phone lists
-no keys. Where the server gives an address for help, "Email us" opens the
-person's mail app with that address and nothing else filled in. The address
-follows it with a small copy icon. Where `api_reference` is released, API
-reference sits under Help.
+shortcuts switch where the server offers it and six primary keys first, followed
+by a "See all keys" disclosure for the remaining shortcuts. A phone lists no
+keys. Where the server gives an address for help, "Email us" opens the person's
+mail app with that address and nothing else filled in. The address follows it
+with a small copy icon. Where `api_reference` is released, API reference sits
+under Help.
 
 Stories: Help and shortcuts · Help and shortcuts on a phone.
 
