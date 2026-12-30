@@ -183,6 +183,8 @@ async fn operator_export_writes_allowlisted_file_records_act_and_sends_one_notic
             .is_empty()
     );
 
+    serving.abort();
+    let _ = serving.await;
     let listed = run_act_list(&fixture, &cfg)?;
     assert!(
         listed.contains("account_export") && listed.contains("done"),
@@ -194,8 +196,6 @@ async fn operator_export_writes_allowlisted_file_records_act_and_sends_one_notic
     );
     assert!(listed.contains(&account.to_string()), "{listed}");
 
-    serving.abort();
-    let _ = serving.await;
     fixture.close().await;
     Ok(())
 }
@@ -1046,13 +1046,13 @@ async fn operator_close_refuses_bad_proofs_missing_mail_and_deduplicates_starts(
     let (serving, _internal, auth) =
         serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
     let account = create_db_account(&auth, "alice", "alice@example.com").await?;
-
-    assert_close_prechecks_refuse(&mut cfg, &stub, &auth, &clock).await?;
-    assert_close_deduplicates(&fixture, &cfg, &stub, &auth, account).await?;
-    assert_refused_mail_and_hold_block(&cfg, &auth, &clock).await?;
-
     serving.abort();
     let _ = serving.await;
+
+    assert_close_prechecks_refuse(&mut cfg, &stub, &auth, &clock).await?;
+    assert_close_deduplicates(&fixture, &cfg, &stub, &auth, (account, &clock)).await?;
+    assert_refused_mail_and_hold_block(&cfg, &auth, &clock).await?;
+
     fixture.close().await;
     Ok(())
 }
@@ -1084,8 +1084,7 @@ async fn assert_close_prechecks_refuse(
     Ok(())
 }
 
-async fn run_close_cli(config_path: &Path, account: &str) -> Result<Uuid> {
-    let exe = ensure_example_built()?;
+async fn run_close_cli(exe: &Path, config_path: &Path, account: &str) -> Result<Uuid> {
     let mut command = AsyncCommand::new(exe);
     strip_ref_env(|key| {
         command.env_remove(key);
@@ -1138,35 +1137,51 @@ fn write_close_config(fixture: &Fixture, cfg: &ServerConfig) -> Result<PathBuf> 
     Ok(config_path)
 }
 
-async fn run_concurrent_closes(
-    auth: &AuthState,
-    config_path: &Path,
-    account: Uuid,
-) -> Result<(Uuid, Uuid)> {
-    if auth.database.connection().get_database_backend() != DbBackend::Postgres {
-        let (r1, r2) = tokio::join!(
-            run_close_cli(config_path, "alice@example.com"),
-            run_close_cli(config_path, "alice@example.com"),
-        );
-        return Ok((r1?, r2?));
-    }
+async fn assert_postgres_close_race(auth: &AuthState, clock: &TestClock) -> Result<()> {
+    let carol = create_db_account(auth, "carol", "carol@example.com").await?;
     let held = hold_row(
         auth.database.connection(),
         "account",
-        ("id", account),
+        ("id", carol),
         LockType::Update,
     )
     .await?;
-    let p1 = config_path.to_path_buf();
-    let p2 = config_path.to_path_buf();
-    let t1 = tokio::spawn(async move { run_close_cli(&p1, "alice@example.com").await });
-    let t2 = tokio::spawn(async move { run_close_cli(&p2, "alice@example.com").await });
-    wait_for_database_lock_waiters(auth.database.connection(), 2, |waiting| {
-        waiting.iter().all(|query| query.contains("account"))
-    })
-    .await?;
+    let make_input = || {
+        StartCloseInput::builder()
+            .account_id(carol)
+            .expected_email_key(None)
+            .proof_one("mailbox")
+            .proof_two("phone")
+            .by_name("ops")
+            .reason(REASON)
+            .now(clock.now())
+            .build()
+    };
+    let (db1, lib1, i1) = (auth.database.clone(), auth.library.clone(), make_input());
+    let (db2, lib2, i2) = (auth.database.clone(), auth.library.clone(), make_input());
+    let mut t1 = tokio::spawn(async move { start_account_close(&db1, &lib1, i1).await });
+    let mut t2 = tokio::spawn(async move { start_account_close(&db2, &lib2, i2).await });
+    let waiting = wait_for_database_lock_waiters(auth.database.connection(), 2, |queries| {
+        queries
+            .iter()
+            .all(|query| query.contains("\"account\"") && query.contains("FOR NO KEY UPDATE"))
+    });
+    tokio::select! {
+        res = waiting => res?,
+        early = &mut t1 => panic!("first start_account_close exited before lock: {early:?}"),
+        early = &mut t2 => panic!("second start_account_close exited before lock: {early:?}"),
+    }
     held.rollback().await?;
-    Ok((t1.await??, t2.await??))
+    let (s1, s2) = (t1.await??, t2.await??);
+    assert_eq!(s1.act.id, s2.act.id);
+    assert_ne!(s1.created, s2.created);
+    let count = list_operator_acts(&auth.database)
+        .await?
+        .into_iter()
+        .filter(|act| act.account_id == carol && act.command == "account_close")
+        .count();
+    assert_eq!(count, 1);
+    Ok(())
 }
 
 async fn assert_close_deduplicates(
@@ -1174,11 +1189,11 @@ async fn assert_close_deduplicates(
     cfg: &ServerConfig,
     stub: &MailStub,
     auth: &AuthState,
-    account: Uuid,
+    (account, clock): (Uuid, &TestClock),
 ) -> Result<()> {
+    let exe = ensure_example_built()?;
     let config_path = write_close_config(fixture, cfg)?;
-    let (id1, id2) = run_concurrent_closes(auth, &config_path, account).await?;
-    assert_eq!(id1, id2);
+    let id1 = run_close_cli(&exe, &config_path, "alice@example.com").await?;
     assert_eq!(act_count(&auth.database).await?, 1);
     let first = latest_close_act(&auth.database, account).await?;
     assert_eq!(first.id, id1);
@@ -1190,10 +1205,13 @@ async fn assert_close_deduplicates(
         mails[0].fields.get("h:Reply-To").map(String::as_str),
         Some("help@example.com")
     );
-    let id3 = run_close_cli(&config_path, "alice@example.com").await?;
-    assert_eq!(id3, id1);
+    let id2 = run_close_cli(&exe, &config_path, "alice@example.com").await?;
+    assert_eq!(id2, id1);
     assert_eq!(act_count(&auth.database).await?, 1);
     assert_eq!(stub.messages().len(), 1);
+    if auth.database.connection().get_database_backend() == DbBackend::Postgres {
+        assert_postgres_close_race(auth, clock).await?;
+    }
     Ok(())
 }
 
@@ -1425,6 +1443,8 @@ async fn operator_close_finish_deletes_account_and_records_operator_audit_and_ac
         serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock))).await?;
     assert_account_removed_and_event(&auth, alice, alice_ns, act_id).await?;
     assert_operator_audit_json_and_csv(internal).await?;
+    serving.abort();
+    let _ = serving.await;
     let listed = run_act_list(&fixture, &cfg)?;
     let line = listed
         .lines()
@@ -1439,8 +1459,6 @@ async fn operator_close_finish_deletes_account_and_records_operator_audit_and_ac
     ] {
         assert!(line.contains(expected), "missing {expected} in {line}");
     }
-    serving.abort();
-    let _ = serving.await;
     fixture.close().await;
     Ok(())
 }
