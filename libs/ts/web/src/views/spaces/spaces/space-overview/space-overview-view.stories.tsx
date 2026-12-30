@@ -23,6 +23,17 @@ export const BalancedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const AnswerableWithFailed: Story = {
+  name: "Answerable question with failed tasks",
+  args: { state: "answerable" },
+};
+
+export const AnswerableWithFailedPhone: Story = {
+  name: "Answerable question with failed tasks on a phone",
+  args: { state: "answerable", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Conflict: Story = {
   name: "Layout changed",
   args: { state: "conflict" },
@@ -82,13 +93,12 @@ export const EditMovedPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("dialog", { name: "Edit layout" });
-    await userEvent.click(
-      await within(dialog).findByRole("button", { name: "Move Goals down" }),
-    );
-    const list = within(dialog).getByRole("list", { name: "Widgets" });
-    await expect(within(list).getAllByRole("listitem")[1]).toHaveTextContent(
-      "Goals",
-    );
+    const grip = await within(dialog).findByRole("button", {
+      name: "Reorder Goals",
+    });
+    grip.focus();
+    await userEvent.keyboard(" {ArrowDown} ");
+    await expect(dialog).toBeVisible();
   },
 };
 

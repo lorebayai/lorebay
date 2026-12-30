@@ -3,6 +3,7 @@ use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, IntoTableRef, JoinType, LockBehavior, LockType, Order, Query,
     SelectStatement, UnionType,
 };
+use sea_orm::sea_query::{Func, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
@@ -48,9 +49,10 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         &self,
         tenant: Uuid,
         goals: &[Uuid],
+        through: Option<DateTimeWithTimeZone>,
     ) -> Result<Vec<(Uuid, Uuid, DateTimeWithTimeZone)>, DbErr> {
         let at = Alias::new("at");
-        let [mut union, rest @ ..] = record_sources(tenant, goals);
+        let [mut union, rest @ ..] = record_sources(tenant, goals, through);
         for source in rest {
             union.union(UnionType::All, source);
         }
@@ -350,7 +352,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
 
     pub async fn page(&self, input: GoalPageQuery<'_>) -> Result<Vec<Model>, DbErr> {
         let sort = if input.deadline {
-            Expr::col((terms::Entity, terms::Column::Deadline))
+            deadline_order()
         } else {
             health_rank()
         };
@@ -505,8 +507,10 @@ fn record_source<C: ColumnTrait>(
     table: impl IntoTableRef,
     (goal, agent, time, tenant): (C, C, C, C),
     (tenant_id, goals): (Uuid, &[Uuid]),
+    through: Option<DateTimeWithTimeZone>,
 ) -> SelectStatement {
-    Query::select()
+    let mut query = Query::select();
+    query
         .columns([goal, agent])
         .expr_as(Expr::col(time).max(), Alias::new("at"))
         .from(table)
@@ -514,11 +518,18 @@ fn record_source<C: ColumnTrait>(
         .and_where(goal.is_in(goals.iter().copied()))
         .and_where(agent.is_not_null())
         .group_by_col(goal)
-        .group_by_col(agent)
-        .to_owned()
+        .group_by_col(agent);
+    if let Some(at) = through {
+        query.and_where(time.lte(at));
+    }
+    query
 }
 
-fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 11] {
+fn record_sources(
+    tenant: Uuid,
+    goals: &[Uuid],
+    through: Option<DateTimeWithTimeZone>,
+) -> [SelectStatement; 11] {
     use crate::entity::{
         space_goal_finding as finding, space_goal_plan as plan, space_goal_round as round,
         space_goal_spend_report as spend, space_goal_update as update,
@@ -536,32 +547,37 @@ fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 11] {
         registrations,
         files,
         children,
-    ] = task_record_sources(scope);
+    ] = task_record_sources(scope, through);
     [
         record_source(
             round::Entity,
             (R::GoalId, R::AgentId, R::CreatedAt, R::TenantId),
             scope,
+            through,
         ),
         record_source(
             plan::Entity,
             (P::GoalId, P::AgentId, P::CreatedAt, P::TenantId),
             scope,
+            through,
         ),
         record_source(
             finding::Entity,
             (F::GoalId, F::AgentId, F::CreatedAt, F::TenantId),
             scope,
+            through,
         ),
         record_source(
             update::Entity,
             (U::GoalId, U::AgentId, U::CreatedAt, U::TenantId),
             scope,
+            through,
         ),
         record_source(
             spend::Entity,
             (S::GoalId, S::AgentId, S::CreatedAt, S::TenantId),
             scope,
+            through,
         ),
         checkpoints,
         requests,
@@ -572,7 +588,18 @@ fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 11] {
     ]
 }
 
-fn task_record_sources(scope: (Uuid, &[Uuid])) -> [SelectStatement; 6] {
+fn deadline_order() -> SimpleExpr {
+    Func::coalesce([
+        Expr::col((terms::Entity, terms::Column::Deadline)),
+        Expr::val("9999-12-31"),
+    ])
+    .into()
+}
+
+fn task_record_sources(
+    scope: (Uuid, &[Uuid]),
+    through: Option<DateTimeWithTimeZone>,
+) -> [SelectStatement; 6] {
     use crate::entity::{
         space_agent_file_version as file, space_checkpoint as checkpoint,
         space_person_request as request, space_task as task, space_task_result as result,
@@ -587,6 +614,7 @@ fn task_record_sources(scope: (Uuid, &[Uuid])) -> [SelectStatement; 6] {
             checkpoint::Entity,
             (C::TaskId, C::AgentId, C::CreatedAt, C::TenantId),
             scope,
+            through,
         ),
         task_record_source(
             request::Entity,
@@ -597,26 +625,31 @@ fn task_record_sources(scope: (Uuid, &[Uuid])) -> [SelectStatement; 6] {
                 Q::TenantId,
             ),
             scope,
+            through,
         ),
         task_record_source(
             result::Entity,
             (R::TaskId, R::AgentId, R::CreatedAt, R::TenantId),
             scope,
+            through,
         ),
         task_record_source(
             file::Entity,
             (F::TaskId, F::AgentId, F::CreatedAt, F::TenantId),
             scope,
+            through,
         ),
         task_record_source(
             file::Entity,
             (F::TaskId, F::AgentId, F::CompletedAt, F::TenantId),
             scope,
+            through,
         ),
         record_source(
             task::Entity,
             (T::GoalId, T::PlannerAgentId, T::CreatedAt, T::TenantId),
             scope,
+            through,
         ),
     ]
 }
@@ -625,10 +658,12 @@ fn task_record_source<C: ColumnTrait>(
     table: impl IntoTableRef,
     (task_id, agent, time, tenant): (C, C, C, C),
     (tenant_id, goals): (Uuid, &[Uuid]),
+    through: Option<DateTimeWithTimeZone>,
 ) -> SelectStatement {
     use crate::entity::space_task as task;
     use task::Column as T;
-    Query::select()
+    let mut query = Query::select();
+    query
         .column((task::Entity, T::GoalId))
         .column(agent.as_column_ref())
         .expr_as(Expr::col(time.as_column_ref()).max(), Alias::new("at"))
@@ -645,6 +680,9 @@ fn task_record_source<C: ColumnTrait>(
         .and_where(Expr::col(agent.as_column_ref()).is_not_null())
         .and_where(Expr::col(time.as_column_ref()).is_not_null())
         .group_by_col((task::Entity, T::GoalId))
-        .group_by_col(agent.as_column_ref())
-        .to_owned()
+        .group_by_col(agent.as_column_ref());
+    if let Some(at) = through {
+        query.and_where(Expr::col(time.as_column_ref()).lte(at));
+    }
+    query
 }

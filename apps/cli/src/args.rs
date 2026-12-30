@@ -468,6 +468,15 @@ pub(crate) enum GoalCommand {
     },
     /// Report your own cumulative spending on a goal.
     Spend(GoalSpendOptions),
+    /// Repeat an active finite goal period by period.
+    Standing {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], help = "Repeating period")]
+        period: String,
+        #[arg(long, help = "Per-period budget, such as 400 usd or $400")]
+        budget: Option<String>,
+    },
     /// Post a periodic update as the goal's pursuing agent
     Update(GoalUpdateOptions),
 }
@@ -716,8 +725,15 @@ pub(crate) struct GoalSet {
     pub space: Option<String>,
     #[arg(long, help = "Outcome to achieve")]
     pub outcome: String,
-    #[arg(long, help = "Deadline in YYYY-MM-DD")]
-    pub due: String,
+    #[arg(
+        long,
+        required_unless_present = "period",
+        conflicts_with = "period",
+        help = "Deadline in YYYY-MM-DD"
+    )]
+    pub due: Option<String>,
+    #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], conflicts_with = "cadence", help = "Repeat the goal with this period")]
+    pub period: Option<String>,
     #[arg(long, help = "Title; defaults to the outcome at a word boundary")]
     pub title: Option<String>,
     #[arg(long, help = "Limits on pursuing this outcome")]
@@ -1096,7 +1112,7 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         changes: KnowledgeEdits,
     },
-    /// Erase an entry or a decided proposal's text for good, as the space's Owner.
+    /// Erase an entry, one version, or a decided proposal's text for good, as the space's Owner.
     Erase {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -1106,6 +1122,13 @@ pub(crate) enum KnowledgeCommand {
             help = "Entry path, key, ID, text reference, address or short link"
         )]
         entry: Option<String>,
+        #[arg(
+            long,
+            requires = "entry",
+            conflicts_with = "proposal",
+            help = "Version to erase"
+        )]
+        version: Option<i64>,
         #[arg(long, help = "Decided proposal ID or request reference")]
         proposal: Option<String>,
         #[arg(long, help = "Entry's exact name")]
@@ -2622,6 +2645,19 @@ impl PersonRequestStatus {
 #[derive(Clone, Debug, Default, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into), default = None))]
 pub(crate) struct SpendOptions {
+    #[arg(
+        long,
+        help = "Standing period number, counted from the first repeating period"
+    )]
+    pub spend_period: Option<i64>,
+    #[arg(
+        long,
+        conflicts_with = "spend_unsplit",
+        help = "Spending attributed to this period"
+    )]
+    pub spend_period_amount: Option<f64>,
+    #[arg(long, help = "Spending across periods that cannot be split")]
+    pub spend_unsplit: Option<f64>,
     #[arg(long, help = "Your cumulative spend on the goal so far")]
     pub spend_amount: Option<f64>,
     #[arg(long, help = "The reported unit, without conversion")]
@@ -2635,6 +2671,19 @@ pub(crate) struct SpendOptions {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSpendOptions {
+    #[arg(
+        long,
+        help = "Standing period number, counted from the first repeating period"
+    )]
+    pub spend_period: Option<i64>,
+    #[arg(
+        long,
+        conflicts_with = "spend_unsplit",
+        help = "Spending attributed to this period"
+    )]
+    pub spend_period_amount: Option<f64>,
+    #[arg(long, help = "Spending across periods that cannot be split")]
+    pub spend_unsplit: Option<f64>,
     #[command(flatten)]
     pub target: GoalReference,
     #[arg(long)]

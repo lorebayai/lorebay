@@ -20,9 +20,14 @@
 
 .phoneReviewBody {
   display: grid;
+  flex: none;
   gap: var(--space-md);
   padding-block-start: var(--space-sm);
   min-inline-size: 0;
+}
+
+.result[data-phone-review]:not([data-expanded]) .phoneReviewBody {
+  margin-block-end: var(--space-xs);
 }
 
 .phoneReviewHeadline {
@@ -43,6 +48,10 @@
   min-inline-size: 0;
   min-block-size: 0;
   margin-block-start: var(--space-xs);
+}
+
+.result[data-phone-review]:not([data-expanded]) .phoneReviewPreview {
+  display: contents;
 }
 
 .checksScroll {
@@ -307,6 +316,7 @@
 
 .phoneFileBar {
   display: flex;
+  flex: none;
   gap: var(--space-xs);
   align-items: center;
   justify-content: space-between;
@@ -317,6 +327,7 @@
 
 .phoneFileButton {
   display: flex;
+  flex: none;
   gap: var(--space-xs);
   align-items: center;
   justify-content: space-between;
@@ -545,16 +556,41 @@
   border-block-start: 0;
 }
 
-.result[data-phone-review] .pinnedFooter {
+.phoneFoot {
+  position: sticky;
+  z-index: 2;
+  inset-block-end: 0;
+  display: grid;
+  flex: none;
+  gap: var(--space-xs);
+  inline-size: calc(100% + 2 * var(--space-sm));
+  margin-inline: calc(-1 * var(--space-sm));
   margin-block-start: auto;
+  padding: var(--space-xs) var(--space-sm)
+    max(var(--space-sm), env(safe-area-inset-bottom));
+  background: var(--color-surface);
 }
 
+.phoneFoot .checksSlot {
+  padding-block-start: 0;
+}
+
+.result[data-phone] .phoneFoot .pinnedFooter {
+  position: static;
+  inline-size: 100%;
+  margin-inline: 0;
+  margin-block-start: 0;
+  padding: 0;
+}
+
+.result[data-phone-review][data-checks-open] .phoneFoot,
 .result[data-phone-review][data-checks-open] .pinnedFooter {
   position: static;
   margin-block-start: 0;
 }
 
 @media (height < 640px) {
+  .result[data-phone-review] .phoneFoot,
   .result[data-phone-review] .pinnedFooter {
     position: static;
   }
@@ -562,10 +598,6 @@
 
 .result[data-phone-review][data-expanded] .phoneReviewPreview {
   flex: 0 0 auto;
-}
-
-.result[data-phone-review] .checksSlot {
-  margin-block-start: auto;
 }
 
 .result[data-phone-review] .pinnedFooter {
@@ -590,6 +622,7 @@
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+  text-wrap: balance;
 }
 
 @container result (width < 420px) {
@@ -622,4 +655,24 @@
   .filesControls {
     justify-content: flex-start;
   }
+}
+.returnedGuidance {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+}
+
+.returnedGuidance > h2,
+.returnedGuidance > p {
+  margin: 0;
+  font: inherit;
+}
+
+.returnedGuidance > h2 {
+  font-weight: 600;
+}
+
+.returnedGuidance[data-phone] {
+  justify-items: center;
 }

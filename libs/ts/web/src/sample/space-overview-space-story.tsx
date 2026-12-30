@@ -249,7 +249,6 @@ export function SpaceDataStory({
           ]),
         ),
         shortcuts: false,
-        hasReceipt: false,
       },
       () => {
         setOpen("waiting");

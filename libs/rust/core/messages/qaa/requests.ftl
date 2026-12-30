@@ -44,6 +44,10 @@ task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.
 
+core-validation-failed-hand-off-no-deciders = [qaa] Nobody else may decide this request.
+core-validation-failed-hand-off-deciders = [qaa] Choose someone who may decide this request: { $people }.
+core-validation-failed-hand-off-deciders-more = [qaa] Choose someone who may decide this request: { $people }, and { $count } more.
+
 request-decision-noun = [qaa] { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer

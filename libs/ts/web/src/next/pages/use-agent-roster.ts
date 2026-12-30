@@ -27,6 +27,38 @@ const agentsPageResponse = z.object({
   nowMs: z.number(),
 });
 
+export async function readUnfilteredAgents(
+  webBase: string,
+  namespace: string,
+): Promise<ListedAgent[]> {
+  const emptyQuery: AgentsQuery = {
+    status: [],
+    connection: [],
+    vendor: [],
+    space: [],
+    q: "",
+    sort: "attention",
+  };
+  const items: ListedAgent[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const response = await fetch(
+      webAgentsUrl(webBase, namespace, emptyQuery, false, cursor),
+    );
+    if (!response.ok) throw new Error("Couldn’t read agents.");
+    const payload = agentsPageResponse.parse(await response.json());
+    for (const item of payload.page.items) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+    cursor = payload.page.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  return items;
+}
+
 type RosterState = {
   generation: object;
   source: string;
@@ -309,32 +341,7 @@ export function useAgentRoster({
   );
 
   const readUnfilteredAll = useCallback(async (): Promise<ListedAgent[]> => {
-    const emptyQuery: AgentsQuery = {
-      status: [],
-      connection: [],
-      vendor: [],
-      space: [],
-      q: "",
-      sort: "attention",
-    };
-    const items: ListedAgent[] = [];
-    const seen = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      const response = await fetch(
-        webAgentsUrl(webBase, namespace, emptyQuery, false, cursor),
-      );
-      if (!response.ok) throw new Error("Couldn’t read agents.");
-      const payload = agentsPageResponse.parse(await response.json());
-      for (const item of payload.page.items) {
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          items.push(item);
-        }
-      }
-      cursor = payload.page.next_cursor ?? undefined;
-    } while (cursor !== undefined);
-    return items;
+    return readUnfilteredAgents(webBase, namespace);
   }, [namespace, webBase]);
 
   const liveItems = state.items.filter((item) => item.disconnected === null);

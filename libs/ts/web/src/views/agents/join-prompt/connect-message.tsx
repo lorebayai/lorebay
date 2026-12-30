@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import {
   Disclosure,
   DisclosurePanel,
@@ -42,7 +43,7 @@ function messageSentence(t: Translate, space?: string): ReactNode {
   });
 }
 
-function messageSteps(t: Translate): readonly string[] {
+export function messageSteps(t: Translate): readonly string[] {
   return [
     t("web.connectAi.join.antigravityStep1"),
     t("web.connectAi.join.antigravityStep2"),
@@ -74,6 +75,8 @@ export function ConnectMessage({
   space,
   message,
   byHand,
+  useAnotherServer,
+  hideOtherWays = false,
   connected = false,
   shown = false,
   status,
@@ -86,6 +89,8 @@ export function ConnectMessage({
   space?: string;
   message?: string;
   byHand?: string;
+  useAnotherServer?: ReactNode;
+  hideOtherWays?: boolean;
   connected?: boolean;
   /** Asked for by someone already connected elsewhere, so nothing is waited for. */
   shown?: boolean;
@@ -99,18 +104,26 @@ export function ConnectMessage({
   const box = useRef<HTMLQuoteElement>(null);
   const quote = useId();
   const [refused, setRefused] = useState(false);
+  const [manualAttempt, setManualAttempt] = useState(0);
   const [whole, setWhole] = useState(false);
+  const [otherOpen, setOtherOpen] = useState(false);
   // The copy button selects what the box holds when it fails, so expand first.
   useLayoutEffect(() => {
-    if (refused && whole && box.current)
+    if (refused && otherOpen && whole && box.current)
       box.current.ownerDocument.getSelection()?.selectAllChildren(box.current);
-  }, [refused, whole]);
+  }, [refused, otherOpen, whole]);
   const lead =
     tool === "antigravity"
       ? messageSentence(t, space)
       : t("web.connectAi.join.messagePasteHint", {
           tool: tool === "codex" ? "Codex" : "Claude Code",
         });
+  const hasOtherWays = Boolean(
+    message ||
+    byHand ||
+    useAnotherServer ||
+    (!connected && tool === "antigravity"),
+  );
   return (
     <section className={styles.stack}>
       {!connected && (
@@ -120,28 +133,6 @@ export function ConnectMessage({
       )}
       {message ? (
         <>
-          <Disclosure open={whole} onOpenChange={setWhole}>
-            <DisclosureTrigger variant="line" aria-controls={quote}>
-              {t("web.connectAi.join.readTheMessage")}
-            </DisclosureTrigger>
-            <DisclosurePanel>
-              <div className={styles.message}>
-                <blockquote
-                  aria-labelledby={connected ? undefined : label}
-                  aria-label={
-                    connected
-                      ? t("web.connectAi.join.readTheMessage")
-                      : undefined
-                  }
-                  dir="ltr"
-                  id={quote}
-                  ref={box}
-                >
-                  {message}
-                </blockquote>
-              </div>
-            </DisclosurePanel>
-          </Disclosure>
           <CopyButton
             className={styles.wide}
             text={message}
@@ -157,38 +148,85 @@ export function ConnectMessage({
             disabled={offline}
             onResult={(result) => {
               setRefused(result === "failed");
-              if (result === "failed") setWhole(true);
+              if (result === "failed") {
+                setManualAttempt((attempt) => attempt + 1);
+                setOtherOpen(true);
+                setWhole(true);
+              }
               if (result === "copied") onCopied?.();
             }}
           />
-          {refused && (
-            <p className={styles.hint} role="status">
-              {t(
-                isMac()
-                  ? "web.connectAi.join.promptCopyFailedMac"
-                  : "web.connectAi.join.promptCopyFailed",
-              )}
-            </p>
-          )}
+          {refused &&
+            (hideOtherWays ? (
+              <ManualCopy
+                key={manualAttempt}
+                value={message}
+                label={t("web.connectAi.join.textToCopyByHand")}
+              />
+            ) : (
+              <p className={styles.hint} role="status">
+                {t(
+                  isMac()
+                    ? "web.connectAi.join.promptCopyFailedMac"
+                    : "web.connectAi.join.promptCopyFailed",
+                )}
+              </p>
+            ))}
         </>
       ) : (
         <Spinner size="md" label={t("web.connectAi.status.gettingMessage")} />
       )}
-      {!connected && tool === "antigravity" && (
-        <ol className={styles.instructions}>
-          {messageSteps(t).map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      )}
       {status}
-      {byHand && (
-        <Disclosure>
-          <DisclosureTrigger variant="line">
-            {t("web.connectAi.join.doItByHand")}
+      {!hideOtherWays && hasOtherWays && (
+        <Disclosure open={otherOpen} onOpenChange={setOtherOpen}>
+          <DisclosureTrigger variant="detail">
+            {t("web.connectAi.join.otherWaysToConnect")}
           </DisclosureTrigger>
           <DisclosurePanel>
-            <ConnectSteps step={byHand} onCopy={onCopied} />
+            <div className={styles.otherWays}>
+              {!connected && tool === "antigravity" && (
+                <ol className={styles.instructions}>
+                  {messageSteps(t).map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+              )}
+              {message && (
+                <Disclosure open={whole} onOpenChange={setWhole}>
+                  <DisclosureTrigger variant="detail" aria-controls={quote}>
+                    {t("web.connectAi.join.readTheMessage")}
+                  </DisclosureTrigger>
+                  <DisclosurePanel>
+                    <div className={styles.message}>
+                      <blockquote
+                        aria-labelledby={connected ? undefined : label}
+                        aria-label={
+                          connected
+                            ? t("web.connectAi.join.readTheMessage")
+                            : undefined
+                        }
+                        dir="ltr"
+                        id={quote}
+                        ref={box}
+                      >
+                        {message}
+                      </blockquote>
+                    </div>
+                  </DisclosurePanel>
+                </Disclosure>
+              )}
+              {byHand && (
+                <Disclosure>
+                  <DisclosureTrigger variant="detail">
+                    {t("web.connectAi.join.doItByHand")}
+                  </DisclosureTrigger>
+                  <DisclosurePanel>
+                    <ConnectSteps step={byHand} onCopy={onCopied} />
+                  </DisclosurePanel>
+                </Disclosure>
+              )}
+              {useAnotherServer}
+            </div>
           </DisclosurePanel>
         </Disclosure>
       )}

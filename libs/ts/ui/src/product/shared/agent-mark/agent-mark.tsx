@@ -33,6 +33,12 @@ export type AgentMarkProps = Omit<PartProps<"span">, "children"> & {
     viewer?: string;
     since?: string;
   };
+  /** Places the tool's mark on the corner of the agent's square. */
+  badge?: "corner";
+  /** Sets the square's size; `lg` is 48px. */
+  size?: "sm" | "lg";
+  /** Omits the inline name when the surrounding layout renders its own heading. */
+  hideName?: boolean;
   /** Removes the logo's own focus stop when an inline mark is inside a control. */
   nested?: boolean;
 };
@@ -51,6 +57,9 @@ export function AgentMark({
   sponsor,
   viewer,
   status,
+  badge,
+  size,
+  hideName = false,
   nested = false,
   className,
   render,
@@ -59,12 +68,57 @@ export function AgentMark({
   const t = useTranslations();
   const header = variant === "header";
   const picker = variant === "picker";
+  const corner = badge === "corner";
+  const large = size === "lg";
   const sponsorName = sponsor?.trim();
   const sponsorSelf = sponsorName === viewer ? "yes" : "no";
   const sponsorFirst = sponsorName?.split(/\s+/u)[0] ?? "";
   const showHarness =
     provenance !== "missing" &&
     (harness !== undefined || provenance !== undefined);
+  const logoNode = showHarness ? (
+    <HarnessLogo
+      harness={harness}
+      provenance={provenance}
+      namedBy={bareName}
+      presentation={header ? "named" : nested || picker ? "nested" : "icon"}
+      size={header ? "header" : "row"}
+      className={corner ? styles.cornerLogo : styles.harness}
+    />
+  ) : null;
+  const tileNode = (
+    <Tile
+      className={styles.tile}
+      letter={letter ?? Array.from(bareName.trim())[0] ?? ""}
+      tone={tone}
+      size={header || large ? "md" : "sm"}
+    />
+  );
+
+  const tile = corner ? (
+    <span className={styles.tileWrap}>
+      {tileNode}
+      {logoNode && <span className={styles.cornerBadge}>{logoNode}</span>}
+    </span>
+  ) : (
+    tileNode
+  );
+  if (hideName)
+    return renderElement(
+      "span",
+      mergeProps(
+        {
+          className: partClassName(styles.mark, className),
+          "data-muted": muted || undefined,
+          "data-variant": variant,
+          "data-badge": badge,
+          "data-size": size,
+          children: tile,
+        },
+        props,
+      ),
+      render,
+    );
 
   return renderElement(
     "span",
@@ -73,15 +127,12 @@ export function AgentMark({
         className: partClassName(styles.mark, className),
         "data-muted": muted || undefined,
         "data-variant": variant,
+        "data-badge": badge,
+        "data-size": size,
         "data-stacked": header ? stacked : undefined,
         children: (
           <>
-            <Tile
-              className={styles.tile}
-              letter={letter ?? Array.from(bareName.trim())[0] ?? ""}
-              tone={tone}
-              size={header ? "md" : "sm"}
-            />
+            {tile}
             <span className={styles.text}>
               <span className={styles.line}>
                 <InlineOverflow
@@ -91,18 +142,7 @@ export function AgentMark({
                 >
                   {name}
                 </InlineOverflow>
-                {showHarness && (
-                  <HarnessLogo
-                    harness={harness}
-                    provenance={provenance}
-                    namedBy={bareName}
-                    presentation={
-                      header ? "named" : nested || picker ? "nested" : "icon"
-                    }
-                    size={header ? "header" : "row"}
-                    className={styles.harness}
-                  />
-                )}
+                {!corner && logoNode}
                 {sponsorName && (
                   <span className={styles.sponsor}>
                     {t.rich("ui.shared.agentMark.forSponsor", {

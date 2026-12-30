@@ -77,6 +77,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         WriteOperation::AddAccountEvent
         | WriteOperation::AddExportContents
         | WriteOperation::AddFileTexts
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::AddHomeOpen
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
@@ -205,8 +206,10 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::DropGoal
         | WriteOperation::EditComment
         | WriteOperation::FinishTask
+        | WriteOperation::HandOffRequest
         | WriteOperation::JoinGoal
         | WriteOperation::LinkFile
+        | WriteOperation::MakeGoalStanding
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkRequestOpened
         | WriteOperation::MarkSeen

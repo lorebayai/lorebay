@@ -19,7 +19,9 @@ pub use messages::*;
 
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
-    account_deletion::{AccountDeletionError, delete_account},
+    account_deletion::{
+        AccountDeletionError, FinishCloseInput, delete_account, finish_account_close,
+    },
     account_stop::{change_account_stop, org_person_account},
     agent_notices::event_kinds,
     agent_session_start::{
@@ -39,11 +41,14 @@ pub use domain::{
         join_space_key, named_space_key,
     },
     operator::{
-        AccountExportBinding, AccountExportCore, ExportedAccount, ExportedAddress,
+        AccountExportBinding, AccountExportCore, CancelActInput, ExportedAccount, ExportedAddress,
         ExportedAgentSignIn, ExportedAppearance, ExportedCliSignIn, ExportedDevice,
-        ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishExportInput, OperatorAct,
-        OperatorActState, OperatorCommand, RecordExportInput, finish_export, list_operator_acts,
-        operator_act_reasons_in, read_account_export_in, record_export, resolve_account_target,
+        ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishExportInput,
+        OPERATOR_ACT_METADATA_KEY, OperatorAct, OperatorActActor, OperatorActState,
+        OperatorCommand, RecordExportInput, StartCloseInput, StartedClose, cancel_operator_act,
+        cancel_waiting_operator_acts_in, find_operator_act, finish_export, list_operator_acts,
+        mark_close_mailed, operator_act_actors_in, operator_act_reasons_in, read_account_export_in,
+        record_export, resolve_account_target, start_account_close,
     },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},

@@ -96,6 +96,7 @@ pub enum KnowledgePutBackChange {
 pub struct KnowledgePutBack {
     pub change: KnowledgePutBackChange,
     pub version: i64,
+    pub from_version: i64,
     pub by: PersonRequestPerson,
     /// When the restore or take-back took force, in milliseconds since the epoch.
     pub at: i64,
@@ -528,6 +529,7 @@ impl Lookups {
         Ok(Some(KnowledgePutBack {
             change,
             version,
+            from_version: origin.version,
             by,
             at: wire_time(own.created_at),
             line,
@@ -768,7 +770,7 @@ fn find_relay<'a>(
 }
 
 /// The changes that made this version: the one its relay names, or else the approved ones.
-fn applied_proposals<'a>(
+pub(super) fn applied_proposals<'a>(
     proposals: &'a [ProposalRequester],
     relays: &[space_request_relay::Model],
     request: Uuid,
@@ -780,18 +782,19 @@ fn applied_proposals<'a>(
     if let Some(id) = find_relay(relays, source).and_then(|relay| relay.proposal_id) {
         return rows.filter(|row| row.id == id).collect();
     }
-    // A change is approved only onto the version it was written for; a new entry has none.
+    // Erasure can rewind the base while new version numbers keep increasing.
     let (changes, creations): (Vec<_>, Vec<_>) = rows
         .filter(|row| row.status == "approved")
-        .filter(|row| {
-            row.base_version
-                .is_none_or(|base| base.checked_add(1) == Some(source.version))
-        })
+        .filter(|row| row.base_version.is_none_or(|base| base < source.version))
         .partition(|row| row.base_version.is_some());
     if changes.is_empty() {
         creations
     } else {
+        let base = changes.iter().filter_map(|row| row.base_version).max();
         changes
+            .into_iter()
+            .filter(|row| row.base_version == base)
+            .collect()
     }
 }
 

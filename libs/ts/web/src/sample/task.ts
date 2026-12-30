@@ -88,7 +88,12 @@ const returning = {
 };
 
 function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
-  const { target, payee, amount, approvalPeriod } = request;
+  const { target } = request;
+  const term = (name: string) =>
+    request.approval?.values.find((row) => row.name === name)?.value;
+  const payee = request.payee ?? term("Payee");
+  const amount = request.amount ?? term("Amount");
+  const approvalPeriod = request.approvalPeriod ?? term("Period");
   const goal = target.objectKey;
   if (!payee || !amount || !approvalPeriod || !goal)
     throw new Error("Missing terms for task approval fixture");
@@ -232,6 +237,16 @@ const baseVariants = {
   "files-person-added": scenes.delivered,
   "files-returned": returning,
   "returned-other": { ...returning, viewer: "Elena Ortiz", ask: undefined },
+  "returned-agent-gone": {
+    ...returning,
+    viewer: "Elena Ortiz",
+    agentGone: true,
+    nextAttemptPrompt: `${returning.ask.prompt.text} Reason: ${secondReturn.words}`,
+    ask: undefined,
+  },
+  "changes-agent-gone": { ...scenes.review, agentGone: true },
+  "compact-verdict": scenes.review,
+  "compact-verdict-gone": { ...scenes.review, agentGone: true },
   "ask-for-review": scenes.delivered,
   "panel-working": scenes.working,
   "working-steps": {
@@ -1269,8 +1284,11 @@ function baseTaskSample(
     initialCheck: state === "check" ? "V-2" : undefined,
     verdict:
       state === "accepted" || fileState === "accepted" ? "accepted" : undefined,
+    verdictReason: returned ? secondReturn.words : undefined,
     dialog:
-      state === "changes" || state === "accepted-actions"
+      state === "changes" ||
+      state === "changes-agent-gone" ||
+      state === "accepted-actions"
         ? "changes"
         : state === "decline"
           ? "declined"

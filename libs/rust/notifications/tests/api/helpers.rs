@@ -5,7 +5,7 @@ use std::mem::take;
 use std::path::Path;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
@@ -19,7 +19,7 @@ use lorebay_auth::{
     AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, SignUpMode, TokenVerifier,
     TokenVerifierCapabilities, UsersFileAccountMap, UsersFileAccounts, Verified,
     account_time_zones_in, agent_names_in, default_account_store, default_sign_up_policy,
-    hash_password, notification_tenant_links_in, sign_in_names_in,
+    notification_tenant_links_in, sign_in_names_in,
 };
 use lorebay_config::Checks;
 use lorebay_core::{
@@ -51,7 +51,8 @@ use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, default_blob_store,
 };
-use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate};
+use lorebay_testkit::fixture_password_hash;
 use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface, SystemClock};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DeriveIden};
@@ -293,10 +294,10 @@ impl InboxHarness {
         library
             .run_write(async |write| create_tenant(write, None, input).await)
             .await?;
-        let hash = hash_password("test-password")?;
+        let hash = test_password_hash()?;
         let users = ["alice", "bob"].map(|username| {
             json!({
-                "username": username, "password_hash": hash.expose()
+                "username": username, "password_hash": hash
             })
         });
         let path = directory.path().join("users.json");
@@ -507,19 +508,44 @@ impl Notifier for CapturingNotifier {
 pub(super) async fn with_database(
     scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
 ) -> Result<()> {
+    static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+    static SQLITE: SqliteTemplate = SqliteTemplate::new();
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-        let guard = postgres().await?;
+        let guard = POSTGRES.copy(migrate_schema).await?;
         let db = open_postgres(&guard).await?;
         let outcome = scenario(&db).await;
         drop(db);
         guard.remove().await?;
         outcome
     } else {
-        let guard = sqlite()?;
+        let guard = SQLITE
+            .copy(async |path| migrate_schema(&format!("sqlite://{}", path.display())).await)
+            .await?;
         let url = Secret::from(format!("sqlite://{}", guard.path().display()));
         let db = open(url, Arc::new(InProcessLeases::default())).await?;
         scenario(&db).await
     }
+}
+
+async fn migrate_schema(url: &str) -> Result<()> {
+    let options = DatabaseOptions::from_url(Secret::from(url.to_owned()))?;
+    let admin = options.connect_for_migrations().await?;
+    let migrated = migrate(&admin, Migrator, HostMigrations::default()).await;
+    admin.close().await?;
+    migrated?;
+    Ok(())
+}
+
+fn test_password_hash() -> Result<&'static str> {
+    static HASH: OnceLock<String> = OnceLock::new();
+    if let Some(hash) = HASH.get() {
+        return Ok(hash.as_str());
+    }
+    let computed = fixture_password_hash("test-password")?;
+    let _ = HASH.set(computed);
+    HASH.get()
+        .map(String::as_str)
+        .context("password hash not initialized")
 }
 
 pub(super) async fn append_positioned(database: &Database, events: &[Event]) -> Result<Vec<Event>> {
@@ -706,9 +732,6 @@ async fn open_postgres(guard: &PostgresDatabase) -> Result<TestDatabase> {
 
 async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDatabase> {
     let options = DatabaseOptions::from_url(url)?;
-    let admin = options.connect_for_migrations().await?;
-    migrate(&admin, Migrator, HostMigrations::default()).await?;
-    admin.close().await?;
     let database = Database::connect(&options).await?;
     let library = inbox_library(
         Arc::new(InboxHost {

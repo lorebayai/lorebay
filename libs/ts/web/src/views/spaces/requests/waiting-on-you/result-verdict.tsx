@@ -32,6 +32,7 @@ export type ResultVerdictForm = "changes" | "decline";
 
 interface ResultVerdictProps extends DialogPlacement {
   asker: string;
+  agentGone?: boolean;
   phone: boolean;
   stacked?: boolean;
   actionSize?: ButtonProps["size"];
@@ -76,6 +77,7 @@ interface ResultVerdictProps extends DialogPlacement {
 
 export function ResultVerdictActions({
   asker,
+  agentGone,
   phone,
   stacked,
   actionSize,
@@ -190,12 +192,25 @@ export function ResultVerdictActions({
           ),
           variant: "required",
           options: changeTags(t),
+          tagDisclosure: agentGone
+            ? t("web.requests.reasonForm.optionalLabel", {
+                label: t("web.requests.reasonForm.tag"),
+              })
+            : undefined,
           placeholder: t("web.requests.resultVerdict.ownWordsPlaceholder"),
-          hint: t("web.requests.decisionView.askerNextCall", {
-            asker: `\u2068${asker}\u2069`,
-          }),
+          hint:
+            agentGone || !focused || compactTaskKey
+              ? t(
+                  agentGone
+                    ? "web.requests.decisionView.askerGone"
+                    : "web.requests.decisionView.askerNextCall",
+                  {
+                    asker: `\u2068${asker}\u2069`,
+                  },
+                )
+              : undefined,
           submit: t(
-            compactTaskKey
+            compactTaskKey || agentGone
               ? "web.requests.resultVerdict.requestChanges"
               : "web.requests.resultVerdict.sendChanges",
           ),

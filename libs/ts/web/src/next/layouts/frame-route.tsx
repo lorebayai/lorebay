@@ -197,8 +197,8 @@ type CountsScope = {
   full: boolean;
 };
 
-// No goal page is on the web, so search leads to none.
-const unbuiltRoutes: ReadonlySet<string> = new Set(["goal", "goals"]);
+// No Goals list page is on the web, so search leads to none.
+const unbuiltRoutes: ReadonlySet<string> = new Set(["goals"]);
 
 function canOpen(
   audience: Audience,
@@ -237,6 +237,7 @@ function pageArea(
     return "settings";
   if (id && !isRouteId(id)) return entry?.nav === "spaces" ? "spaces" : "host";
   if (id === "home" || id === "feed" || id === "inbox") return id;
+  if (id === "request_link") return "inbox";
   if (id === "my_agents" || id === "agent") return "agents";
   if (
     id?.startsWith("settings") ||
@@ -552,8 +553,13 @@ export default function FrameRoute({
   const hinted = useRef(false);
   const reread = useCallback(() => {
     hinted.current = false;
+    // Step-up pages revalidate themselves so closed receipts stay visible while revoked access clears.
+    if (match?.id === "request_link") {
+      window.dispatchEvent(new Event("lorebay:request-link-refresh"));
+      return;
+    }
     router.refresh();
-  }, [router]);
+  }, [match?.id, router]);
   const refresh = useCallback(() => {
     const change = noteChange();
     void askServer(countsAddress(base, namespaceId, reader)).then(
@@ -949,6 +955,13 @@ export default function FrameRoute({
             })
           : [];
       const accessChanged = kind === "access" || openingFailed;
+      if (
+        match?.id === "request_link" &&
+        (kind === "access" || hint.kind === "scope_lost")
+      ) {
+        window.location.reload();
+        return;
+      }
       const recheckNamespace =
         accessChanged ||
         resync ||
@@ -1020,7 +1033,8 @@ export default function FrameRoute({
 
       void askServer(url)
         .then(async (response) => {
-          if (!response || !stillActive()) return;
+          if (!stillActive()) return;
+          if (!response) return;
           if (response.status === 404) {
             liveOutline.session?.stop();
             leaveLostNamespace();
@@ -1344,8 +1358,10 @@ export default function FrameRoute({
       match?.id === "task" ||
       match?.id === "file" ||
       match?.id === "task_live" ||
+      match?.id === "goal" ||
       match?.id === "goal_live" ||
       match?.id === "goal_history" ||
+      match?.id === "request_link" ||
       section === "knowledge"
         ? "full"
         : undefined,

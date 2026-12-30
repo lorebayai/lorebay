@@ -123,6 +123,8 @@ const words = z.intersection(
       values: z.array(z.object({ name: z.string(), value: z.string() })),
       gate: z.string().optional(),
       preview: maybePreview.optional(),
+      server_worded: z.boolean().optional(),
+      server_acted: z.boolean().optional(),
     }),
     z.object({
       erased_at: time.optional(),
@@ -256,22 +258,19 @@ const previewOnly = notMe.refine(
   (target) =>
     target.operation === "not_me_request" && target.mode === "preview",
 );
-const askerWith = <Sponsor extends z.ZodType>(sponsor: Sponsor) =>
-  z.discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("person"),
-      id,
-      name: z.string().optional(),
-      former,
-    }),
-    named.extend({
-      kind: z.literal("agent"),
-      sponsor,
-      vendor: vendor.optional(),
-    }),
-  ]);
-// Lists drop the sponsor's flag, so they name a former member bare.
-export const asker = askerWith(named);
+export const asker = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("person"),
+    id,
+    name: z.string().optional(),
+    former,
+  }),
+  named.extend({
+    kind: z.literal("agent"),
+    sponsor: member,
+    vendor: vendor.optional(),
+  }),
+]);
 const takenBackDecisions = z
   .array(z.object({ id, outcome: z.string(), voided_by: named }))
   .optional();
@@ -727,6 +726,7 @@ export function approvedRemovals(row: {
 export const requestDetail = z.object({
   id: z.string(),
   key: z.string().nullable(),
+  short_link: z.string().nullable().optional(),
   status: z.enum([
     "approved",
     "dismissed",
@@ -742,7 +742,7 @@ export const requestDetail = z.object({
   requested_by: z.string(),
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
-  asker: askerWith(member).optional(),
+  asker: asker.optional(),
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),

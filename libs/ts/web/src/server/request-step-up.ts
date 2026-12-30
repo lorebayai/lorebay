@@ -2,6 +2,7 @@ import { agentName } from "../agent-name";
 import "server-only";
 
 import { host } from "@host";
+import { cache } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import type { Translate } from "@lorebay/ui/messages";
@@ -181,7 +182,22 @@ function requestAsTitle(proposal: RequestKnowledgeProposal): string {
   return newName || proposedPath || proposal.target.title;
 }
 
+const readRuleStepUpOnce = cache((token: string, allowClosed: boolean) =>
+  readRuleStepUpImpl(token, { allowClosed }),
+);
+
 export async function readRuleStepUp(
+  token: string,
+  options: { allowClosed?: boolean; shown?: readonly string[] } = {},
+): Promise<
+  RequestStepUpModel | { kind: "redirect"; href: string } | undefined
+> {
+  if (!options.shown?.length)
+    return readRuleStepUpOnce(token, Boolean(options.allowClosed));
+  return readRuleStepUpImpl(token, options);
+}
+
+async function readRuleStepUpImpl(
   token: string,
   options: { allowClosed?: boolean; shown?: readonly string[] } = {},
 ): Promise<
@@ -523,7 +539,7 @@ export async function readRuleStepUp(
       space: space.name,
     },
     inboxHref: isReleased("inbox", released)
-      ? inboxAddress(resolved.namespaceSlug).href
+      ? inboxAddress(resolved.namespaceSlug, request.id).href
       : undefined,
     ...(batch?.kind === "knowledge" && batch.entries
       ? { knowledgeEntries: batch.entries }

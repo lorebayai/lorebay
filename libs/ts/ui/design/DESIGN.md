@@ -382,7 +382,7 @@ page's question, never a row of numbers.
   / "Ask for changes" (result); "Decline" / "Approve" (approval); "That's right" / "Not me" (relayed
   answer); act / "Cancel" (other). Fixed names: "Add an agent", "Connect your AI", "Copy prompt",
   "Edit", "Members". Failed/quiet/canceled tasks offer "Copy a prompt for `<agent>`" (or "Ask
-  `<name>`"). Agent approvals stay unambiguous ("After you approve, Tide can pay."). Sheets,
+  `<name>`"). Agent approvals stay unambiguous ("After you approve, `<agent>` can go ahead. Lorebay itself does nothing." when the server confirms it does not act itself). Sheets,
   dialogs, small pages and one-field editors: bottom row, two equal buttons edge to edge, "Cancel"
   first, main last; lone button full width; stack main-first if a label wraps; 1–3 words; never small
   buttons at start edge under a field. Immediate choices omit Save unless they incur a cost. Rows,
@@ -773,6 +773,7 @@ Only progress indicators loop. Marketing pages add their own rules in
 | `duration-base` | 180ms | Menus and other standard transitions. |
 | `duration-popover` | 160ms | An anchored popover opens. |
 | `duration-menu-copy` | 200ms | The Copy link check appears. |
+| `duration-card-enter` | 200ms | A newly added card rises and fades in on Home and Overview. |
 | `duration-slow` | 260ms | Dialogs, panels and view transitions. |
 | `duration-tooltip-delay` | 400ms | Wait before a tooltip shows. |
 | `duration-loading-delay` | 400ms | Wait before a loading state shows. |
@@ -934,8 +935,13 @@ here.
   dialog that confirms the action.
 - **One card for what waits.** Inbox, Home, a request's own page and chat share
   one card: who asks (tile with tool mark), the question (never scrolls away),
-  the answers or item to approve, one closed gray line (above the buttons on a
-  computer, under them on a phone) and the action buttons.
+  the answers or item to approve (name/value pairs in one quiet block for
+  approvals, checks and evidence links in one quiet block for goal
+  confirmations), the consequence sentence where the server does not act itself,
+  one closed gray line (above the buttons on a computer, under them on a phone)
+  and two equal action buttons (side by side on a computer with main last,
+  stacked main-first at 48px on a phone). A standalone approval or goal card
+  uses the 640px task column token (`--page-column-task-width`).
 - **Answer options.** Up to four 48px options stacked across the card's width;
   the recommended option stands first and filled, ending with the asker's tile
   and "recommends." Extra choices sit behind "Show N more answers." Keys 1–4
@@ -951,7 +957,10 @@ here.
 - **Own-agent Approvals.** Show the agent's wanted act, full recipient set,
   destination, role and cost line inside the one 560px waiting card, with
   "Decline" and "Approve" at the foot (stacked on a phone, Approve on top).
-- **Inbox All.** Same list form, grouped by day; read rows use normal weight.
+- **Inbox All.** Same compact request row for requests (tile, 1-line title,
+  actor and outcome when resolved, wait past a day), with a fixed unread-dot
+  gutter, error detail, Undo and mark-read action, grouped by day; read rows use
+  normal weight.
 - **FullScreenView.** Single-object pages on phones use an arrow, 22px serif
   title and ⋯. Questions, approvals, role changes and removals use the bottom
   sheet with a handle (no ×), not a full-screen dialog.
@@ -1341,15 +1350,18 @@ here.
   health bar (14px) and health word; extra counts live in Display or the
   opened space. On phones, show one flat line with identity, health word and
   count.
-- **Home and Overview cards.** On a computer, Home and Space Overview open with
-  a 28px title (phone tabs show no title under the tab), what waits, and at most
-  three figure cards. All cards have the same size with nothing to choose (no
-  S/M/L picker, no wide card). Two columns, three from 1600px, four cards on
-  at first so there is no hole, and no empty card. "Edit layout" (grid icon)
-  stands in the title line and holds one list: toggle a card on or off and drag
-  to reorder. On a phone, each card becomes a one-line row (icon, name, one
-  short fact, arrow); only what waits stays a card. Files has no page of cards
-  before its list.
+- **Home and Overview cards.** On a computer, Home and Space Overview open in a
+  1080px column with a 28px `page-title` heading (phone tabs show no title
+  under the tab), what waits, and equal-height figure cards with no tray
+  around them (20px gap, 272px minimum height, 200ms / 8px rise on entry,
+  respecting reduced motion). All cards have the same size with nothing to
+  choose (no S/M/L picker, no wide card). Two columns by default, three across
+  when exactly three cards show in a 1000px+ column, three columns from
+  1600px, and odd counts leave the last place empty. Empty cards are omitted.
+  "Edit layout" (grid icon) stands in the title line and holds one list
+  (`LayoutList` in a popover or phone sheet): toggle a card on or off, drag or
+  use arrow keys to reorder, optionally limit Home cards by space, and preview
+  ready-made sets before applying. Files has no page of cards before its list.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
 - **Latest results.** Result previews with file cover, agent (with tool mark)
@@ -2064,7 +2076,13 @@ components:
   knowledge-pane: {width: 1240px}
   knowledge-pane-reading: {width: 740px}
   knowledge-pane-side: {width: 304px}
-  home-page: {width: 81rem}
+  home-page: {width: 1080px}
+  overview-page: {width: 1080px}
+  card-grid: {height: 272px}
+  card-grid-gap: {size: 20px}
+  layout-list: {width: 348px}
+  layout-list-scope: {width: 136px}
+  layout-list-space-menu: {width: 240px}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}
   answer-options-row-phone: {height: 48px, padding: 10px}

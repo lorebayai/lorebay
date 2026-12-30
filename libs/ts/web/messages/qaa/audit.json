@@ -2,5 +2,8 @@
   "event": {
     "agentJoined": "[qaa] Joined the organization",
     "personSetupLinkGiven": "[qaa] Gave a setup link"
+  },
+  "identity": {
+    "operatorActor": "[qaa] {name}, operator ({reason})"
   }
 }
