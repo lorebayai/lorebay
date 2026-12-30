@@ -868,9 +868,7 @@ function KnowledgeWorkspace({
     : undefined;
   const changeLink = changeHref
     ? {
-        label: waitingChanges?.link?.approves
-          ? t("web.library.client.review")
-          : t("web.library.client.seeYourChange"),
+        label: t("web.library.client.review"),
         href: changeHref,
         open: () => {
           leaveWithConfirm(changeHref);

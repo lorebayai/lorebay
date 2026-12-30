@@ -2936,13 +2936,10 @@ function KnowledgeRecordStory({
             spaceName={spaceName}
             waiting={waiting}
             changeLink={
-              viewer
+              viewer || contributor || addressedProposal?.group === "agents"
                 ? undefined
                 : {
-                    label:
-                      contributor || addressedProposal?.group === "agents"
-                        ? "See your change"
-                        : "Review",
+                    label: "Review",
                     href: "#change",
                     open: openReview,
                   }

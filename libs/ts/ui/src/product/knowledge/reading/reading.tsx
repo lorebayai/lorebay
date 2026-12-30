@@ -18,13 +18,13 @@ import {
 import { PhoneSheetAction } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
-import { Link } from "../../../primitives/link";
 import {
   Menu,
   MenuContent,
   MenuItem,
   MenuTrigger,
 } from "../../../primitives/menu";
+import { cx } from "../../../styles/cx";
 import { AttachmentRow, Face, Group, Row } from "../../spaces/space-list/rows";
 import {
   PinIconButton,
@@ -33,6 +33,8 @@ import {
 } from "../../shared/pin-button";
 import { Byline, type BylineProps } from "../byline";
 import { ProvenanceDetails, ReadCount } from "../byline/byline";
+import type { CoverHue } from "../cover/cover";
+import { coverColors } from "../cover/cover-colors";
 import { Contents, ReadingFold } from "./contents";
 import styles from "./reading.module.css";
 
@@ -142,6 +144,8 @@ export interface ReadingLink {
 
 export interface ReadingProps {
   id: string;
+  /** The folder's color. */
+  hue: CoverHue;
   summary?: string;
   body: string;
   byline: Omit<BylineProps, "phone" | "actions">;
@@ -159,7 +163,7 @@ export interface ReadingProps {
   rule?: boolean;
   spaceName?: string;
   changeWaiting?: boolean;
-  /** Follows the waiting line, for a reader who can reach the change. */
+  /** The waiting band's button, for a reader who may review. */
   changeLink?: { label: string; href: string };
   fix?: { text: string; action: string; onFix?: () => void };
   menu?: ReactNode;
@@ -256,6 +260,7 @@ function RelatedEntries({
 
 export function Reading({
   id,
+  hue,
   summary,
   body,
   byline,
@@ -297,6 +302,16 @@ export function Reading({
     };
   }, [phone]);
   const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
+  const ruleLine = rule && (
+    <p className={styles.note}>
+      {spaceName
+        ? t.rich("ui.knowledge.reading.ruleInSpace", {
+            space: spaceName,
+            v: bdi,
+          })
+        : t("ui.knowledge.reading.ruleThisSpace")}
+    </p>
+  );
   const hasLinks = backlinks.length > 0 || outgoing.length > 0;
   const brokenCount =
     brokenLinkCount ?? outgoing.filter(({ entryId }) => !entryId).length;
@@ -346,39 +361,31 @@ export function Reading({
       data-reading=""
     >
       <div className={styles.intro}>
+        {changeWaiting && (
+          <>
+            {ruleLine}
+            <div className={cx(styles.waiting, coverColors(hue))}>
+              <p>{t("ui.knowledge.reading.changeWaiting")}</p>
+              {changeLink && (
+                <Button
+                  variant="primary"
+                  size={phone ? "touch" : "md"}
+                  render={<a href={changeLink.href} />}
+                  onClick={followAddress}
+                >
+                  {changeLink.label}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
         <Byline
           {...byline}
           compact
           phone={phone}
           actions={menuInByline && menu}
         />
-        {rule && (
-          <p className={styles.note}>
-            {spaceName
-              ? t.rich("ui.knowledge.reading.ruleInSpace", {
-                  space: spaceName,
-                  v: bdi,
-                })
-              : t("ui.knowledge.reading.ruleThisSpace")}
-          </p>
-        )}
-        {changeWaiting && (
-          <p className={styles.note}>
-            {t("ui.knowledge.reading.changeWaiting")}
-            {changeLink && (
-              <>
-                {" "}
-                <Link
-                  variant="prose"
-                  href={changeLink.href}
-                  onClick={followAddress}
-                >
-                  {changeLink.label}
-                </Link>
-              </>
-            )}
-          </p>
-        )}
+        {!changeWaiting && ruleLine}
         {fix && (
           <div className={styles.fix}>
             <p dir="auto">{fix.text}</p>

@@ -776,6 +776,17 @@ function KnowledgeScenario({
               setQuery(cutQuery(typed));
             }}
             onReview={openReview}
+            changeLink={
+              fixture.canReview
+                ? {
+                    label: "Review",
+                    href: "#change",
+                    open: () => {
+                      openReview();
+                    },
+                  }
+                : undefined
+            }
             onHealth={() => {
               setSurface("health");
             }}

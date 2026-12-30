@@ -27,6 +27,7 @@ export interface ChangeLink {
 
 export function KnowledgeReading({
   entry,
+  hue,
   root,
   all,
   phone,
@@ -46,6 +47,7 @@ export function KnowledgeReading({
   versionCount,
 }: {
   entry: Entry;
+  hue: Folder["hue"];
   root: Folder;
   all: readonly Entry[];
   phone: boolean;
@@ -167,6 +169,7 @@ export function KnowledgeReading({
   return (
     <Reading
       id={entry.id}
+      hue={hue}
       summary={summary}
       body={entry.body}
       attachments={

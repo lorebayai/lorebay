@@ -1271,6 +1271,10 @@ here.
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
   reason/whole entry sit behind the closed line under the buttons). Rule
   changes ask for a fresh sign-in.
+- **Waiting change.** While a change waits, a band in the folder's color,
+  mixed lightly into the sheet, stands above the Byline: the words, then a
+  primary Review at the end for a reader who may review. Review wraps under
+  the words when both don't fit on one line. A Rule's line stays before it.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
   "Versions N", "Details"). At a pane width of 1000px, the prose grows to

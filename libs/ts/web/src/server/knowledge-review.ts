@@ -546,7 +546,7 @@ async function readPendingChanges(namespace: string, space: string) {
   return pending.filter(isKnowledgeRequest);
 }
 
-/** The entry's pending count and where its waiting line can take this reader. */
+/** The entry's pending count and, for a reader who may review it, where its waiting band goes. */
 export async function readWayToChange({
   namespace,
   space,
@@ -570,10 +570,7 @@ export async function readWayToChange({
   const approvable = open.filter((row) =>
     row.proposals.some((p) => hereWaiting(p) && canApproveProposal(p)),
   );
-  const shown = approvable.length
-    ? approvable
-    : open.filter((row) => whoseChange(row, viewerPersonId));
-  const [first] = shown;
+  const [first] = approvable;
   const t = await getTranslations();
   const seenAuthors = new Map<string, string>();
   for (const row of open) {
@@ -604,8 +601,7 @@ export async function readWayToChange({
     ),
     authors,
     link: first && {
-      approves: approvable.length > 0,
-      ...(opensRequest && shown.length === 1
+      ...(opensRequest && approvable.length === 1
         ? { request: first.key ?? first.id }
         : {}),
     },

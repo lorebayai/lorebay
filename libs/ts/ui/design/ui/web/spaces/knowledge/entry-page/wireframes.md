@@ -24,10 +24,10 @@ Stories in Storybook
 
 ## A change waiting on the entry
 
-The line above the entry says a change is waiting for review. Someone who may
-approve one gets Review, which opens the entry with the request, or Review when
-several wait. Whoever sent it, or whose agent did, gets See your change. Anyone
-else, a Viewer always, gets the line alone.
+A band in the folder's tint above the Byline says a change is waiting for
+review. Someone who may approve one gets Review at its end, which opens the
+entry with the request, or Review when several wait. Anyone else, the sender
+included, gets the words alone.
 
 Stories in Storybook
 

@@ -649,6 +649,7 @@ function KnowledgeLibrary(
       ? renderComments(shownComments)
       : entry && (
           <KnowledgeReading
+            hue={at.hue}
             {...{
               entry,
               root,

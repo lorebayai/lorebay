@@ -41,6 +41,7 @@ const body =
 
 const args: ReadingProps = {
   id: "crew-plan-limits",
+  hue: "pricing",
   summary: entry.title,
   body,
   byline: {
@@ -121,6 +122,15 @@ export const Reference: Story = {
 export const WaitingRule: Story = {
   ...Reference,
   args: { ...args, rule: true, changeWaiting: true },
+};
+
+export const WaitingReview: Story = {
+  ...Reference,
+  args: {
+    ...args,
+    changeWaiting: true,
+    changeLink: { label: "Review", href: "#change" },
+  },
 };
 
 export const BrokenLinks: Story = {
