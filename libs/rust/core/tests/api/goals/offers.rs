@@ -4,8 +4,9 @@ use uuid::Uuid;
 
 use lorebay_core::{
     ActorChannel, Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState,
-    NotMeRequestInput, PersonRequestTarget, SpaceRole, WaitingRequestFilters, accept_goal,
-    decline_goal, list_relayed_decisions, not_me_request, offer_goal, read_person_request,
+    NotMeRequestInput, PersonRequestFilters, PersonRequestTarget, RequestWords, SpaceRole,
+    WaitingRequestFilters, accept_goal, decline_goal, list_person_requests, list_relayed_decisions,
+    not_me_request, offer_goal, read_person_request,
 };
 
 use super::confirming::{confirm_not_me, relay_setup, sign_in, void_input};
@@ -734,6 +735,76 @@ async fn relayed_offer_and_acceptance_require_goal_read_access() {
         assert_eq!(
             shown.items[0].expect_full().relay.attribution.as_deref(),
             Some("relayed by Quill, working on G-1")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn hidden_goal_ownership_offer_uses_key_only_for_open_and_withdrawn() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        set(f, &sam, SPACE, input()).await.unwrap();
+        let title = get_goal(&f.state, &sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal
+            .title;
+        offer(&f.state, &sam, &dana, None).await.unwrap();
+        let refused = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let ask_of = |words: &Option<RequestWords>| match words {
+            Some(RequestWords::Ownership { ask, .. }) => ask.clone(),
+            other => panic!("expected ownership words, got {other:?}"),
+        };
+        let open = read_person_request(&refused, &f.person, SPACE, "R-1")
+            .await
+            .unwrap();
+        let open_ask = ask_of(&open.details.words);
+        assert!(
+            open_ask.contains("G-1") && !open_ask.contains(&title),
+            "{open_ask}"
+        );
+        assert!(!open_ask.contains("stays the owner"), "{open_ask}");
+        let list = list_person_requests(
+            &refused,
+            &f.person,
+            SPACE,
+            page(),
+            PersonRequestFilters::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        let list_open = list
+            .items
+            .iter()
+            .find(|r| r.key.as_deref() == Some("R-1"))
+            .unwrap();
+        assert_eq!(ask_of(&list_open.words), open_ask);
+        let mut terms = input();
+        terms.offer_to = Some(sam.person_id().into());
+        set(f, &f.person, SPACE, terms).await.unwrap();
+        change_space_member_role(&f.state, &f.person, SPACE, "sam", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let withdrawn = read_person_request(&refused, &f.person, SPACE, "R-2")
+            .await
+            .unwrap();
+        let withdrawn_ask = ask_of(&withdrawn.details.words);
+        assert!(
+            withdrawn_ask.contains("G-2") && !withdrawn_ask.contains(&title),
+            "{withdrawn_ask}"
+        );
+        assert!(
+            !withdrawn_ask.contains("stays the owner"),
+            "{withdrawn_ask}"
         );
     })
     .await;

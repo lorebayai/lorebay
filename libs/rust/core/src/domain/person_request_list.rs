@@ -1094,7 +1094,7 @@ fn project_parent_row(
     let mut read = row.clone();
     let as_reader = projection.mode.reader(projection.caller);
     withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
-    let mut item = projection.parent(&read)?;
+    let mut item = projection.parent(&read, readable_goals)?;
     projection.word_change(&mut item, row)?;
     let title = projection.source_task_title(row, readable);
     if let (Some(task), Some(target)) = (&item.task, &mut item.target)
@@ -1761,6 +1761,7 @@ impl RequestProjection<'_> {
     fn parent(
         &self,
         row: &space_person_request::Model,
+        readable_goals: &HashSet<Uuid>,
     ) -> Result<PersonRequestListItem, PersonRequestError> {
         let proposals = self.proposals(row)?;
         let history = self.history(row)?;
@@ -1775,7 +1776,7 @@ impl RequestProjection<'_> {
             reason_values,
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
-            words: self.request_words(row)?,
+            words: self.request_words(row, readable_goals)?,
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
             receipts: Some(request_receipts(row)),
@@ -3107,13 +3108,12 @@ impl RequestProjection<'_> {
         Ok(())
     }
 
-    fn ownership_words(
+    fn visible_ownership_ask(
         &self,
         row: &space_person_request::Model,
-    ) -> Result<RequestWords, PersonRequestError> {
-        let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
-        let offerer = person_name(self.names, row.requested_by)?;
-        let key = format_key(KeyKind::Goal, goal.number);
+        goal: &space_goal::Model,
+        (offerer, key, recipient): (String, String, Option<Uuid>),
+    ) -> Result<lorebay_messages::Message, PersonRequestError> {
         let previous = row
             .values
             .as_ref()
@@ -3126,12 +3126,12 @@ impl RequestProjection<'_> {
             goal.owner_person_id
         };
         let owner = person_name(self.names, owner)?;
-        let ask = if let Some(recipient) = row.waits_on.or(row.decided_by) {
+        Ok(if let Some(recipient) = recipient {
             message!(
                 messages,
                 "goal-offer-words",
                 offerer = MessageValue::Text(offerer),
-                goal = MessageValue::Text(key.clone()),
+                goal = MessageValue::Text(key),
                 title = MessageValue::Text(goal.title.clone()),
                 owner = MessageValue::Text(owner),
                 recipient = MessageValue::Text(person_name(self.names, recipient)?)
@@ -3141,10 +3141,40 @@ impl RequestProjection<'_> {
                 messages,
                 "goal-offer-withdrawn-words",
                 offerer = MessageValue::Text(offerer),
-                goal = MessageValue::Text(key.clone()),
+                goal = MessageValue::Text(key),
                 title = MessageValue::Text(goal.title.clone()),
                 owner = MessageValue::Text(owner)
             )
+        })
+    }
+
+    fn ownership_words(
+        &self,
+        row: &space_person_request::Model,
+        readable_goals: &HashSet<Uuid>,
+    ) -> Result<RequestWords, PersonRequestError> {
+        let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
+        let offerer = person_name(self.names, row.requested_by)?;
+        let key = format_key(KeyKind::Goal, goal.number);
+        let recipient = row.waits_on.or(row.decided_by);
+        let ask = if !readable_goals.contains(&goal.id) {
+            if recipient.is_some() {
+                message!(
+                    messages,
+                    "goal-offer-words-hidden",
+                    offerer = MessageValue::Text(offerer),
+                    goal = MessageValue::Text(key.clone())
+                )
+            } else {
+                message!(
+                    messages,
+                    "goal-offer-withdrawn-words-hidden",
+                    offerer = MessageValue::Text(offerer),
+                    goal = MessageValue::Text(key.clone())
+                )
+            }
+        } else {
+            self.visible_ownership_ask(row, goal, (offerer, key.clone(), recipient))?
         };
         Ok(RequestWords::Ownership {
             goal: super::goals::GoalRequest { id: goal.id, key },
@@ -3155,10 +3185,11 @@ impl RequestProjection<'_> {
     fn request_words(
         &self,
         row: &space_person_request::Model,
+        readable_goals: &HashSet<Uuid>,
     ) -> Result<Option<RequestWords>, PersonRequestError> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
-            "ownership" => self.ownership_words(row)?,
+            "ownership" => self.ownership_words(row, readable_goals)?,
             "goal_proposal" | "goal_change" => {
                 let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
                 RequestWords::Proposal(ProposalWords {
