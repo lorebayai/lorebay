@@ -83,8 +83,10 @@ export interface AppShellProps {
   phoneWorkspaceFooter?: ReactNode;
   /** Hides the shell's phone header and space sections where the page draws, or is loading, its own header. */
   phonePage?: "full";
-  /** Marks the covered workspace inert while phone Search is open above the dock. */
+  /** Marks the covered workspace inert while phone Search is open above the dock. Place the palette in `overlay` or outside the shell. */
   phoneSearchOpen?: boolean;
+  /** Content rendered beside the workspace so it stays interactive while phone Search makes the workspace inert. */
+  overlay?: ResponsiveSlot;
 }
 
 function NavigationItem({
@@ -263,6 +265,7 @@ export function AppShell({
   phoneWorkspaceFooter,
   phonePage,
   phoneSearchOpen,
+  overlay,
 }: AppShellProps) {
   const t = useTranslations();
   const frame = useRef<HTMLDivElement>(null);
@@ -374,6 +377,7 @@ export function AppShell({
             </aside>
           )}
         </div>
+        {overlay?.({ compact })}
         <nav
           ref={dockRef}
           className={styles.dock}

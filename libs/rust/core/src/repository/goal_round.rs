@@ -6,6 +6,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::{RESULT_BATCH, unique_uuids};
 use crate::entity::space_goal_round::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -15,6 +16,22 @@ pub(crate) struct GoalRoundRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> GoalRoundRepository<'_, C> {
+    pub async fn for_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in unique_uuids(goals).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::GoalId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::GoalId)
+                    .order_by_asc(Column::Number)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn count_since(&self, goal: Uuid, since: DateTimeWithTimeZone) -> Result<u64, DbErr> {
         use sea_orm::PaginatorTrait;
         Entity::find()

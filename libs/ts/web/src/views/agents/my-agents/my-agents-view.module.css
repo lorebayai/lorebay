@@ -1,64 +1,17 @@
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem);
-  align-items: start;
-  gap: var(--space-lg) clamp(16px, 3vw, 46px);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-md);
+  inline-size: 100%;
+  max-inline-size: var(--settings-layout-list-width);
+  margin-inline: auto;
   min-inline-size: 0;
-  padding: calc(var(--space-xl) + var(--space-2xs)) 10px 0;
+  padding: var(--space-xl) var(--space-md) 0;
   overflow-wrap: anywhere;
 }
 
-.workspace[data-empty],
-.workspace[data-single] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.workspace[data-single]:not([data-empty]) {
-  inline-size: 100%;
-  max-inline-size: 55rem;
-  margin-inline: auto;
-}
-
 .header {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  align-items: center;
-  min-inline-size: 0;
-  justify-content: space-between;
-}
-
-.notice {
-  grid-column: 1 / -1;
-}
-
-.titleLine {
-  display: flex;
-  flex-wrap: wrap;
-  min-inline-size: 0;
-  gap: var(--space-2xs) var(--space-sm);
-  align-items: baseline;
-}
-
-.headerActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-inline-size: 0;
-  gap: var(--space-2xs);
-}
-
-.controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  align-items: start;
-  min-inline-size: 0;
-}
-
-.counts,
-.setupActions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
@@ -67,58 +20,238 @@
 }
 
 .header h1 {
-  font: var(--type-headline-lg);
+  margin-inline-end: auto;
+  font: var(--type-page-title);
+  font-variation-settings: var(--type-page-title-variation);
+  text-wrap: balance;
 }
 
-.titleLine > span {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-inline-size: 0;
+  gap: var(--space-xs);
 }
 
 .headerActions:empty {
   display: none;
 }
 
-.filters,
-.request,
-.decision {
-  display: grid;
-  align-content: start;
-  gap: var(--space-sm);
+.notice {
   min-inline-size: 0;
 }
 
-.main,
-.aside,
-.setup,
-.more {
-  min-inline-size: 0;
-}
-
-.main,
-.setup {
+.main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-md);
+  min-inline-size: 0;
 }
 
-.setup:has(> .setupCardEnd) {
-  /* SetupCard keeps its own margin below, and a grid gap would add to it. */
-  gap: 0;
+.attentionList {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
 }
 
-.createSpace {
-  justify-self: center;
+.attentionCard {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
 }
 
-.rosterNote {
-  padding: var(--space-xs) var(--space-sm);
+.attentionCard[data-phone] {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-md);
 }
 
-.rosterNote > p {
+.attentionMain {
+  display: grid;
+  flex: 1 1 0;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.attentionHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.attentionHeading > div {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.attentionHeading b {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font: var(--type-member-name);
+  font-weight: 600;
+}
+
+.attentionHeading b a {
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .attentionHeading b a:hover {
+    text-decoration: underline;
+  }
+}
+
+.statusWithConnection {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.connectionNote {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.menuLabel {
+  min-inline-size: 0;
+}
+
+.attentionHeading b i[data-dot="failed"],
+.failedSummaryLabel i[data-dot="failed"] {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-danger);
+}
+
+.attentionHeading > div > span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.attentionQuestion {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  text-wrap: balance;
+}
+
+.failedReason {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+}
+
+.attentionActions {
+  display: grid;
+  flex: none;
+  gap: var(--space-xs);
+  min-inline-size: 12.5rem;
+}
+
+.attentionCard[data-phone] .attentionActions {
+  min-inline-size: 0;
+}
+
+.overflowRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: var(--agent-row-quiet-height);
+  padding: var(--space-xs) var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.overflowRow:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .overflowRow:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.overflowIcon {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  transform: scaleX(var(--inline-direction-sign));
+}
+
+.failedSummaryCard.failedSummaryCard {
+  padding: 0;
+}
+
+.failedSummaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: var(--agent-row-quiet-phone-height);
+  padding: 0 var(--space-md);
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.failedSummaryRow:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .failedSummaryRow:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.failedSummaryLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.failedSheetList {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.failedSheetCard {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  min-inline-size: 0;
 }
 
 .search {
@@ -126,66 +259,24 @@
   min-inline-size: 0;
 }
 
-.countChip {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2xs);
+.rosterCard {
+  overflow: clip;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
 }
 
-.countChip::before {
-  display: inline-block;
-  flex: none;
-  inline-size: 10px;
-  block-size: 20px;
-  border-radius: var(--radius-full);
-  background: var(--color-on-surface-muted);
-  content: "";
+.flatList {
+  min-inline-size: 0;
 }
 
-.countChip:is(
-    [data-mark="Waiting on you"],
-    [data-mark="waiting_on_you"]
-  )::before {
-  background: var(--color-accent);
+.rosterNote {
+  padding: var(--space-md);
 }
 
-.countChip:is([data-mark="Failed or quiet"], [data-mark="quiet"])::before {
-  background: var(--color-dot-warning);
-}
-
-.countChip:is([data-mark="Working"], [data-mark="working"])::before {
-  background: var(--color-primary);
-}
-
-.roster,
-.rosterSheet {
-  container-type: inline-size;
-}
-
-.rosterSheet.rosterSheet {
-  padding: var(--space-2xs) clamp(4px, 1vw, 12px);
-}
-
-.groupHeading h3 {
-  margin-block-end: var(--space-2xs);
-  padding-inline: var(--space-sm);
-  font: var(--type-label-md);
-}
-
-.groupHeading h3 small {
-  margin-inline-start: var(--space-xs);
+.rosterNote > p {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-}
-
-.groupHeading:first-child {
-  padding-block-start: var(--space-xs);
-}
-
-.groupHeading ~ .groupHeading {
-  margin-block-start: calc(
-    var(--space-xs) + var(--space-sm) + var(--space-3xs)
-  );
 }
 
 .list {
@@ -194,88 +285,35 @@
   list-style: none;
 }
 
-.list > li:not(.groupHeading) + li:not(.groupHeading) {
+.list > li + li {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.rowShell {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.refusalLine {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  min-inline-size: 0;
-}
-
-.rowMenu.rowMenu {
-  --icon-button-size: var(--space-target-touch);
-
+  gap: var(--space-xs);
+  padding: 0 var(--space-md) var(--space-xs);
   color: var(--color-on-surface-muted);
-}
-
-.answers,
-.failedRecovery,
-.pluginHint {
-  /* Matches where a name starts in agent-row.module.css: padding, tile and gap. */
-  --row-text-inset: 64px;
-}
-
-@container (width <= 26rem) {
-  .answers,
-  .failedRecovery,
-  .pluginHint {
-    --row-text-inset: 60px;
-  }
-}
-
-.workspace[data-phone] :is(.answers, .failedRecovery, .pluginHint) {
-  --row-text-inset: 58px;
-}
-
-.answers {
-  display: grid;
-  gap: var(--space-xs);
-  inline-size: 100%;
-  max-inline-size: 32rem;
-  margin-inline: auto;
-  padding-block: var(--space-sm) var(--space-md);
-  padding-inline: var(--space-md);
-}
-
-.failedRecovery {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-sm);
-  padding-inline-start: var(--row-text-inset);
-}
-
-.failedRecovery > :nth-child(n + 3) {
-  grid-column: 1 / -1;
-}
-
-.failedRecovery > div {
-  overflow-wrap: anywhere;
+  font: var(--type-body-sm);
 }
 
 .pluginHint {
   display: grid;
   justify-items: start;
-  padding-block-end: var(--space-xs);
-  padding-inline-start: var(--row-text-inset);
+  padding: 0 var(--space-md) var(--space-xs);
 }
 
-.inlineQuestion {
-  font: var(--type-body-md);
+.history {
+  display: grid;
+  gap: var(--space-xs);
 }
 
-.requestByline {
+.historyHeading {
+  margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  padding-block-end: 4px;
-  gap: var(--space-2xs);
+  font: var(--type-label-md);
 }
 
 .note,
@@ -285,190 +323,21 @@
   font: var(--type-body-sm);
 }
 
-.question {
-  font: var(--type-headline-lg);
+.request,
+.decision {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  min-inline-size: 0;
 }
 
-.history summary {
-  align-content: center;
-  min-block-size: var(--space-control-lg);
+.requestByline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-  cursor: pointer;
-}
-
-.setupCard.setupCard {
-  display: grid;
-  align-content: start;
-  gap: var(--space-sm);
-  padding: var(--space-md);
-}
-
-.setupCard h2 {
-  font: var(--type-headline-sm);
-}
-
-/* The connect card and cards with numbered steps keep their own layout. */
-.workspace[data-empty] .header,
-.workspace[data-empty]:not([data-phone]) .setupActions {
-  justify-content: center;
-}
-
-.workspace[data-empty] .main > p,
-.workspace[data-empty] .setupCard {
-  text-align: center;
-}
-
-.workspace[data-empty] .setup > a {
-  justify-self: center;
-}
-
-.workspace[data-phone][data-empty] button.createSpace {
-  justify-self: stretch;
-}
-
-.loadingRow {
-  display: grid;
-  grid-template-columns: var(--space-control-lg) minmax(0, 1fr) minmax(0, 72px);
-  align-items: center;
-  gap: var(--space-sm);
-  min-block-size: 68px;
-}
-
-.loadingTile.loadingTile {
-  block-size: var(--space-control-lg);
-  border-radius: var(--radius-md);
-}
-
-.workspace[data-phone] {
-  --button-touch-height: var(--space-2xl);
-
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: stretch;
-  padding: 0;
-  gap: calc(var(--space-sm) + var(--space-xs));
-  min-block-size: 0;
-}
-
-.workspace[data-phone] .setupActions,
-.workspace[data-phone] .more {
-  display: grid;
-}
-
-.workspace[data-phone] .main {
-  gap: var(--space-sm);
-}
-
-.workspace[data-phone] .header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2xs) var(--space-xs);
-}
-
-.workspace[data-phone] .titleLine {
-  display: contents;
-}
-
-.workspace[data-phone] .titleLine h1 {
-  grid-area: 1 / 1;
-  min-block-size: var(--space-target-touch);
-  align-content: center;
-}
-
-.workspace[data-phone] .titleLine > span {
-  grid-area: 2 / 1 / 3 / -1;
-}
-
-.workspace[data-phone] .headerActions {
-  --icon-button-size: var(--space-target-touch);
-
-  grid-area: 1 / 2;
-  flex: none;
-  flex-wrap: nowrap;
-}
-
-.menus {
-  flex: 1 1 20rem;
-  min-block-size: var(--space-control-md);
-}
-
-.workspace[data-phone] .controls {
-  align-items: center;
-}
-
-.controls .phoneFilters {
-  min-block-size: var(--space-target-touch);
-}
-
-.workspace[data-phone] .search {
-  inline-size: 100%;
-}
-
-@media (width <= 1024px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(16rem, 38%);
-  }
-
-  .failedRecovery {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
-  }
-
-  .failedRecovery > [data-variant="ghost"] {
-    margin-inline-start: calc(
-      -1 * (var(--button-lg-padding) + var(--space-border))
-    );
-  }
-}
-
-.loading.loading {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  align-items: start;
-}
-
-.loadingRows.loadingRows {
-  display: grid;
-  align-content: start;
-  min-inline-size: 0;
-  padding: var(--space-sm);
-}
-
-.loadingWords {
-  display: grid;
-  align-content: start;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-}
-
-.loadingAside.loadingAside {
-  display: grid;
-  align-content: start;
-  gap: var(--space-md);
-  min-inline-size: 0;
-}
-
-.loadingPrompt {
-  min-block-size: calc(2 * var(--space-2xl));
-}
-
-.loadingButton {
-  min-block-size: var(--space-control-lg);
-}
-
-.workspace[data-phone] .counts {
-  flex-wrap: wrap;
-}
-
-.workspace[data-phone] .countButton {
-  flex: none;
-  max-inline-size: none;
-  padding-inline: var(--space-xs);
-  white-space: nowrap;
 }
 
 .outcome {
@@ -497,9 +366,121 @@
   gap: var(--space-xs);
 }
 
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.setupCard.setupCard {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  text-align: center;
+}
+
+.setupCard h2 {
+  font: var(--type-headline-sm);
+}
+
+.setupActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-xs);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.createSpace {
+  justify-self: center;
+}
+
+.loading.loading {
+  display: grid;
+  align-items: start;
+}
+
+.loadingRows.loadingRows {
+  display: grid;
+  align-content: start;
+  min-inline-size: 0;
+  padding: var(--space-xs) var(--space-md);
+}
+
+.loadingRow {
+  display: grid;
+  grid-template-columns: var(--agent-face-quiet-size) minmax(0, 1fr) minmax(
+      0,
+      72px
+    );
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: var(--agent-row-quiet-height);
+}
+
+.loadingTile.loadingTile {
+  block-size: var(--agent-face-quiet-size);
+  border-radius: var(--radius-md);
+}
+
+.loadingWords {
+  display: grid;
+  align-content: start;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.workspace[data-phone] {
+  gap: var(--space-sm);
+  max-inline-size: none;
+  padding: 0;
+}
+
+.workspace[data-phone] .header {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+}
+
+.workspace[data-phone] .header h1 {
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace[data-phone] .headerActions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+.workspace[data-phone] .setupActions {
+  display: grid;
+}
+
+.workspace[data-phone] .search {
+  inline-size: 100%;
+}
+
+.workspace[data-phone] .phoneFilters {
+  min-block-size: var(--space-target-touch);
+}
+
+.workspace[data-phone] .refusalLine,
+.workspace[data-phone] .pluginHint {
+  padding-inline: 0;
+}
+
 .widgetBand {
   display: flex;
-  grid-column: 1 / -1;
   flex-wrap: wrap;
   align-items: start;
   gap: var(--space-md);
@@ -507,7 +488,6 @@
 }
 
 .widgetBand > * {
-  /* Shares of 60% and 30% lay the band out in thirds: a medium and a small fill a row, and nothing fits beside them. */
   flex: 1 1 max(16rem, 30%);
   min-inline-size: min(100%, 16rem);
 }

@@ -949,6 +949,30 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn missing_goal_plan_admits_max_blockers_with_short_texts() {
+    let configured = Server::executable_configured(None, |config| {
+        config["texts"]["title"] = json!(20);
+        config["texts"]["advanced"]["brief"] = json!(20);
+        config["capacity"]["advanced"]["body"]["limit"] = json!("64KiB");
+    })
+    .await;
+    let (server, _, agent) = setup_on(configured).await;
+    let blockers = vec![Uuid::now_v7().to_string(); 100];
+    let item = json!({"title": "Step", "brief": "Work.", "blocked_by": blockers});
+    let body = json!({"base": 0, "reason": "R", "items": vec![item; 200]});
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-404/plan/revisions"),
+        body,
+    )
+    .await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn proposal_revision_and_edit_review_reach_web_and_mcp() {
     let (server, person, agent) = setup().await;
     request(&server, &person, Method::POST, GOALS, input())

@@ -13,7 +13,7 @@ use lorebay_core::{
 };
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, ProblemResponse,
+    AUTH_UNAUTHORIZED, BodyRoom, CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, ProblemResponse,
     server_internal,
 };
 use lorebay_problem::{ErrorCode, Problem};
@@ -36,7 +36,12 @@ pub async fn verify_call(state: &McpState, parts: &mut Parts) -> Result<Caller, 
         Err(error) => return Err(refusal(library, &target, &error)),
     };
     match wrong_address(state, &caller, &target).await {
-        Ok(None) => Ok(caller),
+        Ok(None) => {
+            if let Some(room) = parts.extensions.get::<BodyRoom>() {
+                room.for_account(caller.account_id.as_deref());
+            }
+            Ok(caller)
+        }
         Ok(Some(detail)) => Err(challenged(
             library,
             &target,

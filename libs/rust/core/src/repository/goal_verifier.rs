@@ -4,6 +4,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::{RESULT_BATCH, unique_uuids};
 use crate::entity::space_goal_verifier::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -29,5 +30,27 @@ impl<C: ConnectionTrait> GoalVerifierRepository<'_, C> {
             .order_by_asc(Column::AgentId)
             .all(self.connection)
             .await
+    }
+
+    /// The given goals' verifying agents in a tenant, in join order.
+    pub async fn for_goals_in_tenant(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in unique_uuids(goals).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::GoalId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::GoalId)
+                    .order_by_asc(Column::CreatedAt)
+                    .order_by_asc(Column::AgentId)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 }

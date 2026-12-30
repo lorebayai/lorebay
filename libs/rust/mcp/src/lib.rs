@@ -1045,7 +1045,7 @@ fn transport(
     streams: FileStreams,
     tools: Arc<ToolRegistry>,
     released: Released,
-    display_name: &str,
+    (display_name, body_limit): (&str, usize),
 ) -> Result<StreamableHttpService<McpServer, NeverSessionManager>> {
     let url = Url::parse(&state.settings().public_url)?;
     let origin = format!(
@@ -1055,9 +1055,6 @@ fn transport(
         url.port_or_known_default()
             .context("public_url must have a port")?
     );
-    // JSON can escape each byte of inline content in six bytes; the other arguments have their own allowance.
-    let inline_upload = state.settings().core.files.inline_upload as usize;
-    let body_limit = 6 * inline_upload + 64 * 1024;
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)

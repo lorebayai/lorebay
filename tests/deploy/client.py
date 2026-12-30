@@ -195,8 +195,8 @@ def body_cap():
     )
     prefix = f'{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{{meta}'.encode()
     suffix = b"}}"
-    exact = prefix + b" " * (6356992 - len(prefix) - len(suffix)) + suffix
-    require(len(exact) == 6356992, "Unexpected exact MCP payload length")
+    exact = prefix + b" " * (11345536 - len(prefix) - len(suffix)) + suffix
+    require(len(exact) == 11345536, "Unexpected exact MCP payload length")
     request = urllib.request.Request(
         ORIGIN + mcp_path, exact, {"Content-Type": "application/json"} | mcp_headers, method="POST",
     )
@@ -204,14 +204,14 @@ def body_cap():
         require(response.status == 200, f"Exact MCP payload returned {response.status}")
         payload = json.load(response)
         require("result" in payload and not payload["result"].get("isError"), "Unexpected MCP answer")
-    over = open_partial_post(mcp_path, 7 * 1024 * 1024 + 1, body_prefix=b"", headers=mcp_headers)
+    over = open_partial_post(mcp_path, 11 * 1024 * 1024 + 1, body_prefix=b"", headers=mcp_headers)
     try:
         status, head, rest = read_http_head(over)
         require(status == 413, f"Over-cap body returned {status}, expected 413")
         require("nginx" in (head + rest.decode(errors="replace")).lower(), "Expected nginx 413 response")
     finally:
         over.close()
-    print(f"PASS body_cap_accepts_{len(exact)}_and_rejects_{7 * 1024 * 1024 + 1}_with_413", flush=True)
+    print(f"PASS body_cap_accepts_{len(exact)}_and_rejects_{11 * 1024 * 1024 + 1}_with_413", flush=True)
 
 
 try:

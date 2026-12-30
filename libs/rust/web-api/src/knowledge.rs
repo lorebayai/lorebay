@@ -5,6 +5,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get};
 use axum::{Json, Router};
 use futures_util::FutureExt;
+use lorebay_core::RequestSizes;
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryState,
     KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError, KnowledgeFilters,
@@ -23,6 +24,7 @@ use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
+use lorebay_http::apply_body_limit;
 use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
@@ -1203,38 +1205,41 @@ pub(crate) async fn move_entry<S: WebApiState>(
     Ok(outcome.into_response_with(StatusCode::OK))
 }
 
-pub(crate) fn routes<S: WebApiState>() -> Router<S> {
-    Router::new()
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/health",
-            get(health::<S>).fallback(async |request: Request| {
-                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
-            }),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
-            delete(erase_proposal::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
-            get(list_proposals::<S>).fallback(async |request: Request| {
-                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
-            }),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/rules",
-            get(list_rules::<S>).fallback(async |request: Request| {
-                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
-            }),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge",
-            get(list::<S>).post(create::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
-            any(dispatch::<S>),
-        )
+pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    apply_body_limit(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/health",
+                get(health::<S>).fallback(async |request: Request| {
+                    method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+                }),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
+                delete(erase_proposal::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
+                get(list_proposals::<S>).fallback(async |request: Request| {
+                    method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+                }),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/rules",
+                get(list_rules::<S>).fallback(async |request: Request| {
+                    method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+                }),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge",
+                get(list::<S>).post(create::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
+                any(dispatch::<S>),
+            ),
+        sizes.knowledge.max(sizes.comment),
+    )
 }
 
 pub(super) fn method_refusal(path: &str, method: &Method, allow: &'static str) -> Response {

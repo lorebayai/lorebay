@@ -455,6 +455,7 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+core-validation-failed-goal-sponsor-agent = Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
 
 goal-standing-exclusive = Give a period instead of a deadline and cadence.
 goal-standing-fixed-period = A standing goal keeps its period. Drop it and set a new goal to change that period.
@@ -510,3 +511,127 @@ goal-history-offer-declined = { $person } declined ownership of the goal.
 goal-offer-person-only = Only a person can own a goal.
 goal-offer-member-only = Only people in { $space } can own a goal.
 goal-offer-non-viewer = Viewers in { $space } cannot own a goal.
+
+export-goal-checks = ### Checks
+export-goal-constraints = Constraints: { $words }
+export-goal-deadline = Deadline: { $date }
+export-goal-findings = ## Findings
+export-goal-state = State: { $state }
+export-goal-terms = ## Terms v{ $version }
+export-goal-updates = ## Updates
+export-goal-agent-author = { $agent } (for { $person })
+export-goal-budget = Budget: { $amount } { $unit }
+export-goal-cadence = Update cadence: { $cadence }
+export-goal-check-kind =
+    { $kind ->
+        [pass_fail] Pass/fail
+        [target] Target
+        [judgment] Judgment
+       *[other] { $kind }
+    }
+export-goal-decider = Decider: { $person }
+export-goal-evidence-by = Evidence from { $agent }
+export-goal-evidence-file = Evidence file: { $path }
+export-goal-evidence-missing = Evidence file unavailable in the archive
+export-goal-evidence-needed = Evidence needed: { $words }
+export-goal-finished = Finished: { $at }
+export-goal-finished-by = Finished: { $at } by { $person }
+export-goal-former-agent = a former agent
+export-goal-gates = ### Ask-first gates
+export-goal-not-yet = Not yet
+export-goal-not-yet-at = Not yet at { $at }
+export-goal-not-yet-by = Not yet by { $person }
+export-goal-not-yet-by-at = Not yet by { $person } at { $at }
+export-goal-not-yet-reason = Reason: { $reason }
+export-goal-owner = Owner: { $person }
+export-goal-period = Period: { $period }
+export-goal-period-ended = Ended: { $at }
+export-goal-period-ended-by = Ended: { $at } ({ $state }) by { $person }
+export-goal-period-ended-state = Ended: { $at } ({ $state })
+export-goal-period-heading = Period { $number }
+export-goal-period-health = Health: { $health }
+export-goal-period-health-reason = Health reason: { $text }
+export-goal-period-outcome =
+    { $outcome ->
+        [closed] Closed
+        [missing] Missing
+        [skipped] Skipped
+        [ended] Ended
+        [open] Open
+       *[other] { $outcome }
+    }
+export-goal-period-reason = Reason: { $text }
+export-goal-period-result = Result: { $result }
+export-goal-period-result-label =
+    { $result ->
+        [held] Held
+        [failed] Failed
+        [update_missing] Update missing
+       *[other] { $result }
+    }
+export-goal-period-window = Starts { $starts } · Due { $due } · Missing after { $missing } ({ $zone })
+export-goal-periods = ## Reporting periods
+export-goal-plan = Plan rev { $number }
+export-goal-plan-base = Base rev { $base }
+export-goal-plan-drop-outcome =
+    { $outcome ->
+        [canceled] Canceled
+        [left_out] Left out
+       *[other] { $outcome }
+    }
+export-goal-plan-drops = #### Dropped items
+export-goal-plan-follows-up = Follows up { $key }
+export-goal-plan-for = For { $person }
+export-goal-plan-items = #### Items
+export-goal-plan-milestone = M{ $number }
+export-goal-plan-milestones = #### Milestones
+export-goal-plan-reason = Reason: { $text }
+export-goal-plan-round-cap = Round cap: { $cap }
+export-goal-plan-serves = Serves: { $checks }
+export-goal-plan-verifies = Verifies: { $checks }
+export-goal-plans = ## Plans
+export-goal-pursuit-active = { $author } · { $started } (active)
+export-goal-pursuit-end-reason = Reason: { $reason }
+export-goal-pursuit-ended = { $author } · { $started } to { $ended }
+export-goal-pursuit-mode = Mode: { $mode }
+export-goal-pursuits = ## Pursuits
+export-goal-reading = Reading: { $value } { $unit }
+export-goal-round = Round { $number }
+export-goal-round-decisions = #### Decisions
+export-goal-round-evidence = Evidence: { $link }
+export-goal-round-found = #### Discoveries
+export-goal-round-plan = Plan read-back: { $text }
+export-goal-rounds = ## Rounds
+export-goal-spend = ## Spending reports
+export-goal-spend-basis =
+    { $basis ->
+        [metered] Metered
+        [estimated] Estimated
+        [subscription_share] Share of cost
+       *[other] { $basis }
+    }
+export-goal-spend-checkpoint = Checkpoint: { $id }
+export-goal-spend-entry = { $amount } { $unit } ({ $basis }) · as of { $as_of } · { $author }
+export-goal-spend-period = Period { $number }
+export-goal-spend-period-amount = Period amount: { $amount } { $unit }
+export-goal-spend-recorded = Recorded: { $at }
+export-goal-spend-round-id = Round { $id }
+export-goal-spend-unsplit-amount = Unsplit amount: { $amount } { $unit }
+export-goal-target = { $name } must be { $direction } { $target } { $unit } (baseline { $baseline } { $unit })
+export-goal-terms-author = Set by { $person } at { $at }
+export-goal-update-done = The agent reported done.
+export-goal-update-health =
+    { $health ->
+        [on_track] On track
+        [at_risk] At risk
+        [off_track] Off track
+       *[other] { $health }
+    }
+export-goal-update-next = Next: { $text }
+export-goal-update-plan = Plan: { $text }
+export-goal-update-remaining = Remaining: { $text }
+export-goal-update-result = Result: { $key } v{ $version }
+export-goal-update-stopped = Stopped: { $text }
+export-goal-update-verified = Verified { $check }: { $text }
+export-goal-verifier = { $author } · Joined { $at }
+export-goal-verifiers = ## Verifiers
