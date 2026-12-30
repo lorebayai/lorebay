@@ -24,6 +24,27 @@ Stories in Storybook
 - Several pages of long titles
 - Empty folder
 - Search with results
+- Search with a long question
+- Search with a long question on a phone
+
+## Search in a folder
+
+Searching for `invoice` inside Pricing scopes the results to that folder
+and its subfolders. Above the rows, a quiet line reads "4 found in
+Pricing" beside a ghost button labelled "Search all Knowledge" that widens
+the same query to the whole space's Knowledge library. When results span
+several pages, the line reads "Searching in Pricing" instead of a count.
+When nothing matches in the folder, the empty line offers both Clear and
+"Search all Knowledge". When a question reaches the search limit, a muted
+line directly under the box states that only the first 200 characters are
+searched.
+
+Stories in Storybook
+
+- Search in a folder with results
+- Search in a folder with results on a phone
+- Search in a folder with no matches
+- Search in a folder with no matches on a phone
 
 ## Root folder, the Rules filter
 

@@ -47,6 +47,7 @@ import {
   type Decisions,
   type ReviewProposal,
 } from "../views/spaces/knowledge/review/review-model";
+import { knowledgeSearchCharacters } from "../api/knowledge-search";
 import { commentExamples, useCommentsStory } from "./comments";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import { sharedFrame } from "./frame";
@@ -85,6 +86,10 @@ const libraryEdges = new Set([
   "offline",
   "readonly",
 ]);
+
+function cutQuery(text: string) {
+  return Array.from(text).slice(0, knowledgeSearchCharacters).join("");
+}
 
 function updateEntries(
   folder: Folder,
@@ -183,7 +188,7 @@ function KnowledgeScenario({
   const [location, setLocation] = useState<Location>(
     linkedLibrary?.location ?? fixture.initial,
   );
-  const [query, setQuery] = useState(fixture.initialQuery);
+  const [query, setQuery] = useState(() => cutQuery(fixture.initialQuery));
   const [edge, setEdge] = useState(state);
   const [personalContext] = useState(() =>
     samplePersonalContext(personalContextState),
@@ -416,6 +421,10 @@ function KnowledgeScenario({
   }
 
   function changeLocation(next: Location) {
+    if (next.entryHref) {
+      navigate(next.entryHref);
+      return;
+    }
     setLocation(next);
     setSurface("browse");
     setQuery("");
@@ -588,7 +597,7 @@ function KnowledgeScenario({
         return;
       }
       changeLocation({ ...location, order: knownOrder });
-      setQuery(search);
+      setQuery(cutQuery(search));
       return;
     }
     onAction(href);
@@ -763,7 +772,9 @@ function KnowledgeScenario({
               setEdge("default");
             }}
             onAction={onAction}
-            onQuery={setQuery}
+            onQuery={(typed) => {
+              setQuery(cutQuery(typed));
+            }}
             onReview={openReview}
             onHealth={() => {
               setSurface("health");

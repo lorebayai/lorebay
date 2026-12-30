@@ -548,6 +548,7 @@ function KnowledgeWorkspace({
   );
   const { query, onQuery, search } = useKnowledgeSearch({
     base: webBase,
+    reader,
     namespaceId: scene.namespaceId,
     spaceId: scene.spaceId,
     folder: resolved.path,
