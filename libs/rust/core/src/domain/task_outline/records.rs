@@ -417,7 +417,9 @@ impl Target {
     }
 }
 
-fn linked_targets(details: &PersonRequestListItem) -> Result<Vec<Target>, TaskError> {
+pub(in crate::domain) fn linked_targets(
+    details: &PersonRequestListItem,
+) -> Result<Vec<Target>, TaskError> {
     let mut targets = Vec::new();
     for proposal in &details.proposals {
         targets.push(Target::Proposal(require_stored_id(&proposal.id)?));

@@ -18,7 +18,7 @@ use crate::domain::request_decide::{decision_outcome, live_database_now};
 use crate::domain::space_access::read_operation_allowed;
 use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
-use crate::domain::task_outline::records::Target;
+use crate::domain::task_outline::records::{Target, linked_targets};
 use crate::domain::task_results::{filter_task_files, hydrate_results_for_tasks};
 use crate::domain::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use crate::domain::task_verified::derive_state;
@@ -326,25 +326,14 @@ async fn requests(
     }
     let rows = request_rows(read, tasks).await?;
     let shared = c.state.request_audience(tx, c.caller).await? == RequestAudience::SharedChannel;
-    let now = live_database_now(tx).await?;
-    let details = project_requests_at(
-        (c.handle, c.state),
-        &c.caller.tenant_id,
-        Some(c.caller),
-        &rows,
-        (RequestProjectionMode::Full, now),
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
-    let rows = effective_requests(tx, &rows, now).await?;
-    let readable = rows
+    let items = request_details(read, &rows).await?;
+    let readable = items
         .iter()
-        .zip(&details)
         .filter_map(|(row, item)| (!shared && item.words.is_some()).then_some(row.id))
         .collect();
     redact_header_requests(header.as_deref_mut(), &readable, c.state.read_time());
     let task_refs = task_refs(tasks);
-    for (row, details) in rows.into_iter().zip(details) {
+    for (row, details) in items {
         let request = projected_request(&row, details, &task_refs);
         if row.status == "pending"
             && let Some(h) = header.as_deref_mut()
@@ -360,6 +349,59 @@ async fn requests(
         }
     }
     Ok(())
+}
+
+async fn request_details(
+    read: &Read<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<Vec<(space_person_request::Model, PersonRequestListItem)>, GoalError> {
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let now = live_database_now(tx).await?;
+    let details = project_requests_at(
+        (c.handle, c.state),
+        &c.caller.tenant_id,
+        Some(c.caller),
+        rows,
+        (RequestProjectionMode::Full, now),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    let links = details
+        .iter()
+        .map(linked_targets)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(from_task)?;
+    let live = c
+        .unerased(links.iter().flatten().copied())
+        .await
+        .map_err(from_task)?;
+    let allowed = if !live.is_empty()
+        && read_operation_allowed(
+            tx,
+            c.state,
+            c.caller,
+            CallTarget::Space(&read.goal.space_id.to_string()),
+            "get_knowledge",
+        )
+        .await?
+    {
+        c.policy_allowed(live).await.map_err(from_task)?
+    } else {
+        BTreeSet::new()
+    };
+    let rows = effective_requests(tx, rows, now).await?;
+    Ok(rows
+        .into_iter()
+        .zip(details)
+        .zip(links)
+        .filter_map(|(item, links)| {
+            links
+                .iter()
+                .all(|target| allowed.contains(target))
+                .then_some(item)
+        })
+        .collect())
 }
 
 async fn request_rows(

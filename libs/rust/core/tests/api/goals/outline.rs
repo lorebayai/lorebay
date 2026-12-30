@@ -9,14 +9,15 @@ use lorebay_core::{
     CallTarget, Caller, CallerPolicy, CancelTaskInput, CreatedTask, FileAt, GoalAccept, GoalAnswer,
     GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue, GoalOffer,
     GoalOutlineContent as Content, GoalOutlineInput as Input, LibraryState, NewAgentFile,
-    NewAgentFileStore, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
-    NotePassageInput, OpenNoteInput, PersonRequestStatus, PersonRequestTarget, RequestAnswer,
-    ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskState, TaskTitle, accept_goal, answer_goal, answer_request, ask_question, block_goal,
-    cancel_task, change_goal, change_task, claim_task, decline_goal, finish_task,
-    get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
-    read_person_request, reopen_goal, report_agent_file, start_agent_file_store,
+    NewAgentFileStore, NewKnowledgeEntry, NewPlanItem, NewPlanRevision, NewRoundFinding,
+    NewRoundUsed, NotePassageInput, OpenNoteInput, PersonRequestContent, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
+    answer_request, ask_question, block_goal, cancel_task, change_goal, change_task, claim_task,
+    decline_goal, finish_task, get_goal_outline as outline, not_me_request, offer_goal,
+    put_agent_file_part, read_person_request, reopen_goal, report_agent_file,
+    start_agent_file_store, submit_person_request,
 };
 use serde_json::json;
 
@@ -30,6 +31,7 @@ use super::rounds::{
 };
 use super::updates::{report, send};
 use crate::agent_file_stores::support::body;
+use crate::declined_duplicates::RefuseReadTarget;
 use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target};
 use crate::person_requests::backdate;
 use crate::person_requests::relays::relay_state;
@@ -786,6 +788,98 @@ async fn finish_with_file_note(
         .run_write(async |w| finish_task(w, agent, target(task), finish).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn outline_hides_proposals_when_linked_knowledge_read_is_refused() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "Document launch").await;
+        let content = PersonRequestContent::Create {
+            entry: NewKnowledgeEntry::new(
+                "Launch guide".into(),
+                None,
+                "Guide".into(),
+                "Private launch instructions".into(),
+            )
+            .unwrap(),
+            rationale: Some("Keep launch instructions".into()),
+        };
+        let source = PersonRequestSource::Task(target(&task));
+        t.state
+            .run_write(async |w| submit_person_request(w, &t.quill, source, content).await)
+            .await
+            .unwrap();
+        let full = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let request = &full.header.as_ref().unwrap().requests[0];
+        assert!(format!("{request:?}").contains("Private launch instructions"));
+        let proposal = &request.details.proposals[0];
+        let policies: Vec<Arc<dyn CallerPolicy>> = vec![
+            Arc::new(RefuseReadTarget {
+                operation: "get_knowledge",
+                target: proposal.target.id.clone(),
+                agent_only: false,
+            }),
+            Arc::new(RefuseReadTarget {
+                operation: "get_request",
+                target: proposal.id.clone(),
+                agent_only: false,
+            }),
+            Arc::new(RefuseSpaceRead {
+                operation: "get_knowledge",
+            }),
+        ];
+        for (index, policy) in policies.into_iter().enumerate() {
+            let denied = f.state_with(Gates {
+                clock: Some(t.clock.clone()),
+                caller_policy: Some(policy),
+                ..Gates::default()
+            });
+            assert_hidden_goal_proposal(
+                &denied,
+                &f.person,
+                &request.details.id,
+                (index == 2).then_some(full.revision.as_str()),
+            )
+            .await;
+        }
+    })
+    .await;
+}
+
+async fn assert_hidden_goal_proposal(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &str,
+    since: Option<&str>,
+) {
+    let hidden = outline(state, caller, at("G-1"), Input::builder().build())
+        .await
+        .unwrap();
+    assert!(!format!("{hidden:?}").contains("Private launch instructions"));
+    assert!(
+        !hidden
+            .header
+            .unwrap()
+            .requests
+            .iter()
+            .any(|r| r.details.id == request)
+    );
+    assert!(!hidden.objects.iter().any(|o| matches!(&o.content,
+        Content::Request(r) | Content::Outcome(r) if r.details.id == request)));
+    if let Some(since) = since {
+        let delta = outline(
+            state,
+            caller,
+            at("G-1"),
+            Input::builder().since(Some(Text(since.to_owned()))).build(),
+        )
+        .await;
+        assert!(matches!(delta, Err(GoalError::Validation { field, .. }) if field == "since"));
+    }
 }
 
 #[tokio::test]
